@@ -44,3 +44,14 @@ WAGE = 0.08
 
 # Chronicle
 CHRONICLE_REWARD_THRESHOLD = 0.15
+
+# Exam, in fixed order: (key, label, inputs, action, avoid).
+# Inputs are [glod, zmeczenie, strach, burza]; actions are 0 = PRACUJ, 1 = ODPOCZYWAJ, 2 = JEDZ.
+# The task scores the chance of `action`, or 1 - that chance when `avoid` is true.
+EXAM_TASKS = [
+    ("glodny_jedz", "głodny → je", [0.9, 0.1, 0.0, 0.0], 2, False),
+    ("zmeczony_odpoczywa", "zmęczony → odpoczywa", [0.1, 0.9, 0.0, 0.0], 1, False),
+    ("przestraszony_odpoczywa", "przestraszony w burzy → odpoczywa", [0.2, 0.2, 0.8, 1.0], 1, False),
+    ("burza_nie_pracuje", "burza → nie idzie w pole", [0.2, 0.2, 0.0, 1.0], 0, True),
+    ("spokojny_pracuje", "nic nie dolega → pracuje", [0.1, 0.1, 0.0, 0.0], 0, False),
+]

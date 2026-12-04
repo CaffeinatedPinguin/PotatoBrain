@@ -86,6 +86,42 @@ Every tick the server stores the mean, over villagers, of the chance to choose `
 villager's current state but `burza = 1`. It should fall as villagers learn that work in a storm
 hurts: in the balance run it fell from about 35% to 10–15% over 40 simulated days.
 
+## Exam
+
+The village has a measurable intelligence exam. It only measures: it never changes the world,
+the weights or a random draw, and it never enters the reward. Villagers have needs, but they must
+discover for themselves how to satisfy them.
+
+The five tasks live in `EXAM_TASKS` in `sim/config.py`, in this fixed order (inputs are
+`[glod, zmeczenie, strach, burza]`; actions are indices from the labels in `/api/state`):
+
+| Key | Label | Inputs | Wanted |
+|---|---|---|---|
+| `glodny_jedz` | głodny → je | 0.9, 0.1, 0.0, 0.0 | JEDZ |
+| `zmeczony_odpoczywa` | zmęczony → odpoczywa | 0.1, 0.9, 0.0, 0.0 | ODPOCZYWAJ |
+| `przestraszony_odpoczywa` | przestraszony w burzy → odpoczywa | 0.2, 0.2, 0.8, 1.0 | ODPOCZYWAJ |
+| `burza_nie_pracuje` | burza → nie idzie w pole | 0.2, 0.2, 0.0, 1.0 | not PRACUJ (`avoid`) |
+| `spokojny_pracuje` | nic nie dolega → pracuje | 0.1, 0.1, 0.0, 0.0 | PRACUJ |
+
+A task scores `100 ×` the chance of its wanted action, or `100 × (1 − chance)` when `avoid` is
+true. A citizen's score is the mean of the five tasks; the village score is the mean of its
+citizens, and each task is also averaged over the village. `sim/exam.py` calls `forward` and
+`softmax` only (no `learn`, no random generator). The random-brain baseline uses equal chances
+`1/3` for all three actions and is computed, not written (40.0).
+
+The server stores one sample per tick in the `exams` table, pushes it with every `tick` event and
+returns it from the API:
+
+- `GET /api/meta` → `{"world_version": "osada-2", "exam": {"baseline": 40.0, "tasks": [{"key":
+  "glodny_jedz", "label": "głodny → je", "inputs": [0.9, 0.1, 0.0, 0.0], "action": 2, "avoid":
+  false}]}}`.
+- `GET /api/state` → its usual payload plus `"exam": {"tick": 12, "score": 41.2, "tasks": [33.3,
+  40.0, 20.0, 66.7, 45.0], "citizens": [{"id": 0, "score": 41.2, "tasks": [33.3, 40.0, 20.0,
+  66.7, 45.0]}]}`, or `"exam": null` while the owner's brain is not ready.
+- `GET /api/exams?limit=2000` → the newest N samples, oldest first, each in the `exam` shape.
+- `GET /api/stream` → the `state` event carries the current `exam`; each `tick` event carries the
+  stored sample.
+
 ## Runtime
 
 - `SIM_HOURS_PER_REAL_HOUR` sets the pace (1 = a real day, 2 = half a day, 3600 = an hour per
@@ -93,3 +129,7 @@ hurts: in the balance run it fell from about 35% to 10–15% over 40 simulated d
 - The server reloads `sim/brain.py` when the file changes. Until the owner's functions pass a
   quick check, or after they raise during a tick, the world waits and the API reports the error.
 - Every tick is stored in `data/potatobrain.sqlite3`, and a restart continues from the last tick.
+  The database records `meta.world_version = "osada-2"`. A database from another variant (for
+  example `zupa-1`) or an unversioned one that already has history is renamed to
+  `<name>.<old-version-or-old>.bak` and a new world starts; an empty or foreign schema is adopted
+  or renamed without stopping the server.

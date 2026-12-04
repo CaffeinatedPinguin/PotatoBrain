@@ -2,7 +2,8 @@
 
 A slow artificial-life simulation for learning how a neural network works. Twelve villagers live
 in one settlement. Each has a tiny brain (4 inputs → 3 actions) that learns from reward: when
-lightning strikes someone working in a storm, you can watch the weight "storm → work" drop.
+lightning strikes someone working in a storm, you can watch the weight "storm → work" drop. An
+intelligence exam measures whether the villagers get smarter; it never trains them.
 
 Learning material (Polish) starts at [docs/learn/README.md](docs/learn/README.md). The owner
 writes the brain in `sim/brain.py`; the rest of the project calls it.
@@ -42,13 +43,16 @@ docker compose run --rm potato python -m unittest tests.test_brain -v
 
 ```powershell
 docker compose run --rm potato python -m unittest tests.test_world tests.test_store
+docker compose run --rm potato python -m unittest tests.test_exam tests.test_server
 ```
 
 ## API
 
 | Method | Path | Returns |
 |---|---|---|
-| GET | `/api/state` | world, clock, brain status |
+| GET | `/api/meta` | world version, exam tasks and the random-brain baseline |
+| GET | `/api/state` | world, clock, brain status, current exam |
+| GET | `/api/exams?limit=` | exam samples, newest N, oldest first |
 | GET | `/api/events?before=&limit=` | chronicle, newest first |
 | GET | `/api/metrics?since=&limit=` | learning curve and village totals per tick |
 | GET | `/api/stream` | server-sent events: `state`, `tick`, `clock`, `status` |

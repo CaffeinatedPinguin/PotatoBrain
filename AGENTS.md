@@ -42,6 +42,7 @@ Domain: `../../gitlab/ai/domains/frontend/AGENTS.md` for `web/` (generic rules; 
 ## Verify
 
 - `docker compose run --rm potato python -m unittest tests.test_world tests.test_store` — world and storage
+- `docker compose run --rm potato python -m unittest tests.test_exam tests.test_server` — exam, API and its history
 - `docker compose run --rm potato python -m unittest tests.test_brain` — fails until the owner writes the brain
 - `cd web && npm run build` — type check and build of the UI
 

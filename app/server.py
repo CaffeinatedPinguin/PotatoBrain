@@ -22,7 +22,7 @@ from pathlib import Path
 from urllib.parse import parse_qs, urlparse
 
 import sim
-from app.store import Store
+from app.store import Store, WORLD_VERSION
 from sim import config
 
 BRAIN_PATH = Path(sim.__file__).with_name("brain.py")
@@ -30,14 +30,16 @@ BRAIN_FUNCTIONS = ("forward", "softmax", "learn")
 
 # The owner's brain is loaded by hand, so that a syntax error while they type does not stop the
 # server. The module object stays the same (sim.world holds it); each load replaces its contents.
+def not_loaded(*args):
+    raise NotImplementedError("sim/brain.py się nie wczytał")
+
+
 brain = types.ModuleType("sim.brain")
 brain.__file__ = str(BRAIN_PATH)
 sys.modules["sim.brain"] = brain
 sim.brain = brain
-
-
-def not_loaded(*args):
-    raise NotImplementedError("sim/brain.py się nie wczytał")
+for _name in BRAIN_FUNCTIONS:
+    setattr(brain, _name, not_loaded)
 
 
 def load_brain():
@@ -48,6 +50,7 @@ def load_brain():
 
 
 from sim.world import ACTION_LABELS, INPUT_LABELS, World  # noqa: E402 - needs the brain module above
+from sim import exam  # noqa: E402 - must bind the reloadable brain module above
 
 MIN_SPEED = 0.1
 MAX_SPEED = 36000.0
@@ -72,6 +75,12 @@ def check_brain():
         return False, "Mózg jeszcze nie jest napisany: " + str(e)
     except Exception as e:  # the owner's code may fail in any way
         return False, "Błąd w sim/brain.py: " + type(e).__name__ + ": " + str(e)
+
+
+def exam_meta():
+    """The exam description for the UI; it needs no brain, so it is available from the first start."""
+    return {"world_version": WORLD_VERSION,
+            "exam": {"tasks": exam.tasks(), "baseline": exam.baseline()}}
 
 
 class Simulation:
@@ -142,9 +151,19 @@ class Simulation:
             self.broadcast("status", self.status_locked())
             return
         state = self.world.to_dict()
-        events = self.store.save_tick(state, result["events"], result["metrics"])
+        sample = self.exam_sample_locked()
+        events = self.store.save_tick(state, result["events"], result["metrics"], sample)
         self.broadcast("tick", {"world": state, "events": events, "metrics": result["metrics"],
-                                "clock": self.clock_locked()})
+                                "exam": sample, "clock": self.clock_locked()})
+
+    def exam_sample_locked(self):
+        """The exam at the current tick, or None while the owner's brain is not ready."""
+        if not self.brain_ready:
+            return None
+        try:
+            return exam.sample(self.world.tick, self.world.citizens)
+        except Exception:  # a half-written brain only leaves the exam unknown
+            return None
 
     def control(self, action, value=None):
         with self.lock:
@@ -189,6 +208,7 @@ class Simulation:
                 "brain": {"ready": self.brain_ready, "error": self.brain_error},
                 "labels": {"inputs": INPUT_LABELS, "actions": ACTION_LABELS},
                 "learning_rate": config.LEARNING_RATE,
+                "exam": self.exam_sample_locked(),
             }
 
     # --- server-sent events ------------------------------------------------------------------
@@ -277,8 +297,13 @@ class Handler(BaseHTTPRequestHandler):
         url = urlparse(self.path)
         query = parse_qs(url.query)
         try:
+            if url.path == "/api/meta":
+                return self.send_json(exam_meta())
             if url.path == "/api/state":
                 return self.send_json(self.sim.state())
+            if url.path == "/api/exams":
+                limit = max(0, min(int(query.get("limit", ["2000"])[0]), 100000))
+                return self.send_json(self.sim.store.exams(limit))
             if url.path == "/api/events":
                 before = query.get("before", [None])[0]
                 limit = int(query.get("limit", ["50"])[0])
