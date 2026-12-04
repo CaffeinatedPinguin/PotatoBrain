@@ -11,6 +11,7 @@ services:
       # SEED: "42"
     volumes:
       - ./data:/data
+      # web/dist is built into the image by the Dockerfile, so it is not mounted here.
       # Source is mounted so a save to sim/brain.py reaches the running simulation.
       - ./sim:/app/sim:ro
       - ./app:/app/app:ro

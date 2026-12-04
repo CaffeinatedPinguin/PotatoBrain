@@ -1,0 +1,48 @@
+<!doctype html>
+<html lang="pl">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>PotatoBrain — osada</title>
+    <link rel="stylesheet" href="/src/style.css" />
+  </head>
+  <body>
+    <header id="hud"></header>
+    <main>
+      <div id="banner"></div>
+      <p id="stream-error" class="stream-error" role="status" hidden></p>
+
+      <section data-view="osada">
+        <div class="grid">
+          <section class="frame map-frame" aria-label="osada">
+            <h3>OSADA <small>klik wybiera ludka</small></h3>
+            <svg id="map"></svg>
+          </section>
+          <div class="side">
+            <div id="sheet"></div>
+            <div id="brain-panel"></div>
+          </div>
+        </div>
+        <div class="row2">
+          <div class="frame">
+            <h3>DZIENNIK <small>co → dlaczego → która waga → skutek</small></h3>
+            <div id="log"></div>
+          </div>
+          <div class="frame">
+            <h3>UCZENIE OSADY <small>szansa 🌾 w ⛈️</small></h3>
+            <div id="curve"></div>
+          </div>
+        </div>
+      </section>
+
+      <section data-view="lab" hidden>
+        <div id="lab"></div>
+      </section>
+
+      <section data-view="ksiega" hidden>
+        <div id="codex"></div>
+      </section>
+    </main>
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>

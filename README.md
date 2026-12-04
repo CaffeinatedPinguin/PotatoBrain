@@ -20,6 +20,20 @@ The pace is `SIM_HOURS_PER_REAL_HOUR` in `docker-compose.yml`: `1` is a real day
 `3600` one simulated hour per second. History is kept in `data/`; delete that folder to start a new
 world.
 
+## UI dev
+
+`web/dist` is built inside the image and served by the same server, so a rebuild is enough for the
+UI. For live UI work keep the container running and start Vite in `web/`:
+
+```powershell
+cd web
+npm ci
+npm run dev
+```
+
+Open http://localhost:5173; Vite proxies `/api` to the container on port 8080. `npm run build`
+type-checks and writes `web/dist`.
+
 ## Test
 
 ```powershell
