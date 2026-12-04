@@ -301,6 +301,8 @@ class Handler(BaseHTTPRequestHandler):
                 return self.send_json(exam_meta())
             if url.path == "/api/state":
                 return self.send_json(self.sim.state())
+            if url.path == "/api/exams/first":
+                return self.send_json(self.sim.store.first_exam())
             if url.path == "/api/exams":
                 limit = max(0, min(int(query.get("limit", ["2000"])[0]), 100000))
                 return self.send_json(self.sim.store.exams(limit))

@@ -30,6 +30,12 @@ class StoreHistory(unittest.TestCase):
         self.assertEqual([e["tick"] for e in self.store.exams(2)], [2, 3])
         self.assertEqual([e["tick"] for e in self.store.exams(10)], [1, 2, 3])
 
+    def test_first_exam_is_the_oldest_sample(self):
+        self.assertIsNone(self.store.first_exam())
+        for tick in (2, 1, 3):
+            self.store.save_tick({"tick": tick}, [], {"tick": tick}, {"tick": tick, "score": tick})
+        self.assertEqual(self.store.first_exam()["tick"], 1)
+
 
 class DatabaseVersion(unittest.TestCase):
     def setUp(self):

@@ -71,12 +71,19 @@ export interface Labels {
   actions: string[];
 }
 
+export interface ExamTask { key: string; label: string; inputs: number[]; action: ActionIndex; avoid: boolean; }
+export interface ExamMeta { baseline: number; tasks: ExamTask[]; }
+export interface Meta { world_version: string; exam: ExamMeta; }
+export interface ExamCitizen { id: number; score: number; tasks: number[]; }
+export interface ExamSample { tick: number; score: number; tasks: number[]; citizens: ExamCitizen[]; }
+
 export interface State {
   world: World;
   clock: Clock;
   brain: BrainStatus;
   labels: Labels;
   learning_rate: number;
+  exam: ExamSample | null;
 }
 
 export type EventKind =
@@ -113,6 +120,7 @@ export interface TickPayload {
   events: GameEvent[];
   metrics: Metric;
   clock: Clock;
+  exam: ExamSample | null;
 }
 
 export interface StatusPayload {
@@ -149,6 +157,7 @@ export type ControlAction = "pause" | "resume" | "step" | "speed";
 
 type JsonObject = { [key: string]: unknown };
 
+const EXAM_TASK_COUNT = 5;
 const OUTCOMES: Outcome[] = ["praca", "piorun", "odpoczynek", "posilek", "pusty_spichlerz"];
 const EVENT_KINDS: EventKind[] = [
   "burza_start",
@@ -350,6 +359,42 @@ export function parseLabels(value: unknown, path = "labels"): Labels {
   };
 }
 
+export function parseExamTask(value: unknown, path = "exam.task"): ExamTask {
+  const obj = expectObject(value, path);
+  return { key: expectString(obj.key, path + ".key"), label: expectString(obj.label, path + ".label"),
+    inputs: expectVector(obj.inputs, path + ".inputs", 4), action: expectAction(obj.action, path + ".action"),
+    avoid: expectBoolean(obj.avoid, path + ".avoid") };
+}
+
+export function parseExamMeta(value: unknown, path = "exam"): ExamMeta {
+  const obj = expectObject(value, path);
+  return { baseline: expectNumber(obj.baseline, path + ".baseline"),
+    tasks: expectArray(obj.tasks, path + ".tasks", EXAM_TASK_COUNT).map((item, index) =>
+      parseExamTask(item, path + ".tasks[" + index + "]")) };
+}
+
+export function parseMeta(value: unknown, path = "meta"): Meta {
+  const obj = expectObject(value, path);
+  return { world_version: expectString(obj.world_version, path + ".world_version"),
+    exam: parseExamMeta(obj.exam, path + ".exam") };
+}
+
+export function parseExamCitizen(value: unknown, path = "exam.citizen"): ExamCitizen {
+  const obj = expectObject(value, path);
+  return { id: expectInteger(obj.id, path + ".id"), score: expectNumber(obj.score, path + ".score"),
+    tasks: expectVector(obj.tasks, path + ".tasks", EXAM_TASK_COUNT) };
+}
+
+/** `null` is the real answer while the owner's brain is not ready; a missing field also means null. */
+export function parseExam(value: unknown, path = "exam"): ExamSample | null {
+  if (value === null || value === undefined) return null;
+  const obj = expectObject(value, path);
+  return { tick: expectInteger(obj.tick, path + ".tick"), score: expectNumber(obj.score, path + ".score"),
+    tasks: expectVector(obj.tasks, path + ".tasks", EXAM_TASK_COUNT),
+    citizens: expectArray(obj.citizens, path + ".citizens").map((item, index) =>
+      parseExamCitizen(item, path + ".citizens[" + index + "]")) };
+}
+
 export function parseMetric(value: unknown, path = "metric"): Metric {
   const obj = expectObject(value, path);
   return {
@@ -384,6 +429,7 @@ export function parseState(value: unknown, path = "state"): State {
     brain: parseBrainStatus(obj.brain, path + ".brain"),
     labels: parseLabels(obj.labels, path + ".labels"),
     learning_rate: expectNumber(obj.learning_rate, path + ".learning_rate"),
+    exam: parseExam(obj.exam, path + ".exam"),
   };
 }
 
@@ -402,6 +448,7 @@ export function parseTick(value: unknown, path = "tick"): TickPayload {
     events: parseEvents(obj.events, path + ".events"),
     metrics: parseMetric(obj.metrics, path + ".metrics"),
     clock: parseClock(obj.clock, path + ".clock"),
+    exam: parseExam(obj.exam, path + ".exam"),
   };
 }
 
@@ -483,6 +530,14 @@ async function postJson(path: string, body: unknown): Promise<unknown> {
 
 export async function fetchState(): Promise<State> {
   return parseState(await getJson("/api/state"));
+}
+
+export async function fetchMeta(): Promise<Meta> {
+  return parseMeta(await getJson("/api/meta"));
+}
+
+export async function fetchFirstExam(): Promise<ExamSample | null> {
+  return parseExam(await getJson("/api/exams/first"));
 }
 
 export async function fetchEvents(limit = 50, before?: number): Promise<GameEvent[]> {

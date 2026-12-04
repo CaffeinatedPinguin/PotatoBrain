@@ -119,6 +119,7 @@ returns it from the API:
   40.0, 20.0, 66.7, 45.0], "citizens": [{"id": 0, "score": 41.2, "tasks": [33.3, 40.0, 20.0,
   66.7, 45.0]}]}`, or `"exam": null` while the owner's brain is not ready.
 - `GET /api/exams?limit=2000` → the newest N samples, oldest first, each in the `exam` shape.
+- `GET /api/exams/first` → the oldest stored sample, or `null` before the first exam.
 - `GET /api/stream` → the `state` event carries the current `exam`; each `tick` event carries the
   stored sample.
 

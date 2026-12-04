@@ -7,6 +7,7 @@ import type {
   Citizen,
   Clock,
   Decision,
+  ExamSample,
   GameEvent,
   Labels,
   Metric,
@@ -29,6 +30,8 @@ export interface AppState {
   events: GameEvent[];
   /** Learning-curve samples, oldest first. */
   metrics: Metric[];
+  /** The current intelligence exam, or null while the owner's brain is not ready. */
+  exam: ExamSample | null;
   /** A stream or HTTP failure, already turned into a readable sentence. */
   streamError: string | null;
 }
@@ -46,6 +49,7 @@ export function initialState(): AppState {
     selectedId: null,
     events: [],
     metrics: [],
+    exam: null,
     streamError: null,
   };
 }
@@ -86,6 +90,7 @@ export function reduceState(state: AppState, next: State): AppState {
     labels: next.labels,
     learningRate: next.learning_rate,
     selectedId: keepSelection(state.selectedId, next.world),
+    exam: next.exam ?? null,
     streamError: null,
   };
 }
@@ -101,6 +106,7 @@ export function reduceTick(state: AppState, payload: TickPayload): AppState {
     selectedId: keepSelection(state.selectedId, payload.world),
     events,
     metrics,
+    exam: payload.exam ?? null,
     streamError: null,
   };
 }

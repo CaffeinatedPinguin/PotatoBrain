@@ -100,6 +100,18 @@ class ServerExam(unittest.TestCase):
         self.assertEqual(status, 200)
         self.assertIsNone(state["exam"])
 
+    def test_first_exam_is_the_oldest_sample_or_null(self):
+        status, first = self.get("/api/exams/first")
+        self.assertEqual(status, 200)
+        self.assertIsNone(first)
+
+        for _ in range(3):
+            self.sim.tick_locked()
+        status, first = self.get("/api/exams/first")
+        self.assertEqual(status, 200)
+        self.assertEqual(first["tick"], 1)
+        self.assertEqual(first, self.get("/api/exams?limit=10")[1][0])
+
     def test_stream_carries_the_exam_with_each_tick(self):
         connection = http.client.HTTPConnection("127.0.0.1", self.port, timeout=10)
         try:

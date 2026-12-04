@@ -453,6 +453,53 @@ main {
   stroke-width: 2.5;
 }
 
+/* --- exam journal --------------------------------------------------------------------------- */
+
+.exam-frame { margin-top: 12px; }
+.exam-table { width: 100%; border-collapse: collapse; font: 700 11px ui-monospace, Consolas, monospace; }
+.exam-table th,
+.exam-table td { padding: 3px 2px; text-align: center; border-bottom: 1px solid #1f2533; }
+.exam-table th[scope="row"] { text-align: left; font-weight: 600; overflow-wrap: anywhere; }
+.exam-corner,
+.exam-score-head { color: var(--muted); font-size: 10px; }
+.exam-head {
+  width: 100%; padding: 2px 1px; border: 1px solid transparent; border-radius: 2px;
+  background: #1d2330; color: var(--ink); font: inherit; line-height: 1.2; cursor: pointer;
+}
+.exam-head:hover,
+.exam-head:focus-visible,
+.exam-head.on { border-color: var(--gold); color: var(--gold); }
+.exam-cell.good { background: #14532d; color: #bbf7d0; }
+.exam-cell.bad { background: #7f1d1d; color: #fecaca; }
+.exam-cell.mid { background: #713f12; color: #fde68a; }
+.exam-cell.random { background: #0b0d12; color: var(--muted); }
+.exam-mark { font-size: 10px; margin-right: 1px; }
+.exam-row { cursor: pointer; }
+.exam-row.on { background: #2a2110; color: var(--gold); }
+.exam-row:focus-visible { outline: 1px solid var(--gold); outline-offset: -1px; }
+.exam-village { border-top: 2px solid var(--hi); font-weight: 800; }
+.exam-score b,
+.exam-delta { display: block; }
+.exam-delta { font-size: 10px; }
+.exam-detail { margin-top: 6px; font-size: 12px; }
+.exam-task-name { color: var(--gold); }
+.exam-inputs { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 2px 10px; margin: 5px 0; }
+.exam-input {
+  display: grid; grid-template-columns: 76px minmax(0, 1fr) 26px;
+  gap: 4px; align-items: center; font-size: 10px;
+}
+.exam-input b { text-align: right; }
+.exam-track { display: block; height: 7px; background: #000; border: 1px solid var(--edge); }
+.exam-track i { display: block; height: 100%; background: #60a5fa; }
+.exam-wanted { margin: 2px 0 0; color: #93c5fd; }
+.exam-legend { display: flex; flex-wrap: wrap; gap: 2px 10px; margin-top: 6px; font-size: 10px; }
+.exam-key.good { color: #bbf7d0; }
+.exam-key.bad { color: #fecaca; }
+.exam-key.mid { color: #fde68a; }
+.exam-key-note,
+.exam-empty { color: var(--muted); }
+.exam-empty { font-size: 12px; margin: 8px 0; }
+
 /* --- lab ------------------------------------------------------------------------------------ */
 
 .lab {
@@ -691,4 +738,10 @@ input[type="range"] {
   .sheet {
     grid-template-columns: 64px minmax(0, 1fr);
   }
+
+  .exam-table,
+  .exam-cell { font-size: 10px; }
+  .exam-table th,
+  .exam-table td { padding: 2px 1px; }
+  .exam-inputs { grid-template-columns: minmax(0, 1fr); }
 }

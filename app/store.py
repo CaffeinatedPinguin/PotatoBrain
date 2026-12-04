@@ -126,3 +126,9 @@ class Store:
                 "SELECT data FROM exams ORDER BY tick DESC LIMIT ?", (limit,)
             ).fetchall()
         return [json.loads(data) for (data,) in reversed(rows)]
+
+    def first_exam(self):
+        """The oldest stored sample, or None before the first exam."""
+        with self.lock:
+            row = self.db.execute("SELECT data FROM exams ORDER BY tick ASC LIMIT 1").fetchone()
+        return json.loads(row[0]) if row else None

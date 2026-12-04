@@ -9,6 +9,7 @@ import { createBanner, createHud } from "./views/hud.ts";
 import type { TabName } from "./views/hud.ts";
 import { createMapView } from "./views/map.ts";
 import { createSheetView } from "./views/sheet.ts";
+import { createExamView } from "./views/exam.ts";
 import { createBrainPanel } from "./views/brainPanel.ts";
 import { createLogView } from "./views/log.ts";
 import { createCurveView } from "./views/curve.ts";
@@ -45,6 +46,10 @@ const hud = createHud(required<HTMLElement>("#hud"), {
 
 const map = createMapView(required<SVGSVGElement>("#map"), (id) => store.select(id));
 const sheet = createSheetView(required<HTMLElement>("#sheet"));
+const exam = createExamView(required<HTMLElement>("#exam"), {
+  onSelect: (id) => store.select(id),
+  onError: (message) => store.setStreamError(message),
+});
 const brainPanel = createBrainPanel(required<HTMLElement>("#brain-panel"));
 const log = createLogView(required<HTMLElement>("#log"), {
   onSelect: (id) => store.select(id),
@@ -65,6 +70,7 @@ const views: Array<[string, { render(state: AppState): void }]> = [
   ["baner", banner],
   ["mapa", map],
   ["karta", sheet],
+  ["dziennik ocen", exam],
   ["mózg", brainPanel],
   ["kronika", log],
   ["krzywa", curve],
@@ -111,4 +117,5 @@ void fetchState()
     connect();
     log.load();
     curve.load();
+    exam.load();
   });
