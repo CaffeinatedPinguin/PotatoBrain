@@ -25,6 +25,21 @@ export const EXAM_NO_META = "Opis egzaminu się nie wczytał.";
 
 const EVEN_CHANCE = 1 / 3;
 
+/**
+ * Identity of the table skeleton: the columns (tasks) and the citizen rows. While it does not
+ * change, the view updates the existing cells, so focus and a click in progress survive a tick.
+ * Scores, deltas, names and selection are not structural and never appear here.
+ */
+export function examStructureKey(model: ExamTableModel): string {
+  if (model.empty) return "empty:" + model.emptyText;
+  return [
+    model.tasks.map((task) => task.key).join(","),
+    model.rows.map((row) => row.id).join(","),
+    model.village === null ? "no-village" : "village",
+    model.random.cells.length,
+  ].join("|");
+}
+
 /** The random brain's score for one task, before it has learned anything. */
 export function taskBaseline(task: Pick<ExamTask, "avoid">): number {
   return (task.avoid ? 1 - EVEN_CHANCE : EVEN_CHANCE) * 100;

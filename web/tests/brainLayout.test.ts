@@ -6,6 +6,7 @@ import {
   BRAIN_WIDTH_NARROW,
   BRAIN_WIDTH_WIDE,
   brainLayout,
+  brainWidthFor,
   placeProductLabels,
 } from "../src/brainLayout.ts";
 import type { BrainEdgeLabel } from "../src/brainLayout.ts";
@@ -53,6 +54,16 @@ test("on a phone the 11 px labels stay above 10 px with a scrollbar", () => {
   const available = 375 - 15 - 16 - 20 - 6;
   assert.ok(layout.width <= 349, "the narrow viewBox must fit the measured panel width");
   assert.ok((layout.productFont * available) / layout.width >= 10, "labels fall below 10 px on screen");
+});
+
+test("every brain width the phone draws keeps 11 px labels above 10 px in a 334 px panel", () => {
+  const panel = 334;
+  const widths = [400, BRAIN_WIDTH_WIDE, 620].map((desktop) => brainWidthFor(desktop, true));
+  for (const width of widths) {
+    assert.equal(width, BRAIN_WIDTH_NARROW, "a phone must use the narrow viewBox");
+    assert.ok((11 * panel) / width >= 10, "labels fall below 10 px on the phone");
+  }
+  assert.equal(brainWidthFor(620, false), 620, "a wide screen keeps the requested codex width");
 });
 
 test("edges start at the input box border and stop at the action box border", () => {

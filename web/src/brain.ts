@@ -6,7 +6,13 @@
 // inputs -> weighted edges -> action neurons with probability bars and biases.
 
 import * as d3 from "d3";
-import { BRAIN_HEIGHT, BRAIN_WIDTH_NARROW, BRAIN_WIDTH_WIDE, brainLayout, placeProductLabels } from "./brainLayout.ts";
+import {
+  BRAIN_HEIGHT,
+  BRAIN_WIDTH_WIDE,
+  brainLayout,
+  brainWidthFor,
+  placeProductLabels,
+} from "./brainLayout.ts";
 import type { BrainEdgeLabel, PlacedProduct } from "./brainLayout.ts";
 import { ACTIONS, COLORS, INPUTS } from "./labels.ts";
 import { formatPercent, formatSigned } from "./domain.ts";
@@ -87,9 +93,9 @@ function ensureStyle(root: d3.Selection<SVGSVGElement, unknown, null, undefined>
 /** Draw or update a brain. Safe to call on every tick; weights animate. */
 export function renderBrain(svg: SVGSVGElement, model: BrainModel): void {
   const mini = model.mini === true;
-  // An explicit width wins: the codex keeps its wide 620-unit viewBox on every screen.
+  // A phone forces the narrow viewBox even when a view asks for a wider desktop one (codex 620).
   const narrow = typeof window !== "undefined" && window.matchMedia("(max-width: 420px)").matches;
-  const W = model.width ?? (narrow ? BRAIN_WIDTH_NARROW : BRAIN_WIDTH_WIDE);
+  const W = brainWidthFor(model.width ?? BRAIN_WIDTH_WIDE, narrow && !mini);
   const H = model.height ?? BRAIN_HEIGHT;
   const layout = brainLayout(W, H, mini);
   const x0 = layout.x0;

@@ -6,6 +6,7 @@
 import { HttpError, runLab } from "../api.ts";
 import type { LabRequest, LabResult } from "../api.ts";
 import { renderBrain } from "../brain.ts";
+import { brainWidthFor } from "../brainLayout.ts";
 import { formatPercent, formatSigned, labFormula } from "../domain.ts";
 import { ACTIONS, COLORS, INPUTS, actionColor, actionMeta } from "../labels.ts";
 import { selectedCitizen, selectedDecision } from "../store.ts";
@@ -383,6 +384,8 @@ export function createLabView(root: HTMLElement): LabView {
     if (state === null) return;
     const citizen = selectedCitizen(state);
     const ready = state.brain.ready;
+    // 348 units on a phone keeps every label above 10 px in the 334 px panel; desktop keeps 400.
+    const brainWidth = brainWidthFor(400, window.matchMedia("(max-width: 420px)").matches);
     const usable = ready && citizen !== null;
     lrLine.textContent = "lr = " + state.learningRate.toFixed(2) + " (z serwera)";
 
@@ -417,7 +420,7 @@ export function createLabView(root: HTMLElement): LabView {
         ],
         biases: citizen?.biases,
         probsUnknown: true,
-        width: 400,
+        width: brainWidth,
         height: 230,
       });
       return;
@@ -432,7 +435,7 @@ export function createLabView(root: HTMLElement): LabView {
         weights: citizen.weights,
         biases: citizen.biases,
         probsUnknown: true,
-        width: 400,
+        width: brainWidth,
         height: 230,
       });
       return;
@@ -457,7 +460,7 @@ export function createLabView(root: HTMLElement): LabView {
       ghost: after ? base.weights : undefined,
       probs: after?.probs ?? result.probs,
       highlight: after ? topDelta(base.weights, after.weights) : undefined,
-      width: 400,
+      width: brainWidth,
       height: 230,
     });
   }

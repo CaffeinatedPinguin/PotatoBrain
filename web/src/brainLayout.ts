@@ -9,6 +9,14 @@ export const BRAIN_WIDTH_WIDE = 420;
 export const BRAIN_WIDTH_NARROW = 348;
 export const BRAIN_HEIGHT = 250;
 
+/**
+ * ViewBox width for a panel. A phone always gets the narrow width, so a desktop width passed by
+ * the view cannot shrink the 11 px labels below 10 px in a 334 px panel.
+ */
+export function brainWidthFor(desktopWidth: number, narrow: boolean): number {
+  return narrow ? BRAIN_WIDTH_NARROW : desktopWidth;
+}
+
 export interface BrainEdgeLabel {
   a: number;
   i: number;

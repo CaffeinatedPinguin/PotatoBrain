@@ -4,7 +4,7 @@
 import { fetchFirstExam, fetchMeta } from "../api.ts";
 import type { ExamMeta, ExamSample, ExamTask } from "../api.ts";
 import { formatSigned } from "../domain.ts";
-import { examTableModel } from "../examTable.ts";
+import { examStructureKey, examTableModel } from "../examTable.ts";
 import type { ExamCell, ExamRow, ExamTableModel, ExamTone } from "../examTable.ts";
 import { ACTIONS, INPUTS } from "../labels.ts";
 import type { AppState } from "../store.ts";
@@ -15,7 +15,7 @@ const TASK_ICONS: Record<string, string> = {
   burza_nie_pracuje: "⛈️", spokojny_pracuje: "🌾",
 };
 const TASK_NAMES: Record<string, string> = {
-  glodny_jedz: "głod", zmeczony_odpoczywa: "zmęcz.", przestraszony_odpoczywa: "strach",
+  glodny_jedz: "głód", zmeczony_odpoczywa: "zmęcz.", przestraszony_odpoczywa: "strach",
   burza_nie_pracuje: "burza", spokojny_pracuje: "praca",
 };
 const TONE_MARK: Record<ExamTone, string> = { good: "▲", bad: "▼", mid: "•" };
@@ -31,17 +31,45 @@ function node<K extends keyof HTMLElementTagNameMap>(tag: K, className = "", tex
 function messageOf(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
 }
-function cell(answer: ExamCell): HTMLTableCellElement {
-  const td = node("td", "exam-cell " + answer.tone);
+interface ScoreParts { td: HTMLTableCellElement; value: HTMLElement; delta: HTMLElement; }
+interface RowParts { tr: HTMLTableRowElement; name: HTMLTableCellElement; cells: HTMLTableCellElement[]; score: ScoreParts; }
+interface TableParts {
+  table: HTMLTableElement;
+  headers: HTMLButtonElement[];
+  rows: RowParts[];
+  village: RowParts | null;
+  randomCells: HTMLTableCellElement[];
+  randomScore: ScoreParts;
+}
+function updateCell(td: HTMLTableCellElement, answer: ExamCell): void {
+  td.className = "exam-cell " + answer.tone;
   td.title = Math.round(answer.value) + "%, " + TONE_WORD[answer.tone];
-  td.append(node("span", "exam-mark", TONE_MARK[answer.tone]), node("span", "", String(Math.round(answer.value))));
+  const mark = td.firstElementChild;
+  const value = td.lastElementChild;
+  if (mark !== null) mark.textContent = TONE_MARK[answer.tone];
+  if (value !== null) value.textContent = String(Math.round(answer.value));
+}
+function cell(answer: ExamCell): HTMLTableCellElement {
+  const td = node("td");
+  td.append(node("span", "exam-mark"), node("span"));
+  updateCell(td, answer);
   return td;
 }
-function scoreCell(score: number, delta: number | null): HTMLTableCellElement {
+function updateScore(parts: ScoreParts, score: number, delta: number | null): void {
+  parts.td.className = "exam-score";
+  parts.value.textContent = String(Math.round(score));
+  parts.delta.hidden = delta === null;
+  parts.delta.textContent = delta === null ? "" : formatSigned(delta, 0);
+  parts.delta.className = "exam-delta" + (delta === null ? "" : delta > 0 ? " pos" : delta < 0 ? " neg" : "");
+}
+function scoreCell(score: number, delta: number | null): ScoreParts {
   const td = node("td", "exam-score");
-  td.append(node("b", "", String(Math.round(score))));
-  if (delta !== null) td.append(node("span", "exam-delta " + (delta > 0 ? "pos" : delta < 0 ? "neg" : ""), formatSigned(delta, 0)));
-  return td;
+  const value = node("b");
+  const deltaSpan = node("span", "exam-delta");
+  td.append(value, deltaSpan);
+  const parts = { td, value, delta: deltaSpan };
+  updateScore(parts, score, delta);
+  return parts;
 }
 function inputBar(index: number, value: number): HTMLElement {
   const meta = INPUTS[index] ?? INPUTS[0];
@@ -69,6 +97,10 @@ export function createExamView(root: HTMLElement, options: ExamOptions): ExamVie
   let lastState: AppState | null = null;
   let selectedTask = 0;
   let firstAsked = false;
+  /** The drawn skeleton; while its key holds, rows and headers are updated, never replaced. */
+  let parts: TableParts | null = null;
+  let tableKey: string | null = null;
+  let emptyKey: string | null = null;
   const refresh = (): void => { if (lastState !== null) render(lastState); };
   function loadFirst(): void {
     if (firstAsked) return;
@@ -78,7 +110,7 @@ export function createExamView(root: HTMLElement, options: ExamOptions): ExamVie
       .catch((error: unknown) => options.onError("Nie udało się wczytać pierwszej próbki egzaminu: " + messageOf(error)));
   }
   function highlightHeader(): void {
-    for (const button of tableHolder.querySelectorAll<HTMLButtonElement>(".exam-head")) {
+    for (const button of parts?.headers ?? []) {
       button.classList.toggle("on", Number(button.dataset.index) === selectedTask);
     }
   }
@@ -98,26 +130,35 @@ export function createExamView(root: HTMLElement, options: ExamOptions): ExamVie
     highlightHeader();
     renderDetails();
   }
-  function taskHeader(task: ExamTask, index: number): HTMLTableCellElement {
-    const th = node("th");
-    th.scope = "col";
-    const button = node("button", "exam-head", (TASK_ICONS[task.key] ?? "") + " " + (TASK_NAMES[task.key] ?? task.label));
-    button.type = "button";
+  function updateHeader(button: HTMLButtonElement, task: ExamTask, index: number): void {
+    button.textContent = (TASK_ICONS[task.key] ?? "") + " " + (TASK_NAMES[task.key] ?? task.label);
     button.dataset.index = String(index);
     button.title = task.label;
     button.setAttribute("aria-label", task.label + " — pokaż opis zadania");
+  }
+  function taskHeader(task: ExamTask, index: number): HTMLButtonElement {
+    const button = node("button", "exam-head");
+    button.type = "button";
+    updateHeader(button, task, index);
     button.addEventListener("click", () => pickTask(index));
     button.addEventListener("focus", () => pickTask(index));
-    th.append(button);
-    return th;
+    return button;
   }
-  function citizenRow(row: ExamRow, selectedId: number | null): HTMLTableRowElement {
-    const tr = node("tr", "exam-row" + (row.id === selectedId ? " on" : ""));
-    const name = node("th", "", row.name);
+  function updateRow(parts: RowParts, row: ExamRow, selectedId: number | null): void {
+    parts.tr.className = "exam-row" + (row.id === selectedId ? " on" : "");
+    parts.name.textContent = row.name;
+    row.cells.forEach((answer, index) => updateCell(parts.cells[index], answer));
+    updateScore(parts.score, row.score, row.delta);
+  }
+  function citizenRow(row: ExamRow, selectedId: number | null): RowParts {
+    const tr = node("tr");
+    const name = node("th");
     name.scope = "row";
     tr.append(name);
-    for (const answer of row.cells) tr.append(cell(answer));
-    tr.append(scoreCell(row.score, row.delta));
+    const cells = row.cells.map(cell);
+    tr.append(...cells);
+    const score = scoreCell(row.score, row.delta);
+    tr.append(score.td);
     tr.tabIndex = 0;
     tr.setAttribute("role", "button");
     tr.title = "klik wybiera mieszkańca";
@@ -128,49 +169,103 @@ export function createExamView(root: HTMLElement, options: ExamOptions): ExamVie
         options.onSelect(row.id);
       }
     });
-    return tr;
+    const parts = { tr, name, cells, score };
+    updateRow(parts, row, selectedId);
+    return parts;
   }
-  function summaryRow(className: string, name: string, cells: ExamCell[], score: number, delta: number | null): HTMLTableRowElement {
+  function summaryRow(className: string, name: string, cells: ExamCell[], score: number, delta: number | null): RowParts {
     const tr = node("tr", className);
     const head = node("th", "", name);
     head.scope = "row";
     tr.append(head);
-    for (const answer of cells) tr.append(cell(answer));
-    tr.append(scoreCell(score, delta));
-    return tr;
+    const answerCells = cells.map(cell);
+    tr.append(...answerCells);
+    const scoreParts = scoreCell(score, delta);
+    tr.append(scoreParts.td);
+    return { tr, name: head, cells: answerCells, score: scoreParts };
   }
-  function drawTable(model: ExamTableModel, selectedId: number | null): void {
-    tableHolder.replaceChildren();
-    if (model.empty) {
-      tableHolder.append(node("p", "exam-empty", model.emptyText));
-      return;
-    }
+  function updateSummary(parts: RowParts, className: string, name: string, cells: ExamCell[], score: number, delta: number | null): void {
+    parts.tr.className = className;
+    parts.name.textContent = name;
+    cells.forEach((answer, index) => updateCell(parts.cells[index], answer));
+    updateScore(parts.score, score, delta);
+  }
+  function buildTable(model: ExamTableModel, selectedId: number | null): TableParts {
     const table = node("table", "exam-table");
     const head = node("thead");
     const headRow = node("tr");
     const corner = node("th", "exam-corner", "kto");
     corner.scope = "col";
     headRow.append(corner);
-    model.tasks.forEach((task, index) => headRow.append(taskHeader(task, index)));
+    const headers = model.tasks.map((task, index) => {
+      const th = node("th");
+      th.scope = "col";
+      const button = taskHeader(task, index);
+      th.append(button);
+      headRow.append(th);
+      return button;
+    });
     const scoreHead = node("th", "exam-score-head", "📊 wynik");
     scoreHead.scope = "col";
     headRow.append(scoreHead);
     head.append(headRow);
 
     const body = node("tbody");
-    for (const row of model.rows) body.append(citizenRow(row, selectedId));
-    const village = model.village;
-    if (village !== null) body.append(summaryRow("exam-village", "cała osada", village.cells, village.score, village.delta));
+    const rows = model.rows.map((row) => {
+      const rowParts = citizenRow(row, selectedId);
+      body.append(rowParts.tr);
+      return rowParts;
+    });
+    const villageModel = model.village;
+    const village = villageModel === null
+      ? null
+      : summaryRow("exam-village", "cała osada", villageModel.cells, villageModel.score, villageModel.delta);
+    if (village !== null) body.append(village.tr);
     const random = node("tr", "exam-random");
     const randomName = node("th", "", "losowy mózg");
     randomName.scope = "row";
     random.append(randomName);
-    for (const value of model.random.cells) random.append(node("td", "exam-cell random", String(Math.round(value))));
-    random.append(scoreCell(model.random.score, null));
+    const randomCells = model.random.cells.map((value) => {
+      const td = node("td", "exam-cell random", String(Math.round(value)));
+      random.append(td);
+      return td;
+    });
+    const randomScore = scoreCell(model.random.score, null);
+    random.append(randomScore.td);
     body.append(random);
     table.append(head, body);
-    tableHolder.append(table);
+    return { table, headers, rows, village, randomCells, randomScore };
+  }
+  function drawTable(model: ExamTableModel, selectedId: number | null): void {
+    const key = examStructureKey(model);
+    if (model.empty) {
+      parts = null;
+      tableKey = null;
+      if (emptyKey !== key) {
+        tableHolder.replaceChildren(node("p", "exam-empty", model.emptyText));
+        emptyKey = key;
+      }
+      return;
+    }
+    emptyKey = null;
+    if (parts === null || tableKey !== key) {
+      parts = buildTable(model, selectedId);
+      tableHolder.replaceChildren(parts.table);
+      tableKey = key;
+    }
+    const current = parts;
+    current.headers.forEach((button, index) => updateHeader(button, model.tasks[index], index));
     highlightHeader();
+    model.rows.forEach((row, index) => updateRow(current.rows[index], row, selectedId));
+    if (model.village !== null && current.village !== null) {
+      updateSummary(current.village, "exam-village", "cała osada", model.village.cells, model.village.score, model.village.delta);
+    }
+    model.random.cells.forEach((value, index) => {
+      const td = current.randomCells[index];
+      td.className = "exam-cell random";
+      td.textContent = String(Math.round(value));
+    });
+    updateScore(current.randomScore, model.random.score, null);
   }
   function render(state: AppState): void {
     lastState = state;

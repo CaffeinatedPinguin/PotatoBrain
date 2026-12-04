@@ -27,9 +27,13 @@
 
   <!-- AFTER -->
   <text x="680" y="66" text-anchor="middle" font-size="16" font-weight="600" fill="#374151">PO</text>
-  <line x1="586" y1="200" x2="780" y2="120" stroke="#dc2626" stroke-width="6.5"/>
-  <line x1="586" y1="200" x2="780" y2="200" stroke="#16a34a" stroke-width="3"/>
-  <line x1="586" y1="200" x2="780" y2="280" stroke="#16a34a" stroke-width="1.5"/>
+  <!-- AFTER edges, broken where the weight labels sit (x 612..748) -->
+  <line x1="586" y1="200" x2="612" y2="189.3" stroke="#dc2626" stroke-width="6.5"/>
+  <line x1="748" y1="133.2" x2="780" y2="120" stroke="#dc2626" stroke-width="6.5"/>
+  <line x1="586" y1="200" x2="612" y2="200" stroke="#16a34a" stroke-width="3"/>
+  <line x1="748" y1="200" x2="780" y2="200" stroke="#16a34a" stroke-width="3"/>
+  <line x1="586" y1="200" x2="612" y2="210.7" stroke="#16a34a" stroke-width="1.5"/>
+  <line x1="748" y1="266.8" x2="780" y2="280" stroke="#16a34a" stroke-width="1.5"/>
   <g font-size="13" text-anchor="middle">
     <text x="680" y="148" fill="#dc2626" font-weight="700">−1.02 (−0.22)</text>
     <text x="680" y="194" fill="#16a34a" font-weight="700">+0.31 (+0.11)</text>

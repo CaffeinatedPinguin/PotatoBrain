@@ -691,15 +691,13 @@ input[type="range"] {
   border: 1px solid #000;
   margin-top: 8px;
   padding: 2px;
-  overflow-x: auto;
 }
 
-/* The codex keeps its wide 620-unit brain viewBox; on a phone the panel scrolls instead of
-   shrinking the labels below 10 px. */
+/* Below 420 px the codex draws the same 348-unit phone viewBox as the lab, so the entry never
+   scrolls sideways and the labels stay above 10 px. */
 .codex-brain svg {
   display: block;
   width: 100%;
-  min-width: 620px;
   height: auto;
 }
 

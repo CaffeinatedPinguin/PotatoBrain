@@ -2,11 +2,15 @@
   <rect width="900" height="400" fill="#ffffff"/>
   <text x="450" y="30" text-anchor="middle" font-size="18" font-weight="600" fill="#111827">Jeden neuron: wynik PRACUJ Bartka = suma (wejście × waga) + bias</text>
 
-  <!-- edges into the neuron -->
-  <line x1="126" y1="80"  x2="388" y2="200" stroke="#16a34a" stroke-width="1.5"/>
-  <line x1="126" y1="160" x2="388" y2="200" stroke="#dc2626" stroke-width="2.5"/>
-  <line x1="126" y1="240" x2="388" y2="200" stroke="#dc2626" stroke-width="2"/>
-  <line x1="126" y1="320" x2="388" y2="200" stroke="#dc2626" stroke-width="5"/>
+  <!-- edges into the neuron, broken where the product labels sit (x 170..330) -->
+  <line x1="126" y1="80"  x2="170" y2="100.2" stroke="#16a34a" stroke-width="1.5"/>
+  <line x1="330" y1="173.4" x2="388" y2="200" stroke="#16a34a" stroke-width="1.5"/>
+  <line x1="126" y1="160" x2="170" y2="166.7" stroke="#dc2626" stroke-width="2.5"/>
+  <line x1="330" y1="191.1" x2="388" y2="200" stroke="#dc2626" stroke-width="2.5"/>
+  <line x1="126" y1="240" x2="170" y2="233.3" stroke="#dc2626" stroke-width="2"/>
+  <line x1="330" y1="208.9" x2="388" y2="200" stroke="#dc2626" stroke-width="2"/>
+  <line x1="126" y1="320" x2="170" y2="299.8" stroke="#dc2626" stroke-width="5"/>
+  <line x1="330" y1="226.6" x2="388" y2="200" stroke="#dc2626" stroke-width="5"/>
   <line x1="300" y1="350" x2="400" y2="228" stroke="#6b7280" stroke-width="2.5" stroke-dasharray="6 4"/>
 
   <!-- products on edges -->

@@ -4,6 +4,7 @@
 
 import slownik from "../../../docs/learn/slownik.md?raw";
 import { renderBrain } from "../brain.ts";
+import { brainWidthFor } from "../brainLayout.ts";
 import { parseGlossary } from "../glossary.ts";
 import type { GlossaryEntry } from "../glossary.ts";
 import { selectedCitizen, selectedDecision } from "../store.ts";
@@ -166,6 +167,8 @@ export function createCodexView(root: HTMLElement): CodexView {
     const storm = (state.world?.storm_hours_left ?? 0) > 0 ? 1 : 0;
     const inputs = citizen ? [citizen.glod, citizen.zmeczenie, citizen.strach, storm] : DEMO_INPUTS;
     const change = decision?.top_change;
+    // A phone swaps the 620-unit codex diagram for the narrow 348-unit layout, so it never scrolls.
+    const narrow = window.matchMedia("(max-width: 420px)").matches;
     renderBrain(brainSvg, {
       inputs,
       weights: citizen?.weights ?? DEMO_WEIGHTS,
@@ -175,7 +178,7 @@ export function createCodexView(root: HTMLElement): CodexView {
       products: true,
       focus: 0,
       highlight: change ? [change[0], change[1]] : undefined,
-      width: 620,
+      width: brainWidthFor(620, narrow),
       height: 260,
     });
   }

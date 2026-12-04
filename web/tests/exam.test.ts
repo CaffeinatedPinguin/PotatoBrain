@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 
 import { parseExam, parseMeta } from "../src/api.ts";
 import type { ExamMeta, ExamSample } from "../src/api.ts";
-import { EXAM_EMPTY, examTableModel, taskBaseline, toneFor } from "../src/examTable.ts";
+import { EXAM_EMPTY, examStructureKey, examTableModel, taskBaseline, toneFor } from "../src/examTable.ts";
 
 const TASKS: ExamMeta["tasks"] = [
   { key: "glodny_jedz", label: "głodny → je", inputs: [0.9, 0.1, 0, 0], action: 2, avoid: false },
@@ -42,6 +42,24 @@ test("the table joins names, colours cells and adds the change since the first s
   assert.equal(model.village?.delta, model.village.score - first.score);
   assert.equal(Math.round(model.random.cells[3]), 67);
   assert.equal(model.random.score, 40);});
+test("the table structure key survives new scores and names but follows a new row", () => {
+  const people = [{ id: 0, name: "Ania" }, { id: 1, name: "Bartek" }];
+  const tickOne = sample(1, [40, 40, 40, 60, 40], [[40, [40, 40, 40, 60, 40]], [50, [50, 50, 50, 50, 50]]]);
+  const tickTwo = sample(2, [55, 50, 50, 40, 50], [[60, [60, 50, 50, 40, 50]], [36, [36, 36, 36, 36, 36]]]);
+  const before = examTableModel(tickOne, META, tickOne, people);
+  const after = examTableModel(tickTwo, META, tickOne, people);
+  const renamed = examTableModel(tickTwo, META, tickOne, [{ id: 0, name: "Ania K." }, people[1]]);
+  assert.equal(examStructureKey(before), examStructureKey(after));
+  assert.equal(examStructureKey(before), examStructureKey(renamed));
+  const extra = examTableModel(
+    sample(2, [50, 50, 50, 50, 50], [[50, [50, 50, 50, 50, 50]], [50, [50, 50, 50, 50, 50]], [50, [50, 50, 50, 50, 50]]]),
+    META,
+    null,
+    people,
+  );
+  assert.notEqual(examStructureKey(before), examStructureKey(extra));
+  assert.match(examStructureKey(examTableModel(null, META, null, [])), /^empty:/);
+});
 test("without a sample the table is empty and tells the owner to write the brain", () => {
   const model = examTableModel(null, META, null, []);
   assert.equal(model.empty, true);
