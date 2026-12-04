@@ -40,7 +40,17 @@ Każde pojęcie: krótko, przykład z ludkiem i etap, w którym pojawia się w T
 | ⛰️ **Gradient** | kierunek, w którym trzeba przesunąć każdą wagę, żeby było lepiej; nasz wzór `learn` to właśnie gradient | sygnał −0.224 dla PRACUJ | ✔ [L3](03-nagroda-i-uczenie.md), dokładniej ⏳ 2 |
 | 🔙 **Backpropagation** | sposób liczenia gradientu dla wag ukrytych: błąd „płynie” od wyjścia wstecz przez warstwy | potrzebny dopiero, gdy jest warstwa ukryta | ⏳ 2 |
 | 🎯 **Przeuczenie** | sieć zapamiętuje przypadki zamiast ogólnej zasady i gubi się w nowych sytuacjach | ludek, który po jednym piorunie nigdy już nie pracuje | ⏳ 1b (obserwacja) |
-| 🧬 **Neuroewolucja** | wagi zmieniają się między pokoleniami (dziedziczenie + mutacje), a nie w trakcie życia | dzieci ludków | ⏳ 5 |
+| 👶 **Potomkowie** | dzieci ludków, które dostają wagi po rodzicach | w etapie 1 ich nie ma | ⏳ 5 |
+| 🎲 **Mutacja** | przypadkowa zmiana wag przy przekazywaniu ich dzieciom | w etapie 1 jej nie ma | ⏳ 5 |
+| 🧬 **Ewolucja (neuroewolucja)** | wagi zmieniają się między pokoleniami (dziedziczenie + mutacje), a nie w trakcie życia | dzieci ludków | ⏳ 5 |
+
+## Osada i egzamin
+
+| Pojęcie | Co to | Przykład z ludkiem | Etap |
+|---|---|---|---|
+| 📝 **Egzamin** | pięć stałych sytuacji, w których mózg zdaje sprawdzian; tylko mierzy, nie uczy i nie zmienia świata | wynik 0–100 punktów | ✔ [L4](04-egzamin.md) |
+| 🎲 **Losowy mózg** (linia odniesienia) | umowny mózg bez nauki: nie faworyzuje żadnej akcji, więc każda ma 1/3 szansy | 40 punktów, nie zero | ✔ [L4](04-egzamin.md) |
+| 🌱 **Rozwój** | zmiana przez uczenie w trakcie życia, bez potomków i mutacji | wagi ludka po nagrodzie | ✔ [L4](04-egzamin.md) |
 
 ## Czas i pamięć
 

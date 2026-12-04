@@ -24,4 +24,5 @@ To jest cały mózg w etapie 1. Nie ma warstwy ukrytej: wejścia łączą się p
 temu każda waga ma ludzkie znaczenie: czerwona gruba linia od ⛈️ do 🌾 znaczy „w burzy nie chcę
 pracować”.
 
-Dalej: [Lekcja 1 — Neuron](01-neuron.md).
+Dalej: [Lekcja 1 — Neuron](01-neuron.md). Gdy mózg już działa, [Lekcja 4 — Egzamin](04-egzamin.md)
+pokaże, jak sprawdzić, czy ludki się uczą.

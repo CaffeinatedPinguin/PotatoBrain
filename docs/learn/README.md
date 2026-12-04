@@ -13,10 +13,9 @@ aplikacji (zakładka „Nauka”). Kolory i ikony są wszędzie takie same: [leg
 | 1 | [Neuron](01-neuron.md) | piszesz `forward` w `sim/brain.py` |
 | 2 | [Softmax](02-softmax.md) | piszesz `softmax` |
 | 3 | [Nagroda i uczenie](03-nagroda-i-uczenie.md) | piszesz `learn` i osada ożywa |
+| 4 | [Egzamin](04-egzamin.md) | czytasz, jak mierzyć rozwój ludków |
 | — | [Co ludek pamięta](05-pamiec-ludka.md) | czytasz w dowolnej chwili: wagi, stan, historia, kontekst |
 | — | [Słownik](slownik.md) | zaglądasz, gdy trafisz na nowe słowo |
-
-Lekcja 4 („Obserwacja i eksperymenty”) pojawi się, gdy aplikacja będzie gotowa.
 
 ## Jak uruchamiać testy
 

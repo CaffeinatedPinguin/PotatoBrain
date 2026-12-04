@@ -8,6 +8,20 @@ intelligence exam measures whether the villagers get smarter; it never trains th
 Learning material (Polish) starts at [docs/learn/README.md](docs/learn/README.md). The owner
 writes the brain in `sim/brain.py`; the rest of the project calls it.
 
+## How to watch the village learn
+
+Three views tell the story at different time scales:
+
+- **Chronicle** — short sentences: what happened, which weight changed most, and how the chance of
+  that action moved. Start here to catch a single "touched fire" moment.
+- **Learning curve** — the village's chance to choose work in a storm. It should fall over days as
+  the villagers learn that working in a storm hurts.
+- **Exam journal** (the panel under the map) — five fixed situations scored 0–100. A random brain
+  scores 40; green is at least 20 points above the random brain of that task, red at least 10
+  below. The exam only measures: it never changes weights and never enters the reward, so villagers
+  must discover on their own how to satisfy their needs. The Polish walkthrough is
+  [lesson 4](docs/learn/04-egzamin.md).
+
 ## Run
 
 ```powershell
