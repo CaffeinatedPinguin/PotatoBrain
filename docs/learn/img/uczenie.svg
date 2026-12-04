@@ -1,0 +1,56 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 900 420" font-family="Segoe UI, Arial, sans-serif">
+  <rect width="900" height="420" fill="#ffffff"/>
+  <text x="450" y="30" text-anchor="middle" font-size="18" font-weight="600" fill="#111827">Bartek pracował w burzy ⚡ piorun → kara −0.28 → wagi od ⛈️ burzy się zmieniają</text>
+
+  <!-- BEFORE -->
+  <text x="200" y="66" text-anchor="middle" font-size="16" font-weight="600" fill="#374151">PRZED</text>
+  <line x1="106" y1="200" x2="300" y2="120" stroke="#dc2626" stroke-width="5"/>
+  <line x1="106" y1="200" x2="300" y2="200" stroke="#16a34a" stroke-width="2"/>
+  <line x1="106" y1="200" x2="300" y2="280" stroke="#9ca3af" stroke-width="1" stroke-dasharray="4 4"/>
+  <g font-size="13" text-anchor="middle">
+    <text x="200" y="148" fill="#dc2626">−0.80</text>
+    <text x="200" y="194" fill="#16a34a">+0.20</text>
+    <text x="200" y="256" fill="#6b7280">0.00</text>
+  </g>
+  <circle cx="80" cy="200" r="26" fill="#dbeafe" stroke="#2563eb" stroke-width="2.5"/>
+  <text x="80" y="205" text-anchor="middle" font-size="18">⛈️</text>
+  <circle cx="320" cy="120" r="20" fill="#fef3c7" stroke="#d97706" stroke-width="3"/>
+  <circle cx="320" cy="200" r="20" fill="#ede9fe" stroke="#7c3aed" stroke-width="3"/>
+  <circle cx="320" cy="280" r="20" fill="#ccfbf1" stroke="#0d9488" stroke-width="3"/>
+  <g font-size="14" text-anchor="middle"><text x="320" y="125">🌾</text><text x="320" y="205">🏠</text><text x="320" y="285">🥣</text></g>
+
+  <!-- arrow -->
+  <defs><marker id="a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="#dc2626"/></marker></defs>
+  <line x1="370" y1="200" x2="470" y2="200" stroke="#dc2626" stroke-width="3" marker-end="url(#a)"/>
+  <text x="420" y="186" text-anchor="middle" font-size="14" fill="#dc2626" font-weight="700">learn</text>
+  <text x="420" y="224" text-anchor="middle" font-size="13" fill="#dc2626">kara −0.28</text>
+
+  <!-- AFTER -->
+  <text x="680" y="66" text-anchor="middle" font-size="16" font-weight="600" fill="#374151">PO</text>
+  <line x1="586" y1="200" x2="780" y2="120" stroke="#dc2626" stroke-width="6.5"/>
+  <line x1="586" y1="200" x2="780" y2="200" stroke="#16a34a" stroke-width="3"/>
+  <line x1="586" y1="200" x2="780" y2="280" stroke="#16a34a" stroke-width="1.5"/>
+  <g font-size="13" text-anchor="middle">
+    <text x="680" y="148" fill="#dc2626" font-weight="700">−1.02 (−0.22)</text>
+    <text x="680" y="194" fill="#16a34a" font-weight="700">+0.31 (+0.11)</text>
+    <text x="680" y="256" fill="#16a34a" font-weight="700">+0.12 (+0.12)</text>
+  </g>
+  <circle cx="560" cy="200" r="26" fill="#dbeafe" stroke="#2563eb" stroke-width="2.5"/>
+  <text x="560" y="205" text-anchor="middle" font-size="18">⛈️</text>
+  <circle cx="800" cy="120" r="20" fill="#fef3c7" stroke="#d97706" stroke-width="3"/>
+  <circle cx="800" cy="200" r="20" fill="#ede9fe" stroke="#7c3aed" stroke-width="3"/>
+  <circle cx="800" cy="280" r="20" fill="#ccfbf1" stroke="#0d9488" stroke-width="3"/>
+  <g font-size="14" text-anchor="middle"><text x="800" y="125">🌾</text><text x="800" y="205">🏠</text><text x="800" y="285">🥣</text></g>
+
+  <!-- probability bars before/after, 200px per 100% -->
+  <text x="450" y="330" text-anchor="middle" font-size="14" font-weight="600" fill="#111827">szansa na 🌾 PRACUJ w tej samej sytuacji</text>
+  <g font-size="13">
+    <text x="300" y="359" text-anchor="end" fill="#374151">przed</text>
+    <rect x="310" y="345" width="40" height="18" fill="#d97706"/>
+    <text x="358" y="359" fill="#111827" font-weight="600">20%</text>
+    <text x="300" y="389" text-anchor="end" fill="#374151">po</text>
+    <rect x="310" y="375" width="20" height="18" fill="#d97706"/>
+    <text x="338" y="389" fill="#111827" font-weight="600">10%</text>
+    <text x="430" y="374" fill="#374151">Kara obniża wybraną akcję i podnosi pozostałe.</text>
+  </g>
+</svg>
