@@ -6,6 +6,8 @@
 // inputs -> weighted edges -> action neurons with probability bars and biases.
 
 import * as d3 from "d3";
+import { BRAIN_HEIGHT, BRAIN_WIDTH_NARROW, BRAIN_WIDTH_WIDE, brainLayout, placeProductLabels } from "./brainLayout.ts";
+import type { BrainEdgeLabel, PlacedProduct } from "./brainLayout.ts";
 import { ACTIONS, COLORS, INPUTS } from "./labels.ts";
 import { formatPercent, formatSigned } from "./domain.ts";
 
@@ -36,15 +38,6 @@ interface EdgeDatum {
   w: number;
 }
 
-interface ProductDatum {
-  a: number;
-  i: number;
-  x: number;
-  y: number;
-  text: string;
-  fill: string;
-}
-
 const BRAIN_CSS = `
 .brain text { font-family: ui-monospace, Consolas, monospace }
 .bn-val { font-size:12px; font-weight:700; fill:#fff; text-anchor:middle }
@@ -56,8 +49,8 @@ const BRAIN_CSS = `
 .bn-prod { font-size:11px; text-anchor:middle; paint-order:stroke; stroke:#0b0f17; stroke-width:4px; font-weight:700 }
 .bn-dice { font-size:14px; text-anchor:end; paint-order:stroke; stroke:#0b0f17; stroke-width:3px }
 @media (max-width: 420px) {
-  /* 11 px in the 320-unit phone viewBox stays above 10 px even with a scrollbar. */
-  .bn-bias { font-size:11px }
+  /* 11 px in the 348-unit phone viewBox stays above 10 px even with a scrollbar. */
+  .bn-bias, .bn-in { font-size:11px }
 }
 .pulse { animation: pb-brain-pulse 1s ease-in-out 2 }
 @keyframes pb-brain-pulse { 50% { opacity:.25 } }
@@ -94,14 +87,15 @@ function ensureStyle(root: d3.Selection<SVGSVGElement, unknown, null, undefined>
 /** Draw or update a brain. Safe to call on every tick; weights animate. */
 export function renderBrain(svg: SVGSVGElement, model: BrainModel): void {
   const mini = model.mini === true;
-  const baseWidth = model.width ?? 420;
-  // On a phone a 320-unit viewBox keeps even the 10 px labels at 10 px on screen.
-  const W = !mini && window.matchMedia("(max-width: 420px)").matches ? 320 : baseWidth;
-  const H = model.height ?? 250;
-  const x0 = mini ? 10 : 118;
-  const x1 = mini ? W - 10 : W - 132;
-  const iy = (i: number): number => (mini ? 7 : 24) + i * ((H - (mini ? 14 : 48)) / 3);
-  const ay = (a: number): number => (mini ? 12 : 44) + a * ((H - (mini ? 24 : 88)) / 2);
+  // An explicit width wins: the codex keeps its wide 620-unit viewBox on every screen.
+  const narrow = typeof window !== "undefined" && window.matchMedia("(max-width: 420px)").matches;
+  const W = model.width ?? (narrow ? BRAIN_WIDTH_NARROW : BRAIN_WIDTH_WIDE);
+  const H = model.height ?? BRAIN_HEIGHT;
+  const layout = brainLayout(W, H, mini);
+  const x0 = layout.x0;
+  const x1 = layout.x1;
+  const iy = layout.iy;
+  const ay = layout.ay;
   const inputIndexes = [0, 1, 2, 3];
   const actionIndexes = [0, 1, 2];
   const inputs = model.inputs;
@@ -126,9 +120,9 @@ export function renderBrain(svg: SVGSVGElement, model: BrainModel): void {
     .data(ghostData, (edge) => edge.a + "-" + edge.i)
     .join("line")
     .attr("class", "edge-ghost")
-    .attr("x1", x0)
+    .attr("x1", layout.edge.x1)
     .attr("y1", (edge) => iy(edge.i))
-    .attr("x2", x1)
+    .attr("x2", layout.edge.x2)
     .attr("y2", (edge) => ay(edge.a))
     .attr("stroke", (edge) => wColor(edge.w))
     .attr("stroke-width", (edge) => wWidth(edge.w))
@@ -148,9 +142,9 @@ export function renderBrain(svg: SVGSVGElement, model: BrainModel): void {
   edges
     .transition()
     .duration(400)
-    .attr("x1", x0)
+    .attr("x1", layout.edge.x1)
     .attr("y1", (edge) => iy(edge.i))
-    .attr("x2", x1)
+    .attr("x2", layout.edge.x2)
     .attr("y2", (edge) => ay(edge.a))
     .attr("stroke", (edge) => wColor(edge.w))
     .attr("stroke-width", (edge) => wWidth(edge.w) * (hot(edge) ? 1.7 : 1))
@@ -158,31 +152,30 @@ export function renderBrain(svg: SVGSVGElement, model: BrainModel): void {
   edges.classed("pulse", hot);
   edges.attr("stroke-dasharray", (edge) => (Math.abs(edge.w) < 1e-9 ? "3 3" : null));
 
-  // Products: input x weight, written along the edge.
-  const productData: ProductDatum[] = [];
+  // Products: input x weight, written only in the strip between the two columns.
+  const productLabels: Array<BrainEdgeLabel & { fill: string }> = [];
   if (model.products && !mini) {
     flatten(model.weights).forEach((edge) => {
       if (model.focus !== undefined && model.focus !== edge.a) return;
       const value = inputs[edge.i] ?? 0;
       const product = value * edge.w;
-      productData.push({
+      productLabels.push({
         a: edge.a,
         i: edge.i,
-        x: x0 + (x1 - x0) * 0.42,
-        y: iy(edge.i) + (ay(edge.a) - iy(edge.i)) * 0.42 - 4,
         text: value.toFixed(1) + "×" + formatSigned(edge.w) + "=" + formatSigned(product),
         fill: wColor(product),
       });
     });
   }
+  const productFills = new Map(productLabels.map((label) => [label.a + "-" + label.i, label.fill]));
   root
-    .selectAll<SVGTextElement, ProductDatum>("text.bn-prod")
-    .data(productData, (product) => product.a + "-" + product.i)
+    .selectAll<SVGTextElement, PlacedProduct>("text.bn-prod")
+    .data(placeProductLabels(layout, productLabels), (product) => product.a + "-" + product.i)
     .join("text")
     .attr("class", "bn-prod")
     .attr("x", (product) => product.x)
-    .attr("y", (product) => product.y)
-    .attr("fill", (product) => product.fill)
+    .attr("y", (product) => product.y + product.h / 2)
+    .attr("fill", (product) => productFills.get(product.a + "-" + product.i) ?? COLORS.zero)
     .text((product) => product.text);
 
   // Input neurons.
@@ -271,7 +264,7 @@ export function renderBrain(svg: SVGSVGElement, model: BrainModel): void {
     .attr("class", "prob-bar")
     .attr("x", x1 + 24)
     .attr("y", (index) => ay(index) + 1)
-    .attr("width", (index) => 70 * (probs[index] ?? 0))
+    .attr("width", (index) => layout.barWidth * (probs[index] ?? 0))
     .attr("height", 9)
     .attr("fill", (index) => COLORS.actions[index])
     .attr("opacity", (index) => faded(index));
@@ -280,7 +273,9 @@ export function renderBrain(svg: SVGSVGElement, model: BrainModel): void {
     .data(mini ? [] : actionIndexes, (index) => String(index))
     .join("text")
     .attr("class", "bn-pct")
-    .attr("x", (index) => (model.probsUnknown ? x1 + 28 : x1 + 28 + 70 * (probs[index] ?? 0)))
+    .attr("x", (index) =>
+      model.probsUnknown ? x1 + 28 : x1 + 28 + layout.barWidth * (probs[index] ?? 0),
+    )
     .attr("y", (index) => ay(index) + 10)
     .attr("opacity", (index) => faded(index))
     .text((index) => (model.probsUnknown ? "?" : formatPercent(probs[index] ?? 0)));

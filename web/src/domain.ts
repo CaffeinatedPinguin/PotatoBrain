@@ -59,6 +59,28 @@ export function formatPercent(probability: number): string {
   return Math.round(probability * 100) + "%";
 }
 
+/** A negative operand gets parentheses: "(−0.28)" reads as a term, not as two signs. */
+export function signedTerm(value: number, digits = 2): string {
+  const text = formatSigned(value, digits);
+  return value < 0 ? "(" + text + ")" : text;
+}
+
+/** The expanded forward pass under the lab waterfall, with one sign per operand. */
+export function labFormula(
+  inputs: ReadonlyArray<number>,
+  weights: ReadonlyArray<number>,
+  bias: number,
+  score: number,
+): string {
+  const parts = inputs.map((value, index) => value.toFixed(2) + "×" + signedTerm(weights[index] ?? 0));
+  const head = parts.join(" + ");
+  let biasText: string;
+  if (bias < 0) biasText = " + " + signedTerm(bias);
+  else if (bias > 0) biasText = " " + formatSigned(bias);
+  else biasText = " + " + formatSigned(bias);
+  return head + biasText + " = " + formatSigned(score);
+}
+
 export function formatGranary(value: number): string {
   const capped = Math.max(0, Math.min(GRANARY_CAPACITY, value));
   return formatFixed(capped, 0) + "/" + GRANARY_CAPACITY;
@@ -196,6 +218,8 @@ export interface ReplayModel {
   biases?: number[];
   ghost?: number[][];
   probs: number[];
+  /** Steps 1-3 have no softmax yet; the brain must write "?" instead of a made-up chance. */
+  probsUnknown?: boolean;
   products?: boolean;
   focus?: number;
   highlight?: [number, number];
@@ -217,9 +241,18 @@ export function zeroWeights(): number[][] {
 /** Brain drawing for one replay step: 1-5 are before learning, 6 is after it. */
 export function replayModel(decision: Decision, step: number): ReplayModel {
   const focus = decision.top_change?.[0] ?? decision.action;
-  if (step === 1) return { inputs: decision.inputs, weights: zeroWeights(), probs: [0, 0, 0] };
+  if (step === 1) {
+    return { inputs: decision.inputs, weights: zeroWeights(), probs: [0, 0, 0], probsUnknown: true };
+  }
   if (step === 2) {
-    return { inputs: decision.inputs, weights: decision.weights_before, products: true, focus, probs: [0, 0, 0] };
+    return {
+      inputs: decision.inputs,
+      weights: decision.weights_before,
+      products: true,
+      focus,
+      probs: [0, 0, 0],
+      probsUnknown: true,
+    };
   }
   if (step <= 3) {
     return {
@@ -227,16 +260,18 @@ export function replayModel(decision: Decision, step: number): ReplayModel {
       weights: decision.weights_before,
       biases: decision.biases_before,
       probs: [0, 0, 0],
+      probsUnknown: true,
     };
   }
   if (step === 4) {
-    return { inputs: decision.inputs, weights: decision.weights_before, probs: decision.probs };
+    return { inputs: decision.inputs, weights: decision.weights_before, probs: decision.probs, probsUnknown: false };
   }
   if (step === 5) {
     return {
       inputs: decision.inputs,
       weights: decision.weights_before,
       probs: decision.probs,
+      probsUnknown: false,
       chosen: decision.action,
       dimmed: true,
       marker: "🎲",
@@ -249,6 +284,7 @@ export function replayModel(decision: Decision, step: number): ReplayModel {
     biases: decision.biases_after,
     ghost: decision.weights_before,
     probs: decision.probs,
+    probsUnknown: false,
     highlight: change ? [change[0], change[1]] : undefined,
   };
 }
@@ -290,6 +326,19 @@ export function moveDurationMs(secondsPerTick: number | null | undefined): numbe
   const max = 1500;
   if (!secondsPerTick || !Number.isFinite(secondsPerTick)) return max;
   return Math.min(max, 0.8 * secondsPerTick * 1000);
+}
+
+export interface HudControlState {
+  disabled: boolean;
+  pauseOn: boolean;
+  /** The speed button that may look active, or null when nothing should be highlighted. */
+  speedOn: number | null;
+}
+
+/** Without a ready brain the clock cannot move: disable pause, step and speed and highlight none. */
+export function hudControls(brainReady: boolean, paused: boolean, speed: number): HudControlState {
+  if (!brainReady) return { disabled: true, pauseOn: false, speedOn: null };
+  return { disabled: false, pauseOn: paused, speedOn: speed };
 }
 
 /** The banner adds its lesson path only when the server error does not already carry one. */

@@ -1,13 +1,21 @@
 // Pixel map and sprite drawing, ported from docs/specs/screens/rpg-common.js.
 // D3 data joins keep units alive between renders, so a unit that changes area glides to its new
 // slot instead of being rebuilt. No framework and no innerHTML of dynamic state.
+//
+// The geometry helpers below are pure and use absolute viewBox coordinates: the DOM groups carry
+// no second translate, so a tile is drawn exactly where its (i, j) says.
 
 import * as d3 from "d3";
 import { COLORS, GRANARY_CAPACITY, actionColor } from "./labels.ts";
+import { textWidth } from "./text.ts";
 
 export const MAP_TILE = 16;
 export const MAP_COLUMNS = 24;
 export const MAP_ROWS = 14;
+
+/** CSS font sizes of the map text; pixel.ts picks one with the same media query as MAP_CSS. */
+export const MAP_FONT_WIDE = 6;
+export const MAP_FONT_NARROW = 12;
 
 export interface MapUnit {
   id: number;
@@ -30,7 +38,7 @@ export interface MapModel {
   moveMs?: number;
 }
 
-interface RectPart {
+export interface RectPart {
   key: string;
   x: number;
   y: number;
@@ -39,14 +47,32 @@ interface RectPart {
   fill: string;
 }
 
-interface Tile {
+export interface Tile {
   i: number;
   j: number;
   kind: "grass" | "field" | "path";
 }
 
+export interface MapLabel {
+  x: number;
+  y: number;
+  text: string;
+}
+
+export interface Box {
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+}
+
+export interface NameFrame extends Box {
+  textX: number;
+  textY: number;
+}
+
 const HAIR = ["#3b2412", "#d6a243", "#1f1f1f", "#8b2c1c", "#9ca3af"];
-const TREE_COORDS: Array<[number, number]> = [
+export const TREE_COORDS: Array<[number, number]> = [
   [0, 0],
   [1, 2],
   [0, 6],
@@ -128,13 +154,15 @@ function pathParts(i: number, j: number): RectPart[] {
   ];
 }
 
-function tileParts(tile: Tile): RectPart[] {
+/** Absolute rectangles of one tile; callers must not add a tile translate. */
+export function tileParts(tile: Tile): RectPart[] {
   if (tile.kind === "field") return fieldParts(tile.i, tile.j);
   if (tile.kind === "path") return pathParts(tile.i, tile.j);
   return grassParts(tile.i, tile.j);
 }
 
-function treeParts(i: number, j: number): RectPart[] {
+/** Absolute rectangles of one tree, planted on tile (i, j). */
+export function treeParts(i: number, j: number): RectPart[] {
   const x = i * MAP_TILE;
   const y = j * MAP_TILE;
   return [
@@ -145,7 +173,7 @@ function treeParts(i: number, j: number): RectPart[] {
   ];
 }
 
-function houseParts(): RectPart[] {
+export function houseParts(): RectPart[] {
   const x = 14 * MAP_TILE;
   const y = 2 * MAP_TILE;
   const W = 5 * MAP_TILE;
@@ -168,7 +196,7 @@ function houseParts(): RectPart[] {
   return parts;
 }
 
-function granaryParts(fill: number): RectPart[] {
+export function granaryParts(fill: number): RectPart[] {
   const x = 10 * MAP_TILE;
   const y = 10 * MAP_TILE;
   const W = 4 * MAP_TILE;
@@ -209,6 +237,43 @@ export function hairFor(id: number): string {
   return HAIR[id % HAIR.length];
 }
 
+// --- pure map geometry ------------------------------------------------------------------------
+
+export function buildTiles(): Tile[] {
+  const tiles: Tile[] = [];
+  for (let j = 0; j < MAP_ROWS; j += 1) {
+    for (let i = 0; i < MAP_COLUMNS; i += 1) {
+      const field = i >= 2 && i <= 8 && j >= 3 && j <= 8;
+      const path = (j === 9 && i >= 8 && i <= 15) || (i === 15 && j >= 6 && j <= 9);
+      tiles.push({ i, j, kind: field ? "field" : path ? "path" : "grass" });
+    }
+  }
+  return tiles;
+}
+
+/** Place names in clear bands: above the field and house, below the granary wall. */
+export function mapLabels(): MapLabel[] {
+  return [
+    { x: 5.5 * MAP_TILE, y: 2.2 * MAP_TILE, text: "POLE" },
+    { x: 16.5 * MAP_TILE, y: 1.6 * MAP_TILE, text: "DOM" },
+    { x: 12 * MAP_TILE, y: 13.9 * MAP_TILE, text: "SPICHLERZ" },
+  ];
+}
+
+export function labelBox(label: MapLabel, fontSize: number): Box {
+  const w = textWidth(label.text, fontSize);
+  return { x: label.x - w / 2, y: label.y - fontSize, w, h: fontSize };
+}
+
+/**
+ * Frame around the selected villager's name. The sprite is 16 units wide, the name is centred
+ * under it, and the frame grows with the text so it never clips a long name.
+ */
+export function nameFrame(name: string, fontSize: number): NameFrame {
+  const w = textWidth(name, fontSize) + 6;
+  return { x: 8 - w / 2, y: 20, w, h: fontSize + 4, textX: 8, textY: 20 + fontSize + 1 };
+}
+
 // --- D3 helpers -------------------------------------------------------------------------------
 
 type SvgRoot = d3.Selection<SVGSVGElement, unknown, null, undefined>;
@@ -247,33 +312,10 @@ function drawRects<GElement extends d3.BaseType, D, PElement extends d3.BaseType
     .attr("fill", (part) => part.fill);
 }
 
-function buildTiles(): Tile[] {
-  const tiles: Tile[] = [];
-  for (let j = 0; j < MAP_ROWS; j += 1) {
-    for (let i = 0; i < MAP_COLUMNS; i += 1) {
-      const field = i >= 2 && i <= 8 && j >= 3 && j <= 8;
-      const path = (j === 9 && i >= 8 && i <= 15) || (i === 15 && j >= 6 && j <= 9);
-      tiles.push({ i, j, kind: field ? "field" : path ? "path" : "grass" });
-    }
-  }
-  return tiles;
-}
-
-interface MapLabel {
-  x: number;
-  y: number;
-  text: string;
-}
-
 function drawMapLabels(parent: d3.Selection<SVGGElement, null, SVGSVGElement, unknown>): void {
-  const labels: MapLabel[] = [
-    { x: 5.5 * MAP_TILE, y: 2.6 * MAP_TILE, text: "POLE" },
-    { x: 16.5 * MAP_TILE, y: 1.6 * MAP_TILE, text: "DOM" },
-    { x: 12 * MAP_TILE, y: 9.5 * MAP_TILE, text: "SPICHLERZ" },
-  ];
   parent
     .selectAll<SVGTextElement, MapLabel>("text.map-tag")
-    .data(labels, (label) => label.text)
+    .data(mapLabels(), (label) => label.text)
     .join("text")
     .attr("class", "map-tag")
     .attr("x", (label) => label.x)
@@ -284,6 +326,8 @@ function drawMapLabels(parent: d3.Selection<SVGGElement, null, SVGSVGElement, un
 /** Draw or update the whole settlement. Safe to call on every tick. */
 export function renderMap(svg: SVGSVGElement, model: MapModel): void {
   const root: SvgRoot = d3.select(svg);
+  const narrow = typeof window !== "undefined" && window.matchMedia("(max-width: 420px)").matches;
+  const nameFont = narrow ? MAP_FONT_NARROW : MAP_FONT_WIDE;
   root
     .attr("class", "pixel-map")
     .attr("viewBox", "0 0 " + MAP_COLUMNS * MAP_TILE + " " + MAP_ROWS * MAP_TILE)
@@ -293,13 +337,13 @@ export function renderMap(svg: SVGSVGElement, model: MapModel): void {
     .attr("aria-label", "mapa osady");
   ensureStyle(root, "pb-map-style", MAP_CSS);
 
+  // Tile parts are already absolute; a translate here would shift the terrain twice.
   const terrainLayer = layer(root, "terrain");
   terrainLayer
     .selectAll<SVGGElement, Tile>("g.tile")
     .data(buildTiles(), (tile) => tile.i + "," + tile.j)
     .join("g")
     .attr("class", "tile")
-    .attr("transform", (tile) => "translate(" + tile.i * MAP_TILE + "," + tile.j * MAP_TILE + ")")
     .each((tile, index, nodes) => {
       drawRects(d3.select(nodes[index]), tileParts(tile), "part");
     });
@@ -310,7 +354,6 @@ export function renderMap(svg: SVGSVGElement, model: MapModel): void {
     .data(TREE_COORDS, (coords) => coords[0] + "," + coords[1])
     .join("g")
     .attr("class", "tree")
-    .attr("transform", (coords) => "translate(" + coords[0] * MAP_TILE + "," + coords[1] * MAP_TILE + ")")
     .each((coords, index, nodes) => {
       drawRects(d3.select(nodes[index]), treeParts(coords[0], coords[1]), "part");
     });
@@ -369,6 +412,10 @@ export function renderMap(svg: SVGSVGElement, model: MapModel): void {
     ],
     "part",
   );
+
+  // Place names sit above the terrain but below the villagers, so a name never covers a person.
+  const labels = layer(root, "labels");
+  drawMapLabels(labels);
 
   const unitLayer = layer(root, "units");
   const units = unitLayer
@@ -436,15 +483,18 @@ export function renderMap(svg: SVGSVGElement, model: MapModel): void {
       .attr("width", 16 * saturation)
       .attr("height", 2)
       .attr("fill", barColor);
+
+    // The frame follows the name length, so a long name cannot spill out of its background.
+    const frame = nameFrame(unit.name, nameFont);
     group
       .selectAll<SVGRectElement, MapUnit>("rect.name-bg")
       .data((item) => (item.selected ? [item] : []))
       .join("rect")
       .attr("class", "name-bg")
-      .attr("x", -10)
-      .attr("y", 20)
-      .attr("width", 36)
-      .attr("height", 10)
+      .attr("x", frame.x)
+      .attr("y", frame.y)
+      .attr("width", frame.w)
+      .attr("height", frame.h)
       .attr("fill", "#0b0b0b")
       .attr("stroke", "#fbbf24");
     group
@@ -452,14 +502,13 @@ export function renderMap(svg: SVGSVGElement, model: MapModel): void {
       .data((item) => (item.selected ? [item] : []), (item) => String(item.id))
       .join("text")
       .attr("class", "unit-name map-name")
-      .attr("x", 8)
-      .attr("y", 28)
+      .attr("x", frame.textX)
+      .attr("y", frame.textY)
       .text((item) => item.name);
   });
 
-  // Place names belong above the villagers; the storm overlay still dims everything.
-  const labels = layer(root, "labels");
-  drawMapLabels(labels);
+  // The selected villager is drawn last, so neighbours can never cover their name.
+  units.filter((unit) => unit.selected === true).raise();
 
   // Storm dims the whole settlement, so the weather layer sits above the villagers.
   weather.raise();

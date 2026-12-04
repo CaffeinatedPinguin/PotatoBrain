@@ -6,7 +6,7 @@
 import { HttpError, runLab } from "../api.ts";
 import type { LabRequest, LabResult } from "../api.ts";
 import { renderBrain } from "../brain.ts";
-import { formatPercent, formatSigned } from "../domain.ts";
+import { formatPercent, formatSigned, labFormula } from "../domain.ts";
 import { ACTIONS, COLORS, INPUTS, actionColor, actionMeta } from "../labels.ts";
 import { selectedCitizen, selectedDecision } from "../store.ts";
 import type { AppState } from "../store.ts";
@@ -61,10 +61,6 @@ function messageOf(error: unknown): string {
 function colorFor(value: number): string {
   if (Math.abs(value) < 1e-9) return COLORS.zero;
   return value > 0 ? COLORS.positive : COLORS.negative;
-}
-
-function signedTerm(value: number): string {
-  return value < 0 ? "(" + formatSigned(value) + ")" : formatSigned(value);
 }
 
 function topDelta(before: number[][], after: number[][]): [number, number] | undefined {
@@ -450,10 +446,7 @@ export function createLabView(root: HTMLElement): LabView {
     const terms = result.terms[resultAction] ?? [];
     drawWaterfall(waterfallHolder, base.inputs, weightsBefore, terms, bias, score, resultAction);
 
-    const parts = base.inputs.map(
-      (value, index) => value.toFixed(2) + "×" + signedTerm(weightsBefore[index] ?? 0),
-    );
-    formula.textContent = parts.join(" + ") + " + " + formatSigned(bias) + " = " + formatSigned(score);
+    formula.textContent = labFormula(base.inputs, weightsBefore, bias, score);
 
     const after = result.after;
     drawProbabilityBars(probHolder, result.probs, after?.probs);

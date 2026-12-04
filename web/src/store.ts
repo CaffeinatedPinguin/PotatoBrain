@@ -15,6 +15,7 @@ import type {
   TickPayload,
   World,
 } from "./api.ts";
+import { downsampleMetrics } from "./series.ts";
 
 export interface AppState {
   world: World | null;
@@ -33,7 +34,7 @@ export interface AppState {
 }
 
 const MAX_EVENTS = 200;
-const MAX_METRICS = 5000;
+export const MAX_METRICS = 5000;
 
 export function initialState(): AppState {
   return {
@@ -64,13 +65,16 @@ export function mergeEvents(...lists: ReadonlyArray<ReadonlyArray<GameEvent>>): 
     .slice(0, MAX_EVENTS);
 }
 
-/** Merge metric samples by tick, oldest first, keeping the store bounded. */
+/**
+ * Merge metric samples by tick, oldest first. The curve covers the whole run, so the store never
+ * throws the oldest ticks away: above MAX_METRICS it keeps a bucket-averaged series in which the
+ * first and the newest tick survive (see series.ts).
+ */
 export function mergeMetrics(...lists: ReadonlyArray<ReadonlyArray<Metric>>): Metric[] {
   const byTick = new Map<number, Metric>();
   for (const list of lists) for (const metric of list) byTick.set(metric.tick, metric);
-  return Array.from(byTick.values())
-    .sort((left, right) => left.tick - right.tick)
-    .slice(-MAX_METRICS);
+  const sorted = Array.from(byTick.values()).sort((left, right) => left.tick - right.tick);
+  return downsampleMetrics(sorted, MAX_METRICS);
 }
 
 export function reduceState(state: AppState, next: State): AppState {

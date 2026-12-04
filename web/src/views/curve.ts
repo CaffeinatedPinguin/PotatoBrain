@@ -5,7 +5,7 @@ import * as d3 from "d3";
 import { fetchMetrics } from "../api.ts";
 import type { Metric } from "../api.ts";
 import { dayHour, formatPercent } from "../domain.ts";
-import { MAX_CURVE_POINTS, downsampleMetrics, stormRanges } from "../series.ts";
+import { MAX_CURVE_POINTS, curveExtent, downsampleMetrics, stormRanges } from "../series.ts";
 import type { AppState } from "../store.ts";
 
 export interface CurveOptions {
@@ -63,8 +63,7 @@ export function createCurveView(root: HTMLElement, options: CurveOptions): Curve
 
     const innerWidth = width - MARGIN.left - MARGIN.right;
     const innerHeight = HEIGHT - MARGIN.top - MARGIN.bottom;
-    const first = data[0].tick;
-    const last = data[data.length - 1].tick;
+    const [first, last] = curveExtent(data);
     const x = d3
       .scaleLinear()
       .domain(first === last ? [first - 1, last + 1] : [first, last])
@@ -143,9 +142,26 @@ export function createCurveView(root: HTMLElement, options: CurveOptions): Curve
   return {
     render,
     load(): void {
-      fetchMetrics(0, 5000)
-        .then((metrics) => options.onMetrics(metrics))
-        .catch((error: unknown) => options.onError("Nie udało się wczytać krzywej: " + messageOf(error)));
+      // Read the whole run page by page: the server returns oldest-first pages after `since`.
+      const all: Metric[] = [];
+      const page = (since: number): void => {
+        fetchMetrics(since, 5000)
+          .then((metrics) => {
+            if (metrics.length === 0) {
+              options.onMetrics(all);
+              return;
+            }
+            all.push(...metrics);
+            const nextSince = metrics[metrics.length - 1].tick;
+            if (metrics.length < 5000 || nextSince <= since) {
+              options.onMetrics(all);
+              return;
+            }
+            page(nextSince);
+          })
+          .catch((error: unknown) => options.onError("Nie udało się wczytać krzywej: " + messageOf(error)));
+      };
+      page(0);
     },
   };
 }

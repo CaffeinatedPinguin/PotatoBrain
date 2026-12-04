@@ -7,6 +7,8 @@ import {
   formatDayHour,
   formatPercent,
   formatSigned,
+  hudControls,
+  labFormula,
   liveReplay,
   moveDurationMs,
   needsLessonHint,
@@ -156,4 +158,34 @@ test("assignSlots keeps twelve places even when everyone picks the same action",
   const decisions = citizens.map((citizen) => ({ citizen: citizen.id, action: 0 }));
   const slots = assignSlots(citizens, decisions);
   assert.equal(new Set(slots.map((slot) => slot.x + "," + slot.y)).size, 12);
+});
+
+test("replay steps 1-3 show unknown chances instead of 0% 0% 0%", () => {
+  for (const step of [1, 2, 3]) {
+    assert.equal(replayModel(lightningDecision, step).probsUnknown, true, "step " + step);
+  }
+  for (const step of [4, 5, 6]) {
+    const model = replayModel(lightningDecision, step);
+    assert.notEqual(model.probsUnknown, true, "step " + step + " already has softmax chances");
+    assert.deepEqual(model.probs, lightningDecision.probs);
+  }
+});
+
+test("the lab formula keeps one sign per term, including the bias", () => {
+  const positive = labFormula([0.6, 0.2, 0.56, 1], [0.1, -0.3, -0.2, -0.8], 0.4, -0.512);
+  assert.ok(!positive.includes("+ +"), positive);
+  assert.ok(positive.includes("0.20×(−0.30)"), positive);
+  assert.ok(positive.includes("+0.40"), positive);
+  assert.ok(positive.endsWith("= −0.51"), positive);
+
+  const negative = labFormula([0.5], [0.2], -0.2, -0.1);
+  assert.ok(negative.includes("+ (−0.20)"), negative);
+  assert.ok(!negative.includes("+ +"), negative);
+});
+
+test("without a ready brain every clock control is disabled and unlit", () => {
+  assert.deepEqual(hudControls(false, false, 1), { disabled: true, pauseOn: false, speedOn: null });
+  assert.deepEqual(hudControls(false, true, 3600), { disabled: true, pauseOn: false, speedOn: null });
+  assert.deepEqual(hudControls(true, true, 2), { disabled: false, pauseOn: true, speedOn: 2 });
+  assert.deepEqual(hudControls(true, false, 1), { disabled: false, pauseOn: false, speedOn: 1 });
 });

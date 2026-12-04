@@ -2,7 +2,7 @@
 // It only writes text and classes; every number comes from AppState.
 
 import type { ControlAction } from "../api.ts";
-import { dayHour, formatGranary, needsLessonHint } from "../domain.ts";
+import { dayHour, formatGranary, hudControls, needsLessonHint } from "../domain.ts";
 import type { AppState } from "../store.ts";
 
 export type TabName = "osada" | "lab" | "ksiega";
@@ -113,13 +113,19 @@ export function createHud(root: HTMLElement, options: HudOptions): HudView {
       }
 
       const paused = clock !== null && clock.paused;
+      const speed = clock?.speed ?? 1;
+      // Without a ready brain the clock is frozen: every control is disabled and none is lit.
+      const controlsState = hudControls(state.brain.ready, paused, speed);
       pausedNow = paused;
       pause.textContent = paused ? "▶" : "⏸";
-      pause.classList.toggle("on", paused);
+      pause.disabled = controlsState.disabled;
+      pause.classList.toggle("on", controlsState.pauseOn);
       pause.setAttribute("aria-label", paused ? "wznów" : "pauza");
-
-      const speed = clock?.speed ?? 1;
-      for (const [value, element] of speedButtons) element.classList.toggle("on", value === speed);
+      step.disabled = controlsState.disabled;
+      for (const [value, element] of speedButtons) {
+        element.disabled = controlsState.disabled;
+        element.classList.toggle("on", controlsState.speedOn === value);
+      }
     },
   };
 }

@@ -44,6 +44,12 @@ export interface StormRange {
   toTick: number;
 }
 
+/** Axis extent of the learning curve: from the first tick of the run to the newest one. */
+export function curveExtent(metrics: readonly Metric[]): [number, number] {
+  if (metrics.length === 0) return [0, 0];
+  return [metrics[0].tick, metrics[metrics.length - 1].tick];
+}
+
 /** Consecutive storm samples become one shaded range; a one-sample storm is still a range. */
 export function stormRanges(metrics: readonly Metric[]): StormRange[] {
   const ranges: StormRange[] = [];
