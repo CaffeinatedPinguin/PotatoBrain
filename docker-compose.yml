@@ -1,0 +1,19 @@
+services:
+  potato:
+    build: .
+    image: potatobrain:dev
+    ports:
+      - "8080:8080"
+    environment:
+      # 1 = one simulated hour per real hour (a real day), 2 = half a day, 3600 = one hour per second
+      SIM_HOURS_PER_REAL_HOUR: "1"
+      # SEED is only read for a new world; the seed is then kept in data/
+      # SEED: "42"
+    volumes:
+      - ./data:/data
+      # web/dist is built into the image by the Dockerfile, so it is not mounted here.
+      # Source is mounted so a save to sim/brain.py reaches the running simulation.
+      - ./sim:/app/sim:ro
+      - ./app:/app/app:ro
+      - ./tests:/app/tests:ro
+    restart: unless-stopped

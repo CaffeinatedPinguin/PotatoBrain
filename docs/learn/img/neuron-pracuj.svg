@@ -1,0 +1,70 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 900 400" font-family="Segoe UI, Arial, sans-serif">
+  <rect width="900" height="400" fill="#ffffff"/>
+  <text x="450" y="30" text-anchor="middle" font-size="18" font-weight="600" fill="#111827">Jeden neuron: wynik PRACUJ Bartka = suma (wejście × waga) + bias</text>
+
+  <!-- edges into the neuron, broken where the product labels sit (x 170..330) -->
+  <line x1="126" y1="80"  x2="170" y2="100.2" stroke="#16a34a" stroke-width="1.5"/>
+  <line x1="330" y1="173.4" x2="388" y2="200" stroke="#16a34a" stroke-width="1.5"/>
+  <line x1="126" y1="160" x2="170" y2="166.7" stroke="#dc2626" stroke-width="2.5"/>
+  <line x1="330" y1="191.1" x2="388" y2="200" stroke="#dc2626" stroke-width="2.5"/>
+  <line x1="126" y1="240" x2="170" y2="233.3" stroke="#dc2626" stroke-width="2"/>
+  <line x1="330" y1="208.9" x2="388" y2="200" stroke="#dc2626" stroke-width="2"/>
+  <line x1="126" y1="320" x2="170" y2="299.8" stroke="#dc2626" stroke-width="5"/>
+  <line x1="330" y1="226.6" x2="388" y2="200" stroke="#dc2626" stroke-width="5"/>
+  <line x1="300" y1="350" x2="400" y2="228" stroke="#6b7280" stroke-width="2.5" stroke-dasharray="6 4"/>
+
+  <!-- products on edges -->
+  <g font-size="14" text-anchor="middle">
+    <text x="250" y="128" fill="#16a34a">0.6 × 0.1 = +0.06</text>
+    <text x="250" y="172" fill="#dc2626">0.2 × −0.3 = −0.06</text>
+    <text x="250" y="214" fill="#dc2626">0.0 × −0.2 = 0</text>
+    <text x="250" y="268" fill="#dc2626" font-weight="700">1.0 × −0.8 = −0.8</text>
+  </g>
+
+  <!-- inputs -->
+  <g font-size="15" fill="#111827">
+    <circle cx="100" cy="80"  r="26" fill="#dbeafe" stroke="#2563eb" stroke-width="2.5"/>
+    <circle cx="100" cy="160" r="26" fill="#dbeafe" stroke="#2563eb" stroke-width="2.5"/>
+    <circle cx="100" cy="240" r="26" fill="#dbeafe" stroke="#2563eb" stroke-width="2.5"/>
+    <circle cx="100" cy="320" r="26" fill="#dbeafe" stroke="#2563eb" stroke-width="2.5"/>
+    <text x="100" y="85"  text-anchor="middle">0.6</text>
+    <text x="100" y="165" text-anchor="middle">0.2</text>
+    <text x="100" y="245" text-anchor="middle">0.0</text>
+    <text x="100" y="325" text-anchor="middle">1.0</text>
+    <text x="100" y="118" text-anchor="middle" font-size="12" fill="#2563eb">🍞 głód</text>
+    <text x="100" y="198" text-anchor="middle" font-size="12" fill="#2563eb">💤 zmęczenie</text>
+    <text x="100" y="278" text-anchor="middle" font-size="12" fill="#2563eb">😨 strach</text>
+    <text x="100" y="362" text-anchor="middle" font-size="12" fill="#2563eb">⛈️ burza</text>
+  </g>
+
+  <!-- bias -->
+  <rect x="250" y="335" width="100" height="32" rx="6" fill="#f3f4f6" stroke="#6b7280" stroke-width="2"/>
+  <text x="300" y="356" text-anchor="middle" font-size="14" fill="#374151">bias +0.4</text>
+
+  <!-- neuron -->
+  <circle cx="430" cy="200" r="46" fill="#fef3c7" stroke="#d97706" stroke-width="3"/>
+  <text x="430" y="196" text-anchor="middle" font-size="22" fill="#111827">Σ</text>
+  <text x="430" y="218" text-anchor="middle" font-size="15" font-weight="700" fill="#dc2626">−0.4</text>
+  <text x="430" y="268" text-anchor="middle" font-size="14" font-weight="600" fill="#d97706">🌾 PRACUJ</text>
+
+  <!-- waterfall -->
+  <text x="720" y="62" text-anchor="middle" font-size="14" font-weight="600" fill="#111827">jak sumuje się wynik</text>
+  <line x1="720" y1="74" x2="720" y2="330" stroke="#9ca3af" stroke-width="1.5"/>
+  <text x="720" y="348" text-anchor="middle" font-size="12" fill="#6b7280">0</text>
+  <g font-size="13" fill="#374151">
+    <rect x="720" y="84"  width="7"  height="22" fill="#16a34a"/>
+    <text x="736" y="100">+0.06 🍞 głód</text>
+    <rect x="720" y="120" width="7"  height="22" fill="#dc2626"/>
+    <text x="736" y="136">−0.06 💤 zmęczenie</text>
+    <rect x="719" y="156" width="2"  height="22" fill="#9ca3af"/>
+    <text x="736" y="172">0 😨 strach</text>
+    <rect x="624" y="192" width="96" height="22" fill="#dc2626"/>
+    <text x="736" y="208">−0.8 ⛈️ burza</text>
+    <rect x="624" y="228" width="48" height="22" fill="#6b7280"/>
+    <text x="736" y="244">+0.4 bias</text>
+    <rect x="672" y="276" width="48" height="30" fill="#d97706"/>
+    <text x="736" y="296" font-weight="700" fill="#111827">= −0.4 wynik</text>
+  </g>
+  <line x1="476" y1="200" x2="590" y2="200" stroke="#d97706" stroke-width="2" marker-end="url(#a)"/>
+  <defs><marker id="a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="#d97706"/></marker></defs>
+</svg>

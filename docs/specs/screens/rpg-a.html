@@ -1,0 +1,148 @@
+<!doctype html>
+<html lang="pl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>PotatoBrain — makieta A (ciemny HUD)</title>
+<script src="rpg-common.js"></script>
+<style id="svgcss"></style>
+<style>
+  :root { --bg:#0b0d12; --panel:#151922; --edge:#2b3240; --hi:#3a4356; --ink:#e5e7eb; --muted:#94a3b8; --gold:#fbbf24; }
+  * { box-sizing:border-box }
+  body { margin:0; background:var(--bg); color:var(--ink); font:13px/1.45 "Segoe UI", system-ui, sans-serif }
+  .pos { color:#4ade80; font-weight:700 } .neg { color:#f87171; font-weight:700 }
+  .hud { display:flex; align-items:center; gap:10px; padding:8px 14px; background:#10131a; border-bottom:2px solid var(--edge); flex-wrap:wrap }
+  .logo { font:800 15px ui-monospace, Consolas, monospace; color:var(--gold); letter-spacing:2px }
+  .pill { font:700 12px ui-monospace, Consolas, monospace; background:var(--panel); border:1px solid var(--edge); padding:4px 8px; border-radius:3px }
+  .pill.storm { border-color:#60a5fa; color:#bfdbfe }
+  .meter { display:inline-block; width:70px; height:8px; background:#000; border:1px solid var(--edge); vertical-align:middle; margin-left:6px } .meter i { display:block; height:100%; background:var(--gold) }
+  .grow { flex:1 }
+  .btn { font:700 12px ui-monospace, Consolas, monospace; color:var(--ink); background:#1d2330; border:1px solid var(--hi); border-bottom-width:3px; border-radius:3px; padding:5px 9px; cursor:pointer }
+  .btn.on { background:var(--gold); color:#111; border-color:#b45309 }
+  main { padding:12px 14px; max-width:1360px; margin:0 auto }
+  .frame { background:var(--panel); border:2px solid var(--edge); box-shadow: inset 0 0 0 1px #0b0d12, inset 0 2px 0 var(--hi); border-radius:4px; padding:10px }
+  .frame > h3 { margin:-2px 0 8px; font:800 11px ui-monospace, Consolas, monospace; letter-spacing:2px; color:var(--gold); display:flex; justify-content:space-between }
+  .frame > h3 small { color:var(--muted); letter-spacing:0; font-weight:400 }
+  .grid { display:grid; grid-template-columns:minmax(0,1.55fr) minmax(300px,1fr); gap:12px }
+  .map { padding:4px } .map svg { border:1px solid #000 }
+  .side { display:grid; gap:12px; align-content:start }
+  .sheet { display:grid; grid-template-columns:72px minmax(0,1fr); gap:10px }
+  .portrait { background:#0b0d12; border:2px solid var(--hi); display:grid; place-items:center; height:88px }
+  .name { font:800 16px ui-monospace, Consolas, monospace } .sub { color:var(--muted); font-size:12px }
+  .stat, .pbar { display:grid; grid-template-columns:104px minmax(0,1fr) 52px; gap:6px; align-items:center; margin:3px 0; font-size:12px }
+  .stat b, .pbar b { text-align:right; font:700 11px ui-monospace, Consolas, monospace }
+  .stat-track { position:relative; height:9px; background:#000; border:1px solid var(--edge) } .stat-track span { position:absolute; inset:0 auto 0 0; display:block } .stat-track .ghost { opacity:.28 }
+  .doing { margin-top:6px; padding:6px 8px; background:#1c1215; border:1px solid #7f1d1d; font-size:12px }
+  .replay { display:flex; gap:4px; margin-top:6px; flex-wrap:wrap } .replay .btn { padding:3px 7px }
+  .replay-text { font-size:12px; color:#cbd5e1; margin-top:6px; min-height:34px }
+  .row2 { display:grid; grid-template-columns:minmax(0,1.55fr) minmax(300px,1fr); gap:12px; margin-top:12px }
+  .log { list-style:none; margin:0; padding:0; font-size:12px }
+  .log li { display:grid; grid-template-columns:70px 22px minmax(0,1fr) 62px; gap:6px; align-items:center; padding:5px 4px; border-bottom:1px solid #1f2533 }
+  .log li.neg { background:#1c1215 } .log .t { font:11px ui-monospace, Consolas, monospace; color:var(--muted) } .log .i { font-size:15px }
+  .lab { display:grid; grid-template-columns:240px minmax(0,1fr) minmax(0,1fr); gap:12px }
+  .slider { margin:10px 0 } .slider label { display:flex; justify-content:space-between; font:700 12px ui-monospace, Consolas, monospace; color:#93c5fd }
+  input[type=range] { width:100%; accent-color:var(--gold) }
+  .code { font:12px ui-monospace, Consolas, monospace; background:#0b0d12; border:1px solid var(--edge); padding:8px; margin-top:8px }
+  .codex { display:grid; grid-template-columns:220px minmax(0,1fr); gap:12px }
+  .codex ul { list-style:none; margin:0; padding:0 } .codex li { padding:6px 8px; border-bottom:1px solid #1f2533; cursor:pointer; font-size:13px }
+  .codex li.on { background:#2a2110; color:var(--gold) } .codex li.locked { color:#4b5563 } .codex li small { float:right; font-size:11px }
+  .entry h2 { font:800 18px ui-monospace, Consolas, monospace; color:var(--gold); margin:0 0 6px }
+  .entry p { font-size:14px; line-height:1.6; max-width:70ch }
+  .quest { border:1px dashed var(--gold); padding:8px 10px; margin-top:10px; font-size:13px }
+  .note { color:#64748b; font-size:12px; margin-top:12px }
+  @media (max-width: 960px) { .grid, .row2, .lab, .codex { grid-template-columns:minmax(0,1fr) } }
+</style>
+</head>
+<body>
+<div class="hud">
+  <span class="logo">POTATOBRAIN</span>
+  <span class="pill">DZIEŃ 12 · 14:00</span>
+  <span class="pill storm">⛈️ BURZA 2h</span>
+  <span class="pill">🥣 64/100<span class="meter"><i style="width:64%"></i></span></span>
+  <span class="grow"></span>
+  <button class="btn on" data-tab="map">🗺️ OSADA</button><button class="btn" data-tab="lab">🧪 LAB</button><button class="btn" data-tab="codex">📖 KSIĘGA</button>
+  <span class="grow"></span>
+  <button class="btn">⏸</button><button class="btn">⏭</button><button class="btn on">×1</button><button class="btn">×2</button><button class="btn">⏩ 1h/s</button>
+</div>
+
+<main>
+  <section data-view="map">
+    <div class="grid">
+      <div class="frame map" id="map"></div>
+      <div class="side">
+        <div class="frame"><h3>KARTA POSTACI <small>klik na mapie</small></h3>
+          <div class="sheet"><div class="portrait" id="portrait"></div>
+            <div><div class="name">BARTEK</div><div class="sub">287 lekcji (nauk po nagrodzie)</div><div id="stats"></div></div></div>
+          <div class="doing">⚡ <b>Ostatnia tura:</b> 🌾 PRACUJ (20%) w burzy → piorun → <span class="neg">−0.28</span></div>
+        </div>
+        <div class="frame"><h3>MÓZG <small>4 wejścia → 3 akcje · 15 liczb</small></h3><div id="brain"></div>
+          <div class="replay" id="replay"></div><div class="replay-text" id="replaytext"></div></div>
+      </div>
+    </div>
+    <div class="row2">
+      <div class="frame"><h3>DZIENNIK <small>co → dlaczego → która waga → skutek</small></h3><ul class="log" id="log"></ul></div>
+      <div class="frame"><h3>UCZENIE OSADY <small>szansa 🌾 w ⛈️</small></h3><div id="curve"></div></div>
+    </div>
+  </section>
+
+  <section data-view="lab" hidden>
+    <div class="lab">
+      <div class="frame"><h3>WEJŚCIA</h3><div id="sliders"></div>
+        <h3 style="margin-top:12px">TEST NAGRODY</h3>
+        <div class="slider"><label><span>po 🌾 PRACUJ</span><span class="neg">−0.28</span></label><input type="range" min="-1" max="1" step=".01" value="-0.28"></div>
+        <button class="btn on">⚙️ LEARN</button></div>
+      <div class="frame"><h3>FORWARD <small>🌾 PRACUJ</small></h3><div id="wf"></div>
+        <div class="code">0.6×0.10 + 0.2×(−0.30) + 0.0×(−0.20) + 1.0×(−0.80) + 0.40 = <b>−0.40</b></div></div>
+      <div class="frame"><h3>SOFTMAX → LEARN</h3><div id="pb"></div><div style="height:10px"></div><div id="labbrain"></div></div>
+    </div>
+  </section>
+
+  <section data-view="codex" hidden>
+    <div class="codex">
+      <div class="frame"><h3>KSIĘGA WIEDZY <small>9/13</small></h3><ul id="codex"></ul></div>
+      <div class="frame entry"><h3>WPIS · LEKCJA 1</h3>
+        <h2>〰️ Waga</h2>
+        <p>Siła i kierunek połączenia. <span class="pos">Zielona</span> popycha do akcji, <span class="neg">czerwona</span> odpycha, grubość to siła. Wynik akcji = suma <b>wejście × waga</b> + bias.</p>
+        <div id="codexbrain"></div>
+        <div class="quest">🎯 <b>Zadanie:</b> policz wynik 🏠 ODPOCZYWAJ dla Bartka. Nagroda: odblokowany wpis „Softmax”. <button class="btn">Sprawdź</button></div>
+      </div>
+    </div>
+  </section>
+  <p class="note">Makieta A: ciemny HUD, mapa z kafelków, karta postaci, mózg z odtwarzaniem decyzji, dziennik i księga wiedzy. Dane przykładowe, bez serwera.</p>
+</main>
+
+<script>
+  document.getElementById('svgcss').textContent = RPG_SVG_CSS;
+  tabs(document.body);
+  document.getElementById('map').innerHTML = mapSVG({ storm: true, selected: 'Bartek' });
+  document.getElementById('portrait').innerHTML = portraitSVG();
+  const st = BARTEK.state;
+  document.getElementById('stats').innerHTML = statBar('❤️', 'zadowolenie', st.sat, COLOR.stat.sat) + statBar('🍞', 'głód', st.glod, COLOR.stat.glod)
+    + statBar('💤', 'zmęczenie', st.zmeczenie, COLOR.stat.zmeczenie) + statBar('😨', 'strach', st.strach, COLOR.stat.strach);
+  const brainOpts = { inputs: [0.6, 0.2, 0.56, 1], w: BARTEK.wAfter, b: BARTEK.bAfter, ghost: BARTEK.w, probs: BARTEK.probsAfter, highlight: [0, 3], width: 430, height: 250 };
+  document.getElementById('brain').innerHTML = brainSVG(brainOpts);
+  const replay = document.getElementById('replay');
+  replay.innerHTML = '<span class="sub" style="align-self:center">REPLAY:</span>' + FILM.map(([n, t]) => `<button class="btn${n === '6' ? ' on' : ''}" data-step="${n}" title="${t}">${n}</button>`).join('');
+  const show = (n) => {
+    replay.querySelectorAll('[data-step]').forEach((b) => b.classList.toggle('on', b.dataset.step === n));
+    const f = FILM[+n - 1]; document.getElementById('replaytext').innerHTML = `<b>${f[1]}:</b> ${f[2]}`;
+    const o = n === '1' ? { inputs: BARTEK.inputs, w: BARTEK.w.map((r) => r.map(() => 0)), probs: [0, 0, 0] }
+      : n === '2' ? { inputs: BARTEK.inputs, w: BARTEK.w, products: true, focus: 0, probs: [0, 0, 0] }
+      : n === '3' ? { inputs: BARTEK.inputs, w: BARTEK.w, b: BARTEK.b, probs: [0, 0, 0] }
+      : n === '4' ? { inputs: BARTEK.inputs, w: BARTEK.w, probs: BARTEK.probs }
+      : n === '5' ? { inputs: BARTEK.inputs, w: BARTEK.w, probs: BARTEK.probs, chosen: 0 } : brainOpts;
+    document.getElementById('brain').innerHTML = brainSVG(Object.assign({ width: 430, height: 250 }, o));
+  };
+  replay.querySelectorAll('[data-step]').forEach((b) => b.addEventListener('click', () => show(b.dataset.step)));
+  show('6');
+  document.getElementById('log').innerHTML = logHTML();
+  document.getElementById('curve').innerHTML = curveSVG(380, 150);
+  document.getElementById('sliders').innerHTML = INPUTS.map(([ic, l], i) => `<div class="slider"><label><span>${ic} ${l}</span><span>${BARTEK.inputs[i].toFixed(1)}</span></label><input type="range" min="0" max="1" step=".05" value="${BARTEK.inputs[i]}"></div>`).join('');
+  document.getElementById('wf').innerHTML = waterfallSVG(0, 360);
+  document.getElementById('pb').innerHTML = probBars(BARTEK.probsAfter, BARTEK.probs);
+  document.getElementById('labbrain').innerHTML = brainSVG({ inputs: BARTEK.inputs, w: BARTEK.wAfter, ghost: BARTEK.w, probs: BARTEK.probsAfter, highlight: [0, 3], width: 400, height: 230 });
+  document.getElementById('codex').innerHTML = codexHTML();
+  document.getElementById('codexbrain').innerHTML = brainSVG({ inputs: BARTEK.inputs, w: BARTEK.w, b: BARTEK.b, products: true, focus: 0, probs: BARTEK.probs, width: 620, height: 260 });
+</script>
+</body>
+</html>

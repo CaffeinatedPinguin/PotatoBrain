@@ -1,0 +1,50 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 900 340" font-family="Segoe UI, Arial, sans-serif">
+  <rect width="900" height="340" fill="#ffffff"/>
+  <text x="450" y="30" text-anchor="middle" font-size="18" font-weight="600" fill="#111827">Softmax: wyniki → e^wynik → szanse (dzielimy przez sumę)</text>
+  <defs><marker id="a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="#374151"/></marker></defs>
+
+  <!-- panel 1: scores, zero at y=170, 150px per 1 -->
+  <text x="140" y="64" text-anchor="middle" font-size="15" font-weight="600" fill="#111827">1. wyniki (forward)</text>
+  <line x1="40" y1="170" x2="240" y2="170" stroke="#9ca3af"/>
+  <text x="34" y="174" text-anchor="end" font-size="12" fill="#6b7280">0</text>
+  <rect x="60"  y="170" width="40" height="60" fill="#d97706"/>
+  <rect x="120" y="134" width="40" height="36" fill="#7c3aed"/>
+  <rect x="180" y="119" width="40" height="51" fill="#0d9488"/>
+  <g font-size="13" text-anchor="middle" fill="#111827">
+    <text x="80"  y="248">−0.40</text><text x="140" y="126">0.24</text><text x="200" y="111">0.34</text>
+    <text x="80"  y="290">🌾</text><text x="140" y="290">🏠</text><text x="200" y="290">🥣</text>
+  </g>
+  <text x="140" y="318" text-anchor="middle" font-size="12" fill="#6b7280">mogą być ujemne</text>
+
+  <line x1="255" y1="170" x2="325" y2="170" stroke="#374151" stroke-width="2" marker-end="url(#a)"/>
+  <text x="290" y="160" text-anchor="middle" font-size="14" fill="#374151">e^x</text>
+
+  <!-- panel 2: exp, baseline 230, 100px per 1 -->
+  <text x="450" y="64" text-anchor="middle" font-size="15" font-weight="600" fill="#111827">2. e^wynik (zawsze &gt; 0)</text>
+  <line x1="350" y1="230" x2="550" y2="230" stroke="#9ca3af"/>
+  <rect x="370" y="163" width="40" height="67"  fill="#d97706"/>
+  <rect x="430" y="103" width="40" height="127" fill="#7c3aed"/>
+  <rect x="490" y="90"  width="40" height="140" fill="#0d9488"/>
+  <g font-size="13" text-anchor="middle" fill="#111827">
+    <text x="390" y="155">0.67</text><text x="450" y="95">1.27</text><text x="510" y="82">1.40</text>
+    <text x="390" y="290">🌾</text><text x="450" y="290">🏠</text><text x="510" y="290">🥣</text>
+  </g>
+  <text x="450" y="318" text-anchor="middle" font-size="12" fill="#6b7280">suma = 0.67 + 1.27 + 1.40 = 3.35</text>
+
+  <line x1="565" y1="170" x2="635" y2="170" stroke="#374151" stroke-width="2" marker-end="url(#a)"/>
+  <text x="600" y="160" text-anchor="middle" font-size="14" fill="#374151">÷ 3.35</text>
+
+  <!-- panel 3: probs, baseline 230, 300px per 1 -->
+  <text x="760" y="64" text-anchor="middle" font-size="15" font-weight="600" fill="#111827">3. szanse (suma = 100%)</text>
+  <line x1="660" y1="230" x2="860" y2="230" stroke="#9ca3af"/>
+  <rect x="680" y="170" width="40" height="60"  fill="#d97706"/>
+  <rect x="740" y="116" width="40" height="114" fill="#7c3aed"/>
+  <rect x="800" y="104" width="40" height="126" fill="#0d9488"/>
+  <g font-size="13" text-anchor="middle" fill="#111827" font-weight="600">
+    <text x="700" y="162">20%</text><text x="760" y="108">38%</text><text x="820" y="96">42%</text>
+  </g>
+  <g font-size="13" text-anchor="middle" fill="#111827">
+    <text x="700" y="290">🌾</text><text x="760" y="290">🏠</text><text x="820" y="290">🥣</text>
+  </g>
+  <text x="760" y="318" text-anchor="middle" font-size="12" fill="#6b7280">kostka losuje akcję według tych szans</text>
+</svg>

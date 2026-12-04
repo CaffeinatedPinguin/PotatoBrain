@@ -1,0 +1,57 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 900 330" font-family="Segoe UI, Arial, sans-serif">
+  <rect width="900" height="330" fill="#ffffff"/>
+  <text x="450" y="30" text-anchor="middle" font-size="18" font-weight="600" fill="#111827">Co ludek „pamięta”, a co nie</text>
+
+  <!-- wagi -->
+  <rect x="20" y="56" width="200" height="230" rx="12" fill="#f0fdf4" stroke="#16a34a" stroke-width="2.5"/>
+  <text x="120" y="96" text-anchor="middle" font-size="30">🧠</text>
+  <text x="120" y="128" text-anchor="middle" font-size="16" font-weight="700" fill="#166534">WAGI</text>
+  <text x="120" y="150" text-anchor="middle" font-size="13" fill="#166534">pamięć długotrwała</text>
+  <g font-size="12.5" fill="#374151" text-anchor="middle">
+    <text x="120" y="182">czego się nauczył</text>
+    <text x="120" y="202">„burza → praca boli”</text>
+    <text x="120" y="230">zmienia się powoli,</text>
+    <text x="120" y="248">po każdej nagrodzie</text>
+    <text x="120" y="272" font-weight="600" fill="#166534">✔ jest w etapie 1</text>
+  </g>
+
+  <!-- stan -->
+  <rect x="240" y="56" width="200" height="230" rx="12" fill="#eff6ff" stroke="#2563eb" stroke-width="2.5"/>
+  <text x="340" y="96" text-anchor="middle" font-size="30">🍞💤😨</text>
+  <text x="340" y="128" text-anchor="middle" font-size="16" font-weight="700" fill="#1e40af">STAN</text>
+  <text x="340" y="150" text-anchor="middle" font-size="13" fill="#1e40af">jak się czuje TERAZ</text>
+  <g font-size="12.5" fill="#374151" text-anchor="middle">
+    <text x="340" y="182">głód, zmęczenie, strach</text>
+    <text x="340" y="202">to są wejścia sieci</text>
+    <text x="340" y="230">zmienia się co godzinę,</text>
+    <text x="340" y="248">to nie jest wiedza</text>
+    <text x="340" y="272" font-weight="600" fill="#1e40af">✔ jest w etapie 1</text>
+  </g>
+
+  <!-- historia -->
+  <rect x="460" y="56" width="200" height="230" rx="12" fill="#fafafa" stroke="#6b7280" stroke-width="2.5"/>
+  <text x="560" y="96" text-anchor="middle" font-size="30">📜</text>
+  <text x="560" y="128" text-anchor="middle" font-size="16" font-weight="700" fill="#374151">HISTORIA</text>
+  <text x="560" y="150" text-anchor="middle" font-size="13" fill="#374151">zapis w bazie dla CIEBIE</text>
+  <g font-size="12.5" fill="#374151" text-anchor="middle">
+    <text x="560" y="182">każda godzina, każda</text>
+    <text x="560" y="202">decyzja i zmiana wag</text>
+    <text x="560" y="230">ludek jej NIE widzi,</text>
+    <text x="560" y="248">to Twój pamiętnik</text>
+    <text x="560" y="272" font-weight="600" fill="#374151">✔ zapisywana od startu</text>
+  </g>
+
+  <!-- kontekst -->
+  <rect x="680" y="56" width="200" height="230" rx="12" fill="#ffffff" stroke="#9ca3af" stroke-width="2.5" stroke-dasharray="8 6"/>
+  <text x="780" y="96" text-anchor="middle" font-size="30" opacity="0.5">⏪</text>
+  <text x="780" y="128" text-anchor="middle" font-size="16" font-weight="700" fill="#9ca3af">KONTEKST</text>
+  <text x="780" y="150" text-anchor="middle" font-size="13" fill="#9ca3af">pamięć krótkotrwała</text>
+  <g font-size="12.5" fill="#9ca3af" text-anchor="middle">
+    <text x="780" y="182">„godzinę temu był</text>
+    <text x="780" y="202">piorun, uważaj”</text>
+    <text x="780" y="230">ludek w etapie 1</text>
+    <text x="780" y="248">tego NIE ma</text>
+    <text x="780" y="272" font-weight="600">zobaczysz w etapie 2b</text>
+  </g>
+  <text x="450" y="314" text-anchor="middle" font-size="13" fill="#6b7280">Strach po piorunie trochę „pamięta” zdarzenie, ale to stan (wejście), a nie pamięć w mózgu.</text>
+</svg>
