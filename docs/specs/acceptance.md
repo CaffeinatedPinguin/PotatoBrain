@@ -1,0 +1,30 @@
+# Kryteria akceptacji M1
+
+## Laboratorium (muszą przejść)
+
+| ID | Kryterium |
+|---|---|
+| A1 | Dwa uruchomienia z tą samą konfiguracją dają identyczny skrót przebiegu i wyniki (poza czasami) |
+| A2 | Agent skryptowy ma na E1 wynik 1,0; na pozostałych zadaniach co najmniej 0,95 optimum |
+| A3 | Agent losowy mieści się w 3 odchyleniach standardowych od poziomu analitycznego |
+| A4 | Agent bez badanej zdolności ma wynik kontrolny z tabeli środowisk |
+| A5 | Test przecieku: ukryta zmienna nie zmienia obserwacji, dopóki nie została pokazana |
+| A6 | Seedy `train`, `val`, `test` są rozłączne; `test` bez identyfikatora eksperymentu jest odrzucany |
+| A7 | Każdy wynik ma manifest pozwalający go powtórzyć |
+| A8 | Testy i bieg próbny trwają poniżej 5 minut na Ryzenie |
+| A9 | Każdy agent ma zmierzony czas na decyzję i pamięć szczytową |
+
+## Zakończenie milestone'u
+
+M1 jest zakończony, gdy agenty 1–5 mają zarejestrowane wyniki na E1–E4 (z jawnym „nie dotyczy”,
+gdzie szczebel nie ma sensu), koszt zmierzono na Wyse i powstał ADR: co budujemy dalej i czego nie.
+Wynik negatywny też zamyka milestone. Przeżywalność nie jest miarą inteligencji.
+
+## Progi hipotez (propozycja, zamrażana we wpisie eksperymentu)
+
+| Hipoteza | Próg na `test`, wynik znormalizowany |
+|---|---|
+| H1 | GRU 64 nadzorowana na E1: co najmniej 0,9 przy opóźnieniu 20 i 0,5 przy 60 |
+| H2 | H1 spełnione, a ta sama sieć z samym RL poniżej 0,5 przy opóźnieniu 20 |
+| H3 | pamięć jawna daje na E1 przy 60 co najmniej 0,3 więcej niż GRU |
+| H4 | 20 agentów: czas CPU decyzji i uczenia w budżecie z wymagań przy 10 tickach/s |

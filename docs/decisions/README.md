@@ -1,0 +1,13 @@
+# Decision records
+
+One decision per file, `NNNN-short-name.md`, from [template.md](template.md). Status:
+`proposed` (waits for the owner), `accepted`, `rejected` or `superseded by NNNN`. An accepted
+record is not rewritten; a new record supersedes it. A claim about model behaviour needs a link to
+an experiment.
+
+| ADR | Decision | Status |
+|---|---|---|
+| [0001](0001-laboratory-before-world.md) | laboratory before world; evidence decides | accepted |
+| [0002](0002-observation-only-agent-interface.md) | one model-agnostic, observation-only agent interface | proposed |
+| [0003](0003-start-from-scratch.md) | written from scratch; no old code or decisions | accepted |
+| [0004](0004-evaluation-protocol.md) | split seeds, pre-registered thresholds, 10 replicates | proposed |

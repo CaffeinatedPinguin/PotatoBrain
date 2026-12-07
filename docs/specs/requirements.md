@@ -1,0 +1,67 @@
+# Wymagania, decyzje, hipotezy, fakty
+
+Interpretacja [wizji](vision.md). Cztery klasy są rozdzielne: **W** to wymaganie właściciela,
+**D** to decyzja architektoniczna (obowiązuje według statusu ADR), **H** to hipoteza do zbadania,
+**F** to fakt z dowodem. Hipoteza staje się faktem tylko przez wpis w
+[rejestrze eksperymentów](../experiments/registry.md) albo pomiar na urządzeniu.
+
+## Wymagania właściciela
+
+| ID | Wymaganie | Wizja |
+|---|---|---|
+| W1 | Długotrwała, autonomiczna symulacja; możliwości są dane, sposoby użycia nie są narzucane | §1 |
+| W2 | CPU-only na Dell Wyse 5070; średnio 30–40 % CPU, maksymalnie 50 %; praca 24/7 | §2 |
+| W3 | Brak GPU i zewnętrznych usług AI w czasie życia świata; trening offline dozwolony | §2 |
+| W4 | Lokalne obserwacje, stożek widzenia, zasłanianie; rozróżnienie puste / nieznane / zapamiętane | §3 |
+| W5 | Dotyk i pasywna elektrorecepcja, bez węchu i bez ujawniania ukrytych informacji | §3 |
+| W6 | Brak zawodów, przepisów, drzew technologicznych i zaprogramowanych zachowań społecznych | §3, §6 |
+| W7 | Modularna architektura poznawcza, niezależna od konkretnego modelu AI | §4 |
+| W8 | Indywidualna pamięć i przekonania; brak globalnej pamięci; brak gotowych cech osobowości | §5 |
+| W9 | Symulacja nie czeka na inferencję; planowanie i sen mają ograniczony budżet | §7, §8 |
+| W10 | Brak nagród za eksplorację, wynalazki, handel, współpracę i kulturę | §9 |
+| W11 | Nowa epoka nie resetuje pamięci ani umiejętności; wersjonowanie i migracje | §11 |
+| W12 | Od początku osobno genotyp, fenotyp, stan fizjologiczny i poznawczy | §12 |
+| W13 | Mieszkańcy nie uruchamiają dowolnego kodu; umiejętności przez bezpieczny interpreter | §13 |
+| W14 | Awaria UI lub analityki nie zatrzymuje symulacji; bez zmyślonych monologów | §14 |
+| W15 | Najpierw laboratorium inteligencji; rozdzielne seedy treningu, walidacji i testu | §16 |
+| W16 | Bez push i merge bez zgody właściciela | §17 |
+
+## Decyzje
+
+Lista i statusy: [rekordy decyzji](../decisions/README.md). Projekt powstaje od zera: bez kodu i decyzji
+PotatoBrain ([ADR 0003](../decisions/0003-start-from-scratch.md)).
+
+## Hipotezy
+
+| ID | Hipoteza | Jak sprawdzić |
+|---|---|---|
+| H1 | GRU 64 uczona nadzorowanie utrzymuje wskazówkę przez 20 i 60 ticków | EXP-001 |
+| H2 | Kłopoty z pamięcią opisane w §15 wizji wynikały głównie z uczenia RL, nie z pojemności sieci | EXP-001 i EXP-002 |
+| H3 | Jawna pamięć daje zysk, którego sama GRU nie daje | EXP-003 |
+| H4 | 20 mieszkańców przy 10–20 tickach/s mieści się w budżecie CPU | benchmark na Wyse |
+| H5 | Małe modele strukturalne (100 tys. – 1 mln parametrów) wystarczą; duży model nie jest potrzebny | drabina agentów |
+| H6 | Homeostaza bez innych nagród nie prowadzi do całkowitej stagnacji | dopiero w świecie, nie w M1 |
+| H7 | Destylacja jest potrzebna | tylko gdy GRU bez niej nie przechodzi zadań |
+
+Budżet wynikający z H4, przy założeniu 4 rdzeni (do potwierdzenia): twardy limit 2 rdzenie,
+średnio 1,2–1,6 rdzenia. Na jednego z 20 mieszkańców daje to średnio 6–8 ms CPU na tick przy
+10 tickach/s i 3–4 ms przy 20. W tym mieszczą się też świat, uczenie, planowanie i sen.
+
+## Fakty
+
+Brak potwierdzonych wyników tego projektu. Liczby z §15 wizji to relacja właściciela o
+poprzednim projekcie: motywują hipotezy, ale nie są punktem odniesienia.
+
+## Założenia sprzętowe i zewnętrzne (sprawdzone 2026-12-07, tylko w sieci)
+
+| Założenie | Stan |
+|---|---|
+| J5005 ma SSE4.2 i nie ma AVX | źródła wskazują na tak, ale są niespójne; potwierdzić `lscpu` na urządzeniu |
+| Konkretny Wyse ma J5005 | niepotwierdzone (model bywa z innym procesorem); `lscpu`, `free -h` |
+| NumPy / PyTorch działają na tym CPU | niepotwierdzone; import i mikrobenchmark na urządzeniu |
+| Laya INT8 nadaje się do użycia | publiczne opisy mówią o ok. 400 mln parametrów i ok. 80–200 ms na decyzję na szybszych CPU, i o zmianach decyzji po kwantyzacji; na J5005 niezmierzone |
+| Eon jako inspiracja | publiczny opis: sieci NEAT od losowych, rdzeń Rust; kod nieprzeglądany |
+
+Źródła: [laya-cpp](https://github.com/samiul000/laya-cpp),
+[laya](https://github.com/NandhaKishorM/laya),
+[WikiChip Goldmont Plus](https://en.wikichip.org/wiki/intel/microarchitectures/goldmont_plus).

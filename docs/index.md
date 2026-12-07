@@ -1,0 +1,14 @@
+# Docs index
+
+| File | Owns |
+|---|---|
+| [specs/vision.md](specs/vision.md) | the owner's text, verbatim |
+| [specs/requirements.md](specs/requirements.md) | requirements, hypotheses, facts, hardware assumptions |
+| [specs/risks-and-open-questions.md](specs/risks-and-open-questions.md) | tensions, risks, owner decisions |
+| [specs/intelligence-lab.md](specs/intelligence-lab.md) | the M1 laboratory design |
+| [specs/acceptance.md](specs/acceptance.md) | M1 acceptance criteria and thresholds |
+| [specs/backlog-m1.md](specs/backlog-m1.md) | M1 tasks |
+| [tasks/lab-001.md](tasks/lab-001.md) | the first implementation task |
+| [architecture/overview.md](architecture/overview.md) | target boundaries and invariants |
+| [decisions/README.md](decisions/README.md) | decision records |
+| [experiments/README.md](experiments/README.md) | experiment registry |
