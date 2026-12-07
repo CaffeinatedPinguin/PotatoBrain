@@ -1,6 +1,6 @@
-"""Train the GRU-64 with actor-critic RL on E1 or E2 and write a manifest.
+"""Train the GRU-64 with actor-critic RL on E1, E2 or E2b and write a manifest.
 
-``python -m training.rl_run --task e1|e2 --delay N ... --out DIR`` writes only the policy
+``python -m training.rl_run --task e1|e2|e2b --delay N ... --out DIR`` writes only the policy
 checkpoint and a manifest.  Data generation, rollout, update and evaluation are timed
 separately; a rejected configuration or a non-finite result leaves no files.
 """
@@ -19,7 +19,7 @@ import time
 from pathlib import Path
 
 UNKNOWN = "unknown"
-TASKS = ("e1", "e2")
+TASKS = ("e1", "e2", "e2b")
 INPUTS = 6
 OUTPUTS = 4
 
