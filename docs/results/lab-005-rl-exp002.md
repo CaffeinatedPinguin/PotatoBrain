@@ -44,6 +44,10 @@ do losowego. E2 nie wchodzi do H2. [Pilot E2b](lab-005-e2b-pilot.md) jest osobny
 Zero niezgodnych decyzji; największa różnica 1,03e-5, więc nic nie przekracza progu 1e-4. Przy nadzorowanym
 treningu na opóźnieniu 60 były przekroczenia; różnicy między metodami nie badaliśmy.
 
+Przy opóźnieniach niewidzianych (10, 40, 90) porównanie wykonano po teście na tych samych checkpointach,
+epizodach i commicie ([raporty](lab-005/exp002-unseen-parity-20261207.tar.xz)): zero niezgodnych decyzji,
+największa różnica 2,2e-5.
+
 ## Koszt (orientacyjnie)
 
 | opóźnienie | trening na seed, s (RL / nadz.) | szczytowy RSS, MiB (RL / nadz.) | decyzja GRU, µs (RL / nadz.) |
