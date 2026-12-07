@@ -4,8 +4,9 @@
 --split val|test --out FILE.md --json FILE.json`` reads ``<variant>-d<delay>-s<seed>``
 directories, bootstraps the median of ``agents.memory.normalized`` per cell with the same
 bootstrap as ``training.exp_summary``, reports interventions, 5b gates, acquisition and
-cost, and decides H3 for delay 60.  A ``test`` summary refuses incomplete seeds, a dirty
-tree or differing commits and writes no output on any refusal.
+cost, and decides H3 for delay 60.  A ``test`` summary requires both variants at delay 60
+for seeds 100..109 and refuses unseen reports, a dirty tree or differing commits, writing no
+output on any refusal.
 """
 
 from __future__ import annotations
@@ -19,8 +20,7 @@ from training.exp_summary import (
     _acquisition, _entry, _median, _number, _read)
 
 VARIANTS = ("5a", "5b")
-DELAYS = (5, 20, 60)
-UNSEEN_DELAYS = (10, 40, 90)
+TEST_DELAYS = (60,)
 H3_DELAY, H3_CEILING = 60, 0.9
 PROTOCOL_HIDDEN, PROTOCOL_MEMORY = 64, 4
 NORMALIZED_TOLERANCE = 1e-12
@@ -131,6 +131,9 @@ def validate(runs: list[Run], split: str) -> list[str]:
         if run.delay not in run.evals:
             problems.append(f"{tag}: missing eval-d{run.delay}.json")
         for delay, report in run.evals.items():
+            if split == "test" and delay != run.delay:
+                problems.append(f"{tag}/eval-d{delay}.json: unseen delay is not part "
+                                "of test")
             if report.get("split") != split:
                 problems.append(f"{tag}/eval-d{delay}.json: split {report.get('split')!r} "
                                 f"is not {split!r}")
@@ -180,16 +183,14 @@ def validate(runs: list[Run], split: str) -> list[str]:
                     if not isinstance(swap, dict):
                         problems.append(f"{tag}/eval-d{delay}.json: "
                                         "interventions.memory_swap is missing")
-        if split == "test" and run.delay == 20:
-            for delay in UNSEEN_DELAYS:
-                if delay not in run.evals:
-                    problems.append(f"{tag}: missing eval-d{delay}.json")
+        if split == "test" and run.delay not in TEST_DELAYS:
+            problems.append(f"{tag}: delay {run.delay} is not 60 in test")
     if split == "test":
         cells: dict[tuple, set] = {}
         for run in runs:
             cells.setdefault((run.variant, run.delay), set()).add(run.seed)
-        for variant in sorted({run.variant for run in runs}):
-            for delay in DELAYS:
+        for variant in VARIANTS:
+            for delay in TEST_DELAYS:
                 seeds = cells.get((variant, delay), set())
                 if not seeds:
                     problems.append(f"{variant}-d{delay}: cell is missing")
@@ -405,11 +406,14 @@ def markdown(payload: dict) -> str:
     for name, entry in payload["cells"].items():
         lines.append(f"| {name} | {entry['n']} | {entry['median']:.4f} "
                      f"| {entry['ci_low']:.4f} | {entry['ci_high']:.4f} |")
-    lines += ["", "## Unseen delays", "",
-              "| cell | n | median | ci_low | ci_high |", "|---|---|---|---|---|"]
-    for name, entry in payload["unseen_delays"].items():
-        lines.append(f"| {name} | {entry['n']} | {entry['median']:.4f} "
-                     f"| {entry['ci_low']:.4f} | {entry['ci_high']:.4f} |")
+    lines += ["", "## Unseen delays", ""]
+    if not payload["unseen_delays"]:
+        lines.append("none")
+    else:
+        lines += ["| cell | n | median | ci_low | ci_high |", "|---|---|---|---|---|"]
+        for name, entry in payload["unseen_delays"].items():
+            lines.append(f"| {name} | {entry['n']} | {entry['median']:.4f} "
+                         f"| {entry['ci_low']:.4f} | {entry['ci_high']:.4f} |")
     lines += ["", "## Interventions (median)", "",
               "| cell | reset | hidden | follow_donor | keep_own | other |",
               "|---|---|---|---|---|---|"]

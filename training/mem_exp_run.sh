@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # LAB-006: run one official EXP-003 evaluation matrix into training/runs/<NAME>.
 # Environment: VARIANT=5a|5b, SPLIT=val|test, SEEDS="0 1 2", EXPERIMENT (test only),
-# DELAYS="5 20 60", UNSEEN="10 40 90", UPDATES=2000, EPISODES=2000, JOBS=8, NAME.
+# DELAYS/UNSEEN default to "5 20 60"/"10 40 90", or "60"/"" for SPLIT=test,
+# UPDATES=2000, EPISODES=2000, JOBS=8, NAME.
 set -euo pipefail
 
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
@@ -11,8 +12,13 @@ VARIANT=${VARIANT:-5a}
 SPLIT=${SPLIT:-val}
 SEEDS=${SEEDS:-"0 1 2"}
 EXPERIMENT=${EXPERIMENT:-}
-DELAYS=${DELAYS:-"5 20 60"}
-UNSEEN=${UNSEEN:-"10 40 90"}
+if [ "$SPLIT" = test ]; then
+  DELAYS=${DELAYS:-"60"}
+  UNSEEN=${UNSEEN:-}
+else
+  DELAYS=${DELAYS:-"5 20 60"}
+  UNSEEN=${UNSEEN:-"10 40 90"}
+fi
 UPDATES=${UPDATES:-2000}
 EPISODES=${EPISODES:-2000}
 JOBS=${JOBS:-8}
@@ -55,8 +61,8 @@ if [ "$SPLIT" = test ]; then
     count=$((count + 1))
   done
   [ "$count" = 10 ] || die "SPLIT=test requires SEEDS exactly 100..109"
-  [ "$DELAYS" = "5 20 60" ] || die 'SPLIT=test requires DELAYS="5 20 60"'
-  [ "$UNSEEN" = "10 40 90" ] || die 'SPLIT=test requires UNSEEN="10 40 90"'
+  [ "$DELAYS" = "60" ] || die 'SPLIT=test requires DELAYS="60"'
+  [ "$UNSEEN" = "" ] || die 'SPLIT=test requires UNSEEN=""'
   [ -n "$EXPERIMENT" ] || die "SPLIT=test requires EXPERIMENT=EXP-NNN"
   git -C "$ROOT" rev-parse --git-dir >/dev/null 2>&1 \
     || die "SPLIT=test requires a git work tree"

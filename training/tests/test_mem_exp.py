@@ -192,6 +192,13 @@ def write_baseline(root: pathlib.Path, value: float, *, seeds=range(100, 110),
                            dirty=dirty, commit=commit)
 
 
+def write_official_test_set(root: pathlib.Path) -> None:
+    """The contract's test matrix: both variants at delay 60, seeds 100..109."""
+    for seed in range(100, 110):
+        write_run(root, "5a", 60, seed, 1.0, split="test")
+        write_run(root, "5b", 60, seed, 0.5, split="test")
+
+
 class SummaryTest(unittest.TestCase):
     def _summary(self, runs: pathlib.Path, baseline: pathlib.Path, split: str):
         folder = pathlib.Path(tempfile.mkdtemp())
@@ -231,14 +238,48 @@ class SummaryTest(unittest.TestCase):
                 mem_exp_summary.load([str(runs)]), "test", [0.8])
             self.assertEqual(test_payload["H3"], {"5a": "confirmed", "5b": "rejected"})
 
+    def test_complete_delay_60_test_set_passes(self) -> None:
+        with tempfile.TemporaryDirectory() as name:
+            root = pathlib.Path(name)
+            runs, baseline = root / "runs", root / "baseline"
+            write_official_test_set(runs)
+            write_baseline(baseline, 0.8)
+            code, payload, out, _, stderr = self._summary(runs, baseline, "test")
+            self.assertEqual(code, 0, stderr)
+            self.assertEqual(sorted(payload["cells"]), ["5a-d60", "5b-d60"])
+            self.assertEqual(sum(entry["n"] for entry in payload["cells"].values()), 20)
+            self.assertEqual(payload["unseen_delays"], {})
+            self.assertEqual(payload["H3"], {"5a": "confirmed", "5b": "rejected"})
+            self.assertIn("## Unseen delays\n\nnone",
+                          out.read_text(encoding="utf-8"))
+
+    def test_delay_20_cell_and_unseen_report_are_refused_in_test(self) -> None:
+        with tempfile.TemporaryDirectory() as name:
+            root = pathlib.Path(name)
+            runs, baseline = root / "runs", root / "baseline"
+            write_official_test_set(runs)
+            write_run(runs, "5a", 20, 100, 0.5, split="test")
+            write_baseline(baseline, 0.8)
+            code, _, out, document, stderr = self._summary(runs, baseline, "test")
+            self.assertNotEqual(code, 0)
+            self.assertIn("delay 20 is not 60 in test", stderr)
+            self.assertIn("unseen delay is not part of test", stderr)
+            self.assertNotIn("Traceback", stderr)
+            self.assertFalse(out.exists())
+            self.assertFalse(document.exists())
+
     def test_test_split_refusals_write_nothing(self) -> None:
         cases = {
-            "missing seeds": lambda runs: write_run(runs, "5a", 5, 100, 0.5, split="test"),
-            "dirty": lambda runs: write_run(runs, "5a", 5, 100, 0.5, split="test",
+            "missing seeds": lambda runs: (
+                write_run(runs, "5a", 60, 100, 0.5, split="test"),
+                write_run(runs, "5b", 60, 101, 0.5, split="test")),
+            "5b-d60: cell is missing": lambda runs: write_run(
+                runs, "5a", 60, 100, 0.5, split="test"),
+            "dirty": lambda runs: write_run(runs, "5a", 60, 100, 0.5, split="test",
                                              dirty="yes"),
-            "commits differ": lambda runs: (write_run(runs, "5a", 5, 100, 0.5, split="test",
+            "commits differ": lambda runs: (write_run(runs, "5a", 60, 100, 0.5, split="test",
                                                       commit="abc"),
-                                            write_run(runs, "5a", 5, 101, 0.5, split="test",
+                                            write_run(runs, "5a", 60, 101, 0.5, split="test",
                                                       commit="def")),
         }
         for label, build in cases.items():
@@ -272,31 +313,29 @@ class SummaryTest(unittest.TestCase):
             return apply
 
         cases = {
-            "manifest.updates_done": (5, manifest(
-                lambda data: data.update(updates_done=3999))),
-            "manifest.curve": (5, manifest(
-                lambda data: data["curve"][-1].update(update=3999))),
-            "config.hidden": (5, manifest(
-                lambda data: data["config"].update(hidden=32))),
-            "config.memory": (5, manifest(
-                lambda data: data["config"].update(memory=8))),
-            "interventions.memory_swap": (5, evaluation(5, lambda data: data[
-                "interventions"].pop("memory_swap"))),
-            "agents.memory.normalized": (5, evaluation(5, lambda data: data[
-                "agents"]["memory"].update(normalized=0.9))),
-            "episodes": (5, evaluation(5, lambda data: data.pop("episodes"))),
-            "eval-d10.json: episodes": (20, evaluation(
-                10, lambda data: data.update(episodes=100))),
-            "parity": (5, evaluation(5, lambda data: data.pop("parity"))),
-            "parity.disagreements": (5, evaluation(5, lambda data: data[
-                "parity"].update(disagreements=1))),
+            "manifest.updates_done": manifest(
+                lambda data: data.update(updates_done=3999)),
+            "manifest.curve": manifest(
+                lambda data: data["curve"][-1].update(update=3999)),
+            "config.hidden": manifest(
+                lambda data: data["config"].update(hidden=32)),
+            "config.memory": manifest(
+                lambda data: data["config"].update(memory=8)),
+            "interventions.memory_swap": evaluation(60, lambda data: data[
+                "interventions"].pop("memory_swap")),
+            "agents.memory.normalized": evaluation(60, lambda data: data[
+                "agents"]["memory"].update(normalized=0.9)),
+            "episodes": evaluation(60, lambda data: data.pop("episodes")),
+            "parity": evaluation(60, lambda data: data.pop("parity")),
+            "parity.disagreements": evaluation(60, lambda data: data[
+                "parity"].update(disagreements=1)),
         }
-        for label, (delay, mutate) in cases.items():
+        for label, mutate in cases.items():
             with self.subTest(label), tempfile.TemporaryDirectory() as name:
                 root = pathlib.Path(name)
                 runs, baseline = root / "runs", root / "baseline"
-                write_run(runs, "5a", delay, 100, 0.5, split="test")
-                mutate(runs / f"5a-d{delay}-s100")
+                write_official_test_set(runs)
+                mutate(runs / "5a-d60-s100")
                 write_baseline(baseline, 0.8)
                 code, _, out, document, stderr = self._summary(runs, baseline, "test")
                 self.assertNotEqual(code, 0, f"{label} was accepted")
@@ -326,7 +365,7 @@ class SummaryTest(unittest.TestCase):
             with self.subTest(label), tempfile.TemporaryDirectory() as name:
                 root = pathlib.Path(name)
                 runs, baseline = root / "runs", root / "baseline"
-                write_run(runs, "5a", 5, 100, 0.5, split="test")
+                write_run(runs, "5a", 60, 100, 0.5, split="test")
                 build(baseline)
                 code, _, out, document, stderr = self._summary(runs, baseline, "test")
                 self.assertNotEqual(code, 0, f"{label} was accepted")
