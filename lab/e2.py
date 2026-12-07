@@ -21,10 +21,10 @@ class Episode:
         return self.delay + 1
 
     def observation(self, tick: int) -> tuple[int, ...]:
-        """One-hot symbol, ``is_first`` and a reserved zero (six numbers)."""
+        """One-hot symbol and two reserved zeros (six numbers), the same on every tick."""
         if not 0 <= tick < self.length:
             raise IndexError(f"tick {tick} outside episode of length {self.length}")
-        return tuple(1 if value == self.symbol else 0 for value in range(self.k)) + (int(tick == 0), 0)
+        return tuple(1 if value == self.symbol else 0 for value in range(self.k)) + (0, 0)
 
     def reward(self, tick: int, first_action: int) -> int:
         """1 only on the last tick, when the first action names the symbol."""

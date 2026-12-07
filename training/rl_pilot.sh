@@ -8,7 +8,7 @@ ROOT=$(cd "$(dirname "$0")/.." && pwd)
 cd "$ROOT"
 IMAGE=ala-bench:train
 MAX_UPDATES=${MAX_UPDATES:-3000}
-SCALING_UPDATES=${SCALING_UPDATES:-300}
+SCALING_UPDATES=${SCALING_UPDATES:-2000}
 
 docker build -q --target train -t "$IMAGE" bench
 IMAGE_ID=$(docker image inspect --format '{{.Id}}' "$IMAGE")
@@ -41,7 +41,8 @@ for parallel in 1 4 8 12 16; do
   start=$(date +%s.%N)
   pids=()
   for i in $(seq 1 "$parallel"); do
-    train "scale-n$parallel-$i" --task e2 --delay 20 --seed "$i" --updates "$SCALING_UPDATES" </dev/null &
+    train "scale-n$parallel-$i" --task e2 --delay 20 --seed "$i" --updates "$SCALING_UPDATES" \
+      --eval-every "$SCALING_UPDATES" </dev/null &
     pids+=($!)
   done
   for pid in "${pids[@]}"; do wait "$pid"; done

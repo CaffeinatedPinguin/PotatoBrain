@@ -14,14 +14,22 @@ print("|---|---|---|---|---|---|---|---|---|---|---|")
 for name, m in runs.items():
     if not name.startswith("learn-"):
         continue
+    target = "no" if m["target_reached_update"] is None else m["target_reached_update"]
+    episodes = "-" if m["episodes_to_target"] is None else m["episodes_to_target"]
     print(
-        f"| {name[6:]} | {m['updates_done']} | {m['target_reached_update'] or 'no'} "
-        f"| {m['episodes_to_target'] or '-'} | {m['final_val_reward']:.3f} | {m['env_wall_s']:.1f} "
+        f"| {name[6:]} | {m['updates_done']} | {target} "
+        f"| {episodes} | {m['final_val_reward']:.3f} | {m['env_wall_s']:.1f} "
         f"| {m['rollout_wall_s']:.1f} | {m['update_wall_s']:.1f} | {m['eval_wall_s']:.1f} "
         f"| {m['env_steps_per_s']:.0f} | {m['peak_rss_kib'] / 1024:.0f} |"
     )
 
-print("\n## Parallel scaling (E2 delay 20, equal updates per training)\n")
+scaling = [m for name, m in runs.items() if name.startswith("scale-n")]
+counts = sorted({m["updates_done"] for m in scaling})
+updates = "/".join(str(count) for count in counts) if counts else "unknown"
+print(
+    f"\n## Parallel scaling (E2 delay 20, {updates} updates per training from manifests; "
+    "wall s includes container start and evaluation)\n"
+)
 print("| parallel trainings | wall s incl. container start | total env steps | aggregate env steps/s "
       "| mean per-training env steps/s |")
 print("|---|---|---|---|---|")

@@ -69,6 +69,18 @@ def greedy(net: ActorCritic, x) -> tuple[np.ndarray, float]:
         mean_entropy = float(-(log_probs.exp() * log_probs).sum(-1).mean())
     return logits.argmax(-1).numpy().astype(np.int64), mean_entropy
 
+def returns(rewards, ticks: int, gamma: float = 0.99) -> torch.Tensor:
+    """Discounted returns ``(ticks, B)``: ``gamma ** (ticks - 1 - tick) * r``.
+
+    ``rewards`` may be ``(B,)`` or ``(ticks, B)``; a one-dimensional batch broadcasts over ticks.
+    """
+    rewards = torch.as_tensor(rewards, dtype=torch.float32)
+    discounts = torch.tensor(
+        [gamma ** (ticks - 1 - tick) for tick in range(ticks)], dtype=torch.float32
+    ).unsqueeze(1)
+    return discounts * rewards
+
+
 def update(net, optimizer, x, actions, rewards, gamma=0.99, entropy=0.01, value_coef=0.5):
     """One actor-critic step; returns ``(loss, mean entropy)``.
 
@@ -78,17 +90,13 @@ def update(net, optimizer, x, actions, rewards, gamma=0.99, entropy=0.01, value_
     inputs = _tensor(x)
     actions = torch.as_tensor(np.ascontiguousarray(actions, dtype=np.int64))
     rewards = torch.as_tensor(np.ascontiguousarray(rewards, dtype=np.float32))
-    rewards = rewards.unsqueeze(0) if rewards.ndim == 1 else rewards
     ticks = inputs.shape[0]
-    discounts = torch.tensor(
-        [gamma ** (ticks - 1 - tick) for tick in range(ticks)], dtype=torch.float32
-    ).unsqueeze(1)
-    returns = discounts * rewards
+    discounted = returns(rewards, ticks, gamma)
     logits, values = _sequence(net, inputs)
     log_probs = torch.log_softmax(logits, dim=-1)
     chosen = log_probs.gather(2, actions.unsqueeze(-1)).squeeze(-1)
-    policy_loss = -(chosen * (returns - values).detach()).mean()
-    value_loss = ((values - returns) ** 2).mean()
+    policy_loss = -(chosen * (discounted - values).detach()).mean()
+    value_loss = ((values - discounted) ** 2).mean()
     mean_entropy = -(log_probs.exp() * log_probs).sum(-1).mean()
     loss = policy_loss + value_coef * value_loss - entropy * mean_entropy
     optimizer.zero_grad()

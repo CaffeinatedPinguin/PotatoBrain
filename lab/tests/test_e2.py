@@ -23,7 +23,7 @@ class E2Test(unittest.TestCase):
         wrong = (episode.symbol + 1) % 4
         symbol = tuple(1 if value == episode.symbol else 0 for value in range(4))
         for tick in range(episode.length):
-            self.assertEqual(episode.observation(tick), symbol + (int(tick == 0), 0))
+            self.assertEqual(episode.observation(tick), symbol + (0, 0))
             self.assertEqual(episode.reward(tick, wrong), 0)
             self.assertEqual(episode.reward(tick, episode.symbol), int(tick == episode.length - 1))
         with self.assertRaises(IndexError):
