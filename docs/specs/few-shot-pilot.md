@@ -39,6 +39,16 @@ drugi. Dokładnie jeden ma dobrą akcję `v`. Obiekty i `v` losowane, poprawna p
 kontrola „wskaż nowszy” też musi dać 0,5. Wymaga co najmniej dwóch obiektów o różnych akcjach, więc od 4 obiektów;
 tylko w trybie z pokazaną odpowiedzią. Trening sieci zawiera takie pytania na kodach `train`.
 
+## Dwa koszty, nigdy sumowane
+
+| Koszt | Co liczymy | Kto go płaci |
+|---|---|---|
+| nauczenie mechanizmu | strumienie i aktualizacje treningu offline, CPU-sekundy | raz, wspólny dla wszystkich mieszkańców |
+| zdobycie nowej wiedzy | doświadczenia pojedynczego mieszkańca do progu 0,8 (na obiekt i łącznie), CPU i µs na doświadczenie | każdy mieszkaniec w życiu |
+
+O i H startują z wytrenowanych wag, więc ich liczby doświadczeń obowiązują **po** tym treningu. M nie ma kosztu
+mechanizmu, bo zaprojektował go człowiek.
+
 ## Warianty
 
 | Wariant | W trakcie życia | Co izoluje |
@@ -52,7 +62,7 @@ tylko w trybie z pokazaną odpowiedzią. Trening sieci zawiera takie pytania na 
 W ZM i H reguła zapisu jest dana (na konsekwencji, to samo miejsce dla identycznego kodu); uczone są adresowanie
 przy odczycie i użycie odczytu. Pilot nie mówi więc nic o uczeniu się, **co** zapisać.
 
-Jeśli H różni się od ZM o co najmniej 0,2, dokładamy H bez powtórek, żeby oddzielić powtórki od aktualizacji.
+Ablacja w ramach limitu: **HW** = H bez powtórek. ZM → HW pokazuje aktualizacje wag, HW → H powtórki.
 
 **Pojemność a mechanizm (pamięć 16):** do 16 obiektów porażka nie wynika z pojemności. Przy 64 wynik jest podany
 osobno dla obiektów obecnych w pamięci i wyrzuconych, a ta sama wytrenowana sieć jest oceniona także z pamięcią 64
@@ -65,6 +75,10 @@ obiekcie wystarczy stałe przesunięcie wyjścia, więc nic by to nie mówiło).
 się o co najmniej 0,2. Trening na 1–16 obiektach; 64 to wyjście poza trening i tak jest opisane.
 
 ## Punkt odniesienia
+
+Zawsze najlepsza decyzja możliwa przy **faktycznie dostępnej historii** obserwacji i nagród (bez limitu pamięci), nigdy
+agent znający ukrytą odpowiedź. W trybie z pokazaną odpowiedzią to ostatnia pokazana akcja obiektu, a dla obiektu
+niewidzianego poziom losowy; stąd wzory:
 
 - Pokazana odpowiedź: `(skuteczność − 0,25) / 0,75`; dla wyboru `(skuteczność − 0,5) / 0,5`.
 - Tylko konsekwencje: najlepszy agent **z tą samą historią** (zna dobrą akcję, jeśli ją nagrodzono, inaczej wybiera
@@ -85,7 +99,7 @@ konsekwencje (dwie ostatnie muszą dać poziom losowy).
 
 Sieci: Z i ZM, dwa tryby, 3 seedy = 12 treningów; O i H startują z ich wag. Szacunek poniżej 2 godzin, najpierw pilot
 kosztu. Krok uczenia online: 3 wartości na osobnym bloku `val`, wynik mierzony na innym.
-Przy przekroczeniu tniemy w kolejności: H bez powtórek, punkty zagęszczające, H w trybie konsekwencji. Seedów,
+Przy przekroczeniu tniemy w kolejności: punkty zagęszczające, HW, H w trybie konsekwencji. Seedów,
 kontroli i izolacji pytań nie tniemy.
 
 ## Przegląd metodologiczny (przed)
