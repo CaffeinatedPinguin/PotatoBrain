@@ -25,7 +25,7 @@ laboratory; no world is built yet.
 
 ## Verify
 
-- `bash scripts/ci.sh` — the diff check CI runs (same as `git diff --check`); show the command and its output.
+- `bash scripts/ci.sh` — what CI runs: diff check and unit tests in Docker; show the command and its output.
 - Tests of a task: the command in its file under `docs/tasks/`.
 
 ## Never

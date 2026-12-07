@@ -1,6 +1,5 @@
 # One job = one required check "ci-required" (the ruleset on main requires it).
-# The repository has no code yet, so the check covers the diff only. When the
-# first code lands, add lint/test/build to scripts/ci.sh.
+# scripts/ci.sh checks the diff and runs the unit tests in Docker; no performance benchmarks.
 name: ci
 
 on:
@@ -18,7 +17,7 @@ concurrency:
 jobs:
   ci-required:
     runs-on: ubuntu-latest
-    timeout-minutes: 5
+    timeout-minutes: 12
     permissions:
       contents: read
     steps:
@@ -27,7 +26,7 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
 
-      - name: Diff has no whitespace errors or conflict markers
+      - name: Diff check and unit tests
         env:
           BASE_REF: ${{ github.base_ref }}
         run: scripts/ci.sh
