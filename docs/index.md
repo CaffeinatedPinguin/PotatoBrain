@@ -9,6 +9,7 @@
 | [specs/acceptance.md](specs/acceptance.md) | M1 acceptance criteria and thresholds |
 | [specs/backlog-m1.md](specs/backlog-m1.md) | M1 tasks |
 | [specs/limit-experiments.md](specs/limit-experiments.md) | proposed capability-limit experiments (M1 and M1.5) |
+| [specs/practical-limits.md](specs/practical-limits.md) | usefulness limits per ability (limits proposed) |
 | [specs/research-priorities.md](specs/research-priorities.md) | proposed priorities by information value |
 | [tasks/lab-001.md](tasks/lab-001.md) | the first implementation task |
 | [architecture/overview.md](architecture/overview.md) | target boundaries and invariants |
