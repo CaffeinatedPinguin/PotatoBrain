@@ -12,3 +12,5 @@ One experiment is one question with a threshold written before the run.
   replaced.
 - Commit the summary table and the manifests; raw traces stay out of git.
 - Negative and abandoned results stay in the registry.
+- Every entry answers the [research validity review](research-validity.md) twice: before registration
+  or before a pilot starts, and before the result is accepted.
