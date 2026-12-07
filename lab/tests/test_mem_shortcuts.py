@@ -2,11 +2,13 @@
 
 from __future__ import annotations
 
+import tempfile
 import unittest
+from pathlib import Path
 
-from lab.mem import MemoryTask
+from lab.mem import MemoryEpisode, MemoryTask
 from lab.mem_agents import FixedOffset, FrequentKey
-from lab.mem_eval import shortcut_table
+from lab.mem_eval import evaluate, shortcut_table
 
 KEYS, VALUES = 32, 4
 
@@ -21,6 +23,15 @@ def _pair(key: int, value: int) -> tuple[int, ...]:
 
 def _query(key: int) -> tuple[int, ...]:
     return _hot(key, KEYS) + (0,) * VALUES + (0, 1)
+
+
+class _FixedTask:
+    keys = values = 2
+    pairs, delay, spread, overwrites = 1, 3, 0, 0
+
+    def episode(self, split: str, index: int) -> MemoryEpisode:
+        pairs = ((0, 0, 1), (0, 1, 1)) if split == "val" else ((0, 1, 1), (0, 0, 1))
+        return MemoryEpisode(2, 2, ((0, 0, 0), (0, 0, 0)) + pairs, 0, 1, False)
 
 
 class SpreadTest(unittest.TestCase):
@@ -82,3 +93,21 @@ class ShortcutTableTest(unittest.TestCase):
         self.assertLess(closed, 0.6)
         reopened = shortcut_table(MemoryTask(1, 5, spread=0), "val", 200)["fixed_offset"]
         self.assertEqual(reopened, 1.0)
+
+
+class FixedOffsetSelectionTest(unittest.TestCase):
+    def test_fast_path_matches_per_offset_evaluation(self) -> None:
+        task, episodes = MemoryTask(1, 5), 60
+        offsets = range(1, task.delay + task.spread + task.pairs + task.overwrites + 2)
+        expected = max(evaluate(task, FixedOffset(o), "val", episodes) for o in offsets)
+        self.assertEqual(shortcut_table(task, "val", episodes)["fixed_offset"], expected)
+
+    def test_selection_and_test_gate(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            for experiment in (None, "exp-000", "EXP-12", "EXP-0001"):
+                self.assertRaises(ValueError, shortcut_table, _FixedTask(), "test", 4, experiment)
+            self.assertRaises(ValueError, shortcut_table, _FixedTask(), "test", 4, "EXP-000",
+                              experiments_dir=directory)
+            Path(directory, "EXP-000-position.md").write_text("entry\n", encoding="utf-8")
+            table = shortcut_table(_FixedTask(), "test", 4, "EXP-000", experiments_dir=directory)
+            self.assertEqual(table["fixed_offset"], 0.0)  # val picked offset 1, not test's best

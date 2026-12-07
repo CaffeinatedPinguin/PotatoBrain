@@ -84,12 +84,14 @@ observation, 0 on a blank value), `LatchAutomaton` (one last pair), `SlotMemory(
 memory, existing keys move to the newest slot and the oldest slot is evicted) and `FullStore` (every
 pair; the best observer). `mem_eval.evaluate` returns the fraction of correctly answered episodes;
 `mem_eval.evaluate_by_rewrite` returns `all`, `rewritten` and `kept` (effectiveness per group, `None`
-for an empty group). Both refuse `test` without `allow_test=True`.
+for an empty group). All three functions refuse `test` unless `experiment="EXP-NNN"` names an
+existing `docs/experiments/EXP-NNN-*.md` entry; tests pass `experiments_dir`.
 
 `mem_eval.shortcut_table(task, split, episodes)` scores the trivial shortcuts below and returns
 `random`, `reactive`, `first_pair`, `last_value`, `frequent_key`, `fixed_offset`, `latch`, `slot4`
-and `full`. Every control is built with the task's `keys` and `values`.
-`fixed_offset` is the best score over offsets `1 .. delay + spread + pairs + overwrites + 1`.
+and `full`. Every control is built with the task's `keys` and `values`. `fixed_offset` covers the
+offsets `1 .. delay + spread + pairs + overwrites + 1` in one `val` pass, and reports the
+`val`-selected offset on `split` (the maximum for `val`); selection never looks at `test`.
 
 | Shortcut | What it uses | Works at | Reduced by |
 |---|---|---|---|

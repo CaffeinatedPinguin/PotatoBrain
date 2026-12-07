@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import hashlib
+import tempfile
 import unittest
 
 from lab.env import SPLITS, derive_seed
@@ -126,7 +127,10 @@ class MemoryTaskTest(unittest.TestCase):
         self.assertRaises(ValueError, task.episode, "val", -1)
         for split in ("test", "nope"):
             self.assertRaises(ValueError, evaluate, task, FullStore(), split, 2)
-        self.assertEqual(evaluate(task, FullStore(), "test", 2, allow_test=True), 1.0)
+        with tempfile.TemporaryDirectory() as directory:
+            open(directory + "/EXP-000-memory.md", "w", encoding="utf-8").close()
+            self.assertEqual(evaluate(task, FullStore(), "test", 2, "EXP-000",
+                                      experiments_dir=directory), 1.0)
 
     def test_changing_the_queried_pair_changes_only_that_pair(self) -> None:
         episode = MemoryTask(1, 0).episode("val", 5)
