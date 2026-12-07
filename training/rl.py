@@ -42,6 +42,15 @@ def _forward(net: ActorCritic, x: torch.Tensor):
         values.append(net.value(output[0]).squeeze(-1))
     return torch.stack(logits), torch.stack(values)
 
+def _sequence(net: ActorCritic, x: torch.Tensor):
+    """The same values from one call over the whole sequence, for updates and evaluation.
+
+    Observations are already recorded there, so no per-tick loop is needed; it would only
+    overstate the cost of learning. ``rollout`` keeps stepping tick by tick, like a closed loop.
+    """
+    output, _ = net.net.gru(x)
+    return net.net.linear(output), net.value(output).squeeze(-1)
+
 def rollout(net: ActorCritic, x, generator: torch.Generator | None = None) -> np.ndarray:
     """Sample one action per tick and episode without gradients; ``(T, B)`` int64."""
     net.eval()
@@ -55,7 +64,7 @@ def greedy(net: ActorCritic, x) -> tuple[np.ndarray, float]:
     """Argmax actions ``(T, B)`` and the mean entropy of the same forward pass."""
     net.eval()
     with torch.no_grad():
-        logits, _ = _forward(net, _tensor(x))
+        logits, _ = _sequence(net, _tensor(x))
         log_probs = torch.log_softmax(logits, dim=-1)
         mean_entropy = float(-(log_probs.exp() * log_probs).sum(-1).mean())
     return logits.argmax(-1).numpy().astype(np.int64), mean_entropy
@@ -75,7 +84,7 @@ def update(net, optimizer, x, actions, rewards, gamma=0.99, entropy=0.01, value_
         [gamma ** (ticks - 1 - tick) for tick in range(ticks)], dtype=torch.float32
     ).unsqueeze(1)
     returns = discounts * rewards
-    logits, values = _forward(net, inputs)
+    logits, values = _sequence(net, inputs)
     log_probs = torch.log_softmax(logits, dim=-1)
     chosen = log_probs.gather(2, actions.unsqueeze(-1)).squeeze(-1)
     policy_loss = -(chosen * (returns - values).detach()).mean()
