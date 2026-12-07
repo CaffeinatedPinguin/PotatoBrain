@@ -6,7 +6,7 @@
 
 ## Question and threshold
 ## Setup
-Environment, agents, difficulty grid, training budget, replicates (at least 10).
+Environment, agents, difficulty grid, training budget, screening result that chose the finalists, final replicates (at least 10).
 ## Seeds
 Train, validation and test ranges.
 ## Result

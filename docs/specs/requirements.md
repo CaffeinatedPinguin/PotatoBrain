@@ -27,6 +27,7 @@ Interpretacja [wizji](vision.md). Cztery klasy są rozdzielne: **W** to wymagani
 | W16 | Bez push i merge bez zgody właściciela | §17 |
 | W17 | Naśladowanie, sygnały bez narzuconego znaczenia, umiejętności wieloetapowe, trwałe oznaczenia, przekazywanie i utrata wiedzy, odizolowane populacje | §13 |
 | W18 | Obserwator: podgląd na żywo, biografie, kronika, decyzje i użyte wspomnienia, sny, muzeum odkryć, odtwarzanie, kopie świata | §14 |
+| W19 | Dopuszczone heurystyki poznawcze: nawigacja, motoryka, analogia, dekompozycja, kompozycja działań, priorytetyzacja, przywoływanie doświadczeń, odrzucanie niemożliwego | §6 |
 
 ## Decyzje
 
@@ -39,7 +40,7 @@ PotatoBrain ([ADR 0003](../decisions/0003-start-from-scratch.md)).
 |---|---|---|
 | H1 | GRU 64 uczona nadzorowanie utrzymuje wskazówkę przez 20 i 60 ticków | EXP-001 |
 | H2 | W nowym labie ta sama GRU 64 nauczona nadzorowanie utrzymuje wskazówkę, a z samym RL od zera nie | EXP-002 (po EXP-001) |
-| H3 | Jawna pamięć daje zysk, którego sama GRU nie daje | EXP-003 |
+| H3 | Jawna pamięć daje zysk, którego sama GRU nie daje: (a) przy automatycznym zapisie, (b) gdy agent sam uczy się, co zapisać | EXP-003 |
 | H4 | 20 mieszkańców przy 10–20 tickach/s mieści się w budżecie CPU | benchmark na Wyse |
 | H5 | Modele do 1 mln parametrów wystarczą; duży model nie jest potrzebny (GRU 64 ma ich dużo mniej niż 100 tys.) | większy szczebel dopiero, gdy GRU 64 zawiedzie |
 | H6 | Homeostaza bez innych nagród nie prowadzi do całkowitej stagnacji | dopiero w świecie, nie w M1 |

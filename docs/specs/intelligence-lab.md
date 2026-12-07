@@ -31,6 +31,7 @@ jest światem: nie ma w nim populacji, fizjologii ani kultury.
 | Nowe umiejętności | liczba epizodów do progu po wcześniejszym treningu na innym zadaniu |
 | Zachowanie wiedzy | wynik na starym zadaniu przed i po nauce nowego |
 | Koszt | czas CPU na `act` i na krok uczenia, pamięć szczytowa; docelowo na Wyse |
+| Koszt planowania | czas i pamięć w funkcji długości planu, rozgałęzienia i liczby niedokończonych planów; na Wyse, przed wyborem architektury |
 
 ## Drabina agentów
 
@@ -41,7 +42,9 @@ zadania mogą iść równolegle.
 2. Skryptowy z jawną pamięcią i planerem (czyta tylko obserwacje).
 3. Zamrożona GRU 64 po pretreningu nadzorowanym.
 4. GRU 64 z uczeniem (RL).
-5. GRU 64 z jawną pamięcią.
+5. GRU 64 z jawną pamięcią, w dwóch osobnych wariantach:
+   - 5a: wskazówkę zapisuje automatycznie stała reguła; mierzy odczyt i użycie pamięci;
+   - 5b: agent sam uczy się, co i kiedy zapisać; flaga wskazówki jest dla niego zwykłym wejściem.
 6. Pamięć i planer.
 7. Model decyzyjny i inne architektury: tylko z uzasadnieniem w rejestrze.
 
@@ -52,9 +55,17 @@ zadania mogą iść równolegle.
   niż 0,2, środowisko jest nieważne.
 - Podziały `train`, `val`, `test` to rozłączne przestrzenie seedów. `test` uruchamia tylko
   zarejestrowany eksperyment.
-- Wniosek wymaga co najmniej 10 seedów inicjalizacji modelu; raport: mediana i przedział
-  bootstrap 95 %.
+- Przesiew: 3 seedy modelu, tylko na `val`; służy do odrzucania i wyboru kandydatów, nie do wniosków.
+- Finał: finaliści i ich punkt odniesienia, co najmniej 10 seedów na `test`; raport: mediana i
+  przedział bootstrap 95 %. Tylko to potwierdza lub odrzuca hipotezę.
 - Próg hipotezy zapisuje się przed uruchomieniem testu.
+
+## Po M1: kreatywne użycie przedmiotów
+
+Pamięć i planowanie nie wystarczą do oceny inteligencji, której oczekujemy od mieszkańców. Następne
+środowisko (E5) daje nieznany przedmiot o właściwościach, bez przeznaczenia, i problem, który można
+rozwiązać, wykorzystując te właściwości. Mierzy sukces na przedmiotach i zastosowaniach nieobecnych
+w treningu. Projekt powstaje po M1.
 
 ## Poza M1
 

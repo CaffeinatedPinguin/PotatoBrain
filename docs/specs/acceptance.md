@@ -13,6 +13,7 @@
 | A7 | Każdy wynik ma manifest pozwalający go powtórzyć |
 | A8 | Testy i bieg próbny trwają poniżej 5 minut na Ryzenie |
 | A9 | Każdy agent ma zmierzony czas na decyzję i pamięć szczytową |
+| A10 | Koszt planowania zmierzono na Wyse dla rosnącej długości planu i liczby planów, zanim wybrano architekturę |
 
 ## Zakończenie milestone'u
 
@@ -26,5 +27,5 @@ Wynik negatywny też zamyka milestone. Przeżywalność nie jest miarą intelige
 |---|---|
 | H1 | GRU 64 nadzorowana na E1: co najmniej 0,9 przy opóźnieniu 20 i 0,5 przy 60 |
 | H2 | H1 spełnione, a ta sama sieć z RL od losowych wag poniżej 0,5 przy opóźnieniu 20 |
-| H3 | pamięć jawna zamyka na E1 przy 60 co najmniej połowę luki `1 − wynik GRU`; nie dotyczy, gdy GRU ma co najmniej 0,9 |
+| H3 | pamięć jawna zamyka na E1 przy 60 co najmniej połowę luki `1 − wynik GRU`, osobno dla 5a i 5b; nie dotyczy, gdy GRU ma co najmniej 0,9 |
 | H4 | 20 agentów przy 10 i 20 tickach/s: decyzja i uczenie zużywają najwyżej połowę średniego budżetu; reszta zostaje dla świata, planowania i snu, mierzonych dopiero w świecie |

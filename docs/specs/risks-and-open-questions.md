@@ -11,7 +11,7 @@
 | S5 | „Pokaż wykorzystane wspomnienia” (§14) a nieprzejrzysty stan GRU | pokazywać tylko jawnie odczytane wpisy pamięci; o stanie GRU nic nie twierdzić |
 | S6 | Epoki bez resetu a sieć o stałym wejściu | wersjonowany schemat obserwacji i akcji oraz test regresji przy każdej migracji |
 | S7 | Wspólne modele a indywidualność (W8) | wspólne wagi dozwolone, stan i pamięć zawsze osobne; test izolacji między agentami |
-| S8 | Heurystyczny planer jako baseline a zakaz narzucania strategii | planer skryptowy jest linijką w labie; do świata mogą trafić tylko heurystyki z §6, każda po pomiarze |
+| S8 | Heurystyczny planer jako baseline a zakaz narzucania strategii | planer skryptowy jest linijką w labie; w świecie dopuszczone są heurystyki z §6, w tym analogia, dekompozycja i kompozycja działań; bez heurystyk społecznych, technologicznych i strategii życia |
 | S9 | Duży model decyzyjny (Laya) a budżet CPU i kierunek małych modeli | nie w M1; najpierw sam benchmark kompatybilności, gdy drabina pokaże lukę |
 
 ## Ryzyka
@@ -20,7 +20,8 @@
 |---|---|---|
 | Zadanie da się rozwiązać bez badanej zdolności | fałszywy wniosek | kontrola: agent bez tej zdolności ma wynik losowy |
 | Strojenie na seedach testowych | zawyżone wyniki | test tylko z wpisem w rejestrze; użyty do strojenia blok jest wycofany |
-| Mało powtórzeń | szum brany za efekt | co najmniej 10 seedów modelu i przedział 95 % |
+| Mało powtórzeń | szum brany za efekt | przesiew tylko do wyboru kandydatów; wniosek wymaga co najmniej 10 seedów i przedziału 95 % |
+| Pamięć i planowanie wzięte za całą inteligencję | zły wybór architektury | po M1 test kreatywnego użycia nieznanego przedmiotu |
 | Porażka RL przypisana architekturze | odrzucenie dobrego modelu | najpierw test nadzorowany |
 | Efekt sufitu | nie widać różnic | siatka trudności aż do porażki najlepszego agenta |
 | Reward hacking, zapominanie | pozorny postęp | metryki zadania niezależne od nagrody; protokół retencji |
@@ -33,8 +34,8 @@ Każda ma rekomendację (A) i alternatywę (B). Nie blokują LAB-001.
 
 | # | Pytanie | A (rekomendacja) | B |
 |---|---|---|---|
-| O1 | Czym uczyć GRU w labie (przed LAB-004) | NumPy, własny mały kod; jeden runtime | PyTorch tylko offline; mniej własnego kodu, ale druga implementacja |
+| O1 | Trening i inferencja GRU (przed LAB-004) | trening offline w PyTorch na Ryzenie, na Wyse tani runtime wybrany pomiarem | własny trening i inferencja w NumPy, jeśli pomiar pokaże, że to prostsze |
 | O2 | Twardy limit CPU (50 % całej maszyny) | limit kontenera na 2 z 4 rdzeni | niższy limit, np. 1,6 rdzenia, z zapasem |
 | O3 | Wagi sieci w świecie | osobne na mieszkańca | wspólny rdzeń i osobna mała głowa |
-| O4 | Kiedy mierzyć Wyse | teraz, przed LAB-004 | po LAB-004, ale przed końcem M1 |
+| O4 | Dostęp do Wyse, potrzebny przed LAB-003 | właściciel uruchamia podane komendy | agent dostaje dostęp SSH |
 | O5 | Warunki świata (np. pogoda) | generowane lokalnie | z zewnętrznego źródła, z lokalnym zapasem |
