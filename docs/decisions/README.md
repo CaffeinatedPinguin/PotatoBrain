@@ -12,3 +12,4 @@ an experiment.
 | [0003](0003-start-from-scratch.md) | written from scratch; no old code or decisions | accepted |
 | [0004](0004-evaluation-protocol.md) | split seeds, pre-registered thresholds, 10 replicates | proposed |
 | [0005](0005-m1-on-the-development-machine.md) | all of M1 runs on the Ryzen 3700X; Wyse validation later | accepted |
+| [0006](0006-numpy-and-pytorch-cpu.md) | pinned NumPy and CPU PyTorch in Docker; training apart from runtime | accepted |

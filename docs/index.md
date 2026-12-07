@@ -12,3 +12,5 @@
 | [architecture/overview.md](architecture/overview.md) | target boundaries and invariants |
 | [decisions/README.md](decisions/README.md) | decision records |
 | [experiments/README.md](experiments/README.md) | experiment registry |
+| [runbooks/lab-002-gru-benchmark.md](runbooks/lab-002-gru-benchmark.md) | how to run the GRU inference benchmark |
+| [results/lab-002-ryzen.md](results/lab-002-ryzen.md) | measured GRU inference on the development machine |
