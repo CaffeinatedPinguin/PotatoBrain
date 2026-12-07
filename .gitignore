@@ -3,3 +3,4 @@ __pycache__/
 .env
 lab/runs/
 bench/runs/
+training/runs/
