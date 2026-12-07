@@ -234,3 +234,47 @@ To nie zastępuje pilota wydajności z punktu 2.
 | L1 | próg zauważalnego spadku 0,8, porażka 0,5 |
 | L2 | pierwsza fala rusza teraz, równolegle z LAB-006 |
 | L3 | GRU 32, 64, 128 i 256, etapami: najpierw GRU 64 i pomiary kosztu, potem pozostałe w interesujących zakresach |
+
+## Zapisane pytania badawcze (właściciel, 2026-12-07)
+
+To zapis kierunków. Żaden nie zmienia trwających ani zarejestrowanych protokołów, a każdy nowy eksperyment
+jest przedstawiany do akceptacji po kalibracji.
+
+### Pamięć jawna na trudnym szczeblu
+
+H3 zostaje bez zmian (przy suficie GRU na E1 wynik to „nie dotyczy”, czyli nierozstrzygnięte). Osobny
+eksperyment porównuje GRU z pamięcią jawną na szczeblu G-1, na którym GRU realnie spada. Miary równorzędne:
+skuteczność, liczba doświadczeń do progu, czas CPU (treningu i decyzji) i koszt pamięci.
+
+Zerowanie pamięci albo stanu GRU przed pytaniem to diagnostyka, nie samodzielny dowód: sztuczny reset może
+wprowadzić sieć w stan spoza rozkładu treningowego. Wniosek o użyciu pamięci wymaga też drugiego,
+niezależnego sprawdzenia, np. podmiany zawartości pamięci na inną, poprawną wartość z innego epizodu (agent
+powinien pójść za nią) albo porównania z siecią trenowaną z wyłączonym zapisem.
+
+### Szybkość uczenia jako osobna miara
+
+Dwie architektury ze 100 % mogą mieć bardzo różną użyteczność. Aktualizacje i interakcje do progu (z odsetkiem
+seedów, które go osiągnęły) są raportowane obok skuteczności i mogą być pytaniem eksperymentu same w sobie.
+Mieszkaniec uczy się z ograniczonej liczby przeżytych doświadczeń.
+
+### Generalizacja długości pamięci
+
+Później: opóźnienia dłuższe niż treningowe oraz porównanie treningu na stałym opóźnieniu z treningiem na
+zmiennych. Punkt wyjścia z EXP-001 (opisowy): przy opóźnieniu 90 modele trenowane na 20 mają medianę 0,83
+(przedział 0,66–1,00).
+
+### Stabilność numeryczna przy ciągłym działaniu (propozycja testu)
+
+Pytanie: czy różnice PyTorch–NumPy pochodzą z eksportu, z precyzji obliczeń czy z dynamiki sieci.
+
+- Wytrenowane checkpointy, strumień obserwacji bez resetu stanu: 1000, 10 000 i 100 000 ticków, z pytaniami
+  w stałych odstępach.
+- Cztery przebiegi na tych samych wejściach: NumPy float32, PyTorch float32, NumPy float64, PyTorch float64.
+  Porównujemy stany ukryte, logity i decyzje w funkcji liczby ticków.
+- Rozstrzyganie przyczyny:
+  - **eksport:** NumPy64 i PyTorch64 się rozjeżdżają (ta sama precyzja, inna implementacja);
+  - **precyzja:** 64-bitowe są zgodne, a 32-bitowe odchodzą od nich;
+  - **dynamika:** w float64 mikrozaburzenie stanu początkowego (rzędu 1e-7) rośnie z czasem zamiast zanikać.
+- Raport: pierwszy tick z różnicą powyżej 1e-4, pierwsza niezgodna decyzja, wzrost różnicy z czasem.
+- Ograniczenie: sieci trenowane na krótkich epizodach mogą bez resetu wyjść poza rozkład treningowy; to część
+  wyniku, istotna dla mieszkańców, a nie powód do dodania resetów.
