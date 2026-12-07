@@ -4,7 +4,7 @@ The report holds the normalized accuracy against the same reference agents as
 ``training.e1_eval`` and interventions on the same episodes: ``memory_reset`` and
 ``hidden_reset`` zero the memory or the GRU state just before the query tick, while
 ``memory_swap`` replaces the memory with a donor episode's real memory; 5b also reports the
-observational mean gate on cue and distractor ticks.  ``parity`` compares the NumPy runtime
+observational mean gate on cue, distractor and query ticks.  ``parity`` compares the NumPy runtime
 with PyTorch: every decision must agree (ADR 0008), NaN/Inf is an error and a difference above
 1e-4 is reported but does not fail.  The CLI refuses ``test`` unless ``training.guard`` allows
 it and never prints a traceback.
@@ -46,7 +46,7 @@ def _run(policy, x: np.ndarray, targets: np.ndarray, intervention: str | None = 
         raise ValueError(f"unknown intervention {intervention!r}")
     ticks, _, _ = x.shape
     hidden, memory_state = policy.start(x.shape[1])
-    cue, distractor, outputs = [], [], None
+    cue, distractor, query, outputs = [], [], [], None
     for tick in range(ticks):
         if tick == ticks - 1:
             if intervention == "memory_reset":
@@ -58,11 +58,13 @@ def _run(policy, x: np.ndarray, targets: np.ndarray, intervention: str | None = 
             cue.extend(gate[x[tick, :, 4] > 0.5].tolist())
             mask = (x[tick, :, 4] < 0.5) & (x[tick, :, 5] < 0.5)
             distractor.extend(gate[mask].tolist())
+            query.extend(gate[x[tick, :, 5] > 0.5].tolist())
         outputs, hidden, memory_state = policy.step(x[tick], hidden, memory_state)
     accuracy = float(np.mean(np.argmax(outputs, axis=1) == targets))
     gates = None
     if policy.variant == "5b":
-        gates = {"gate_cue": _mean(cue), "gate_distractor": _mean(distractor)}
+        gates = {"gate_cue": _mean(cue), "gate_distractor": _mean(distractor),
+                 "gate_query": _mean(query)}
     return accuracy, gates
 
 
@@ -82,17 +84,20 @@ def _donors(targets: np.ndarray) -> list[int]:
 
 
 def _memory_swap(policy, x: np.ndarray, targets: np.ndarray) -> dict:
-    """Swap each query-tick memory for a donor's real memory; the GRU state stays unchanged."""
+    """Swap each query-tick memory for a donor's real memory after the write, before the GRU."""
     ticks, episodes, _ = x.shape
     donors = _donors(targets)
     hidden, memory_state = policy.start(episodes)
     for tick in range(ticks):
+        replace = None
         if tick == ticks - 1:
             before = memory_state.copy()
+            replace = before.copy()
             for index, donor in enumerate(donors):
                 if donor >= 0:
-                    memory_state[index] = before[donor]
-        outputs, hidden, memory_state = policy.step(x[tick], hidden, memory_state)
+                    replace[index] = before[donor]
+        outputs, hidden, memory_state = policy.step(x[tick], hidden, memory_state,
+                                                    replace_memory=replace)
     actions = np.argmax(outputs, axis=1)
     included = [i for i, donor in enumerate(donors) if donor >= 0]
     follow = sum(int(actions[i] == targets[donors[i]]) for i in included)
@@ -225,6 +230,7 @@ def main(argv: list[str] | None = None, experiments_dir=None) -> int:
             },
             "gate_cue": None if gates is None else gates["gate_cue"],
             "gate_distractor": None if gates is None else gates["gate_distractor"],
+            "gate_query": None if gates is None else gates["gate_query"],
             "parity": parity,
             "passed": bool(parity["disagreements"] == 0),
         }

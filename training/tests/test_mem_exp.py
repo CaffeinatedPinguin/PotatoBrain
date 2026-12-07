@@ -3,9 +3,12 @@
 from __future__ import annotations
 
 import contextlib, hashlib, io, json, pathlib, tempfile, unittest
+from types import SimpleNamespace
 
 import numpy as np
 
+from runtime import memory
+from runtime.tests.test_memory import weights as runtime_weights
 from training import data, mem_exp_summary
 
 try:
@@ -23,9 +26,11 @@ class MemoryOnlyPolicy:
     def start(self, agents: int):
         return np.zeros((agents, 64), np.float32), np.zeros((agents, 4), np.float32)
 
-    def step(self, observations, hidden, memory):
+    def step(self, observations, hidden, memory, replace_memory=None):
         observations = np.asarray(observations, np.float32)
         memory = np.where(observations[:, 4:5] > 0.5, observations[:, :4], memory)
+        if replace_memory is not None:
+            memory = np.asarray(replace_memory, np.float32)
         return memory.copy(), hidden, memory
 
 
@@ -35,7 +40,7 @@ class MemoryIgnoringPolicy:
     def start(self, agents: int):
         return np.zeros((agents, 64), np.float32), np.zeros((agents, 4), np.float32)
 
-    def step(self, observations, hidden, memory):
+    def step(self, observations, hidden, memory, replace_memory=None):
         return np.zeros((len(observations), 4), np.float32), hidden, memory
 
 
@@ -51,6 +56,50 @@ class MemorySwapTest(unittest.TestCase):
         self.assertEqual(result["other"], 0.0)
         self.assertAlmostEqual(sum(result[name] for name in
                                    ("follow_donor", "keep_own", "other")), 1.0)
+
+    def test_5b_swap_is_not_erased_by_the_query_write(self) -> None:
+        values = runtime_weights("5b")
+        values["gate_weight_x"] = np.array([0, 0, 0, 0, 30, 30], np.float32)
+        values["gate_weight_h"][:] = 0
+        values["gate_bias"] = np.array(0, np.float32)
+        x, targets = data.batch("val", 0, 32, 3)
+        ticks, episodes, _ = x.shape
+        policy = memory.Policy(values)
+        hidden, state = policy.start(episodes)
+        for tick in range(ticks - 1):
+            _, hidden, state = policy.step(x[tick], hidden, state)
+        before = state.copy()
+        self.assertGreater(float(policy.gate(x[-1], hidden).min()), 0.999)
+
+        class Spy:
+            def __init__(self, inner):
+                self.inner, self.last = inner, None
+
+            def step(self, inputs, hidden):
+                self.last = np.array(inputs, dtype=np.float32)
+                return self.inner.step(inputs, hidden)
+
+        swapped = memory.Policy(values)
+        spy = Spy(swapped._step)
+        swapped._step = spy
+        mem_e1_eval._memory_swap(swapped, x, targets)
+        donors = np.asarray(mem_e1_eval._donors(targets))
+        expected = before.copy()
+        expected[donors >= 0] = before[donors[donors >= 0]]
+        np.testing.assert_array_equal(spy.last[:, 6:], expected)
+        self.assertGreater(float(np.abs(expected).max()), 0.0)
+
+    def test_gate_query_uses_the_query_tick(self) -> None:
+        policy = SimpleNamespace(
+            variant="5b",
+            start=lambda n: (np.zeros((n, 64), np.float32), np.zeros((n, 4), np.float32)),
+            gate=lambda x, h: (0.2 + 0.6 * x[:, 5:6]).astype(np.float32),
+            step=lambda x, h, m: (np.zeros((len(x), 4), np.float32), h, m))
+        x, targets = data.batch("val", 0, 8, 3)
+        _, gates = mem_e1_eval._run(policy, x, targets)
+        for name, value in (("gate_cue", 0.2), ("gate_distractor", 0.2),
+                            ("gate_query", 0.8)):
+            self.assertAlmostEqual(gates[name], value)
 
     def test_memory_ignoring_agent_keeps_its_own_answers(self) -> None:
         x, targets = data.batch("val", 0, 32, 3)
@@ -120,7 +169,8 @@ def write_run(root: pathlib.Path, variant: str, delay: int, seed: int, value: fl
                        "tolerance_exceeded": False, "output_max_abs": 1e-5,
                        "hidden_max_abs": 1e-5, "memory_max_abs": 0.0},
             "gate_cue": 0.5 if variant == "5b" else None,
-            "gate_distractor": 0.1 if variant == "5b" else None}
+            "gate_distractor": 0.1 if variant == "5b" else None,
+            "gate_query": 0.7 if variant == "5b" else None}
 
     for unseen in ([delay] if delay != 20 else [delay, 10, 40, 90]):
         (directory / f"eval-d{unseen}.json").write_text(json.dumps(report(unseen)),
@@ -162,15 +212,24 @@ class SummaryTest(unittest.TestCase):
             for seed in range(5):
                 write_run(runs, "5a", 60, seed, 1.0)
                 write_run(runs, "5b", 60, seed, 0.5)
+            write_run(runs, "5a", 20, 0, 0.6)
             write_baseline(baseline, 0.8)
             code, payload, out, _, stderr = self._summary(runs, baseline, "val")
             self.assertEqual(code, 0, stderr)
-            self.assertEqual(payload["H3"], {"5a": "confirmed", "5b": "rejected"})
+            self.assertEqual(payload["H3"], {"5a": None, "5b": None})
             self.assertEqual(payload["memory_swap"]["5a-d60"]["follow_donor"]["median"],
                              0.5)
-            self.assertTrue(out.read_text(encoding="utf-8").startswith("# EXP-003"))
+            text = out.read_text(encoding="utf-8")
+            self.assertTrue(text.startswith("# EXP-003"))
+            self.assertIn("not decided on val", text)
+            self.assertIn("5a-d10", text)
+            self.assertIn("gate_query", text)
+            self.assertEqual(payload["gates"]["5b-d60"]["gate_query"]["median"], 0.7)
             self.assertEqual((payload["parameters"]["5a-d60"]["median"],
                               payload["memory_bytes"]["5a-d60"]["median"]), (1000.0, 16.0))
+            test_payload = mem_exp_summary.summarize(
+                mem_exp_summary.load([str(runs)]), "test", [0.8])
+            self.assertEqual(test_payload["H3"], {"5a": "confirmed", "5b": "rejected"})
 
     def test_test_split_refusals_write_nothing(self) -> None:
         cases = {

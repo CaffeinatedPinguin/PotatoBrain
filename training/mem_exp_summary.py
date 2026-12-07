@@ -329,7 +329,7 @@ def summarize(runs: list[Run], split: str, baseline: list[float]) -> dict:
                 for name in SWAP_FIELDS:
                     if _number(item.get(name)):
                         bucket[name].append(float(item[name]))
-            for name in ("gate_cue", "gate_distractor"):
+            for name in ("gate_cue", "gate_distractor", "gate_query"):
                 if _number(report.get(name)):
                     gates.setdefault(cell, {}).setdefault(name, []).append(float(report[name]))
             parity = report.get("parity")
@@ -391,6 +391,7 @@ def summarize(runs: list[Run], split: str, baseline: list[float]) -> dict:
                 for (v, d), bucket in sorted(export.items())},
             "exceeded": exceeded},
         "H3": {variant: h3(baseline, entries.get(f"{variant}-d{H3_DELAY}"))
+               if split == "test" else None
                for variant in VARIANTS},
     }
 
@@ -402,6 +403,11 @@ def markdown(payload: dict) -> str:
              "## Cells", "", "| cell | n | median | ci_low | ci_high |",
              "|---|---|---|---|---|"]
     for name, entry in payload["cells"].items():
+        lines.append(f"| {name} | {entry['n']} | {entry['median']:.4f} "
+                     f"| {entry['ci_low']:.4f} | {entry['ci_high']:.4f} |")
+    lines += ["", "## Unseen delays", "",
+              "| cell | n | median | ci_low | ci_high |", "|---|---|---|---|---|"]
+    for name, entry in payload["unseen_delays"].items():
         lines.append(f"| {name} | {entry['n']} | {entry['median']:.4f} "
                      f"| {entry['ci_low']:.4f} | {entry['ci_high']:.4f} |")
     lines += ["", "## Interventions (median)", "",
@@ -434,8 +440,17 @@ def markdown(payload: dict) -> str:
     for name, entry in payload["export"]["cells"].items():
         lines.append(f"| {name} | {entry['decisions']} | {entry['disagreements']} "
                      f"| {entry['tolerance_exceeded']} |")
+    lines += ["", "## Gates (5b)", "",
+              "| cell | gate_cue | gate_distractor | gate_query |",
+              "|---|---|---|---|"]
+    for name, entry in payload["gates"].items():
+        cells = "".join(f" {entry[field]['median']:.4f} |" if field in entry else " n/a |"
+                        for field in ("gate_cue", "gate_distractor", "gate_query"))
+        lines.append(f"| {name} |{cells}")
     lines += ["", "## H3", ""]
-    lines += [f"- {variant}: {verdict}" for variant, verdict in payload["H3"].items()]
+    for variant, verdict in payload["H3"].items():
+        label = verdict if verdict is not None else f"not decided on {payload['split']}"
+        lines.append(f"- {variant}: {label}")
     return "\n".join(lines) + "\n"
 
 

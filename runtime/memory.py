@@ -195,7 +195,8 @@ class Policy:
                   + hidden @ self._params["gate_weight_h"] + self._params["gate_bias"])
         return _sigmoid(values).astype(np.float32)
 
-    def step(self, observations, hidden, memory) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    def step(self, observations, hidden, memory, replace_memory=None
+             ) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
         observations = np.asarray(observations, dtype=np.float32)
         hidden = np.asarray(hidden, dtype=np.float32)
         memory = np.asarray(memory, dtype=np.float32)
@@ -209,6 +210,10 @@ class Policy:
         else:
             gate = self.gate(observations, hidden)[:, None]
             memory = gate * observations[:, :MEMORY] + (np.float32(1.0) - gate) * memory
+        if replace_memory is not None:
+            memory = np.asarray(replace_memory, dtype=np.float32)
+            if memory.shape != (agents, MEMORY):
+                raise ValueError(f"replace_memory must have shape ({agents}, {MEMORY})")
         outputs, hidden = self._step.step(np.concatenate([observations, memory], axis=1), hidden)
         return outputs, hidden, memory
 
