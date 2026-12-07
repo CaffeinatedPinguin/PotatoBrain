@@ -1,4 +1,4 @@
-"""Versioned GRU-64 checkpoints: one pickle-free ``.npz`` file with JSON metadata."""
+"""Versioned GRU checkpoints: one pickle-free ``.npz`` file with JSON metadata."""
 
 from __future__ import annotations
 
@@ -11,6 +11,7 @@ import numpy as np
 FORMAT = "ala-gru"
 VERSION = 1
 HIDDEN = 64
+ALLOWED_HIDDEN = (32, 64, 128, 256)
 DTYPE = "float32"
 GATE_ORDER = ["r", "z", "n"]
 RESET = "zeros"
@@ -21,26 +22,32 @@ class CheckpointError(ValueError):
     """A checkpoint is missing, malformed or inconsistent with its metadata."""
 
 
-def _shape(key: str, inputs: int, outputs: int) -> tuple[int, ...]:
+def _allowed_hidden(hidden: int) -> int:
+    if hidden not in ALLOWED_HIDDEN:
+        raise CheckpointError(f"hidden must be one of {ALLOWED_HIDDEN}, got {hidden}")
+    return hidden
+
+
+def _shape(key: str, inputs: int, outputs: int, hidden: int) -> tuple[int, ...]:
     if key == "weight_ih":
-        return (3 * HIDDEN, inputs)
+        return (3 * hidden, inputs)
     if key == "weight_hh":
-        return (3 * HIDDEN, HIDDEN)
+        return (3 * hidden, hidden)
     if key in ("bias_ih", "bias_hh"):
-        return (3 * HIDDEN,)
+        return (3 * hidden,)
     if key == "weight_out":
-        return (outputs, HIDDEN)
+        return (outputs, hidden)
     return (outputs,)
 
 
-def _check_arrays(arrays: dict, inputs: int, outputs: int) -> None:
+def _check_arrays(arrays: dict, inputs: int, outputs: int, hidden: int) -> None:
     for key in KEYS:
         array = arrays[key]
         if not isinstance(array, np.ndarray):
             raise CheckpointError(f"{key} must be a numpy array")
         if array.dtype != np.float32:
             raise CheckpointError(f"{key} must be float32, got {array.dtype}")
-        expected = _shape(key, inputs, outputs)
+        expected = _shape(key, inputs, outputs, hidden)
         if array.shape != expected:
             raise CheckpointError(f"{key} must have shape {expected}, got {array.shape}")
         if not np.isfinite(array).all():
@@ -66,19 +73,18 @@ def _read_meta(raw: np.ndarray) -> dict:
     return meta
 
 
-def _check_meta(meta: dict) -> tuple[int, int]:
+def _check_meta(meta: dict) -> tuple[int, int, int]:
     expected = {"format": FORMAT, "dtype": DTYPE, "gate_order": GATE_ORDER, "reset": RESET}
     for name, value in expected.items():
         if meta.get(name) != value:
             raise CheckpointError(f"meta {name} must be {value!r}, got {meta.get(name)!r}")
     if _meta_int(meta, "version") != VERSION:
         raise CheckpointError(f"meta version must be {VERSION}")
-    if _meta_int(meta, "hidden") != HIDDEN:
-        raise CheckpointError(f"meta hidden must be {HIDDEN}")
+    hidden = _allowed_hidden(_meta_int(meta, "hidden"))
     inputs, outputs = _meta_int(meta, "inputs"), _meta_int(meta, "outputs")
     if inputs < 1 or outputs < 1:
         raise CheckpointError("meta inputs and outputs must be at least 1")
-    return inputs, outputs
+    return inputs, outputs, hidden
 
 
 def save(path, weights: dict) -> None:
@@ -86,19 +92,22 @@ def save(path, weights: dict) -> None:
     if not isinstance(weights, dict) or set(weights) != set(KEYS):
         raise CheckpointError(f"weights must have exactly the keys {KEYS}")
     weight_ih, weight_out = weights["weight_ih"], weights["weight_out"]
-    if not isinstance(weight_ih, np.ndarray) or weight_ih.ndim != 2 or weight_ih.shape[0] != 3 * HIDDEN:
-        raise CheckpointError("weight_ih must have shape (192, inputs)")
-    if not isinstance(weight_out, np.ndarray) or weight_out.ndim != 2 or weight_out.shape[1] != HIDDEN:
-        raise CheckpointError("weight_out must have shape (outputs, 64)")
+    if (not isinstance(weight_ih, np.ndarray) or weight_ih.ndim != 2
+            or weight_ih.shape[0] % 3 != 0):
+        raise CheckpointError("weight_ih must have shape (3 * hidden, inputs)")
+    hidden = _allowed_hidden(int(weight_ih.shape[0] // 3))
+    if (not isinstance(weight_out, np.ndarray) or weight_out.ndim != 2
+            or weight_out.shape[1] != hidden):
+        raise CheckpointError(f"weight_out must have shape (outputs, {hidden})")
     inputs, outputs = int(weight_ih.shape[1]), int(weight_out.shape[0])
     if inputs < 1 or outputs < 1:
         raise CheckpointError("inputs and outputs must be at least 1")
-    _check_arrays(weights, inputs, outputs)
+    _check_arrays(weights, inputs, outputs, hidden)
     meta = {
         "format": FORMAT,
         "version": VERSION,
         "inputs": inputs,
-        "hidden": HIDDEN,
+        "hidden": hidden,
         "outputs": outputs,
         "dtype": DTYPE,
         "gate_order": list(GATE_ORDER),
@@ -134,11 +143,11 @@ def load(path) -> dict:
                         f"extra={sorted(names - wanted)}"
                     )
                 meta = _read_meta(archive["meta"])
-                inputs, outputs = _check_meta(meta)
+                inputs, outputs, hidden = _check_meta(meta)
                 arrays = {key: archive[key] for key in KEYS}
     except CheckpointError:
         raise
     except Exception as exc:
         raise CheckpointError(f"cannot read checkpoint {path!r}: {exc}") from exc
-    _check_arrays(arrays, inputs, outputs)
+    _check_arrays(arrays, inputs, outputs, hidden)
     return arrays

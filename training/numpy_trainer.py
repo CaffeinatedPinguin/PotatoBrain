@@ -1,8 +1,10 @@
-"""Minimal reference GRU-64 trainer: one forward and one backward pass in NumPy.
+"""Minimal frozen-reference GRU-64 trainer: one forward and one backward pass in NumPy.
 
-The equations are the ones in ``bench/gru.py``; this module only adds manual BPTT and
-``torch.optim.Adam`` arithmetic for the last-tick cross-entropy loss. There is no
-autograd and no layering: it exists to check the PyTorch candidate.
+Only GRU 64 is supported: the module is kept as the regression reference for the default
+size, and any other hidden size is refused before training. The equations are the ones in
+``bench/gru.py``; this module only adds manual BPTT and ``torch.optim.Adam`` arithmetic for
+the last-tick cross-entropy loss. There is no autograd and no layering: it exists to check
+the PyTorch candidate.
 """
 
 from __future__ import annotations
@@ -17,12 +19,18 @@ EPS = 1e-8
 KEYS = ("weight_ih", "weight_hh", "bias_ih", "bias_hh", "weight_out", "bias_out")
 
 
+def _check_hidden(weights: dict) -> None:
+    if int(weights["weight_hh"].shape[1]) != HIDDEN:
+        raise ValueError(f"numpy_trainer supports hidden {HIDDEN} only")
+
+
 def _sigmoid(values: np.ndarray) -> np.ndarray:
     return np.float32(1.0) / (np.float32(1.0) + np.exp(-values))
 
 
 def _forward(weights: dict, x: np.ndarray):
     """Run the whole batch through time; return last-tick logits and the cache."""
+    _check_hidden(weights)
     ticks, agents, _ = x.shape
     width = 3 * HIDDEN
     gate_x = (
@@ -101,6 +109,7 @@ class Trainer:
     """Adam over a private copy of ``weights``; identical steps to ``torch.optim.Adam``."""
 
     def __init__(self, weights: dict, lr: float) -> None:
+        _check_hidden(weights)
         self._weights = {
             key: np.array(weights[key], dtype=np.float32, copy=True) for key in KEYS
         }

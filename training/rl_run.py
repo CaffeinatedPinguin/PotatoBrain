@@ -1,4 +1,4 @@
-"""Train the GRU-64 with actor-critic RL on E1, E2 or E2b and write a manifest.
+"""Train the GRU with actor-critic RL on E1, E2 or E2b and write a manifest.
 
 ``python -m training.rl_run --task e1|e2|e2b --delay N ... --out DIR`` writes only the policy
 checkpoint and a manifest.  Data generation, rollout, update and evaluation are timed
@@ -22,6 +22,8 @@ UNKNOWN = "unknown"
 TASKS = ("e1", "e2", "e2b")
 INPUTS = 6
 OUTPUTS = 4
+HIDDEN = 64
+ALLOWED_HIDDEN = (32, 64, 128, 256)
 
 def _parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="python -m training.rl_run", description=__doc__)
@@ -31,6 +33,7 @@ def _parser() -> argparse.ArgumentParser:
                         help="E2b only: number of ticks that can be rewarded")
     parser.add_argument("--first", type=int, default=0,
                         help="E2b only: first tick that can be rewarded")
+    parser.add_argument("--hidden", type=int, default=HIDDEN, choices=ALLOWED_HIDDEN)
     parser.add_argument("--seed", type=int, default=0)
     parser.add_argument("--updates", type=int, default=200)
     parser.add_argument("--batch", type=int, default=64)
@@ -52,6 +55,7 @@ def _parser() -> argparse.ArgumentParser:
 def _problem(args: argparse.Namespace) -> str | None:
     """The first configuration error, or None; checked before anything is created."""
     checks = (
+        (args.hidden in ALLOWED_HIDDEN, f"hidden must be one of {ALLOWED_HIDDEN}"),
         (args.delay >= 0 and args.seed >= 0 and args.updates >= 1 and args.batch >= 1,
          "delay/seed must be non-negative and updates/batch positive"),
         (args.threads >= 1 and args.eval_every >= 1 and args.val_episodes >= 1,
@@ -70,6 +74,11 @@ def _problem(args: argparse.Namespace) -> str | None:
     )
     return next((message for ok, message in checks if not ok), None)
 
+def _parameter_count(weights: dict) -> int:
+    """Number of learned numbers in the exported policy."""
+    return int(sum(array.size for array in weights.values()))
+
+
 def _measure(args: argparse.Namespace) -> tuple[dict, dict]:
     """Run the training loop and return ``(manifest, weights)``; writes nothing."""
     from bench import run as bench_run
@@ -82,7 +91,7 @@ def _measure(args: argparse.Namespace) -> tuple[dict, dict]:
 
     torch.set_num_threads(args.threads)
     versions = {"numpy": np.__version__, "torch": torch.__version__}
-    weights = init.init_weights(args.seed, INPUTS, OUTPUTS)
+    weights = init.init_weights(args.seed, INPUTS, OUTPUTS, args.hidden)
     net = rl.ActorCritic(weights)
     optimizer = torch.optim.Adam(net.parameters(), lr=args.lr)
     generator = torch.Generator().manual_seed(args.seed)
@@ -162,7 +171,7 @@ def _measure(args: argparse.Namespace) -> tuple[dict, dict]:
         "versions": versions,
         "config": {
             "task": args.task, "delay": args.delay, "decisions": args.decisions,
-            "first": args.first,
+            "first": args.first, "hidden": args.hidden,
             "seed": args.seed, "updates": args.updates,
             "batch": args.batch, "lr": args.lr, "gamma": args.gamma, "entropy": args.entropy,
             "value_coef": args.value_coef, "threads": args.threads,
@@ -170,6 +179,8 @@ def _measure(args: argparse.Namespace) -> tuple[dict, dict]:
             "data_start": args.seed * 10_000_000,
             "target": args.target, "stop_at_target": bool(args.stop_at_target),
         },
+        "parameters": _parameter_count(weights),
+        "state_bytes": 4 * args.hidden,
         "effective_threads": int(torch.get_num_threads()),
         "updates_done": updates_done, "episodes": episodes, "env_steps": env_steps,
         "env_wall_s": env_s, "rollout_wall_s": rollout_s,

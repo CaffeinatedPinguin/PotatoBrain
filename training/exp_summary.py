@@ -114,6 +114,9 @@ def validate(runs: list[Run], split: str, require_rl: bool = False) -> list[str]
         if config.get("seed") != run.seed:
             problems.append(f"{tag}: config.seed {config.get('seed')!r} is not {run.seed}")
         if split == "test":
+            hidden = config.get("hidden", 64)
+            if hidden != 64:
+                problems.append(f"{tag}: config.hidden {hidden!r} is not 64")
             if config.get("updates") != PROTOCOL_UPDATES:
                 problems.append(f"{tag}: config.updates {config.get('updates')!r} "
                                 f"is not {PROTOCOL_UPDATES}")

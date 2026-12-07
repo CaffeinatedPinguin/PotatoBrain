@@ -15,7 +15,6 @@ from runtime import checkpoint, policy
 from training import model
 
 TOLERANCE = 1e-4
-HIDDEN = 64
 
 
 def _max_abs(lhs: np.ndarray, rhs: np.ndarray) -> float:
@@ -39,7 +38,7 @@ def compare(weights: dict, inputs: np.ndarray, resets: np.ndarray) -> dict:
     numpy_policy = policy.Policy(weights)
     net = model.from_weights(weights)
     hidden = numpy_policy.start(agents)
-    torch_hidden = torch.zeros(1, agents, HIDDEN)
+    torch_hidden = torch.zeros(1, agents, numpy_policy.hidden)
     output_max = hidden_max = 0.0
     with torch.no_grad():
         for tick in range(ticks):
