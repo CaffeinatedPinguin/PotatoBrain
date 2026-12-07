@@ -53,10 +53,11 @@ sześć z dziesięciu przebiegów przekracza 1e-4:
 | 106 | 2,1e-4 | 2,3e-4 | 1,6e-3 | 1,8e-3 |
 | 107 | 8,4e-4 | 1,1e-3 | 6,7e-4 | 4,5e-4 |
 
-**Wyjaśnienie (hipoteza zgodna z pomiarem):** obie implementacje float32 odchodzą od referencji float64 o ten
-sam rząd wielkości, więc źródłem nie jest sam eksport. Wytrenowana na długim opóźnieniu rekurencja wzmacnia błędy
-zaokrągleń. Rozstrzygnąć ma osobny test stabilności (propozycja w
-[planie eksperymentów granicznych](../specs/limit-experiments.md)).
+**Wyjaśnienie (hipoteza, niezweryfikowana):** obie implementacje float32 odchodzą od referencji float64 o ten
+sam rząd wielkości, co pasuje do narastania zaokrągleń w rekurencji wytrenowanej na długim opóźnieniu, a nie do
+błędu eksportu. Nie rozdzieliliśmy jednak zgodności pojedynczego kroku od narastania różnic w czasie. Zrobiłby to
+proponowany test stabilności z [planu eksperymentów granicznych](../specs/limit-experiments.md). Wpływu na
+skuteczność nie ma: wszystkie decyzje są zgodne.
 
 ## Koszt (orientacyjnie)
 
