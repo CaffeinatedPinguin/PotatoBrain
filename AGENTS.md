@@ -23,6 +23,21 @@ laboratory; no world is built yet.
 - Agents see observations only; rewards come from the task or from needs, never from behaviour such as exploring.
 - Owner-facing specs are Polish; agent docs, decisions, tasks and code are English.
 
+## Information value first (mandatory, every capability)
+
+Set by the owner on 2026-12-07: stop collecting more 100 % results that add no knowledge.
+
+- Before any experiment write: what new knowledge will it give, and is that worth the compute?
+- Minimal correctness tests, then raise difficulty aggressively on `val`: large parameter jumps first, denser
+  points only where performance drops. Also raise qualitative complexity, not only size.
+- Experiments that separate architectures come first.
+- An official matrix runs only after `val` has shown a range worth measuring. If every compared model is at the
+  ceiling there, do not run it without a written justification that the owner accepted.
+- Do not stop a screening at another 100 %. Keep apart limits of capacity, generalization, training budget and
+  learning method.
+- Spot low-value experiments yourself and propose a smaller or different scope.
+- This never edits a registered protocol and never drops a mandatory M1 criterion.
+
 ## Research validity (mandatory)
 
 Before designing, running, reporting or reviewing any experiment or research task, read and answer
