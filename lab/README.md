@@ -66,6 +66,24 @@ success, SPL and CPU columns are the median and `n` counts the seeds; `normalize
 `random` and reference. A directory with a repeated seed or manifests that disagree on split,
 episodes, commit, image or experiment is refused.
 
+## Memory family (G-1)
+
+`mem.MemoryTask(pairs, delay, overwrites=0, keys=32, values=4, jitter=8)` builds a key-value
+episode: `0..jitter` distractors, `pairs` pairs with distinct keys, `overwrites` pairs that give an
+already shown key a new value, `delay` distractors, then one query tick. The observation width is
+fixed at `keys + values + 2` on every rung: one-hot key, one-hot value, `is_pair`, `is_query`.
+Distractors look like pairs but carry `is_pair=0`. The query key is drawn uniformly from **all**
+shown keys, never only from the overwritten ones, so one overwrite cannot reveal the answer through
+recency; the reward is 1 only for the newest value of that key. `episode.rewritten` says whether the
+query key was overwritten.
+
+The controls in `mem_agents` see observations only: `RandomAgent(seed)`, `ReactiveAgent` (current
+observation, 0 on a blank value), `LatchAutomaton` (one last pair), `SlotMemory(slots=4)` (explicit
+memory, existing keys move to the newest slot and the oldest slot is evicted) and `FullStore` (every
+pair; the best observer). `mem_eval.evaluate` returns the fraction of correctly answered episodes;
+`mem_eval.evaluate_by_rewrite` returns `all`, `rewritten` and `kept` (effectiveness per group, `None`
+for an empty group). Both refuse `test` without `allow_test=True`.
+
 ## Manifest
 
 The output JSON has exactly these fields: `commit`, `dirty`, `image`, `experiment`, `python`,
