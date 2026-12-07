@@ -18,6 +18,15 @@ TOLERANCE = 1e-4
 HIDDEN = 64
 
 
+def _max_abs(lhs: np.ndarray, rhs: np.ndarray) -> float:
+    """Max abs difference, or ``inf`` when either side holds NaN or an infinity."""
+    with np.errstate(over="ignore", invalid="ignore"):
+        difference = np.abs(np.asarray(lhs, dtype=np.float64) - np.asarray(rhs, dtype=np.float64))
+    if not np.isfinite(difference).all():
+        return float("inf")
+    return float(difference.max())
+
+
 def compare(weights: dict, inputs: np.ndarray, resets: np.ndarray) -> dict:
     """Max abs difference over every tick and agent, same resets on both sides."""
     inputs = np.asarray(inputs, dtype=np.float32)
@@ -36,11 +45,11 @@ def compare(weights: dict, inputs: np.ndarray, resets: np.ndarray) -> dict:
         for tick in range(ticks):
             mask = torch.from_numpy(np.ascontiguousarray(resets[tick], dtype=bool))
             torch_hidden[0, mask] = 0
-            output, hidden = numpy_policy.step(inputs[tick], hidden, resets[tick])
+            logits, hidden = numpy_policy.step(inputs[tick], hidden, resets[tick])
             gru_out, torch_hidden = net.gru(torch.from_numpy(inputs[tick][None]), torch_hidden)
             reference = net.linear(gru_out[0]).numpy()
-            output_max = max(output_max, float(np.max(np.abs(output - reference))))
-            hidden_max = max(hidden_max, float(np.max(np.abs(hidden - torch_hidden[0].numpy()))))
+            output_max = max(output_max, _max_abs(logits, reference))
+            hidden_max = max(hidden_max, _max_abs(hidden, torch_hidden[0].numpy()))
     return {"output_max_abs": output_max, "hidden_max_abs": hidden_max}
 
 
@@ -81,7 +90,20 @@ def main(argv: list[str] | None = None) -> int:
                 pathlib.Path(args.checkpoint).read_bytes()
             ).hexdigest(),
         }
-        pathlib.Path(args.out).write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
+        finite = np.isfinite(result["output_max_abs"]) and np.isfinite(
+            result["hidden_max_abs"]
+        )
+        if not finite:
+            print(
+                "parity: FAILED non-finite difference "
+                f"output_max_abs={report['output_max_abs']!r} "
+                f"hidden_max_abs={report['hidden_max_abs']!r}",
+                file=sys.stderr,
+            )
+            return 1
+        pathlib.Path(args.out).write_text(
+            json.dumps(report, indent=2, allow_nan=False) + "\n", encoding="utf-8"
+        )
     except checkpoint.CheckpointError as exc:
         print(f"parity: invalid checkpoint {args.checkpoint}: {exc}", file=sys.stderr)
         return 2
