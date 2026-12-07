@@ -61,6 +61,20 @@ class E1EvalTest(unittest.TestCase):
             self.assertFalse(refused.exists())
             self.assertNotIn("Traceback", stderr.getvalue())
 
+    def test_gap_below_point_two_is_refused_without_a_file(self) -> None:
+        results = {"gru": {}, "random": {"accuracy": 0.8}, "reactive": {},
+                   "scripted_memory": {"accuracy": 0.9}}
+        with tempfile.TemporaryDirectory() as name:
+            tmp = pathlib.Path(name)
+            out, stderr = tmp / "e.json", io.StringIO()
+            with mock.patch.object(e1_eval, "_evaluate_all", return_value=results), \
+                    contextlib.redirect_stderr(stderr):
+                code = e1_eval.main([str(tmp / "c.npz"), "--delay", "3", "--split", "val",
+                                     "--episodes", "4", "--out", str(out)])
+            self.assertNotEqual(code, 0)
+            self.assertIn("scripted_memory - random", stderr.getvalue())
+            self.assertFalse(out.exists())
+
 
 @unittest.skipUnless(HAVE_TORCH, "torch is installed only in the training image")
 class DecisionsTest(unittest.TestCase):
@@ -95,8 +109,17 @@ class DecisionsTest(unittest.TestCase):
             model, out = tmp / "c.npz", tmp / "d.json"
             checkpoint.save(model, weights(seed=5))
             self.assertEqual(decisions.main([str(model), "--delay", "2", "--split", "val",
-                                             "--episodes", "8", "--out", str(out)]), 0)
-            self.assertIs(json.loads(out.read_text(encoding="utf-8"))["passed"], True)
+                                             "--episodes", "8", "--commit", "abc",
+                                             "--dirty", "no", "--image", "img",
+                                             "--experiment", "EXP-001",
+                                             "--out", str(out)]), 0)
+            report = json.loads(out.read_text(encoding="utf-8"))
+            self.assertIs(report["passed"], True)
+            for field in ("commit", "image", "dirty", "experiment", "delay",
+                          "checkpoint_sha256"):
+                self.assertIn(field, report)
+            self.assertEqual((report["commit"], report["image"], report["dirty"],
+                              report["experiment"]), ("abc", "img", "no", "EXP-001"))
             refused, stderr = tmp / "t.json", io.StringIO()
             infinite = {"episodes": 2, "disagreements": 0, "output_max_abs": float("inf"),
                         "hidden_max_abs": 0.0, "min_margin": float("inf")}

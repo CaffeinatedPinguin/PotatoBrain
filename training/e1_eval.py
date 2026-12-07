@@ -43,6 +43,14 @@ def _evaluate(agent, delay: int, split: str, episodes: int) -> dict:
     return {"accuracy": correct / episodes, "trace_sha256": trace.hexdigest(),
             "cpu_us_per_act": cpu_ns / acts / 1000.0, "peak_rss_kib": _peak_rss_kib()}
 
+def _evaluate_all(checkpoint_path, delay: int, split: str, episodes: int) -> dict:
+    """Run the frozen GRU and every control agent; the order keeps GRU's RSS first."""
+    agents = {"gru": GruAgent(policy.load_policy(checkpoint_path))}
+    agents.update({name: make_agent(name) for name in AGENTS})
+    return {name: _evaluate(agent, delay, split, episodes)
+            for name, agent in agents.items()}
+
+
 def _parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="python -m training.e1_eval", description=__doc__)
     parser.add_argument("checkpoint", help="path to an ala-gru checkpoint")
@@ -77,13 +85,14 @@ def main(argv: list[str] | None = None, experiments_dir=None) -> int:
         print(f"training.e1_eval: {problem}", file=sys.stderr)
         return 2
     try:
-        agents = {"gru": GruAgent(policy.load_policy(args.checkpoint))}
-        agents.update({name: make_agent(name) for name in AGENTS})
-        results = {name: _evaluate(agent, args.delay, args.split, args.episodes)
-                   for name, agent in agents.items()}
+        results = _evaluate_all(args.checkpoint, args.delay, args.split, args.episodes)
         random_accuracy = results["random"]["accuracy"]
         scripted_accuracy = results["scripted_memory"]["accuracy"]
         gap = scripted_accuracy - random_accuracy
+        if gap < 0.2:
+            print(f"training.e1_eval: scripted_memory - random = {gap:.3f} < 0.2",
+                  file=sys.stderr)
+            return 2
         results["gru"]["normalized"] = (
             (results["gru"]["accuracy"] - random_accuracy) / gap if gap else None)
         report = {"commit": args.commit, "image": args.image, "dirty": args.dirty,

@@ -94,8 +94,9 @@ def main(argv: list[str] | None = None, experiments_dir=None) -> int:
         if not (np.isfinite(result["output_max_abs"]) and np.isfinite(result["hidden_max_abs"])):
             print(f"training.decisions: non-finite difference {result!r}", file=sys.stderr)
             return 1
-        report = {**result, "delay": args.delay, "split": args.split, "start": args.start,
-                  "tolerance": TOLERANCE,
+        report = {**result, "commit": args.commit, "image": args.image, "dirty": args.dirty,
+                  "experiment": args.experiment, "delay": args.delay, "split": args.split,
+                  "start": args.start, "tolerance": TOLERANCE,
                   "checkpoint_sha256": hashlib.sha256(
                       pathlib.Path(args.checkpoint).read_bytes()).hexdigest()}
         report["passed"] = bool(result["disagreements"] == 0

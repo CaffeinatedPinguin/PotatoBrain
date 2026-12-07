@@ -21,6 +21,11 @@ RUN_NAME = re.compile(r"(supervised|rl)-d(\d+)-s(\d+)")
 EVAL_NAME = re.compile(r"eval-d(\d+)\.json")
 PROBE_FIELDS = {"probe": "probe_accuracy", "action": "action_accuracy",
                 "control": "control_probe_accuracy"}
+WALL_FIELDS = {"supervised": ("data_wall_s", "update_wall_s"),
+               "rl": ("env_wall_s", "rollout_wall_s", "update_wall_s")}
+REQUIRED_DELAYS = (5, 20, 60)
+UNSEEN_DELAYS = (10, 40, 90)
+PINNED = {"batch": 64, "lr": 0.01}
 
 
 @dataclass(frozen=True)
@@ -34,6 +39,7 @@ class Run:
     manifest: dict
     evals: dict[int, dict]
     probe: dict | None
+    decisions: dict | None
 
 
 def _number(value: object) -> bool:
@@ -72,9 +78,11 @@ def load(sources: list[str]) -> list[Run]:
                     raise ValueError(f"{eval_path}: not eval-d<N>.json")
                 evals[int(eval_match.group(1))] = _read(eval_path)
             probe_path = directory / "probe.json"
+            decisions_path = directory / "decisions.json"
             runs.append(Run(match.group(1), int(match.group(2)), int(match.group(3)),
                             directory, _read(path), evals,
-                            _read(probe_path) if probe_path.is_file() else None))
+                            _read(probe_path) if probe_path.is_file() else None,
+                            _read(decisions_path) if decisions_path.is_file() else None))
     return runs
 
 
@@ -82,11 +90,17 @@ def validate(runs: list[Run], split: str) -> list[str]:
     """Every reason the run set is not a complete, consistent official evaluation."""
     problems: list[str] = []
     seen: dict[tuple, Run] = {}
+    episodes: set = set()
     for run in runs:
         tag = f"{run.method}-d{run.delay}-s{run.seed}"
+        config = _config(run)
         for field in ("updates", "batch", "lr"):
-            if field not in _config(run):
+            if field not in config:
                 problems.append(f"{tag}: config.{field} is missing")
+        if config.get("delay") != run.delay:
+            problems.append(f"{tag}: config.delay {config.get('delay')!r} is not {run.delay}")
+        if config.get("seed") != run.seed:
+            problems.append(f"{tag}: config.seed {config.get('seed')!r} is not {run.seed}")
         if run.delay not in run.evals:
             problems.append(f"{tag}: missing eval-d{run.delay}.json")
         checkpoint = run.directory / "checkpoint.npz"
@@ -103,6 +117,8 @@ def validate(runs: list[Run], split: str) -> list[str]:
                    for delay, report in sorted(run.evals.items())]
         if run.probe is not None:
             reports.append(("probe.json", run.probe))
+        if run.decisions is not None:
+            reports.append(("decisions.json", run.decisions))
         for name, report in reports:
             if report.get("split") != split:
                 problems.append(f"{tag}/{name}: split {report.get('split')!r} is not {split!r}")
@@ -110,6 +126,8 @@ def validate(runs: list[Run], split: str) -> list[str]:
                     or report.get("checkpoint_sha256") != digest):
                 problems.append(
                     f"{tag}/{name}: checkpoint_sha256 differs from the manifest or checkpoint.npz")
+            if "episodes" in report:
+                episodes.add(report["episodes"])
         for delay, report in run.evals.items():
             agents = report.get("agents")
             gru = agents.get("gru") if isinstance(agents, dict) else None
@@ -124,6 +142,10 @@ def validate(runs: list[Run], split: str) -> list[str]:
                     problems.append(f"{tag}/eval-d{delay}.json: experiment is missing")
                 if report.get("dirty") != "no" or run.manifest.get("dirty") not in (None, "no"):
                     problems.append(f"{tag}: dirty={report.get('dirty')!r}, expected 'no'")
+        for name, report in (("probe.json", run.probe), ("decisions.json", run.decisions)):
+            if report is not None and report.get("delay") != run.delay:
+                problems.append(f"{tag}/{name}: delay {report.get('delay')!r} "
+                                f"is not training delay {run.delay}")
         if run.probe is not None:
             for field in PROBE_FIELDS.values():
                 if not _number(run.probe.get(field)):
@@ -134,6 +156,39 @@ def validate(runs: list[Run], split: str) -> list[str]:
             if split == "test" and (not isinstance(run.probe.get("experiment"), str)
                                     or not run.probe["experiment"]):
                 problems.append(f"{tag}/probe.json: experiment is missing")
+        if split == "test":
+            if run.method == "supervised" and run.probe is None:
+                problems.append(f"{tag}: probe.json is missing")
+            if run.method == "supervised" and run.decisions is None:
+                problems.append(f"{tag}: decisions.json is missing")
+            if run.decisions is not None and run.decisions.get("disagreements") != 0:
+                problems.append(f"{tag}/decisions.json: "
+                                f"disagreements {run.decisions.get('disagreements')!r} is not 0")
+    if split == "test":
+        present = {(run.method, run.delay) for run in runs}
+        for delay in REQUIRED_DELAYS:
+            if ("supervised", delay) not in present:
+                problems.append(f"supervised-d{delay}: cell is missing")
+        if any(run.method == "rl" for run in runs):
+            for delay in REQUIRED_DELAYS:
+                if ("rl", delay) not in present:
+                    problems.append(f"rl-d{delay}: cell is missing")
+        for run in runs:
+            if run.delay == 20:
+                for delay in UNSEEN_DELAYS:
+                    if delay not in run.evals:
+                        problems.append(f"{run.method}-d20-s{run.seed}: "
+                                        f"missing eval-d{delay}.json")
+        if len(episodes) > 1:
+            problems.append(f"episodes differ between reports: {sorted(episodes)}")
+        updates = {json.dumps(_config(run).get("updates")) for run in runs}
+        if len({run.method for run in runs}) > 1 and len(updates) > 1:
+            problems.append("updates differ between methods")
+        for run in runs:
+            for field, pinned in PINNED.items():
+                if _config(run).get(field) != pinned:
+                    problems.append(f"{run.method}-d{run.delay}: "
+                                    f"config.{field} {_config(run).get(field)!r} is not {pinned!r}")
     for method in sorted({run.method for run in runs}):
         items = [run for run in runs if run.method == method]
         for field in ("updates", "batch", "lr"):
@@ -211,7 +266,7 @@ def _h1(cells: dict, split: str) -> str | None:
 
 
 def _h2(cells: dict, h1: str | None, split: str) -> str | None:
-    if split != "test":
+    if split != "test" or h1 is None:
         return None
     rl = cells.get("rl-d20")
     if rl is None:
@@ -226,26 +281,67 @@ def _h2(cells: dict, h1: str | None, split: str) -> str | None:
     return "inconclusive"
 
 
+def _median(values: list[float]) -> dict:
+    return {"median": float(statistics.median(values))}
+
+
+def _inference_bucket() -> dict[str, list]:
+    return {"gru_cpu_us_per_act": [], "gru_peak_rss_kib": [],
+            "others_cpu_us_per_act": []}
+
+
 def summarize(runs: list[Run], split: str) -> dict:
-    """The JSON-ready report: cells, unseen delays, probe, cost and verdicts."""
+    """The JSON-ready report: cells, unseen delays, probe, cost, inference and verdicts."""
     cells: dict[tuple, list] = {}
     unseen: dict[tuple, list] = {}
     probe: dict[str, list] = {name: [] for name in PROBE_FIELDS}
+    probe_cells: dict[tuple, dict[str, list]] = {}
+    inference: dict[tuple, dict[str, list]] = {}
+    decision_cells: dict[tuple, dict[str, list]] = {}
+    cost_cells: dict[tuple, list] = {}
+    rss_cells: dict[tuple, list] = {}
     walls, rss = [], []
     for run in runs:
+        cell = (run.method, run.delay)
         for delay, report in run.evals.items():
             value = float(report["agents"]["gru"]["normalized"])
             (cells if delay == run.delay else unseen).setdefault(
                 (run.method, delay), []).append((run.seed, value))
+            if delay != run.delay:
+                continue
+            agents = report.get("agents")
+            agents = agents if isinstance(agents, dict) else {}
+            gru = agents.get("gru") if isinstance(agents.get("gru"), dict) else {}
+            bucket = inference.setdefault(cell, _inference_bucket())
+            if _number(gru.get("cpu_us_per_act")):
+                bucket["gru_cpu_us_per_act"].append(float(gru["cpu_us_per_act"]))
+            if _number(gru.get("peak_rss_kib")):
+                bucket["gru_peak_rss_kib"].append(float(gru["peak_rss_kib"]))
+            for name, agent in agents.items():
+                if name != "gru" and isinstance(agent, dict) \
+                        and _number(agent.get("cpu_us_per_act")):
+                    bucket["others_cpu_us_per_act"].append(
+                        float(agent["cpu_us_per_act"]))
         if run.method == "supervised" and run.probe is not None:
+            bucket = probe_cells.setdefault(cell, {name: [] for name in PROBE_FIELDS})
             for name, field in PROBE_FIELDS.items():
                 probe[name].append(float(run.probe[field]))
-        wall = [float(value) for key, value in run.manifest.items()
-                if key.endswith("_wall_s") and _number(value)]
-        if wall:
-            walls.append(sum(wall))
+                bucket[name].append(float(run.probe[field]))
+        total = sum(float(run.manifest[field]) for field in WALL_FIELDS.get(run.method, ())
+                    if _number(run.manifest.get(field)))
+        if any(_number(run.manifest.get(field)) for field in WALL_FIELDS.get(run.method, ())):
+            walls.append(total)
+            cost_cells.setdefault(cell, []).append(total)
         if _number(run.manifest.get("peak_rss_kib")):
-            rss.append(float(run.manifest["peak_rss_kib"]))
+            peak = float(run.manifest["peak_rss_kib"])
+            rss.append(peak)
+            rss_cells.setdefault(cell, []).append(peak)
+        if run.decisions is not None:
+            bucket = decision_cells.setdefault(cell, {"output_max_abs": [],
+                                                      "hidden_max_abs": []})
+            for field in ("output_max_abs", "hidden_max_abs"):
+                if _number(run.decisions.get(field)):
+                    bucket[field].append(float(run.decisions[field]))
     entries = {}
     for (method, delay), items in sorted(cells.items()):
         entry = _entry(items)
@@ -257,16 +353,36 @@ def summarize(runs: list[Run], split: str) -> dict:
     probe_entry = None
     if probe["probe"]:
         probe_entry = {"n": len(probe["probe"]), **{
-            name: {"median": float(statistics.median(values))}
-            for name, values in probe.items()}}
+            name: _median(values) for name, values in probe.items()},
+            "by_delay": {f"{method}-d{delay}": {"n": len(values["probe"]),
+                         **{name: _median(items) for name, items in values.items()}}
+                         for (method, delay), values in sorted(probe_cells.items())}}
+    training = {"wall_s": _median(walls) if walls else None,
+                "peak_rss_kib": _median(rss) if rss else None}
+    training["cells"] = {
+        f"{method}-d{delay}": {
+            "wall_s": _median(cost_cells[(method, delay)])
+            if cost_cells.get((method, delay)) else None,
+            "peak_rss_kib": _median(rss_cells[(method, delay)])
+            if rss_cells.get((method, delay)) else None}
+        for method, delay in sorted(set(cost_cells) | set(rss_cells))}
     h1 = _h1(entries, split)
     return {
         "split": split, "cells": entries,
         "unknown_delays": {f"{method}-d{delay}": _entry(items)
                            for (method, delay), items in sorted(unseen.items())},
         "probe": probe_entry,
-        "training": {"wall_s": {"median": float(statistics.median(walls))} if walls else None,
-                     "peak_rss_kib": {"median": float(statistics.median(rss))} if rss else None},
+        "training": training,
+        "inference": {f"{method}-d{delay}": {
+            name: _median(values) for name, values in sorted(bucket.items()) if values}
+            for (method, delay), bucket in sorted(inference.items())},
+        "decisions": {f"{method}-d{delay}": {
+            "n": len(values["output_max_abs"]),
+            "output_max_abs": max(values["output_max_abs"])
+            if values["output_max_abs"] else None,
+            "hidden_max_abs": max(values["hidden_max_abs"])
+            if values["hidden_max_abs"] else None}
+            for (method, delay), values in sorted(decision_cells.items())},
         "H1": h1, "H2": _h2(entries, h1, split),
     }
 
@@ -297,10 +413,28 @@ def markdown(payload: dict) -> str:
     else:
         for name in PROBE_FIELDS:
             lines.append(f"| {name} | {payload['probe'][name]['median']:.4f} |")
-    lines += ["", "## Training cost", "", "| metric | median |", "|---|---|"]
-    for name, entry in payload["training"].items():
-        value = "n/a" if entry is None else f"{entry['median']:.2f}"
-        lines.append(f"| {name} | {value} |")
+        lines += ["", "| cell | measure | median |", "|---|---|---|"]
+        for cell, entry in payload["probe"]["by_delay"].items():
+            for name in PROBE_FIELDS:
+                lines.append(f"| {cell} | {name} | {entry[name]['median']:.4f} |")
+    lines += ["", "## Training cost per cell", "",
+              "| cell | wall_s median | peak_rss_kib median |", "|---|---|---|"]
+    for cell, entry in payload["training"]["cells"].items():
+        wall = "n/a" if entry["wall_s"] is None else f"{entry['wall_s']['median']:.2f}"
+        peak = "n/a" if entry["peak_rss_kib"] is None \
+            else f"{entry['peak_rss_kib']['median']:.0f}"
+        lines.append(f"| {cell} | {wall} | {peak} |")
+    lines += ["", "## Inference cost per cell", "",
+              "| cell | measure | median |", "|---|---|---|"]
+    for cell, entry in payload["inference"].items():
+        for name, value in entry.items():
+            lines.append(f"| {cell} | {name} | {value['median']:.3f} |")
+    lines.append("GRU peak RSS is measured before the other agents run in the same process.")
+    lines += ["", "## Decision maxima per cell", "",
+              "| cell | n | output_max_abs | hidden_max_abs |", "|---|---|---|---|"]
+    for cell, entry in payload["decisions"].items():
+        lines.append(f"| {cell} | {entry['n']} | {entry['output_max_abs']} "
+                     f"| {entry['hidden_max_abs']} |")
     lines += ["", "## Verdicts", "", f"- H1: {payload['H1']}", f"- H2: {payload['H2']}", ""]
     return "\n".join(lines)
 

@@ -33,6 +33,12 @@ STAMP=$(date -u +%Y%m%dT%H%M%SZ)
 NAME=${NAME:-"$METHOD-$SPLIT-$STAMP"}
 OUT_REL="training/runs/$NAME"
 
+# A result directory that already holds results is never reused, for either split.
+if [ -d "$ROOT/$OUT_REL" ] \
+   && [ -n "$(find "$ROOT/$OUT_REL" -mindepth 1 -maxdepth 1 -print -quit)" ]; then
+  die "$OUT_REL already exists and is not empty"
+fi
+
 # A test run must be refused before anything is created.
 if [ "$SPLIT" = test ]; then
   [ -n "$EXPERIMENT" ] || die "SPLIT=test requires EXPERIMENT=EXP-NNN"
@@ -69,11 +75,13 @@ run_one() {  # run_one METHOD DELAY SEED
   mkdir -p "$ROOT/$rel"
   if [ "$method" = supervised ]; then
     run_container ala-bench:train python -m training.run --backend torch --delay "$delay" \
-      --seed "$seed" --data-start $((seed * 10000000)) --updates "$UPDATES" --threads 1 \
+      --seed "$seed" --batch 64 --lr 0.01 --data-start $((seed * 10000000)) \
+      --updates "$UPDATES" --threads 1 \
       --commit "$COMMIT" --dirty "$DIRTY" --image "$TRAIN_ID" --out "$rel"
   else
     run_container ala-bench:train python -m training.rl_run --task e1 --delay "$delay" \
-      --seed "$seed" --updates "$UPDATES" --threads 1 --commit "$COMMIT" --dirty "$DIRTY" \
+      --seed "$seed" --batch 64 --lr 0.01 --updates "$UPDATES" --threads 1 \
+      --commit "$COMMIT" --dirty "$DIRTY" \
       --image "$TRAIN_ID" --out "$rel"
   fi
   run_container ala-bench:runtime python -m training.e1_eval "$rel/checkpoint.npz" \
