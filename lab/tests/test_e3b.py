@@ -8,6 +8,7 @@ import sys
 import unittest
 from dataclasses import replace
 from pathlib import Path
+from unittest import mock
 
 from lab import grid, grid_agents, grid_eval
 from lab.e3b import E3b
@@ -139,6 +140,51 @@ class AgentTest(unittest.TestCase):
         first = agent.act(observation)
         self.assertEqual({agent.act(observation) for _ in range(5)}, {first})
         self.assertEqual(grid_agents.GreedyAgent().act(observation), first)
+
+    def test_greedy_stays_below_the_control_threshold(self):
+        for size in (5, 9, 15):
+            result = grid_eval.evaluate(E3b(size), grid_agents.GreedyAgent(), "val", 20)
+            self.assertLessEqual(result.success, 0.5, (size, result))
+
+    def test_cpu_time_counts_only_non_forced_steps(self):
+        class Session:
+            def __init__(self) -> None:
+                self.forced, self.steps = True, 0
+
+            def observation(self) -> tuple[int, ...]:
+                return (self.steps,)
+
+            def step(self, action: int) -> tuple[int, bool]:
+                self.steps += 1
+                self.forced = self.steps < 3
+                return int(self.steps == 5), self.steps >= 5
+
+        class Episode:
+            optimal = 1
+
+            def begin(self) -> Session:
+                return Session()
+
+        class Environment:
+            def episode(self, split: str, index: int) -> Episode:
+                return Episode()
+
+        class Agent:
+            def reset(self) -> None:
+                pass
+
+            def act(self, observation: tuple[int, ...]) -> int:
+                return grid.FORWARD
+
+            def observe(self, reward: int, done: bool) -> None:
+                pass
+
+        # Three forced steps cost 10000 ns each, two query steps 1000 ns each.
+        clock = [0, 10_000, 10_000, 20_000, 20_000, 30_000, 30_000, 31_000, 31_000, 32_000]
+        with mock.patch.object(grid_eval.time, "process_time_ns", side_effect=lambda: clock.pop(0)):
+            result = grid_eval.evaluate(Environment(), Agent(), "val", 1)
+        self.assertEqual(result.cpu_us_per_act, 1.0)
+        self.assertEqual(result.success, 1.0)
 
     def test_evaluate_resets_before_every_episode(self):
         class Probe:

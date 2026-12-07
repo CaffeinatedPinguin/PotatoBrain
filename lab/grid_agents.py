@@ -113,7 +113,11 @@ class MemorylessViewAgent:
 
 
 class MapMemoryAgent:
-    """Reference with a private odometry map; unknown cells stay unknown and are passable."""
+    """Reference with a private odometry map; unknown cells stay unknown and are passable.
+
+    A bump invalidates the current plan, which is rebuilt from the updated map in the query
+    phase, so the agent never repeats a step the map now knows is blocked.
+    """
 
     def __init__(self) -> None:
         self.reset()
@@ -166,6 +170,8 @@ class MapMemoryAgent:
     def act(self, observation: tuple[int, ...]) -> int:
         self._sync(observation)
         self._record(observation)
+        if observation[grid.BUMPED]:
+            self._plan = []
         if observation[grid.QUERY] and not self._plan:
             self._plan = self._plan_to_target()
         return self._plan.pop(0) if self._plan else grid.FORWARD

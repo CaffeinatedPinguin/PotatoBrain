@@ -38,7 +38,11 @@ def _peak_rss_kib() -> int:
 def evaluate(
     environment: Any, agent: Any, split: str, episodes: int, allow_test: bool = False
 ) -> Result:
-    """Run ``episodes`` episodes; report success, SPL, trace hash, CPU time and peak memory."""
+    """Run ``episodes`` episodes; report success, SPL, trace hash, CPU time and peak memory.
+
+    ``cpu_us_per_act`` averages the agent's decision time over non-forced (query) steps only;
+    forced tour steps still appear in the trace but count neither here nor in SPL.
+    """
     if split not in SPLITS:
         raise ValueError(f"unknown split: {split!r}")
     if split == "test" and not allow_test:
@@ -55,11 +59,13 @@ def evaluate(
         reward, done, steps = 0, False, 0
         while not done:
             observation = session.observation()
+            forced = bool(getattr(session, "forced", False))
             started = time.process_time_ns()
             action = agent.act(observation)
-            cpu_ns += time.process_time_ns() - started
-            acts += 1
-            forced = bool(getattr(session, "forced", False))
+            elapsed = time.process_time_ns() - started
+            if not forced:
+                cpu_ns += elapsed
+                acts += 1
             reward, done = session.step(action)
             if not forced:
                 steps += 1

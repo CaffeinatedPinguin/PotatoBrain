@@ -1,7 +1,8 @@
 """E3a: limited directional view (17-cell cone) and a tour followed by a return task.
 
-A cell is visible only when every cell on its line from the agent is free and visible, so
-occluded or out-of-cone changes cannot leak into the observation.
+A cell is visible only when every cell crossed by the segment from the agent cell centre to
+its centre is visible and free.  When that segment passes exactly through a cell corner, both
+cells sharing the crossed edge are checked, so a wall on either side occludes the cell.
 """
 
 from __future__ import annotations
@@ -21,29 +22,46 @@ UNKNOWN, FREE, WALL, TARGET = grid.UNKNOWN, grid.FREE, grid.WALL, grid.TARGET
 def _inside(cell: Cell, size: int) -> bool: return 0 <= cell[0] < size and 0 <= cell[1] < size
 
 
-def _round(num: int, den: int) -> int:
-    return (num + den // 2) // den if num >= 0 else -((-num + den // 2) // den)
+def _line(d: int, l: int) -> tuple[tuple[tuple[int, int], ...], ...]:
+    """Cells to check at every forward step toward ``(d, l)``, indexed from 1 to ``d - 1``.
 
-
-def _line(d: int, l: int) -> tuple[tuple[int, int], ...]:
-    """Intermediate (forward, right) offsets on the lattice line from 0 to ``(d, l)``."""
-    return tuple((x, _round(l * x, d)) for x in range(1, d))
+    The segment runs from the agent cell centre to the ``(d, l)`` centre.  At forward step
+    ``x`` its right coordinate is ``l * x / d``; that point lies in one cell, or exactly on the
+    boundary between two cells when it is a half-integer, in which case both are returned.
+    """
+    steps: list[tuple[tuple[int, int], ...]] = []
+    for x in range(1, d):
+        twice = 2 * l * x
+        if twice % d == 0 and (twice // d) % 2:
+            first = (twice - d) // (2 * d)
+            cells = ((x, first), (x, first + 1))
+        else:
+            cells = ((x, (twice + d) // (2 * d)),)
+        steps.append(cells)
+    return tuple(steps)
 
 
 _LINES = {offset: _line(*offset) for offset in grid.VIEW_LAYOUT}
 
 def view(walls: Walls, size: int, target: Cell, pos: Cell, heading: int) -> tuple[int, ...]:
-    """The 17 cone codes in front of ``pos``: 0 unknown, 1 free, 2 wall, 3 target."""
+    """The 17 cone codes in front of ``pos``: 0 unknown, 1 free, 2 wall, 3 target.
+
+    A cell is clear only when every cell crossed by the centre-to-centre segment, including
+    both cells when it passes through their shared edge, was already visible and is free.
+    """
     forward, right = grid.DIRECTIONS[heading], grid.DIRECTIONS[(heading + 1) % 4]
     visible: dict[Cell, bool] = {}
     codes: list[int] = []
     for d, l in grid.VIEW_LAYOUT:
         cell = (pos[0] + d * forward[0] + l * right[0], pos[1] + d * forward[1] + l * right[1])
         clear = True
-        for x, y in _LINES[(d, l)]:
-            middle = (pos[0] + x * forward[0] + y * right[0], pos[1] + x * forward[1] + y * right[1])
-            if not visible.get(middle, False) or middle in walls or not _inside(middle, size):
-                clear = False
+        for step in _LINES[(d, l)]:
+            for x, y in step:
+                middle = (pos[0] + x * forward[0] + y * right[0], pos[1] + x * forward[1] + y * right[1])
+                if not visible.get(middle, False) or middle in walls or not _inside(middle, size):
+                    clear = False
+                    break
+            if not clear:
                 break
         visible[cell] = clear
         if not clear:

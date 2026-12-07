@@ -22,6 +22,14 @@ def to_query(session):
     while session.forced:
         session.step(grid.FORWARD)
 
+
+def observation(codes, query=0, last_action=grid.TURN_LEFT, bumped=0):
+    view_codes = [grid.UNKNOWN] * grid.VIEW_SIZE
+    for offset, code in codes.items():
+        view_codes[grid.VIEW_INDEX[offset]] = code
+    return tuple(view_codes + [query, last_action, bumped])
+
+
 class ViewTest(unittest.TestCase):
     def test_codes_unknown_and_hidden_target(self):
         walls = frozenset({(2, 2)})
@@ -34,6 +42,25 @@ class ViewTest(unittest.TestCase):
         assert view(frozenset(), 5, (4, 4), (0, 0), 0)[0] == grid.WALL
         assert view(frozenset(), 5, (1, 2), (2, 2), 0)[grid.VIEW_INDEX[(1, 0)]] == grid.TARGET
         assert grid.TARGET not in view(walls, 5, (1, 2), (3, 2), 0)
+
+    def test_a_wall_on_the_shared_edge_hides_the_cell(self):
+        pos = (4, 4)
+
+        def at(offset):
+            return (pos[0] - offset[0], pos[1] + offset[1])  # heading 0: forward=(-1, 0)
+
+        def code(target, *walls):
+            return view(frozenset(at(wall) for wall in walls), 9, at(target), pos, 0)
+
+        for target, walls in (
+            ((2, 1), ((1, 0),)),
+            ((2, 1), ((1, 1),)),
+            ((2, -1), ((1, -1),)),
+            ((2, -1), ((1, 0),)),
+        ):
+            index = grid.VIEW_INDEX[target]
+            assert code(target)[index] == grid.TARGET
+            assert code(target, *walls)[index] == grid.UNKNOWN
 
     def test_invisible_and_out_of_cone_changes_do_not_leak(self):
         for size in (5, 9):
@@ -118,6 +145,22 @@ class AgentTest(unittest.TestCase):
         first = agent.act(observation)
         assert {agent.act(observation) for _ in range(5)} == {first}
         assert grid_agents.MemorylessViewAgent().act(observation) == first
+
+    def test_memoryless_stays_below_the_control_threshold(self):
+        for size in (5, 9, 15):
+            result = grid_eval.evaluate(E3a(size), grid_agents.MemorylessViewAgent(), "val", 20)
+            assert result.success <= 0.5, (size, result)
+
+    def test_map_memory_replans_after_a_bump_on_an_incomplete_map(self):
+        agent = grid_agents.MapMemoryAgent()
+        agent.reset()
+        agent.act(observation({}, last_action=grid.TURN_RIGHT))
+        action = agent.act(
+            observation({(1, 0): grid.FREE, (2, 0): grid.TARGET}, query=1, last_action=grid.TURN_RIGHT)
+        )
+        assert action == grid.FORWARD
+        bumped = observation({(1, 0): grid.WALL}, query=1, last_action=grid.FORWARD, bumped=1)
+        assert agent.act(bumped) != grid.FORWARD
 
 
 if __name__ == "__main__":
