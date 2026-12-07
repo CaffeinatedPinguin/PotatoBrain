@@ -59,8 +59,10 @@ def evaluate(
             action = agent.act(observation)
             cpu_ns += time.process_time_ns() - started
             acts += 1
+            forced = bool(getattr(session, "forced", False))
             reward, done = session.step(action)
-            steps += 1
+            if not forced:
+                steps += 1
             agent.observe(reward, done)
             trace.update(bytes(observation) + struct.pack("<ii", action, reward))
         if reward == 1:

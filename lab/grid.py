@@ -10,6 +10,18 @@ DIRECTIONS = ((-1, 0), (0, 1), (1, 0), (0, -1))  # N, E, S, W
 Cell = tuple[int, int]
 Walls = frozenset[Cell]
 
+# Shared E3a observation layout: (forward, right) offsets of the 17-cell vision cone.
+VIEW_LAYOUT: tuple[tuple[int, int], ...] = (
+    (0, -1), (0, 1),
+    (1, -1), (1, 0), (1, 1),
+    (2, -2), (2, -1), (2, 0), (2, 1), (2, 2),
+    (3, -3), (3, -2), (3, -1), (3, 0), (3, 1), (3, 2), (3, 3),
+)
+VIEW_SIZE = len(VIEW_LAYOUT)
+VIEW_INDEX = {offset: index for index, offset in enumerate(VIEW_LAYOUT)}
+QUERY, LAST_ACTION, BUMPED = VIEW_SIZE, VIEW_SIZE + 1, VIEW_SIZE + 2
+UNKNOWN, FREE, WALL, TARGET = 0, 1, 2, 3
+
 
 def maze(size: int, rng: random.Random) -> Walls:
     """Carve a perfect maze with an iterative randomized depth-first search."""
