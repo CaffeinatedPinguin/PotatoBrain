@@ -2,12 +2,16 @@
 
 from __future__ import annotations
 
+import base64
 import contextlib
 import io
 import json
+import math
+import struct
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 from bench import run as bench_run
 
@@ -34,7 +38,8 @@ TOP_LEVEL_FIELDS = {
     "ticks_per_second",
     "rss_before_work_kib",
     "peak_rss_kib",
-    "parity_vector",
+    "parity_shape",
+    "parity_f32_b64",
     "blas",
     "paced",
 }
@@ -110,8 +115,11 @@ class ManifestTest(unittest.TestCase):
         self.assertGreaterEqual(
             manifest["peak_rss_kib"], manifest["rss_before_work_kib"]
         )
-        self.assertEqual(len(manifest["parity_vector"]), 70)
-        self.assertTrue(all(isinstance(value, float) for value in manifest["parity_vector"]))
+        self.assertEqual(manifest["parity_shape"], [3, 70])
+        payload = base64.b64decode(manifest["parity_f32_b64"], validate=True)
+        self.assertEqual(len(payload), 3 * 70 * 4)
+        parity = struct.unpack("<210f", payload)
+        self.assertTrue(all(math.isfinite(value) for value in parity))
         blas = manifest["blas"]
         if blas is not None:
             self.assertTrue(blas["name"])
@@ -135,6 +143,37 @@ class ManifestTest(unittest.TestCase):
         self.assertGreaterEqual(paced["lateness_us_p95"], 0)
         self.assertGreater(paced["cpu_fraction"], 0)
         self.assertIsNone(manifest["ticks_per_second"])
+
+
+class ParityPayloadTest(unittest.TestCase):
+    def test_parity_covers_every_agent(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            out = Path(directory) / "run.json"
+            self.assertEqual(bench_run.main(_argv(out, agents=3)), 0)
+            manifest = json.loads(out.read_text(encoding="utf-8"))
+        columns = manifest["parity_shape"][1]
+        self.assertEqual(manifest["parity_shape"], [3, columns])
+        payload = base64.b64decode(manifest["parity_f32_b64"], validate=True)
+        values = struct.unpack(f"<{3 * columns}f", payload)
+        rows = {
+            values[index * columns : (index + 1) * columns] for index in range(3)
+        }
+        self.assertEqual(len(rows), 3)
+
+
+class NonFiniteManifestTest(unittest.TestCase):
+    def test_non_finite_measurement_fails_without_file(self) -> None:
+        for value in (float("nan"), float("inf"), float("-inf")):
+            with self.subTest(value=value):
+                with tempfile.TemporaryDirectory() as directory:
+                    out = Path(directory) / "bad.json"
+                    stderr = io.StringIO()
+                    with mock.patch("bench.run._measure", return_value={"metric": value}):
+                        with contextlib.redirect_stderr(stderr):
+                            code = bench_run.main(_argv(out))
+                    self.assertNotEqual(code, 0)
+                    self.assertFalse(out.exists())
+                    self.assertIn("NaN or Infinity", stderr.getvalue())
 
 
 class PacedScheduleTest(unittest.TestCase):

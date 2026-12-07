@@ -266,8 +266,15 @@ def _manifest(
     }
 
 
-def _parity_vector(step: object, inputs: "object", h0: "object", ticks: int = 50) -> list[float]:
-    """Agent 0's 6 outputs followed by its 64 hidden values after 50 untimed ticks from h0."""
+def _parity(
+    step: object, inputs: "object", h0: "object", ticks: int = 50
+) -> tuple[list[int], str]:
+    """Every agent's 6 outputs and 64 hidden values after 50 untimed ticks from h0.
+
+    The result is the row-major ``(agents, 70)`` float32 matrix as little-endian base64.
+    """
+    import base64
+
     import numpy as np
 
     from . import gru
@@ -276,9 +283,13 @@ def _parity_vector(step: object, inputs: "object", h0: "object", ticks: int = 50
     outputs = None
     for tick in range(ticks):
         outputs, hidden = step.step(inputs[tick % gru.POOL_TICKS], hidden)  # type: ignore[attr-defined]
-    first_output = np.asarray(_to_numpy(outputs), dtype=np.float32)[0]
-    first_hidden = np.asarray(_to_numpy(hidden), dtype=np.float32)[0]
-    return [float(value) for value in np.concatenate((first_output, first_hidden))]
+    output_rows = np.asarray(_to_numpy(outputs), dtype=np.float32)
+    hidden_rows = np.asarray(_to_numpy(hidden), dtype=np.float32)
+    parity = np.ascontiguousarray(
+        np.concatenate((output_rows, hidden_rows), axis=1), dtype="<f4"
+    )
+    encoded = base64.b64encode(parity.tobytes()).decode("ascii")
+    return list(parity.shape), encoded
 
 
 def _measure(args: argparse.Namespace) -> dict[str, object]:
@@ -339,13 +350,15 @@ def _measure(args: argparse.Namespace) -> dict[str, object]:
         ticks_per_second = len(wall_ns) / elapsed_s if elapsed_s > 0 else 0.0
 
     wall_us = [value / 1000.0 for value in wall_ns]
+    parity_shape, parity_f32_b64 = _parity(step, inputs, h0)
     manifest = _manifest(args, versions, effective_threads or 1)
     manifest.update(
         {
             "weights_sha256": gru.weights_sha256(weights, args.weights),
             "inputs_sha256": gru.array_sha256(inputs),
             "h0_sha256": gru.array_sha256(h0),
-            "parity_vector": _parity_vector(step, inputs, h0),
+            "parity_shape": parity_shape,
+            "parity_f32_b64": parity_f32_b64,
             "wall_us_p50": _percentile(wall_us, 0.50),
             "wall_us_p95": _percentile(wall_us, 0.95),
             "cpu_us_per_tick": cpu_ns / len(wall_ns) / 1000.0 if wall_ns else 0.0,
@@ -358,10 +371,15 @@ def _measure(args: argparse.Namespace) -> dict[str, object]:
     return manifest
 
 
-def _write(path: str, manifest: dict[str, object]) -> None:
+def _serialize(manifest: dict[str, object]) -> str:
+    """JSON text; ``allow_nan=False`` rejects NaN/Infinity instead of writing invalid JSON."""
+    return json.dumps(manifest, indent=2, sort_keys=True, allow_nan=False) + "\n"
+
+
+def _write(path: str, text: str) -> None:
     output = Path(path)
     output.parent.mkdir(parents=True, exist_ok=True)
-    output.write_text(json.dumps(manifest, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+    output.write_text(text, encoding="utf-8")
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -375,7 +393,16 @@ def main(argv: list[str] | None = None) -> int:
         print(f"bench.run: {problem}", file=sys.stderr)
         return 2
     _configure_numpy_threads(args.threads)
-    _write(args.out, _measure(args))
+    manifest = _measure(args)
+    try:
+        text = _serialize(manifest)
+    except ValueError:
+        print(
+            "bench.run: a result is NaN or Infinity; no manifest written",
+            file=sys.stderr,
+        )
+        return 1
+    _write(args.out, text)
     return 0
 
 
