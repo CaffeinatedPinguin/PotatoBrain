@@ -12,8 +12,9 @@ python -m lab.run --agent scripted_memory --delay 5 --split val --episodes 100 -
 (`>= 0`); `--split` is `train`, `val` or `test`; `--episodes` is `>= 1`. Optional flags are
 `--agent-seed`, `--experiment EXP-NNN`, `--commit`, `--dirty yes|no` and `--image`.
 
-`--env` selects `e1` (default cue recall) or `e2` (a visible symbol, only the tick-0 action counts).
-E2 allows only `random` and `reactive`; its `config.env` is `e2`, while E1 keeps `cue_recall`.
+`--env` selects `e1` (default cue recall), `e2` (a visible symbol, only the tick-0 action counts)
+or `e2b` (a fresh symbol every tick and a hidden credited tick). E2 and E2b allow only `random`
+and `reactive`; their `config.env` is `e2` or `e2b`, while E1 keeps `cue_recall`.
 
 A `test` run is accepted only with `--experiment EXP-NNN` (exactly this form), a matching
 `docs/experiments/EXP-NNN-*.md` entry, known `--commit` and `--image`, and `--dirty no`. A refused
@@ -31,6 +32,11 @@ An agent implements `reset()`, `act(observation) -> int` and `observe(reward, do
 observations and rewards, never the episode, its seed or the split. The controls are `random` (its
 own seeded stream), `reactive` (the current observation only) and `scripted_memory` (stores the
 symbol seen with `is_cue`).
+
+`e2b(delay, k=4)` has `delay + 1` ticks, each with a new random symbol from its own stream; the
+observation is the one-hot symbol plus `(0, 0)`. A separate seeded stream picks the significant tick
+`tau` uniformly from `0..delay`, so overriding `tau` changes nothing else. Only the action from tick
+`tau` counts: reward 1 on the last tick when it names `symbols[tau]`.
 
 ## Manifest
 

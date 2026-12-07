@@ -15,11 +15,14 @@ from pathlib import Path
 
 from .agents import AGENTS, make_agent
 from .e2 import E2
+from .e2b import E2b
 from .env import SPLITS, CueRecall
 
 EXPERIMENT_ID = re.compile(r"EXP-\d{3}")
 UNKNOWN = "unknown"
 K = 4
+ENVIRONMENTS = ("e1", "e2", "e2b")
+ENVIRONMENT_NAMES = {"e1": "cue_recall", "e2": "e2", "e2b": "e2b"}
 
 
 @dataclass(frozen=True)
@@ -42,16 +45,22 @@ def evaluate(
 ) -> Result:
     """Run one configuration and return the measured metrics.
 
-    ``env_name`` selects ``e1`` (cue recall, the default) or ``e2`` (symbol visible, tick-0
-    action credited). The ``test`` split is refused unless ``allow_test`` is set; only
+    ``env_name`` selects ``e1`` (cue recall, the default), ``e2`` (symbol visible, tick-0
+    action credited) or ``e2b`` (a fresh symbol per tick, the action from the hidden tick
+    ``tau`` credited). The ``test`` split is refused unless ``allow_test`` is set; only
     :func:`main` does that, and only after :func:`_validate` accepted the experiment, commit,
     image and dirty flag.
     """
-    if env_name not in ("e1", "e2"):
+    if env_name not in ENVIRONMENTS:
         raise ValueError(f"unknown env: {env_name}")
     if split == "test" and not allow_test:
         raise ValueError("split 'test' requires allow_test=True from the validated CLI")
-    environment = CueRecall(delay=delay) if env_name == "e1" else E2(delay=delay)
+    if env_name == "e1":
+        environment = CueRecall(delay=delay)
+    elif env_name == "e2":
+        environment = E2(delay=delay)
+    else:
+        environment = E2b(delay=delay)
     agent = make_agent(agent_name, seed=agent_seed)
     trace = hashlib.sha256()
     correct = 0
@@ -63,6 +72,7 @@ def evaluate(
         trace.update(b"episode")
         trace.update(struct.pack("<Q", index))
         first_action = 0
+        tau_action = 0
         for tick in range(episode.length):
             observation = episode.observation(tick)
             started = time.process_time_ns()
@@ -72,9 +82,13 @@ def evaluate(
             if env_name == "e1":
                 reward = episode.reward(tick, action)
                 done = episode.is_query(tick)
-            else:
+            elif env_name == "e2":
                 first_action = action if tick == 0 else first_action
                 reward = episode.reward(tick, first_action)
+                done = tick == episode.length - 1
+            else:
+                tau_action = action if tick == episode.tau else tau_action
+                reward = episode.reward(tick, tau_action)
                 done = tick == episode.length - 1
             agent.observe(reward, done)
             trace.update(bytes(observation))
@@ -129,8 +143,8 @@ def _validate(args: argparse.Namespace, experiments_dir: Path) -> str | None:
         return "episodes must be at least 1"
     if args.delay < 0:
         return "delay must be non-negative"
-    if args.env == "e2" and args.agent == "scripted_memory":
-        return "the e2 environment allows only the random and reactive agents"
+    if args.env != "e1" and args.agent == "scripted_memory":
+        return f"the {args.env} environment allows only the random and reactive agents"
     if args.experiment is not None and not EXPERIMENT_ID.fullmatch(args.experiment):
         return "experiment id must match EXP-NNN"
     if args.split == "test":
@@ -157,7 +171,7 @@ def _manifest(args: argparse.Namespace, result: Result) -> dict[str, object]:
         "platform": platform.platform(),
         "cpu_model": _cpu_model(),
         "config": {
-            "env": "cue_recall" if args.env == "e1" else "e2",
+            "env": ENVIRONMENT_NAMES[args.env],
             "agent": args.agent,
             "delay": args.delay,
             "k": K,
@@ -180,7 +194,7 @@ def _write(path: str, manifest: dict[str, object]) -> None:
 
 def _parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="python -m lab.run", description=__doc__)
-    parser.add_argument("--env", choices=("e1", "e2"), default="e1")
+    parser.add_argument("--env", choices=ENVIRONMENTS, default="e1")
     parser.add_argument("--agent", required=True, choices=AGENTS)
     parser.add_argument("--delay", required=True, type=int, help="number of distractor ticks")
     parser.add_argument("--split", required=True, choices=SPLITS)
