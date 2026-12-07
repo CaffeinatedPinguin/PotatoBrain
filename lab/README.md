@@ -15,8 +15,9 @@ python -m lab.run --agent scripted_memory --delay 5 --split val --episodes 100 -
 `--env` selects `e1` (default cue recall), `e2` (a visible symbol, only the tick-0 action counts)
 or `e2b` (a fresh symbol every tick and a hidden credited tick). E2 and E2b allow only `random`
 and `reactive`; their `config.env` is `e2` or `e2b`, while E1 keeps `cue_recall`. `--decisions N`
-(E2b only, `1..delay+1`) narrows the hidden credited tick to the first `N` ticks without changing
-the symbols or observations; it is recorded in `config.decisions`.
+(E2b only, `1..delay+1`) limits the hidden credited tick to `N` ticks that can be rewarded, and
+`--first F` (E2b only, `0..delay`) moves that window to start at tick `F`; neither changes the
+symbols or observations. They are recorded in `config.decisions` and `config.first` when given.
 
 A `test` run is accepted only with `--experiment EXP-NNN` (exactly this form), a matching
 `docs/experiments/EXP-NNN-*.md` entry, known `--commit` and `--image`, and `--dirty no`. A refused
@@ -37,8 +38,9 @@ symbol seen with `is_cue`).
 
 `e2b(delay, k=4)` has `delay + 1` ticks, each with a new random symbol from its own stream; the
 observation is the one-hot symbol plus `(0, 0)`. A separate seeded stream picks the significant tick
-`tau` uniformly from `0..delay`, so overriding `tau` changes nothing else. Only the action from tick
-`tau` counts: reward 1 on the last tick when it names `symbols[tau]`.
+`tau` uniformly from the window `first..first+decisions-1` (or `first..delay` when `decisions` is
+`None`), so overriding `tau` changes nothing else. Only the action from tick `tau` counts: reward 1
+on the last tick when it names `symbols[tau]`.
 
 ## Manifest
 

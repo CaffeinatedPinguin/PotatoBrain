@@ -18,23 +18,33 @@ def visible_symbols(x) -> np.ndarray:
     return np.argmax(np.asarray(x)[..., :4], axis=-1)
 
 
-def batch(task: str, split: str, start: int, size: int, delay: int, decisions: int | None = None):
+def batch(
+    task: str,
+    split: str,
+    start: int,
+    size: int,
+    delay: int,
+    decisions: int | None = None,
+    first: int = 0,
+):
     """Return ``x`` ``(T, size, 6)`` float32 and a score closure that hides the target.
 
     The score asks ``Episode.reward`` with E1's last action, E2's tick-0 action or E2b's
     action from the episode's hidden ``tau``, so the learner never sees the target and all
-    environments share one credit rule. ``decisions`` narrows E2b's hidden tick only.
+    environments share one credit rule. ``decisions`` and ``first`` narrow E2b's window only.
     """
     if task not in TASKS or split not in SPLITS or delay < 0 or size < 1:
         raise ValueError(f"bad batch arguments: {task!r}, {split!r}, {delay}, {size}")
     if decisions is not None and task != "e2b":
         raise ValueError("decisions only apply to e2b")
+    if first != 0 and task != "e2b":
+        raise ValueError("first only applies to e2b")
     if task == "e1":
         environment = CueRecall(delay, k=4)
     elif task == "e2":
         environment = E2(delay, k=4)
     else:
-        environment = E2b(delay, k=4, decisions=decisions)
+        environment = E2b(delay, k=4, decisions=decisions, first=first)
     ticks = delay + (2 if task == "e1" else 1)
     x = np.empty((ticks, size, OBSERVATIONS), dtype=np.float32)
     episodes = []

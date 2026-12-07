@@ -42,15 +42,16 @@ def evaluate(
     *,
     env_name: str = "e1",
     decisions: int | None = None,
+    first: int = 0,
     allow_test: bool = False,
 ) -> Result:
     """Run one configuration and return the measured metrics.
 
     ``env_name`` selects ``e1`` (cue recall, the default), ``e2`` (symbol visible, tick-0
     action credited) or ``e2b`` (a fresh symbol per tick, the action from the hidden tick
-    ``tau`` credited). The ``test`` split is refused unless ``allow_test`` is set; only
-    :func:`main` does that, and only after :func:`_validate` accepted the experiment, commit,
-    image and dirty flag.
+    ``tau`` credited). ``decisions`` and ``first`` narrow E2b's credited window. The ``test``
+    split is refused unless ``allow_test`` is set; only :func:`main` does that, and only after
+    :func:`_validate` accepted the experiment, commit, image and dirty flag.
     """
     if env_name not in ENVIRONMENTS:
         raise ValueError(f"unknown env: {env_name}")
@@ -58,12 +59,14 @@ def evaluate(
         raise ValueError("split 'test' requires allow_test=True from the validated CLI")
     if decisions is not None and env_name != "e2b":
         raise ValueError("decisions only apply to e2b")
+    if first != 0 and env_name != "e2b":
+        raise ValueError("first only applies to e2b")
     if env_name == "e1":
         environment = CueRecall(delay=delay)
     elif env_name == "e2":
         environment = E2(delay=delay)
     else:
-        environment = E2b(delay=delay, decisions=decisions)
+        environment = E2b(delay=delay, decisions=decisions, first=first)
     agent = make_agent(agent_name, seed=agent_seed)
     trace = hashlib.sha256()
     correct = 0
@@ -151,6 +154,13 @@ def _validate(args: argparse.Namespace, experiments_dir: Path) -> str | None:
             return "--decisions is only allowed with --env e2b"
         if not 1 <= args.decisions <= args.delay + 1:
             return "decisions must be in 1..delay+1"
+    if args.first is not None:
+        if args.env != "e2b":
+            return "--first is only allowed with --env e2b"
+        if not 0 <= args.first <= args.delay:
+            return "first must be in 0..delay"
+        if args.decisions is not None and args.first + args.decisions > args.delay + 1:
+            return "first+decisions must be at most delay+1"
     if args.env != "e1" and args.agent == "scripted_memory":
         return f"the {args.env} environment allows only the random and reactive agents"
     if args.experiment is not None and not EXPERIMENT_ID.fullmatch(args.experiment):
@@ -184,6 +194,7 @@ def _manifest(args: argparse.Namespace, result: Result) -> dict[str, object]:
             "delay": args.delay,
             "k": K,
             **({"decisions": args.decisions} if args.decisions is not None else {}),
+            **({"first": args.first} if args.first is not None else {}),
         },
         "split": args.split,
         "episodes": [0, args.episodes],
@@ -210,7 +221,10 @@ def _parser() -> argparse.ArgumentParser:
     parser.add_argument("--episodes", required=True, type=int)
     parser.add_argument("--out", required=True, help="output JSON manifest")
     parser.add_argument("--agent-seed", type=int, default=0)
-    parser.add_argument("--decisions", type=int, help="E2b only: number of decision ticks")
+    parser.add_argument("--decisions", type=int,
+                        help="E2b only: number of ticks that can be rewarded")
+    parser.add_argument("--first", type=int,
+                        help="E2b only: first tick that can be rewarded")
     parser.add_argument("--experiment", help="EXP-NNN, required for the test split")
     parser.add_argument("--commit", default=UNKNOWN)
     parser.add_argument("--dirty", choices=("yes", "no", UNKNOWN), default=UNKNOWN)
@@ -237,6 +251,7 @@ def main(argv: list[str] | None = None, experiments_dir: Path | None = None) -> 
         args.agent_seed,
         env_name=args.env,
         decisions=args.decisions,
+        first=args.first or 0,
         allow_test=True,
     )
     _write(args.out, _manifest(args, result))

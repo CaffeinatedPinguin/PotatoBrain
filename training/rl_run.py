@@ -27,7 +27,10 @@ def _parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="python -m training.rl_run", description=__doc__)
     parser.add_argument("--task", required=True, choices=TASKS)
     parser.add_argument("--delay", type=int, required=True)
-    parser.add_argument("--decisions", type=int, help="E2b only: number of decision ticks")
+    parser.add_argument("--decisions", type=int,
+                        help="E2b only: number of ticks that can be rewarded")
+    parser.add_argument("--first", type=int, default=0,
+                        help="E2b only: first tick that can be rewarded")
     parser.add_argument("--seed", type=int, default=0)
     parser.add_argument("--updates", type=int, default=200)
     parser.add_argument("--batch", type=int, default=64)
@@ -59,8 +62,11 @@ def _problem(args: argparse.Namespace) -> str | None:
          and args.value_coef >= 0, "entropy/value-coef must be non-negative"),
         (math.isfinite(args.target) and 0 < args.target <= 1, "target must be in (0, 1]"),
         (args.decisions is None or (
-            args.task == "e2b" and 1 <= args.decisions <= args.delay + 1
-        ), "decisions requires --task e2b and must be in 1..delay+1"),
+            args.task == "e2b" and 1 <= args.decisions
+            and args.first + args.decisions <= args.delay + 1
+        ), "decisions requires --task e2b and must fit in the window"),
+        (0 <= args.first <= args.delay if args.task == "e2b" else args.first == 0,
+         "first requires --task e2b and must be in 0..delay"),
     )
     return next((message for ok, message in checks if not ok), None)
 
@@ -87,7 +93,7 @@ def _measure(args: argparse.Namespace) -> tuple[dict, dict]:
     warm_optimizer = torch.optim.Adam(warm_net.parameters(), lr=args.lr)
     warm_x, warm_score = rl_env.batch(
         args.task, "train", args.seed * 10_000_000, args.batch, args.delay,
-        decisions=args.decisions,
+        decisions=args.decisions, first=args.first,
     )
     warm_actions = rl.rollout(warm_net, warm_x, torch.Generator().manual_seed(args.seed))
     rl.update(warm_net, warm_optimizer, warm_x, warm_actions, warm_score(warm_actions), **hyper)
@@ -97,7 +103,8 @@ def _measure(args: argparse.Namespace) -> tuple[dict, dict]:
     total_start, cpu_start = time.perf_counter(), time.process_time()
     started = time.perf_counter()
     val_x, val_score = rl_env.batch(
-        args.task, "val", 0, args.val_episodes, args.delay, decisions=args.decisions
+        args.task, "val", 0, args.val_episodes, args.delay,
+        decisions=args.decisions, first=args.first,
     )
     val_symbols = rl_env.visible_symbols(val_x) if args.task == "e2b" else None
     eval_s += time.perf_counter() - started
@@ -129,7 +136,7 @@ def _measure(args: argparse.Namespace) -> tuple[dict, dict]:
         x, score = rl_env.batch(
             args.task, "train",
             args.seed * 10_000_000 + (update - 1) * args.batch, args.batch, args.delay,
-            decisions=args.decisions,
+            decisions=args.decisions, first=args.first,
         )
         env_s += time.perf_counter() - started
         started = time.perf_counter()
@@ -155,6 +162,7 @@ def _measure(args: argparse.Namespace) -> tuple[dict, dict]:
         "versions": versions,
         "config": {
             "task": args.task, "delay": args.delay, "decisions": args.decisions,
+            "first": args.first,
             "seed": args.seed, "updates": args.updates,
             "batch": args.batch, "lr": args.lr, "gamma": args.gamma, "entropy": args.entropy,
             "value_coef": args.value_coef, "threads": args.threads,
