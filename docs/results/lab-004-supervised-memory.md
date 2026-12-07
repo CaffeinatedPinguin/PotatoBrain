@@ -59,6 +59,12 @@ błędu eksportu. Nie rozdzieliliśmy jednak zgodności pojedynczego kroku od na
 proponowany test stabilności z [planu eksperymentów granicznych](../specs/limit-experiments.md). Wpływu na
 skuteczność nie ma: wszystkie decyzje są zgodne.
 
+**Opóźnienia niewidziane.** Oficjalny skrypt porównywał decyzje tylko na opóźnieniu treningowym. Brakujące
+porównanie dla 10, 40 i 90 wykonano po teście, na tych samych checkpointach, epizodach i commicie, bez treningu
+([raporty](lab-004/exp001-unseen-parity-20261207.tar.xz)): zero niezgodnych decyzji. Różnice powyżej 1e-4 ma dwa
+przebiegi przy 40 (seedy 101, 105; najwyżej 3,8e-4) i pięć przy 90 (100, 101, 103, 105, 108; najwyżej 4,6e-3),
+przy podobnym odejściu obu runtime’ów float32 od float64. Spadek wyniku przy 90 nie pochodzi więc z eksportu.
+
 ## Koszt (orientacyjnie)
 
 | opóźnienie | trening: czas ścienny / CPU samych aktualizacji, s | szczytowy RSS treningu, MiB |
