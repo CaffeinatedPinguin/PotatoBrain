@@ -16,8 +16,8 @@ Interpretacja [wizji](vision.md). Cztery klasy są rozdzielne: **W** to wymagani
 | W5 | Dotyk i pasywna elektrorecepcja, bez węchu i bez ujawniania ukrytych informacji | §3 |
 | W6 | Brak zawodów, przepisów, drzew technologicznych i zaprogramowanych zachowań społecznych | §3, §6 |
 | W7 | Modularna architektura poznawcza, niezależna od konkretnego modelu AI | §4 |
-| W8 | Indywidualna pamięć i przekonania; brak globalnej pamięci; brak gotowych cech osobowości | §5 |
-| W9 | Symulacja nie czeka na inferencję; planowanie i sen mają ograniczony budżet | §7, §8 |
+| W8 | Osobno pamięć robocza, przestrzenna, epizodyczna, semantyczna, proceduralna i prospektywna; indywidualna, z przekonaniami, które mogą być błędne; obserwacje, wspomnienia, przewidywania i hipotezy rozróżnione; brak globalnej pamięci i gotowych cech osobowości | §5 |
+| W9 | Symulacja nie czeka na inferencję; planowanie można przerwać, wznowić i odrzucić, ma ograniczony budżet i sprawiedliwy harmonogram; sen ma niższy priorytet, a jego eksperymenty nie widzą stanu świata ani ukrytych praw | §7, §8 |
 | W10 | Brak nagród za eksplorację, wynalazki, handel, współpracę i kulturę | §9 |
 | W11 | Nowa epoka nie resetuje pamięci ani umiejętności; wersjonowanie i migracje | §11 |
 | W12 | Od początku osobno genotyp, fenotyp, stan fizjologiczny i poznawczy | §12 |
@@ -25,6 +25,8 @@ Interpretacja [wizji](vision.md). Cztery klasy są rozdzielne: **W** to wymagani
 | W14 | Awaria UI lub analityki nie zatrzymuje symulacji; bez zmyślonych monologów | §14 |
 | W15 | Najpierw laboratorium inteligencji; rozdzielne seedy treningu, walidacji i testu | §16 |
 | W16 | Bez push i merge bez zgody właściciela | §17 |
+| W17 | Naśladowanie, sygnały bez narzuconego znaczenia, umiejętności wieloetapowe, trwałe oznaczenia, przekazywanie i utrata wiedzy, odizolowane populacje | §13 |
+| W18 | Obserwator: podgląd na żywo, biografie, kronika, decyzje i użyte wspomnienia, sny, muzeum odkryć, odtwarzanie, kopie świata | §14 |
 
 ## Decyzje
 
@@ -36,10 +38,10 @@ PotatoBrain ([ADR 0003](../decisions/0003-start-from-scratch.md)).
 | ID | Hipoteza | Jak sprawdzić |
 |---|---|---|
 | H1 | GRU 64 uczona nadzorowanie utrzymuje wskazówkę przez 20 i 60 ticków | EXP-001 |
-| H2 | Kłopoty z pamięcią opisane w §15 wizji wynikały głównie z uczenia RL, nie z pojemności sieci | EXP-001 i EXP-002 |
+| H2 | W nowym labie ta sama GRU 64 nauczona nadzorowanie utrzymuje wskazówkę, a z samym RL od zera nie | EXP-002 (po EXP-001) |
 | H3 | Jawna pamięć daje zysk, którego sama GRU nie daje | EXP-003 |
 | H4 | 20 mieszkańców przy 10–20 tickach/s mieści się w budżecie CPU | benchmark na Wyse |
-| H5 | Małe modele strukturalne (100 tys. – 1 mln parametrów) wystarczą; duży model nie jest potrzebny | drabina agentów |
+| H5 | Modele do 1 mln parametrów wystarczą; duży model nie jest potrzebny (GRU 64 ma ich dużo mniej niż 100 tys.) | większy szczebel dopiero, gdy GRU 64 zawiedzie |
 | H6 | Homeostaza bez innych nagród nie prowadzi do całkowitej stagnacji | dopiero w świecie, nie w M1 |
 | H7 | Destylacja jest potrzebna | tylko gdy GRU bez niej nie przechodzi zadań |
 

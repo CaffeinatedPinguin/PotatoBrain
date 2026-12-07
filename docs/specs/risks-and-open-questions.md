@@ -11,7 +11,7 @@
 | S5 | „Pokaż wykorzystane wspomnienia” (§14) a nieprzejrzysty stan GRU | pokazywać tylko jawnie odczytane wpisy pamięci; o stanie GRU nic nie twierdzić |
 | S6 | Epoki bez resetu a sieć o stałym wejściu | wersjonowany schemat obserwacji i akcji oraz test regresji przy każdej migracji |
 | S7 | Wspólne modele a indywidualność (W8) | wspólne wagi dozwolone, stan i pamięć zawsze osobne; test izolacji między agentami |
-| S8 | Heurystyczny planer jako baseline a zakaz narzucania strategii | planer jest linijką w labie; do świata trafia tylko nawigacja i odrzucanie niemożliwych operacji |
+| S8 | Heurystyczny planer jako baseline a zakaz narzucania strategii | planer skryptowy jest linijką w labie; do świata mogą trafić tylko heurystyki z §6, każda po pomiarze |
 | S9 | Duży model decyzyjny (Laya) a budżet CPU i kierunek małych modeli | nie w M1; najpierw sam benchmark kompatybilności, gdy drabina pokaże lukę |
 
 ## Ryzyka
@@ -34,7 +34,7 @@ Każda ma rekomendację (A) i alternatywę (B). Nie blokują LAB-001.
 | # | Pytanie | A (rekomendacja) | B |
 |---|---|---|---|
 | O1 | Czym uczyć GRU w labie (przed LAB-004) | NumPy, własny mały kod; jeden runtime | PyTorch tylko offline; mniej własnego kodu, ale druga implementacja |
-| O2 | Jak liczyć 50 % CPU | całej maszyny, wymuszone limitem kontenera na 2 rdzenie | tylko jako średnia z monitoringu, bez twardego limitu |
+| O2 | Twardy limit CPU (50 % całej maszyny) | limit kontenera na 2 z 4 rdzeni | niższy limit, np. 1,6 rdzenia, z zapasem |
 | O3 | Wagi sieci w świecie | osobne na mieszkańca | wspólny rdzeń i osobna mała głowa |
-| O4 | Kiedy mierzyć Wyse | teraz, przed LAB-004 | dopiero przy pierwszym świecie |
+| O4 | Kiedy mierzyć Wyse | teraz, przed LAB-004 | po LAB-004, ale przed końcem M1 |
 | O5 | Warunki świata (np. pogoda) | generowane lokalnie | z zewnętrznego źródła, z lokalnym zapasem |

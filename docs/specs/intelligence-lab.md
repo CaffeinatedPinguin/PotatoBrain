@@ -17,10 +17,10 @@ jest światem: nie ma w nim populacji, fizjologii ani kultury.
 | ID | Zadanie | Co izoluje | Kontrola, że izoluje | Trudność |
 |---|---|---|---|---|
 | E1 | wskazówka, dystraktory, pytanie | pamięć roboczą | agent bez pamięci = losowy | opóźnienie 5 / 20 / 60 |
-| E2 | wybór z widocznego symbolu, nagroda później | credit assignment bez potrzeby pamięci | przy opóźnieniu 0 agent uczący się rozwiązuje | opóźnienie 0 / 5 / 20 / 60 |
-| E3a | mała siatka, stożek widzenia: wróć do widzianego obiektu | pamięć przestrzenną | agent bez pamięci mapy wyraźnie gorszy | rozmiar 5 / 9 / 15 |
-| E3b | ta sama siatka, cała mapa widoczna | planowanie bez pamięci | agent reaktywny gorszy od planera | rozmiar, przeszkody |
-| E4 | reguła zmienia się bez sygnału i wraca | adaptację | agent zamrożony nie odzyskuje wyniku | częstość zmian |
+| E2 | symbol widoczny przez cały czas, liczy się pierwsza akcja, nagroda później | credit assignment bez potrzeby pamięci | przy opóźnieniu 0 agent uczący się rozwiązuje | opóźnienie 0 / 5 / 20 / 60 |
+| E3a | mała siatka, stożek widzenia: wróć do widzianego obiektu | pamięć przestrzenną | agent bez pamięci mapy: wynik najwyżej 0,5 | rozmiar 5 / 9 / 15 |
+| E3b | cała mapa widoczna; labirynty ze ślepymi zaułkami | planowanie bez pamięci | agent zachłanny (krok w stronę celu): wynik najwyżej 0,5 | rozmiar, przeszkody |
+| E4 | reguła zmienia się bez sygnału i wraca | adaptację | agent zamrożony po zmianie: wynik najwyżej 0,2 | częstość zmian |
 
 ## Protokoły na tych środowiskach
 
@@ -34,7 +34,8 @@ jest światem: nie ma w nim populacji, fizjologii ani kultury.
 
 ## Drabina agentów
 
-Kolejny szczebel powstaje po zapisanym wyniku poprzedniego.
+Szczebel uczący się powstaje po zapisanym wyniku prostszego szczebla na tym samym zadaniu; różne
+zadania mogą iść równolegle.
 
 1. Losowy.
 2. Skryptowy z jawną pamięcią i planerem (czyta tylko obserwacje).
@@ -47,6 +48,8 @@ Kolejny szczebel powstaje po zapisanym wyniku poprzedniego.
 ## Pomiar
 
 - Wynik znormalizowany: `(agent − losowy) / (najlepszy z obserwacji − losowy)`.
+- „Najlepszy z obserwacji” to agent skryptowy z drabiny. Gdy jego przewaga nad losowym jest mniejsza
+  niż 0,2, środowisko jest nieważne.
 - Podziały `train`, `val`, `test` to rozłączne przestrzenie seedów. `test` uruchamia tylko
   zarejestrowany eksperyment.
 - Wniosek wymaga co najmniej 10 seedów inicjalizacji modelu; raport: mediana i przedział

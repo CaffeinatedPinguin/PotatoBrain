@@ -2,7 +2,8 @@
 
 - Status: accepted
 - Date: 2026-12-07
-- Evidence: owner requirement
+- Evidence: owner instruction in the planning session of 2026-12-07; it replaces the code audit asked
+  for in section 17 of the [vision](../specs/vision.md)
 
 ## Context
 The repository has older branches of another project, with their own world, learner and decisions.
