@@ -100,10 +100,10 @@ run_one() {  # run_one METHOD DELAY SEED
     run_container ala-bench:train python -m training.probe "$rel/checkpoint.npz" \
       --delay "$delay" --split "$SPLIT" --episodes "$EPISODES" "${EXPERIMENT_ARG[@]}" \
       --commit "$COMMIT" --dirty "$DIRTY" --image "$TRAIN_ID" --out "$rel/probe.json"
-    run_container ala-bench:train python -m training.decisions "$rel/checkpoint.npz" \
-      --delay "$delay" --split "$SPLIT" --episodes "$EPISODES" "${EXPERIMENT_ARG[@]}" \
-      --commit "$COMMIT" --dirty "$DIRTY" --image "$TRAIN_ID" --out "$rel/decisions.json"
   fi
+  run_container ala-bench:train python -m training.decisions "$rel/checkpoint.npz" \
+    --delay "$delay" --split "$SPLIT" --episodes "$EPISODES" "${EXPERIMENT_ARG[@]}" \
+    --commit "$COMMIT" --dirty "$DIRTY" --image "$TRAIN_ID" --out "$rel/decisions.json"
 }
 
 fail=0

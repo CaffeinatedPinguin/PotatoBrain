@@ -14,13 +14,17 @@ def write_run(root: pathlib.Path, method: str, delay: int, seed: int, value: flo
               eval_hash: str | None = None, extra: tuple[int, ...] = (),
               probe: bool = True, decisions: bool = True, disagree: int = 0,
               decision_hash: str | None = None, episodes: int = 2000,
-              config_delay: int | None = None, config_seed: int | None = None) -> None:
+              config_delay: int | None = None, config_seed: int | None = None,
+              curve: list[dict] | None = None, exceeded: bool = False) -> None:
     """One result directory with the complete fields the summarizer reads."""
     directory = root / f"{method}-d{delay}-s{seed}"
     directory.mkdir(parents=True)
     blob = f"{method}-{delay}-{seed}".encode()
     sha = hashlib.sha256(blob).hexdigest()
     (directory / "checkpoint.npz").write_bytes(blob)
+    field = "val_accuracy" if method == "supervised" else "val_reward"
+    curve = curve if curve is not None else [{"update": update, field: 0.5}
+                                             for update in (0, 50)]
     (directory / "manifest.json").write_text(json.dumps({
         "config": {"delay": delay if config_delay is None else config_delay,
                    "seed": seed if config_seed is None else config_seed,
@@ -28,7 +32,7 @@ def write_run(root: pathlib.Path, method: str, delay: int, seed: int, value: flo
         "checkpoint_sha256": sha, "commit": commit, "dirty": dirty, "image": image,
         "data_wall_s": 1.0, "update_wall_s": 2.0, "env_wall_s": 4.0,
         "rollout_wall_s": 8.0, "eval_wall_s": 50.0, "target_update_wall_s": 77.0,
-        "peak_rss_kib": 1000.0}), encoding="utf-8")
+        "peak_rss_kib": 1000.0, "curve": curve}), encoding="utf-8")
     provenance = {"split": split, "commit": commit, "dirty": dirty, "image": image,
                   "experiment": experiment, "episodes": episodes}
 
@@ -55,8 +59,10 @@ def write_run(root: pathlib.Path, method: str, delay: int, seed: int, value: flo
             **provenance, "delay": delay, "start": 0,
             "checkpoint_sha256": sha if decision_hash is None else decision_hash,
             "disagreements": disagree, "output_max_abs": 0.2,
-            "hidden_max_abs": 0.1, "min_margin": 1.0, "passed": disagree == 0}),
-            encoding="utf-8")
+            "hidden_max_abs": 0.1, "min_margin": 1.0, "passed": disagree == 0,
+            "tolerance_exceeded": exceeded, "numpy_float64_hidden_max_abs": 0.05,
+            "torch_float64_hidden_max_abs": 0.02, "float64_disagreements_numpy": 0,
+            "float64_disagreements_torch": 0}), encoding="utf-8")
 
 
 def matrix(root: pathlib.Path, values: dict, n: int = 10, **kwargs) -> None:
@@ -278,7 +284,7 @@ class RefusalTest(unittest.TestCase):
             self.assertEqual(inference["others_cpu_us_per_act"]["median"], 3.0)
             self.assertEqual(
                 payload["probe"]["by_delay"]["supervised-d20"]["control"]["median"], 0.3)
-            decisions = payload["decisions"]["supervised-d20"]
+            decisions = payload["export"]["cells"]["supervised-d20"]
             self.assertEqual((decisions["n"], decisions["output_max_abs"],
                               decisions["hidden_max_abs"]), (10, 0.2, 0.1))
 

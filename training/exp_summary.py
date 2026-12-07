@@ -26,6 +26,7 @@ WALL_FIELDS = {"supervised": ("data_wall_s", "update_wall_s"),
 REQUIRED_DELAYS = (5, 20, 60)
 UNSEEN_DELAYS = (10, 40, 90)
 PINNED = {"batch": 64, "lr": 0.01}
+ACQUISITION_THRESHOLD = 0.95
 
 
 @dataclass(frozen=True)
@@ -157,9 +158,12 @@ def validate(runs: list[Run], split: str) -> list[str]:
                                     or not run.probe["experiment"]):
                 problems.append(f"{tag}/probe.json: experiment is missing")
         if split == "test":
+            curve = run.manifest.get("curve")
+            if not isinstance(curve, list) or not curve:
+                problems.append(f"{tag}: manifest.curve is missing or empty")
             if run.method == "supervised" and run.probe is None:
                 problems.append(f"{tag}: probe.json is missing")
-            if run.method == "supervised" and run.decisions is None:
+            if run.decisions is None:
                 problems.append(f"{tag}: decisions.json is missing")
             if run.decisions is not None and run.decisions.get("disagreements") != 0:
                 problems.append(f"{tag}/decisions.json: "
@@ -290,6 +294,35 @@ def _inference_bucket() -> dict[str, list]:
             "others_cpu_us_per_act": []}
 
 
+def _curve(run: Run) -> list[tuple[int, float]]:
+    """Validated ``(update, validation value)`` points of one run's manifest curve."""
+    field = "val_accuracy" if run.method == "supervised" else "val_reward"
+    curve = run.manifest.get("curve")
+    points = []
+    for point in curve if isinstance(curve, list) else ():
+        if isinstance(point, dict) and _number(point.get("update")) \
+                and _number(point.get(field)):
+            points.append((int(point["update"]), float(point[field])))
+    return points
+
+
+def _acquisition(seeds: dict[str, list[tuple[int, float]]]) -> dict:
+    """First update at or above the threshold per seed, their median and the median curve."""
+    reached = {seed: next((update for update, value in sorted(points)
+                           if value >= ACQUISITION_THRESHOLD), None)
+               for seed, points in sorted(seeds.items())}
+    hits = [update for update in reached.values() if update is not None]
+    curve: dict[int, list[float]] = {}
+    for points in seeds.values():
+        for update, value in points:
+            curve.setdefault(update, []).append(value)
+    return {"threshold": ACQUISITION_THRESHOLD, "updates_to_threshold": reached,
+            "median": float(statistics.median(hits)) if hits else None,
+            "not_reached": len(reached) - len(hits),
+            "median_curve": [[update, float(statistics.median(values))]
+                             for update, values in sorted(curve.items())]}
+
+
 def summarize(runs: list[Run], split: str) -> dict:
     """The JSON-ready report: cells, unseen delays, probe, cost, inference and verdicts."""
     cells: dict[tuple, list] = {}
@@ -297,12 +330,15 @@ def summarize(runs: list[Run], split: str) -> dict:
     probe: dict[str, list] = {name: [] for name in PROBE_FIELDS}
     probe_cells: dict[tuple, dict[str, list]] = {}
     inference: dict[tuple, dict[str, list]] = {}
-    decision_cells: dict[tuple, dict[str, list]] = {}
+    export_cells: dict[tuple, dict[str, list]] = {}
+    acquisition_seeds: dict[tuple, dict[str, list]] = {}
+    exceeded: list[dict] = []
     cost_cells: dict[tuple, list] = {}
     rss_cells: dict[tuple, list] = {}
     walls, rss = [], []
     for run in runs:
         cell = (run.method, run.delay)
+        acquisition_seeds.setdefault(cell, {})[str(run.seed)] = _curve(run)
         for delay, report in run.evals.items():
             value = float(report["agents"]["gru"]["normalized"])
             (cells if delay == run.delay else unseen).setdefault(
@@ -337,11 +373,20 @@ def summarize(runs: list[Run], split: str) -> dict:
             rss.append(peak)
             rss_cells.setdefault(cell, []).append(peak)
         if run.decisions is not None:
-            bucket = decision_cells.setdefault(cell, {"output_max_abs": [],
-                                                      "hidden_max_abs": []})
+            bucket = export_cells.setdefault(cell, {"output_max_abs": [],
+                                                    "hidden_max_abs": []})
             for field in ("output_max_abs", "hidden_max_abs"):
                 if _number(run.decisions.get(field)):
                     bucket[field].append(float(run.decisions[field]))
+            if run.decisions.get("tolerance_exceeded") is True:
+                exceeded.append({
+                    "run": f"{run.method}-d{run.delay}-s{run.seed}",
+                    "output_max_abs": run.decisions.get("output_max_abs"),
+                    "hidden_max_abs": run.decisions.get("hidden_max_abs"),
+                    "numpy_float64_hidden_max_abs":
+                        run.decisions.get("numpy_float64_hidden_max_abs"),
+                    "torch_float64_hidden_max_abs":
+                        run.decisions.get("torch_float64_hidden_max_abs")})
     entries = {}
     for (method, delay), items in sorted(cells.items()):
         entry = _entry(items)
@@ -376,13 +421,17 @@ def summarize(runs: list[Run], split: str) -> dict:
         "inference": {f"{method}-d{delay}": {
             name: _median(values) for name, values in sorted(bucket.items()) if values}
             for (method, delay), bucket in sorted(inference.items())},
-        "decisions": {f"{method}-d{delay}": {
-            "n": len(values["output_max_abs"]),
-            "output_max_abs": max(values["output_max_abs"])
-            if values["output_max_abs"] else None,
-            "hidden_max_abs": max(values["hidden_max_abs"])
-            if values["hidden_max_abs"] else None}
-            for (method, delay), values in sorted(decision_cells.items())},
+        "export": {
+            "cells": {f"{method}-d{delay}": {
+                "n": len(values["output_max_abs"]),
+                "output_max_abs": max(values["output_max_abs"])
+                if values["output_max_abs"] else None,
+                "hidden_max_abs": max(values["hidden_max_abs"])
+                if values["hidden_max_abs"] else None}
+                for (method, delay), values in sorted(export_cells.items())},
+            "exceeded": exceeded},
+        "acquisition": {f"{method}-d{delay}": _acquisition(seeds)
+                        for (method, delay), seeds in sorted(acquisition_seeds.items())},
         "H1": h1, "H2": _h2(entries, h1, split),
     }
 
@@ -430,11 +479,28 @@ def markdown(payload: dict) -> str:
         for name, value in entry.items():
             lines.append(f"| {cell} | {name} | {value['median']:.3f} |")
     lines.append("GRU peak RSS is measured before the other agents run in the same process.")
-    lines += ["", "## Decision maxima per cell", "",
+    lines += ["", "## Export parity per cell", "",
               "| cell | n | output_max_abs | hidden_max_abs |", "|---|---|---|---|"]
-    for cell, entry in payload["decisions"].items():
+    for cell, entry in payload["export"]["cells"].items():
         lines.append(f"| {cell} | {entry['n']} | {entry['output_max_abs']} "
                      f"| {entry['hidden_max_abs']} |")
+    lines += ["", "Runs above the 1e-4 tolerance:", "",
+              "| run | output_max_abs | hidden_max_abs | numpy float64 | torch float64 |",
+              "|---|---|---|---|---|"]
+    for entry in payload["export"]["exceeded"]:
+        lines.append(f"| {entry['run']} | {entry['output_max_abs']} | {entry['hidden_max_abs']} "
+                     f"| {entry['numpy_float64_hidden_max_abs']} "
+                     f"| {entry['torch_float64_hidden_max_abs']} |")
+    lines += ["", "## Learning speed", "",
+              "First validation value at or above 0.95 per seed; descriptive only.", "",
+              "| cell | threshold | median update | not reached |",
+              "|---|---|---|---|"]
+    for cell, entry in payload["acquisition"].items():
+        median = "never" if entry["median"] is None else f"{entry['median']:.0f}"
+        lines.append(f"| {cell} | {entry['threshold']} | {median} | {entry['not_reached']} |")
+        if entry["median_curve"]:
+            lines += ["", f"Median curve {cell}:", "", "| update | median |", "|---|---|"]
+            lines += [f"| {update} | {value} |" for update, value in entry["median_curve"]]
     lines += ["", "## Verdicts", "", f"- H1: {payload['H1']}", f"- H2: {payload['H2']}", ""]
     return "\n".join(lines)
 
