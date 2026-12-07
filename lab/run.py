@@ -1,0 +1,196 @@
+"""Runner and CLI for the M1 laboratory: ``python -m lab.run``."""
+
+from __future__ import annotations
+
+import argparse
+import hashlib
+import json
+import platform
+import re
+import struct
+import sys
+import time
+from dataclasses import dataclass
+from pathlib import Path
+
+from .agents import AGENTS, make_agent
+from .env import SPLITS, CueRecall
+
+EXPERIMENT_ID = re.compile(r"EXP-\d{3}")
+UNKNOWN = "unknown"
+K = 4
+
+
+@dataclass(frozen=True)
+class Result:
+    accuracy: float
+    trace_sha256: str
+    cpu_us_per_act: float
+    peak_rss_kib: int
+
+
+def evaluate(
+    agent_name: str,
+    delay: int,
+    split: str,
+    episodes: int,
+    agent_seed: int = 0,
+    *,
+    allow_test: bool = False,
+) -> Result:
+    """Run one configuration and return the measured metrics.
+
+    The ``test`` split is refused unless ``allow_test`` is set; only :func:`main` does that, and
+    only after :func:`_validate` accepted the experiment, commit, image and dirty flag.
+    """
+    if split == "test" and not allow_test:
+        raise ValueError("split 'test' requires allow_test=True from the validated CLI")
+    environment = CueRecall(delay=delay)
+    agent = make_agent(agent_name, seed=agent_seed)
+    trace = hashlib.sha256()
+    correct = 0
+    acts = 0
+    cpu_ns = 0
+    for index in range(episodes):
+        episode = environment.episode(split, index)
+        agent.reset()
+        trace.update(b"episode")
+        trace.update(struct.pack("<Q", index))
+        for tick in range(episode.length):
+            observation = episode.observation(tick)
+            started = time.process_time_ns()
+            action = agent.act(observation)
+            cpu_ns += time.process_time_ns() - started
+            acts += 1
+            reward = episode.reward(tick, action)
+            done = episode.is_query(tick)
+            agent.observe(reward, done)
+            trace.update(bytes(observation))
+            trace.update(struct.pack("<ii", action, reward))
+            if done:
+                correct += reward
+    return Result(
+        accuracy=correct / episodes,
+        trace_sha256=trace.hexdigest(),
+        cpu_us_per_act=cpu_ns / acts / 1000.0,
+        peak_rss_kib=_peak_rss_kib(),
+    )
+
+
+def _peak_rss_kib() -> int:
+    try:
+        import resource
+    except ImportError:  # pragma: no cover - Windows-only fallback
+        return 0
+    value = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss
+    if sys.platform == "darwin":
+        value //= 1024
+    return int(value)
+
+
+def _cpu_model() -> str:
+    try:
+        with open("/proc/cpuinfo", encoding="utf-8") as stream:
+            for line in stream:
+                if line.lower().startswith("model name"):
+                    return line.split(":", 1)[1].strip()
+    except OSError:
+        pass
+    return platform.processor() or platform.machine() or UNKNOWN
+
+
+def _default_experiments_dir() -> Path:
+    return Path(__file__).resolve().parent.parent / "docs" / "experiments"
+
+
+def _known(value: str) -> bool:
+    value = value.strip()
+    return bool(value) and value.lower() != UNKNOWN
+
+
+def _entry_exists(experiments_dir: Path, experiment: str) -> bool:
+    return any(experiments_dir.glob(f"{experiment}-*.md"))
+
+
+def _validate(args: argparse.Namespace, experiments_dir: Path) -> str | None:
+    if args.episodes < 1:
+        return "episodes must be at least 1"
+    if args.delay < 0:
+        return "delay must be non-negative"
+    if args.experiment is not None and not EXPERIMENT_ID.fullmatch(args.experiment):
+        return "experiment id must match EXP-NNN"
+    if args.split == "test":
+        if args.experiment is None:
+            return "a test run requires --experiment EXP-NNN"
+        if not _entry_exists(experiments_dir, args.experiment):
+            return f"no entry file {args.experiment}-*.md in {experiments_dir}"
+        if not _known(args.commit):
+            return "a test run requires a known --commit"
+        if not _known(args.image):
+            return "a test run requires a known --image"
+        if args.dirty != "no":
+            return "a test run requires --dirty no"
+    return None
+
+
+def _manifest(args: argparse.Namespace, result: Result) -> dict[str, object]:
+    return {
+        "commit": args.commit,
+        "dirty": args.dirty,
+        "image": args.image,
+        "experiment": args.experiment,
+        "python": platform.python_version(),
+        "platform": platform.platform(),
+        "cpu_model": _cpu_model(),
+        "config": {"env": "cue_recall", "agent": args.agent, "delay": args.delay, "k": K},
+        "split": args.split,
+        "episodes": [0, args.episodes],
+        "agent_seed": args.agent_seed,
+        "accuracy": result.accuracy,
+        "trace_sha256": result.trace_sha256,
+        "cpu_us_per_act": result.cpu_us_per_act,
+        "peak_rss_kib": result.peak_rss_kib,
+    }
+
+
+def _write(path: str, manifest: dict[str, object]) -> None:
+    output = Path(path)
+    output.parent.mkdir(parents=True, exist_ok=True)
+    output.write_text(json.dumps(manifest, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+
+
+def _parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(prog="python -m lab.run", description=__doc__)
+    parser.add_argument("--agent", required=True, choices=AGENTS)
+    parser.add_argument("--delay", required=True, type=int, help="number of distractor ticks")
+    parser.add_argument("--split", required=True, choices=SPLITS)
+    parser.add_argument("--episodes", required=True, type=int)
+    parser.add_argument("--out", required=True, help="output JSON manifest")
+    parser.add_argument("--agent-seed", type=int, default=0)
+    parser.add_argument("--experiment", help="EXP-NNN, required for the test split")
+    parser.add_argument("--commit", default=UNKNOWN)
+    parser.add_argument("--dirty", choices=("yes", "no", UNKNOWN), default=UNKNOWN)
+    parser.add_argument("--image", default=UNKNOWN)
+    return parser
+
+
+def main(argv: list[str] | None = None, experiments_dir: Path | None = None) -> int:
+    """Run the CLI and return an exit code; refusals never write the output file."""
+    try:
+        args = _parser().parse_args(argv)
+    except SystemExit as exit_code:
+        return int(exit_code.code)
+    directory = Path(experiments_dir) if experiments_dir is not None else _default_experiments_dir()
+    problem = _validate(args, directory)
+    if problem is not None:
+        print(f"lab.run: {problem}", file=sys.stderr)
+        return 2
+    result = evaluate(
+        args.agent, args.delay, args.split, args.episodes, args.agent_seed, allow_test=True
+    )
+    _write(args.out, _manifest(args, result))
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
