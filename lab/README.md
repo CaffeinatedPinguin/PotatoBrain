@@ -111,6 +111,17 @@ controls, not against the random agent.
 At `pairs=1` the first/last/frequent controls score 1.0. That is a retention control point, not a
 capacity test: with one pair every positional and single-pair shortcut still has the answer.
 
+## Few-shot pilot (fs1)
+
+`fewshot.FewShotTask(mode, objects, repetitions=1, update=False, shuffled=False, distractors=2, gap=4)`
+builds a deterministic stream (`stream(split, index).codes`) of 30-number observations: a 16-bit code,
+the action, the reward, a requested action and five flags. Codes belong to a split when
+`derive_seed("fewshot-code", code) % 3 == SPLITS.index(split)`. `shown` reveals the good action with
+reward 1; `reward` shows the agent's own action and reward; `shuffled` randomises the shown action and
+`update` (shown only) changes one object's good action. `fewshot_agents` has `RandomAgent`, `FullStore`,
+`SlotStore` and `LastConsequence`; `fewshot_eval.evaluate` returns the nine effectiveness keys and runs
+every question on `copy.deepcopy(agent)`; `test` needs an `EXP-NNN` entry.
+
 ## Manifest
 
 The output JSON has exactly these fields: `commit`, `dirty`, `image`, `experiment`, `python`,
