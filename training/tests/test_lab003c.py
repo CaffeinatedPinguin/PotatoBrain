@@ -26,6 +26,8 @@ except ImportError:  # runtime image: torch is training-only
     HAVE_TORCH = False
 
 SHA = "a" * 64
+CHECKPOINT = b"fake checkpoint"
+CHECKPOINT_SHA = hashlib.sha256(CHECKPOINT).hexdigest()
 
 
 def manifest(
@@ -40,6 +42,7 @@ def manifest(
     dirty: str = "no",
     image: str = "sha256:img",
     reached: int | None = None,
+    checkpoint_sha: str = CHECKPOINT_SHA,
 ) -> dict:
     """One runner manifest with just enough fields for the summarizer."""
     reached = updates_done if reached is None else reached
@@ -83,11 +86,19 @@ def manifest(
         "target_reached_update": reached,
         "target_update_wall_s": 1.0 if reached is not None else None,
         "final_val_accuracy": 0.95,
-        "checkpoint_sha256": "c" * 64,
+        "checkpoint_sha256": checkpoint_sha,
     }
 
 
-PARITY = {"passed": True, "output_max_abs": 1e-6, "hidden_max_abs": 2e-6}
+PARITY = {
+    "passed": True,
+    "output_max_abs": 1e-6,
+    "hidden_max_abs": 2e-6,
+    "tolerance": 1e-4,
+    "agents": 20,
+    "ticks": 200,
+    "checkpoint_sha256": CHECKPOINT_SHA,
+}
 
 
 def write_run(root: pathlib.Path, name: str, value: dict, parity: dict | None = None,
@@ -98,7 +109,7 @@ def write_run(root: pathlib.Path, name: str, value: dict, parity: dict | None = 
     if parity is not None:
         (directory / "parity.json").write_text(json.dumps(parity), encoding="utf-8")
     if checkpoint:
-        (directory / "checkpoint.npz").write_bytes(b"fake checkpoint")
+        (directory / "checkpoint.npz").write_bytes(CHECKPOINT)
 
 
 def matrix(root: pathlib.Path, *, parity: bool = True) -> None:
@@ -109,6 +120,7 @@ def matrix(root: pathlib.Path, *, parity: bool = True) -> None:
             root, f"ttt-{backend}-d5-s0",
             manifest(backend, updates=40, updates_done=40, stop=True),
             PARITY if parity else None,
+            checkpoint=True,
         )
 
 
@@ -117,6 +129,34 @@ def summarizer(directory: pathlib.Path, *args: str) -> tuple[int, str, str]:
     with contextlib.redirect_stdout(stdout), contextlib.redirect_stderr(stderr):
         code = summarize.main([str(directory), *args])
     return code, stdout.getvalue(), stderr.getvalue()
+
+
+def edit_json(path: pathlib.Path, changes: dict) -> None:
+    """Apply changes to a JSON document; a value of ``...`` removes the key."""
+    data = json.loads(path.read_text(encoding="utf-8"))
+    for key, value in changes.items():
+        if value is ...:
+            data.pop(key, None)
+        else:
+            data[key] = value
+    path.write_text(json.dumps(data), encoding="utf-8")
+
+
+def rewrite_archive(source: pathlib.Path, output: pathlib.Path, *,
+                    replace: dict[str, bytes] | None = None,
+                    remove: tuple[str, ...] = ()) -> None:
+    """Copy a summary archive, dropping or replacing selected members."""
+    with tarfile.open(source, "r:*") as src, tarfile.open(output, "w:xz") as dst:
+        for member in src.getmembers():
+            if member.name in remove:
+                continue
+            stream = src.extractfile(member) if member.isfile() else None
+            data = stream.read() if stream is not None else None
+            if data is not None and replace and member.name in replace:
+                data = replace[member.name]
+            if data is not None:
+                member.size = len(data)
+            dst.addfile(member, io.BytesIO(data) if data is not None else None)
 
 
 class RunnerTest(unittest.TestCase):
@@ -255,8 +295,10 @@ class SummarizeTest(unittest.TestCase):
             write_run(root, "thr-torch-i6-t1-r1", manifest("torch", data_sha="d" * 64))
 
         def parity(root: pathlib.Path) -> None:
-            write_run(root, "ttt-numpy-d5-s0", manifest("numpy", stop=True))
-            write_run(root, "ttt-torch-d5-s0", manifest("torch", stop=True), {"passed": False})
+            write_run(root, "ttt-numpy-d5-s0", manifest("numpy", stop=True),
+                      PARITY, checkpoint=True)
+            write_run(root, "ttt-torch-d5-s0", manifest("torch", stop=True),
+                      {**PARITY, "passed": False}, checkpoint=True)
 
         def commit(root: pathlib.Path) -> None:
             write_run(root, "thr-numpy-i6-t1-r1", manifest("numpy"))
@@ -304,6 +346,71 @@ class SummarizeTest(unittest.TestCase):
             self.assertNotEqual(code, 0)
             self.assertIn("non-finite", stderr)
             self.assertNotIn("Traceback", stderr)
+
+
+class BoundParityTest(unittest.TestCase):
+    """lab003d: a ``ttt-*`` report is bound to its checkpoint and its numbers are checked."""
+
+    def _refuse(self, edits: dict[str, dict], expected: str,
+                checkpoint: bytes | bool = True) -> None:
+        with tempfile.TemporaryDirectory() as name:
+            root = pathlib.Path(name)
+            matrix(root)
+            path = root / "ttt-torch-d5-s0" / "checkpoint.npz"
+            if checkpoint is False:
+                path.unlink()
+            elif checkpoint is not True:
+                path.write_bytes(checkpoint)
+            for side, change in edits.items():
+                edit_json(root / "ttt-torch-d5-s0" / f"{side}.json", change)
+            code, _, stderr = summarizer(root)
+            self.assertNotEqual(code, 0)
+            self.assertIn(expected, stderr)
+            self.assertNotIn("Traceback", stderr)
+
+    def test_checkpoint_binding_and_parity_numbers(self) -> None:
+        differs = "checkpoint_sha256 differs between manifest and parity"
+        missing = "checkpoint_sha256 is missing or empty"
+        finite = "must be a finite number"
+        cases = [
+            ("manifest differs", {"manifest": {"checkpoint_sha256": "d" * 64}}, differs),
+            ("parity empty", {"parity": {"checkpoint_sha256": ""}}, f"parity {missing}"),
+            ("manifest removed", {"manifest": {"checkpoint_sha256": ...}}, f"manifest {missing}"),
+            ("checkpoint tampered", {}, "checkpoint.npz does not match", CHECKPOINT + b"x"),
+            ("checkpoint missing", {}, "checkpoint.npz is missing", False),
+            ("output too large", {"parity": {"output_max_abs": 1e-3}}, "exceeds"),
+            ("hidden negative", {"parity": {"hidden_max_abs": -1.0}}, "must be non-negative"),
+            ("output string", {"parity": {"output_max_abs": "0"}}, finite),
+            ("output null", {"parity": {"output_max_abs": None}}, finite),
+            ("output bool", {"parity": {"output_max_abs": True}}, finite),
+            ("output nan", {"parity": {"output_max_abs": float("nan")}}, finite),
+            ("tolerance other", {"parity": {"tolerance": 1.0}}, "is not 0.0001"),
+            ("tolerance null", {"parity": {"tolerance": None}}, finite),
+            ("agents zero", {"parity": {"agents": 0}}, "parity agents must be an integer >= 1"),
+            ("ticks bool", {"parity": {"ticks": True}}, "parity ticks must be an integer >= 1"),
+            ("ticks float", {"parity": {"ticks": 2.0}}, "parity ticks must be an integer >= 1"),
+            ("ticks removed", {"parity": {"ticks": ...}}, "parity ticks must be an integer >= 1"),
+        ]
+        for label, edits, expected, *rest in cases:
+            with self.subTest(label):
+                self._refuse(edits, expected, checkpoint=rest[0] if rest else True)
+
+    def test_archive_hashes_stored_checkpoints_only(self) -> None:
+        with tempfile.TemporaryDirectory() as name:
+            root = pathlib.Path(name) / "runs"
+            root.mkdir()
+            matrix(root)
+            source = pathlib.Path(name) / "source.tar.xz"
+            self.assertEqual(summarizer(root, "--archive", str(source))[0], 0)
+            missing = pathlib.Path(name) / "missing.tar.xz"
+            rewrite_archive(source, missing, remove=("ttt-numpy-d5-s0/checkpoint.npz",))
+            self.assertEqual(summarizer(missing)[0], 0)
+            broken = pathlib.Path(name) / "broken.tar.xz"
+            rewrite_archive(source, broken,
+                            replace={"ttt-numpy-d5-s0/checkpoint.npz": b"tampered"})
+            code, _, stderr = summarizer(broken)
+            self.assertNotEqual(code, 0)
+            self.assertIn("checkpoint.npz does not match manifest checkpoint_sha256", stderr)
 
 
 class ArchiveTest(unittest.TestCase):

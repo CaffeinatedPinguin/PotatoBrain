@@ -5,14 +5,18 @@ throughput medians over repetitions, one row per time-to-target run, and every v
 It refuses (non-zero exit, no traceback) a missing manifest, broken JSON, any NaN/Inf, a missing
 NumPy/torch partner or unequal run counts, differing ``init_weights_sha256`` in one configuration,
 differing ``train_data_sha256`` at the same ``updates_done``, a missing or failed parity report of
-a ``ttt-*`` run, and more than one commit. ``--archive`` additionally requires a clean tree, a
-known commit and image, and a new output path; it stores manifests, parity reports, ``summary.md``
-and the ``checkpoint.npz`` of every ``ttt-*-s0`` run.
+a ``ttt-*`` run, and more than one commit. A ``ttt-*`` report must also bind to its checkpoint: both
+``checkpoint_sha256`` values non-empty and equal, ``checkpoint.npz`` hashing to the manifest value
+(directory mode; in an archive only when stored), ``tolerance`` 1e-4, finite non-negative
+differences within it, ``passed`` true, and integer ``agents``/``ticks`` >= 1. ``--archive``
+additionally requires a clean tree, a known commit and image, and a new output path; it stores
+manifests, parity reports, ``summary.md`` and the ``checkpoint.npz`` of every ``ttt-*-s0`` run.
 """
 
 from __future__ import annotations
 
 import argparse
+import hashlib
 import io
 import json
 import math
@@ -22,15 +26,18 @@ import tarfile
 from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
 
+TOLERANCE = 1e-4
+
 
 @dataclass(frozen=True)
 class Run:
-    """One run directory: its name, where it lives and its two JSON documents."""
+    """One run directory: its name, where it lives, its JSON documents and its checkpoint hash."""
 
     name: str
     directory: Path | None
     manifest: dict
     parity: dict | None
+    checkpoint_hash: str | None = None
 
 
 def _json(data: bytes, label: str) -> dict:
@@ -50,12 +57,16 @@ def _directory_runs(root: Path) -> list[Run]:
         relative = directory.relative_to(root)
         name = root.name if relative == Path(".") else relative.as_posix()
         parity_path = directory / "parity.json"
+        checkpoint_path = directory / "checkpoint.npz"
         runs.append(
             Run(
                 name,
                 directory,
                 _json(manifest_path.read_bytes(), str(manifest_path)),
                 _json(parity_path.read_bytes(), str(parity_path)) if parity_path.is_file() else None,
+                hashlib.sha256(checkpoint_path.read_bytes()).hexdigest()
+                if checkpoint_path.is_file()
+                else None,
             )
         )
     return runs
@@ -63,21 +74,28 @@ def _directory_runs(root: Path) -> list[Run]:
 
 def _archive_runs(path: Path) -> list[Run]:
     entries: dict[str, dict[str, dict]] = {}
+    checkpoints: dict[str, str] = {}
     with tarfile.open(path, "r:*") as archive:
         members = sorted(archive.getmembers(), key=lambda item: item.name)
         for member in members:
             member_path = PurePosixPath(member.name)
-            if not member.isfile() or member_path.name not in ("manifest.json", "parity.json"):
+            if not member.isfile() or member_path.name not in (
+                "manifest.json", "parity.json", "checkpoint.npz"
+            ):
                 continue
             stream = archive.extractfile(member)
             if stream is None:  # pragma: no cover - getmembers said it is a file
                 continue
             name = member_path.parent.as_posix() or "."
-            entries.setdefault(name, {})[member_path.name] = _json(
-                stream.read(), f"{path}:{member.name}"
-            )
+            if member_path.name == "checkpoint.npz":
+                checkpoints[name] = hashlib.sha256(stream.read()).hexdigest()
+            else:
+                entries.setdefault(name, {})[member_path.name] = _json(
+                    stream.read(), f"{path}:{member.name}"
+                )
     return [
-        Run(name, None, entry["manifest.json"], entry.get("parity.json"))
+        Run(name, None, entry["manifest.json"], entry.get("parity.json"),
+            checkpoints.get(name))
         for name, entry in sorted(entries.items())
         if "manifest.json" in entry
     ]
@@ -106,6 +124,49 @@ def _non_finite(value: object, location: str, problems: list[str]) -> None:
     elif isinstance(value, list):
         for index, item in enumerate(value):
             _non_finite(item, f"{location}[{index}]", problems)
+
+
+def _finite_number(value: object, location: str, problems: list[str]) -> int | float | None:
+    """The value as a finite non-negative JSON number, or a recorded problem and ``None``."""
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        problems.append(f"{location}: must be a finite number")
+        return None
+    if isinstance(value, float) and not math.isfinite(value):
+        problems.append(f"{location}: must be a finite number")
+        return None
+    if value < 0:
+        problems.append(f"{location}: must be non-negative")
+        return None
+    return value
+
+
+def _target_problems(run: Run, parity: dict, problems: list[str]) -> None:
+    """Every reason a ``ttt-*`` parity report is not bound to its checkpoint and numbers."""
+    manifest_hash = run.manifest.get("checkpoint_sha256")
+    parity_hash = parity.get("checkpoint_sha256")
+    for label, value in (("manifest", manifest_hash), ("parity", parity_hash)):
+        if not isinstance(value, str) or not value:
+            problems.append(f"{run.name}: {label} checkpoint_sha256 is missing or empty")
+    if isinstance(manifest_hash, str) and isinstance(parity_hash, str) and manifest_hash != parity_hash:
+        problems.append(f"{run.name}: checkpoint_sha256 differs between manifest and parity")
+    if run.directory is not None and run.checkpoint_hash is None:
+        problems.append(f"{run.name}: checkpoint.npz is missing")
+    if (run.checkpoint_hash is not None and isinstance(manifest_hash, str)
+            and run.checkpoint_hash != manifest_hash):
+        problems.append(f"{run.name}: checkpoint.npz does not match manifest checkpoint_sha256")
+    if parity.get("passed") is not True:
+        problems.append(f"{run.name}: parity passed is not true")
+    tolerance = _finite_number(parity.get("tolerance"), f"{run.name}: parity tolerance", problems)
+    if tolerance is not None and tolerance != TOLERANCE:
+        problems.append(f"{run.name}: parity tolerance {tolerance!r} is not {TOLERANCE!r}")
+    for field in ("output_max_abs", "hidden_max_abs"):
+        value = _finite_number(parity.get(field), f"{run.name}: parity {field}", problems)
+        if value is not None and value > TOLERANCE:
+            problems.append(f"{run.name}: parity {field} {value!r} exceeds {TOLERANCE!r}")
+    for field in ("agents", "ticks"):
+        value = parity.get(field)
+        if isinstance(value, bool) or not isinstance(value, int) or value < 1:
+            problems.append(f"{run.name}: parity {field} must be an integer >= 1")
 
 
 def validate(runs: list[Run]) -> list[str]:
@@ -162,8 +223,8 @@ def validate(runs: list[Run]) -> list[str]:
             continue
         if run.parity is None:
             problems.append(f"{run.name}: missing parity.json")
-        elif run.parity.get("passed") is not True:
-            problems.append(f"{run.name}: parity passed is not true")
+        else:
+            _target_problems(run, run.parity, problems)
     return problems
 
 
