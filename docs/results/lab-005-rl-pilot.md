@@ -33,7 +33,8 @@ gamma 0,99, entropia 0,01, wartość 0,5, batch 64), bez strojenia.
 | 12 | 518 000 | 51 000 |
 | 16 | 543 000 | 44 000 |
 
-Łączna przepustowość obejmuje start kontenerów. 8 rdzeni daje ok. 5,3 raza więcej niż jeden trening,
+Łączna przepustowość obejmuje start kontenerów i ewaluację (ok. 1,7 % czasu procesu w tych biegach);
+kolumna „na trening” obejmuje tylko pętlę treningową. 8 rdzeni daje ok. 5,3 raza więcej niż jeden trening,
 16 treningów ok. 6,4 raza.
 
 ### Rozbieżność między dwoma przebiegami
@@ -83,6 +84,23 @@ plateau na poziomie losowym i potem stromy skok. Czas treningu 27, 28, 25 s na s
 równolegle z innymi zadaniami, więc to nie jest benchmark. Kontrola: po wyzerowaniu wskazówki na ticku 0
 wytrenowane sieci spadają do 0,26 / 0,23 / 0,23, więc wskazówka nie przecieka późniejszymi obserwacjami.
 
+## E2 po usunięciu flagi pierwszego ticku
+
+Niezależne review wskazało, że flaga `is_first` w obserwacji E2 oznacza akurat istotny tick, a zadaniu nie
+jest potrzebna. Od commitu `809d8b4` obserwacja E2 jest taka sama na każdym ticku. Wszystkie pomiary E2
+wyżej powstały jeszcze z flagą. Powtórka uczalności (3 seedy, `val`, te same hiperparametry,
+[manifesty](lab-005/rl-e2-no-flag-20261207.tar.xz)):
+
+| opóźnienie | aktualizacje do 0,95 | z flagą |
+|---|---|---|
+| 0 | 50 / 50 / 50 | 50 |
+| 5 | 50 / 50 / 50 | 50 |
+| 20 | 100 / 100 / 100 | 100 |
+| 60 | 150 / 150 / 100 | 100–150 |
+
+Czasów tej powtórki nie porównujemy, bo w tle działały inne zadania. Kontrole referencyjne przez
+`python -m lab.run --env e2`: agent ze znanym przypisaniem ma 1,0, losowy około 0,25.
+
 ## Co to znaczy dla sprzętu
 
 Dla GRU 64 na E1 i E2 wynajem sprzętu nie jest potrzebny: treningi z tej tabeli trwają sekundy.
@@ -106,7 +124,8 @@ Metoda to REINFORCE ze zwrotem Monte Carlo i wyuczoną linią bazową (actor-cri
 Algorytm nie. `update` przyjmuje obserwacje, wykonane akcje i jedną nagrodę na epizod; numer istotnego
 ticku zna tylko funkcja oceniająca w `training/rl_env.py`, która zwraca samą nagrodę.
 
-Obserwacja E2 oznacza pierwszy tick flagą `is_first` (a zerowy stan ukryty i tak go wyróżnia). Kontrole
+W chwili pilota obserwacja E2 oznaczała pierwszy tick flagą `is_first` (usunięta później, sekcja niżej;
+zerowy stan ukryty i tak wyróżnia ten tick). Kontrole
 na E2 z opóźnieniem 20, 300 aktualizacji, 3 seedy, `val` (jednorazowy skrypt, poza repozytorium):
 
 | wariant | wynik `val` | 0,95 od aktualizacji |
