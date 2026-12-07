@@ -49,6 +49,9 @@ tylko w trybie z pokazaną odpowiedzią. Trening sieci zawiera takie pytania na 
 | H: online + pamięć 16 + powtórki z własnej pamięci | wszystko | H − ZM: wagi z powtórkami |
 | M: sama pamięć 16, reguła | pamięć | silna kontrola; na czystych kodach dobra z konstrukcji |
 
+W ZM i H reguła zapisu jest dana (na konsekwencji, to samo miejsce dla identycznego kodu); uczone są adresowanie
+przy odczycie i użycie odczytu. Pilot nie mówi więc nic o uczeniu się, **co** zapisać.
+
 Jeśli H różni się od ZM o co najmniej 0,2, dokładamy H bez powtórek, żeby oddzielić powtórki od aktualizacji.
 
 **Pojemność a mechanizm (pamięć 16):** do 16 obiektów porażka nie wynika z pojemności. Przy 64 wynik jest podany
