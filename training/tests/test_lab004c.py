@@ -26,16 +26,20 @@ def write_run(root: pathlib.Path, method: str, delay: int, seed: int, value: flo
     (directory / "checkpoint.npz").write_bytes(blob)
     field = "val_accuracy" if method == "supervised" else "val_reward"
     curve = curve if curve is not None else [{"update": update, field: 0.5}
-                                             for update in (0, 50)]
+                                             for update in (0, 50, 4000)]
     config = {"delay": delay if config_delay is None else config_delay,
               "seed": seed if config_seed is None else config_seed,
               "updates": updates, "batch": batch, "lr": lr,
               "eval_every": eval_every, "val_episodes": val_episodes,
-              "data_start": seed * 10_000_000 if data_start is None else data_start}
+              "data_start": seed * 10_000_000 if data_start is None else data_start,
+              "stop_at_target": False,
+              **({"backend": "torch", "hidden": 64, "inputs": 6, "outputs": 4}
+                 if method == "supervised" else
+                 {"task": "e1", "gamma": 0.99, "entropy": 0.01, "value_coef": 0.5})}
     for name in omit:
         config.pop(name, None)
     (directory / "manifest.json").write_text(json.dumps({
-        "config": config,
+        "config": config, "updates_done": 4000,
         "checkpoint_sha256": sha, "commit": commit, "dirty": dirty, "image": image,
         "data_wall_s": 1.0, "update_wall_s": 2.0, "env_wall_s": 4.0,
         "rollout_wall_s": 8.0, "eval_wall_s": 50.0, "target_update_wall_s": 77.0,
@@ -44,8 +48,10 @@ def write_run(root: pathlib.Path, method: str, delay: int, seed: int, value: flo
                   "experiment": experiment, "episodes": episodes}
 
     def report(eval_delay: int) -> dict:
-        agents = {name: {"accuracy": 0.5, "cpu_us_per_act": 3.0, "peak_rss_kib": 500.0}
-                  for name in ("random", "reactive", "scripted_memory")}
+        agents = {name: {"accuracy": accuracy, "cpu_us_per_act": 3.0,
+                         "peak_rss_kib": 500.0}
+                  for name, accuracy in (("random", 0.25), ("reactive", 0.5),
+                                         ("scripted_memory", 1.0))}
         agents["gru"] = {"normalized": value, "accuracy": 0.25 + 0.75 * value,
                          "cpu_us_per_act": 7.0, "peak_rss_kib": 600.0}
         return {**provenance, "delay": eval_delay,
@@ -63,7 +69,7 @@ def write_run(root: pathlib.Path, method: str, delay: int, seed: int, value: flo
             "control_probe_accuracy": 0.3}), encoding="utf-8")
     if decisions:
         (directory / "decisions.json").write_text(json.dumps({
-            **provenance, "delay": delay, "start": 0,
+            **provenance, "delay": delay, "start": 0, "tolerance": 1e-4,
             "checkpoint_sha256": sha if decision_hash is None else decision_hash,
             "disagreements": disagree, "output_max_abs": 0.2,
             "hidden_max_abs": 0.1, "min_margin": 1.0, "passed": disagree == 0,

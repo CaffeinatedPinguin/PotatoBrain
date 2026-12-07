@@ -234,3 +234,65 @@ To nie zastępuje pilota wydajności z punktu 2.
 | L1 | próg zauważalnego spadku 0,8, porażka 0,5 |
 | L2 | pierwsza fala rusza teraz, równolegle z LAB-006 |
 | L3 | GRU 32, 64, 128 i 256, etapami: najpierw GRU 64 i pomiary kosztu, potem pozostałe w interesujących zakresach |
+
+## Zapisane pytania badawcze (właściciel, 2026-12-07)
+
+To zapis kierunków. Żaden nie zmienia trwających ani zarejestrowanych protokołów, a każdy nowy eksperyment
+jest przedstawiany do akceptacji po kalibracji.
+
+### Pamięć jawna na trudnym szczeblu
+
+H3 zostaje bez zmian (przy suficie GRU na E1 wynik to „nie dotyczy”, czyli nierozstrzygnięte). Osobny
+eksperyment porównuje GRU z pamięcią jawną na szczeblu G-1, na którym GRU realnie spada. Miary równorzędne:
+skuteczność, liczba doświadczeń do progu, czas CPU (treningu i decyzji) i koszt pamięci.
+
+Zerowanie pamięci albo stanu GRU przed pytaniem to diagnostyka, nie samodzielny dowód: sztuczny reset może
+wprowadzić sieć w stan spoza rozkładu treningowego. Wniosek o użyciu pamięci wymaga też drugiego,
+niezależnego sprawdzenia, np. podmiany zawartości pamięci na inną, poprawną wartość z innego epizodu (agent
+powinien pójść za nią) albo porównania z siecią trenowaną z wyłączonym zapisem.
+
+### Szybkość uczenia jako osobna miara
+
+Dwie architektury ze 100 % mogą mieć bardzo różną użyteczność. Aktualizacje i interakcje do progu (z odsetkiem
+seedów, które go osiągnęły) są raportowane obok skuteczności i mogą być pytaniem eksperymentu same w sobie.
+Mieszkaniec uczy się z ograniczonej liczby przeżytych doświadczeń.
+
+### Generalizacja długości pamięci
+
+Później: opóźnienia dłuższe niż treningowe oraz porównanie treningu na stałym opóźnieniu z treningiem na
+zmiennych. Punkt wyjścia z EXP-001 (opisowy): przy opóźnieniu 90 modele trenowane na 20 mają medianę 0,83
+(przedział 0,66–1,00).
+
+### Stabilność numeryczna przy ciągłym działaniu (propozycja testu)
+
+Pytanie: skąd biorą się różnice PyTorch–NumPy i jaki mają wpływ na skuteczność. Nie wymagamy identycznych decyzji
+różnych runtime’ów przez całe życie mieszkańca; wymagamy zrozumienia przyczyn rozbieżności i ich skutków.
+
+To propozycja, nie zlecony eksperyment: nie ma pierwszeństwa przed trwającymi zadaniami.
+
+**1. Zgodność parametrów i pojedynczego kroku** (czy eksport jest poprawny):
+
+- parametry po eksporcie porównane tablica po tablicy;
+- jeden krok z tego samego stanu i wejścia (stan wstrzykiwany do obu implementacji, bez przenoszenia błędu na
+  następny tick), w float32 i float64, dla wielu stanów i wejść;
+- różnica na poziomie zaokrągleń danej precyzji oznacza zgodny krok. Większa wskazuje na eksport albo
+  implementację i wymaga zbadania.
+
+**2. Narastanie różnic w dynamice** (identyczne wejścia, bez sprzężenia z działaniami):
+
+- 1000, 10 000 i 100 000 ticków bez resetu, z pytaniami w stałych odstępach; NumPy i PyTorch, float32 i float64;
+  stany ukryte, logity i decyzje w funkcji liczby ticków;
+- samo rozejście się NumPy64 i PyTorch64 nie dowodzi błędu eksportu: układ wzmacniający zaburzenia rozdzieli też
+  dwie poprawne implementacje różniące się kolejnością działań. Rozstrzyga punkt 1;
+- mikrozaburzenia stanu (rzędu 1e-7, w float64): wiele stanów początkowych, checkpointów i strumieni obserwacji.
+  Raportujemy rozkład wzrostu lub zaniku, nie pojedynczy przypadek.
+
+Raport: pierwszy tick z różnicą powyżej 1e-4, pierwsza niezgodna decyzja, wzrost różnicy z czasem oraz skuteczność
+odpowiedzi w każdym runtime’ie.
+
+**3. Stabilność behawioralna** (osobne, późniejsze badanie): w środowisku z konsekwencjami działań jedna inna
+decyzja zmienia dalsze obserwacje, więc porównuje się rozkłady skuteczności i zachowania wielu żyć, a nie tick po
+ticku. Wynik z punktu 2 tego nie zastępuje.
+
+Ograniczenie: sieci trenowane na krótkich epizodach mogą bez resetu wyjść poza rozkład treningowy; to część
+wyniku, istotna dla mieszkańców, a nie powód do dodania resetów.
