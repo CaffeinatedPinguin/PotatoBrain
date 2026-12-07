@@ -29,6 +29,21 @@ observations and rewards, never the episode, its seed or the split. The controls
 own seeded stream), `reactive` (the current observation only) and `scripted_memory` (stores the
 symbol seen with `is_cue`).
 
+## Grid environments and CLI
+
+`lab.e3a` is a limited 17-cell view maze with a forced tour and then a budgeted query phase;
+`lab.e3b` is a fully visible maze filtered to planning tasks. `random` works everywhere,
+`memory`/`memoryless` are E3a-only and `planner`/`greedy` E3b-only.
+
+```sh
+python -m lab.grid_run --env e3a --agent memory --size 9 --split val --episodes 1000 \
+  --out lab/runs/grid/e3a-memory-9.json
+```
+
+`lab/grid_matrix.sh` runs every allowed pair at sizes 5, 9 and 15 into `lab/runs/grid-<UTC>/` and
+writes `summary.md` (normalized against `random` and the env reference) using `python:3.13.18-slim`
+with `--network none`. A `test` run needs the same `EXP-NNN` entry, commit, image and `--dirty no`.
+
 ## Manifest
 
 The output JSON has exactly these fields: `commit`, `dirty`, `image`, `experiment`, `python`,
