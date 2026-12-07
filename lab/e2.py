@@ -56,4 +56,3 @@ class E2:
         if symbol is None:
             symbol = random.Random(derive_seed(seed, "symbol")).randrange(self.k)
         return Episode(split, index, self.delay, self.k, symbol, seed)
-
