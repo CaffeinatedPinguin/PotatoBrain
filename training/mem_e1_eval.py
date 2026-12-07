@@ -2,8 +2,9 @@
 
 The report holds the normalized accuracy against the same reference agents as
 ``training.e1_eval`` and interventions on the same episodes: ``memory_reset`` and
-``hidden_reset`` zero the memory or the GRU state just before the query tick; 5b also reports
-the observational mean gate on cue and distractor ticks.  ``parity`` compares the NumPy runtime
+``hidden_reset`` zero the memory or the GRU state just before the query tick, while
+``memory_swap`` replaces the memory with a donor episode's real memory; 5b also reports the
+observational mean gate on cue and distractor ticks.  ``parity`` compares the NumPy runtime
 with PyTorch: every decision must agree (ADR 0008), NaN/Inf is an error and a difference above
 1e-4 is reported but does not fail.  The CLI refuses ``test`` unless ``training.guard`` allows
 it and never prints a traceback.
@@ -63,6 +64,47 @@ def _run(policy, x: np.ndarray, targets: np.ndarray, intervention: str | None = 
     if policy.variant == "5b":
         gates = {"gate_cue": _mean(cue), "gate_distractor": _mean(distractor)}
     return accuracy, gates
+
+
+def _donors(targets: np.ndarray) -> list[int]:
+    """Deterministic donor per episode: the first cyclic episode with a different target, or -1."""
+    total = len(targets)
+    donors = []
+    for index, target in enumerate(targets):
+        donor = -1
+        for step in range(1, total):
+            candidate = (index + step) % total
+            if targets[candidate] != target:
+                donor = candidate
+                break
+        donors.append(donor)
+    return donors
+
+
+def _memory_swap(policy, x: np.ndarray, targets: np.ndarray) -> dict:
+    """Swap each query-tick memory for a donor's real memory; the GRU state stays unchanged."""
+    ticks, episodes, _ = x.shape
+    donors = _donors(targets)
+    hidden, memory_state = policy.start(episodes)
+    for tick in range(ticks):
+        if tick == ticks - 1:
+            before = memory_state.copy()
+            for index, donor in enumerate(donors):
+                if donor >= 0:
+                    memory_state[index] = before[donor]
+        outputs, hidden, memory_state = policy.step(x[tick], hidden, memory_state)
+    actions = np.argmax(outputs, axis=1)
+    included = [i for i, donor in enumerate(donors) if donor >= 0]
+    follow = sum(int(actions[i] == targets[donors[i]]) for i in included)
+    keep = sum(int(actions[i] == targets[i]) for i in included)
+    total = len(included)
+
+    def fraction(count: int) -> float:
+        return count / total if total else 0.0
+
+    return {"follow_donor": fraction(follow), "keep_own": fraction(keep),
+            "other": fraction(total - follow - keep), "episodes": total,
+            "skipped": episodes - total}
 
 
 def _parity(weights: dict, delay: int, split: str, episodes: int) -> dict:
@@ -145,6 +187,7 @@ def main(argv: list[str] | None = None, experiments_dir=None) -> int:
         _, gates = _run(policy, x, targets)
         memory_reset, _ = _run(policy, x, targets, "memory_reset")
         hidden_reset, _ = _run(policy, x, targets, "hidden_reset")
+        memory_swap = _memory_swap(policy, x, targets)
         parity = _parity(weights, args.delay, args.split, args.episodes)
         for field in ("output_max_abs", "hidden_max_abs", "memory_max_abs"):
             if not np.isfinite(parity[field]):
@@ -178,6 +221,7 @@ def main(argv: list[str] | None = None, experiments_dir=None) -> int:
                                  "normalized": normalized(memory_reset)},
                 "hidden_reset": {"accuracy": hidden_reset,
                                  "normalized": normalized(hidden_reset)},
+                "memory_swap": memory_swap,
             },
             "gate_cue": None if gates is None else gates["gate_cue"],
             "gate_distractor": None if gates is None else gates["gate_distractor"],
