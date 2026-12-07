@@ -14,3 +14,4 @@ an experiment.
 | [0005](0005-m1-on-the-development-machine.md) | all of M1 runs on the Ryzen 3700X; Wyse validation later | accepted |
 | [0006](0006-numpy-and-pytorch-cpu.md) | pinned NumPy and CPU PyTorch in Docker; training apart from runtime | accepted |
 | [0007](0007-train-in-pytorch-infer-in-numpy.md) | train offline in CPU PyTorch, infer in NumPy | accepted |
+| [0008](0008-export-judged-by-decisions.md) | export judged by decisions; differences reported | accepted |
