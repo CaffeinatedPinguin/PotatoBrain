@@ -18,3 +18,4 @@
 | [runbooks/lab-003-training.md](runbooks/lab-003-training.md) | how to run the training measurements |
 | [results/lab-003-training.md](results/lab-003-training.md) | measured training cost and checkpoint parity |
 | [results/lab-005-rl-pilot.md](results/lab-005-rl-pilot.md) | RL training cost pilot |
+| [results/lab-005-e2b-pilot.md](results/lab-005-e2b-pilot.md) | E2b pilot: many decisions against one delayed decision |
