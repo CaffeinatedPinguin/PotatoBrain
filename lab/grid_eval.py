@@ -1,0 +1,75 @@
+"""Environment-agnostic evaluation loop for the grid environments (E3a and E3b).
+
+Only the duck-typed interface is used: ``episode(split, index)`` returns an object with
+``optimal`` and ``begin()``; the session exposes ``observation()`` and
+``step(action) -> (reward, done)``.  ``agent.reset()`` runs before every episode.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import struct
+import sys
+import time
+from dataclasses import dataclass
+from typing import Any
+
+from .env import SPLITS
+
+
+@dataclass(frozen=True)
+class Result:
+    success: float
+    spl: float
+    trace_sha256: str
+    cpu_us_per_act: float
+    peak_rss_kib: int
+
+
+def _peak_rss_kib() -> int:
+    try:
+        import resource
+    except ImportError:  # pragma: no cover - Windows-only fallback
+        return 0
+    value = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss
+    return int(value // 1024 if sys.platform == "darwin" else value)
+
+
+def evaluate(
+    environment: Any, agent: Any, split: str, episodes: int, allow_test: bool = False
+) -> Result:
+    """Run ``episodes`` episodes; report success, SPL, trace hash, CPU time and peak memory."""
+    if split not in SPLITS:
+        raise ValueError(f"unknown split: {split!r}")
+    if split == "test" and not allow_test:
+        raise ValueError("split 'test' requires allow_test=True")
+    if episodes < 1:
+        raise ValueError("episodes must be at least 1")
+    trace = hashlib.sha256(split.encode("ascii"))
+    successes, spl_sum, acts, cpu_ns = 0, 0.0, 0, 0
+    for index in range(episodes):
+        episode = environment.episode(split, index)
+        session = episode.begin()
+        agent.reset()
+        trace.update(b"episode" + struct.pack("<Q", index))
+        reward, done, steps = 0, False, 0
+        while not done:
+            observation = session.observation()
+            started = time.process_time_ns()
+            action = agent.act(observation)
+            cpu_ns += time.process_time_ns() - started
+            acts += 1
+            reward, done = session.step(action)
+            steps += 1
+            agent.observe(reward, done)
+            trace.update(bytes(observation) + struct.pack("<ii", action, reward))
+        if reward == 1:
+            successes += 1
+            spl_sum += episode.optimal / steps
+    return Result(
+        successes / episodes,
+        spl_sum / episodes,
+        trace.hexdigest(),
+        cpu_ns / acts / 1000.0,
+        _peak_rss_kib(),
+    )
