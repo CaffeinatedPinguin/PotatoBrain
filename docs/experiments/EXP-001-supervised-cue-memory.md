@@ -1,6 +1,6 @@
 # EXP-001: supervised GRU 64 holding a cue
 
-- Status: planned
+- Status: done
 - Hypothesis: H1
 - Date registered: 2026-12-07
 
@@ -50,6 +50,18 @@ hypothesis, threshold, setup or seed.
 - Next discriminating test: the capacity, retention and interference ladders of the limit experiments.
 
 ## Result
+
+Commit `bb55de7`, clean tree. Median normalized score 1.000 with interval 1.000-1.000 at delays 5, 20 and 60.
+Zero export disagreements; six delay-60 runs exceed 1e-4, explained in the
+[report](../results/lab-004-supervised-memory.md) with tables, learning speed and cost.
+
 ## Verdict
+
+H1 confirmed. The task is saturated: it checks a basic capability and cannot compare architectures.
+
 ## Limits
 One task, one network size, four cues. Nothing about planning, spatial memory or on-line learning.
+
+## Research validity (after)
+
+See [the report](../results/lab-004-supervised-memory.md#przegląd-zasadności-34).
