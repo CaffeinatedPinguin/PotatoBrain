@@ -1,0 +1,180 @@
+# Eksperymenty graniczne (propozycja)
+
+Status: propozycja do akceptacji właściciela. Nie jest zgodą na implementację ani nowym warunkiem
+zamknięcia M1. Dotyczy [#34](https://github.com/CaffeinatedPinguin/PotatoBrain/issues/34) i może być
+użyty w M1.5 ([#32](https://github.com/CaffeinatedPinguin/PotatoBrain/issues/32)).
+
+## Po co
+
+Przesiewy na `val` pokazały efekt sufitu: GRU 64 dochodzi do 1,000 na E1 z opóźnieniem 60 (także z samym
+RL), a E2 i E2b uczą się w kilkaset aktualizacji. Takie zadania mówią, że zdolność istnieje, ale nie gdzie
+się kończy ani która architektura ma zapas.
+
+E1–E4 zostają **podstawowymi testami zdolności**. H1–H3, zarejestrowane protokoły i dotychczasowe wyniki
+się nie zmieniają. Eksperymenty graniczne to osobne wpisy w rejestrze; numery `EXP` dostają przy rejestracji.
+
+## Wspólne zasady
+
+**Jedna oś naraz.** Zmienia się jeden czynnik, reszta jest przypięta. Łączenie osi dopiero po zmierzeniu
+każdej z nich.
+
+**Punkt odniesienia na każdym szczeblu.** Agent losowy, prosta kontrola bez badanej zdolności i najlepszy
+agent z obserwacji. Wynik: `(agent − losowy) / (najlepszy − losowy)`. Gdy zadanie zawiera szum, „najlepszy”
+to idealny obserwator, nie 100 %. Szczebel z przewagą najlepszego nad losowym poniżej 0,2 jest nieważny.
+
+**Co znaczy granica.** Dla każdej architektury i osi:
+- `D80`: ostatni szczebel, na którym mediana wyniku jest co najmniej 0,8;
+- `D50`: pierwszy szczebel z medianą poniżej 0,5;
+- odsetek seedów powyżej 0,8 na każdym szczeblu (częściowe porażki nie giną w medianie).
+
+**Budżet czy architektura.** Spadek sam nie dowodzi granicy modelu. Na pierwszym szczeblu poniżej 0,8
+powtarza się trening z budżetem ×4, a dla RL także trening nadzorowany tej samej sieci. Wniosek:
+„nie nauczył się w budżecie”, „nie umie się nauczyć tą metodą” albo „nie osiągnięto w żadnym wariancie”.
+Żaden z nich nie jest dowodem, że architektura tego nie potrafi w zasadzie.
+
+**Uczciwe porównanie.** Te same obserwacje, akcje i liczba epizodów. Tyle samo prób strojenia dla każdej
+architektury (np. trzy wartości kroku uczenia, wybór na `val`). Osobno raportowane: etykiety nadzorowane,
+liczba parametrów, bajty stanu i pamięci jawnej, czas CPU.
+
+**Bez skrótów.** Pozycja wskazówki i pytania losowa; długość epizodu nie zdradza odpowiedzi. Każde zadanie
+ma test interwencyjny: usunięcie lub podmiana wskazówki i reset pamięci muszą zepsuć wynik.
+
+## Jak ustala się drabinę
+
+1. Przed kalibracją zapisujemy listę szczebli (rosnąco, zwykle co ×2), budżet treningu, próg i limit czasu.
+2. Kalibracja: tylko `train` i `val`, 3 seedy. Idziemy w górę do dwóch kolejnych szczebli poniżej 0,5.
+3. Gdy najwyższy szczebel nadal jest łatwy, dokładamy następne aż do limitu czasu. Wtedy raport mówi
+   „granicy nie osiągnięto”.
+4. Zamrożenie: do czterech szczebli na oś — łatwy punkt kontrolny, `D80`, pośredni, `D50`. Porównywane
+   architektury dostają te same szczeble (sumę ich punktów granicznych).
+5. Rejestracja: pytanie, próg, szczeble, świeży blok `test`, co najmniej 10 seedów, mediana i przedział
+   bootstrap 95 %. Dopiero potem test. Kalibracja nie jest cytowana jako wynik.
+
+## Sześć osi
+
+W każdej osi pierwsza drabina jest ilościowa, a druga jakościowo trudniejsza. Zakresy to punkt startowy
+kalibracji, nie obietnica, gdzie leży granica.
+
+### 1. Pojemność pamięci
+
+Zadanie: pary klucz–wartość, dystraktory, pytanie o jeden klucz. E1 przechowuje tylko 2 bity.
+
+- Liczba par: 1, 2, 4, 8, 16, 32.
+- Trudniejsze: (a) wiązanie przy losowej kolejności kluczy; (b) nadpisanie — ważna jest najnowsza wartość;
+  (c) odtworzenie całej sekwencji w kolejności; (d) pytanie relacyjne: co było po X.
+- Kontrole: agent reaktywny (losowo); pamięć o stałej liczbie miejsc K (ma się łamać powyżej K).
+
+### 2. Długość retencji
+
+- Opóźnienie: 60, 200, 500, 1000, 2000; osobno trening na jednym opóźnieniu i na mieszance.
+- Trudniejsze: (a) nieznany moment pytania; (b) kilka pytań o tę samą wskazówkę (odczyt nie może jej
+  kasować); (c) w przerwie drugie, niezależne zadanie wymagające odpowiedzi.
+- RL: przy dyskoncie 0,99 nagroda sprzed 500 ticków waży 0,0066. Ramiona 0,99 i 1,0 są rejestrowane
+  osobno, żeby nie pomylić słabnącego sygnału uczenia z brakiem pamięci.
+- Obecny trening używa pełnego BPTT; jego koszt i pamięć rosną z długością i są częścią wyniku.
+
+### 3. Odporność na zakłócenia
+
+- Prawdopodobieństwo przekłamania obserwacji: 0, 0,05, 0,1, 0,2, 0,4; gubienie obserwacji; liczba
+  dystraktorów podobnych do wskazówki.
+- Trudniejsze: (a) dystraktor różni się od wskazówki tylko kontekstem; (b) fałszywy sygnał „to wskazówka”;
+  (c) interferencja z poprzednich prób bez resetu stanu; (d) szum rozkładu nieobecnego w treningu.
+
+### 4. Złożoność planowania
+
+Miary trudności: długość optymalnego rozwiązania, liczba zależnych podcelów, odsetek ślepych dróg.
+
+- Rozmiar labiryntu: 9, 15, 25, 41.
+- Trudniejsze: (a) klucz i drzwi; (b) łańcuch zależności o głębokości 2, 4, 8; (c) wybór kolejności kilku
+  celów przy limicie kroków; (d) ruchy nieodwracalne (przepychanie skrzyń); (e) przeszkody zmieniające
+  się w trakcie, więc plan trzeba porzucić; (f) planowanie przy częściowej widoczności.
+- Kontrole: losowy, zachłanny, podążający wzdłuż ściany (silniejsza kontrola bez planera), przeszukiwanie
+  z limitem węzłów. Planer porównujemy po skuteczności względem budżetu węzłów, bo BFS bez limitu
+  rozwiązuje małe mapy zawsze.
+- Skalowanie map 128–4096 i prywatne mapy należą do LAB-009
+  ([#12](https://github.com/CaffeinatedPinguin/PotatoBrain/issues/12)); tu się ich nie powtarza.
+
+### 5. Generalizacja
+
+Odległość od danych treningowych, raportowana osobno (bez łączenia w jedną liczbę):
+
+| Poziom | Co jest nowe |
+|---|---|
+| G0 | tylko seedy |
+| G1 | parametr między wartościami treningowymi |
+| G2 | parametr poza zakresem (dłużej, więcej par, większa mapa) |
+| G3 | niewidziane kombinacje znanych elementów |
+| G4 | nowa rodzina zadań lub generator o innej strukturze |
+
+Generalizacja to nie osobny trening: mierzy się ją na modelach z pozostałych osi.
+
+### 6. Adaptacja
+
+Rozszerza E4 i protokoły LAB-008 ([#11](https://github.com/CaffeinatedPinguin/PotatoBrain/issues/11)).
+
+- Liczba reguł: 2, 4, 8; częstość zmian; nagroda losowo błędna (poprawna z p = 1,0, 0,9, 0,75, 0,6).
+- Trudniejsze: (a) zmienia się tylko część reguły; (b) reguła zależy od kontekstu; (c) ciąg zadań A→B→C
+  bez resetu i powrót do A; (d) sieć doświadczona kontra świeża na naprawdę nowym zadaniu.
+- Osobne ramiona: zamrożone wagi z pamięcią stanu, reset stanu, uczenie wag. Inaczej nie wiadomo, co się
+  adaptuje.
+- Miary: próby do odzyskania progu, suma utraconych nagród, retencja starej reguły.
+
+### Poza sześcioma osiami: przypisanie zasługi
+
+E2 ma stały istotny tick, a E2b mierzy głównie średnie odwzorowanie symbol → akcja. Osobna propozycja z #34:
+mała pętla zamknięta, w której część decyzji zmienia dalsze stany, a część nie. Opóźnienie, liczba istotnych
+decyzji i szum nagrody zmieniane niezależnie. Do decyzji razem z M1.5.
+
+## Które architektury
+
+| Architektura | Pojemność, retencja, zakłócenia | Planowanie | Adaptacja |
+|---|---|---|---|
+| MLP / reaktywna (kontrola) | tak | tak | tak |
+| GRU 32, 64, 128, 256 nadzorowana | tak | po zdefiniowaniu wejścia siatki | zamrożone wagi |
+| GRU 64 z RL | tak | po zdefiniowaniu wejścia siatki | tak |
+| GRU + pamięć 5a i 5b (LAB-006) | tak | – | tak |
+| Pamięć + planer (LAB-009) | – | tak | tak |
+| Mechanizmy M1.5 (#18–#24, #30, #31) | na zamrożonych szczeblach | na zamrożonych szczeblach | na zamrożonych szczeblach |
+
+## Raport
+
+Dla każdej osi, architektury i szczebla:
+- wynik znormalizowany: seedy osobno, mediana, przedział; `D80` i `D50`;
+- szybkość uczenia: krzywe, aktualizacje i interakcje do 0,8; przebiegi bez progu oznaczone, nie pomijane;
+- koszt: CPU-sekundy do progu i za cały trening, µs na decyzję, szczytowy RSS, bajty stanu i pamięci,
+  parametry, rozwinięte węzły planera;
+- wykresy wynik / trudność i koszt / trudność;
+- przegląd zasadności z #34: co wynik pokazuje, czego nie, jaki jest najmniejszy następny test.
+
+Benchmarki czasu idą pojedynczo, nie równolegle z innymi pomiarami.
+
+## Kolejność
+
+1. **Fala 1:** pojemność, retencja, zakłócenia. To rozszerzenia rodziny E1 i obecnego trenera. Dają zadanie,
+   na którym GRU nie jest w suficie — potrzebne, żeby sprawdzić, czy pamięć jawna coś daje. EXP-003 i H3 zostają
+   jak są; „nie dotyczy” przy suficie GRU znaczy, że ten test nie rozstrzyga.
+2. **Fala 2:** planowanie (po LAB-009) i generalizacja na modelach z fali 1.
+3. **Fala 3:** adaptacja (po LAB-008).
+4. **M1.5:** zamrożone szczeble są stałą linijką dla nowych mechanizmów. Kto zmienia drabinę, rejestruje
+   nową wersję i nie porównuje wyników między wersjami.
+
+Koszt: z pilota RL przebieg z opóźnieniem 60 (ok. 500 aktualizacji) trwał 25–28 s. Przy liniowym wzroście
+z długością (założenie, nie pomiar) 4000 aktualizacji przy opóźnieniu 2000 to rząd 2 godzin na przebieg.
+Kalibracja zaczyna się od pomiaru kosztu skrajnego szczebla, zanim uruchomi całą macierz.
+
+## Zakres implementacji (po akceptacji, osobne zadania)
+
+| Krok | Treść |
+|---|---|
+| G-1 | rodzina zadań pamięci (pary, nadpisanie, szum), kontrole i testy przecieków |
+| G-2 | parametryzacja rozmiaru GRU i liczby wejść/wyjść w treningu i eksporcie |
+| G-3 | runner drabiny: szczeble, reguła stopu, `D80`/`D50`, koszt |
+| G-4 | kalibracja fali 1 na `val`, raport, zamrożenie, wpisy eksperymentów |
+
+## Decyzje dla właściciela
+
+| # | Pytanie | A (rekomendacja) | B |
+|---|---|---|---|
+| L1 | Próg „zauważalnego spadku” | 0,8, porażka 0,5 | 0,9, porażka 0,5: wcześniejszy sygnał, więcej szumu |
+| L2 | Kiedy fala 1 | teraz, równolegle z LAB-006 | po zamknięciu M1, w M1.5 |
+| L3 | Rozmiary GRU | 32, 64, 128, 256: widać, czy granica rośnie z siecią | tylko 64: tańsze, bez odpowiedzi o skalowaniu |
