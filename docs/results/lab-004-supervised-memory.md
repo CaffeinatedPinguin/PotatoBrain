@@ -61,28 +61,20 @@ skuteczność nie ma: wszystkie decyzje są zgodne.
 
 ## Koszt (orientacyjnie)
 
-| opóźnienie | czas treningu na seed, s | szczytowy RSS treningu, MiB | decyzja GRU, µs | RSS inferencji, MiB |
+| opóźnienie | trening: czas ścienny / CPU samych aktualizacji, s | szczytowy RSS treningu, MiB |
+|---|---|---|
+| 5 | 49 / 28 | 315 |
+| 20 | 114 / 76 | 326 |
+| 60 | 249 / 177 | 358 |
+
+| opóźnienie | decyzja, µs: GRU | losowy | reaktywny | skryptowa pamięć |
 |---|---|---|---|---|
-| 5 | 49 | 315 | 86 | 32 |
-| 20 | 114 | 326 | 86 | 33 |
-| 60 | 249 | 358 | 71 | 32 |
+| 5 | 86 | 2,4 | 3,0 | 1,9 |
+| 20 | 86 | 2,2 | 2,7 | 1,6 |
+| 60 | 71 | 1,9 | 2,2 | 1,4 |
 
-Mierzone przy 8 równoległych przebiegach i innych zadaniach na maszynie: to nie benchmark. Czas decyzji z
-LAB-002 (29 µs) mierzono w izolacji i inną pętlą, więc liczb nie należy porównywać. Pomiar w spokojnym oknie
-pozostaje do zrobienia.
+Mediany 10 seedów. Czas CPU obejmuje aktualizacje, bez generowania danych. Pamięć inferencji (32–33 MiB) to szczyt
+całego procesu ewaluacji, wspólnego dla wszystkich agentów, więc osobnej pamięci na agenta nie znamy (A9 spełnione
+częściowo). Pomiar przy 8 równoległych przebiegach i innych zadaniach na maszynie to nie benchmark; czas decyzji z
+LAB-002 (29 µs) mierzono w izolacji i inną pętlą. Pomiar w spokojnym oknie pozostaje do zrobienia.
 
-## Przegląd zasadności (#34)
-
-1. **Twierdzenie:** GRU 64 uczona nadzorowanie utrzymuje jedną z czterech wskazówek (2 bity) przez 20 i 60
-   ticków. Nie mówi o pojemności, planowaniu ani uczeniu w trakcie życia.
-2. **Skróty:** wskazówka zawsze na ticku 0, pytanie na końcu; sieć może korzystać z pozycji i zerowego stanu
-   początkowego. Sonda na losowej sieci pokazuje, że opóźnienie 5 częściowo rozwiązuje się samo.
-3. **Kontrole:** skryptowa pamięć jednej wskazówki (górna granica) i agent losowy.
-4. **Trudność: sufit.** Wszystkie seedy 1,000, więc zadanie nie porównuje architektur. H3 na E1 będzie „nie
-   dotyczy”, czyli nierozstrzygnięte.
-5. **Uczciwość:** stały budżet i hiperparametry; budżet 4000 wybrano po przesiewie na `val`.
-6. **Generalizacja:** inne opóźnienia tej samej rodziny; przy 90 widać pierwszy spadek.
-7. **Wyniki:** wyniki każdego seeda i krzywe w archiwum; bez porażek.
-8. **Mieszkańcy i koszt:** epizody z resetem stanu; nic o ciągłym działaniu. Koszt orientacyjny.
-9. **Następny test:** drabiny pojemności i zakłóceń (G-1), porównanie z pamięcią jawną na szczeblu, na którym GRU
-   spada.
