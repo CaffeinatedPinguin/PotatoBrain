@@ -42,10 +42,34 @@ observation is the one-hot symbol plus `(0, 0)`. A separate seeded stream picks 
 `None`), so overriding `tau` changes nothing else. Only the action from tick `tau` counts: reward 1
 on the last tick when it names `symbols[tau]`.
 
+## Grid environments and CLI
+
+`lab.e3a` is a limited 17-cell view maze with a forced tour and then a budgeted query phase;
+`lab.e3b` is a fully visible maze filtered to planning tasks. `random` works everywhere,
+`memory`/`memoryless` are E3a-only and `planner`/`greedy` E3b-only.
+
+```sh
+python -m lab.grid_run --env e3a --agent memory --size 9 --split val --episodes 1000 \
+  --out lab/runs/grid/e3a-memory-9.json
+```
+
+`--start N` selects the first episode (default 0), so a run covers `N .. N + episodes - 1`.
+
+`lab/grid_matrix.sh` runs every allowed pair at sizes 5, 9 and 15 into `lab/runs/$NAME/`
+(default `grid-<UTC>`) and writes `summary.md`. Variables: `SPLIT` (`val`), `START` (`0`),
+`EPISODES` (`1000`), `RANDOM_SEEDS` (`0` to `9`, one random run per seed), `EXPERIMENT` and
+`NAME`. A `test` run is refused, before anything is created, without an `EXP-NNN` entry, a clean
+tree or a fresh results directory; it also needs a known commit, image and `--dirty no`.
+
+`lab/grid_summary` prints one row per `(env, size, agent)`. With several `agent_seed` runs the
+success, SPL and CPU columns are the median and `n` counts the seeds; `normalized` uses the median
+`random` and reference. A directory with a repeated seed or manifests that disagree on split,
+episodes, commit, image or experiment is refused.
+
 ## Manifest
 
 The output JSON has exactly these fields: `commit`, `dirty`, `image`, `experiment`, `python`,
-`platform`, `cpu_model`, `config` (`env`, `agent`, `delay`, `k`), `split`, `episodes` (`[0, N]`),
+`platform`, `cpu_model`, `config` (`env`, `agent`, `delay`, `k`), `split`, `episodes` (`[start, start + N]`),
 `agent_seed`, `accuracy`, `trace_sha256`, `cpu_us_per_act`, `peak_rss_kib`. `trace_sha256` covers
 the episode indices, every observation, action and reward; timings and RSS are not hashed.
 
