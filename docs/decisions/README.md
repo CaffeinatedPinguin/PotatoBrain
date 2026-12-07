@@ -8,6 +8,6 @@ an experiment.
 | ADR | Decision | Status |
 |---|---|---|
 | [0001](0001-laboratory-before-world.md) | laboratory before world; evidence decides | accepted |
-| [0002](0002-observation-only-agent-interface.md) | one model-agnostic, observation-only agent interface | proposed |
+| [0002](0002-observation-only-agent-interface.md) | one model-agnostic, observation-only agent interface | accepted |
 | [0003](0003-start-from-scratch.md) | written from scratch; no old code or decisions | accepted |
 | [0004](0004-evaluation-protocol.md) | split seeds, pre-registered thresholds, 10 replicates | proposed |
