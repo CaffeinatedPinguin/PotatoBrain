@@ -10,14 +10,17 @@ OBSERVATIONS = 6
 SPLITS = ("train", "val")
 
 
-def batch(split: str, start: int, size: int, delay: int, inputs: int = 6):
+def batch(
+    split: str, start: int, size: int, delay: int, inputs: int = 6, allow_test: bool = False
+):
     """Return ``x`` ``(delay + 2, size, inputs)`` float32 and ``targets`` int64 ``(size,)``.
 
     Episodes are ``start .. start + size - 1`` of ``CueRecall(delay, k=4)``; the six
-    observation fields go into the first columns and the rest stay zero. Only the
-    ``train`` and ``val`` splits exist here, so ``test`` can never leak into training.
+    observation fields go into the first columns and the rest stay zero. The ``test``
+    split is refused unless ``allow_test`` is explicitly true, so it can never leak into
+    training by accident.
     """
-    if split not in SPLITS:
+    if split not in SPLITS and not (allow_test and split == "test"):
         raise ValueError(f"unknown split {split!r}")
     if inputs < OBSERVATIONS:
         raise ValueError(f"inputs must be at least {OBSERVATIONS}")

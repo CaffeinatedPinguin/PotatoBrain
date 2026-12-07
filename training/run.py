@@ -35,6 +35,7 @@ def _parser() -> argparse.ArgumentParser:
     parser.add_argument("--seed", type=int, default=0)
     parser.add_argument("--updates", type=int, default=200)
     parser.add_argument("--batch", type=int, default=64)
+    parser.add_argument("--data-start", type=int, default=0)
     parser.add_argument("--lr", type=float, default=0.01)
     parser.add_argument("--threads", type=int, default=1)
     parser.add_argument("--eval-every", type=int, default=50)
@@ -58,6 +59,8 @@ def _problem(args: argparse.Namespace) -> str | None:
         return "updates must be at least 1"
     if args.batch < 1:
         return "batch must be at least 1"
+    if args.data_start < 0:
+        return "data-start must be non-negative"
     if args.threads < 1:
         return "threads must be at least 1"
     if args.eval_every < 1:
@@ -145,7 +148,8 @@ def _measure(args: argparse.Namespace) -> tuple[dict, dict]:
             break
         started = time.perf_counter_ns()
         x, targets = data.batch(
-            "train", (update - 1) * args.batch, args.batch, args.delay, args.inputs
+            "train", args.data_start + (update - 1) * args.batch, args.batch, args.delay,
+            args.inputs
         )
         data_ns += time.perf_counter_ns() - started
         train_digest.update(x.tobytes())
@@ -182,6 +186,7 @@ def _measure(args: argparse.Namespace) -> tuple[dict, dict]:
             "seed": args.seed,
             "updates": args.updates,
             "batch": args.batch,
+            "data_start": args.data_start,
             "lr": args.lr,
             "threads": args.threads,
             "eval_every": args.eval_every,
