@@ -1,4 +1,4 @@
-"""Linear probe for the E1 cue in the GRU-64 hidden state (LAB-004).
+"""Linear probe for the E1 cue in the GRU hidden state (LAB-004).
 
 ``states`` returns the state after the last distractor (never the query), ``fit`` is a
 deterministic full-batch Adam logistic regression, and ``test`` goes through the guard.
@@ -19,12 +19,11 @@ from runtime import checkpoint, policy
 from training import data, guard, init
 
 PROBE_FIT_START = 900_000_000
-HIDDEN = 64
 OUTPUTS = 4
 UNKNOWN = "unknown"
 
 def states(weights: dict, x: np.ndarray) -> np.ndarray:
-    """State ``(episodes, 64)`` after the last distractor; the query observation is not read."""
+    """State ``(episodes, hidden)`` after the last distractor; the query is not read."""
     x = np.asarray(x, dtype=np.float32)
     if x.ndim != 3 or x.shape[0] < 2 or x.shape[1] < 1:
         raise ValueError("x must have shape (ticks>=2, episodes>=1, inputs)")
@@ -40,12 +39,13 @@ def fit(states: np.ndarray, targets: np.ndarray) -> tuple[np.ndarray, np.ndarray
 
     states = np.asarray(states, dtype=np.float32)
     targets = np.asarray(targets, dtype=np.int64)
-    if states.ndim != 2 or states.shape[1] != HIDDEN or targets.shape != (states.shape[0],):
-        raise ValueError("states must be (episodes, 64) and targets (episodes,)")
+    if states.ndim != 2 or states.shape[1] < 1 or targets.shape != (states.shape[0],):
+        raise ValueError("states must be (episodes, hidden) and targets (episodes,)")
+    hidden = int(states.shape[1])
     torch.set_num_threads(1)
     features = torch.from_numpy(np.ascontiguousarray(states))
     labels = torch.from_numpy(np.ascontiguousarray(targets))
-    weight = torch.zeros(OUTPUTS, HIDDEN, requires_grad=True)
+    weight = torch.zeros(OUTPUTS, hidden, requires_grad=True)
     bias = torch.zeros(OUTPUTS, requires_grad=True)
     optimizer = torch.optim.Adam([weight, bias], lr=0.05)
     for _ in range(300):
@@ -96,6 +96,7 @@ def main(argv: list[str] | None = None, experiments_dir=None) -> int:
         return 2
     try:
         weights = checkpoint.load(args.checkpoint)
+        hidden = int(weights["weight_hh"].shape[1])
         fit_x, fit_targets = data.batch(
             "train", PROBE_FIT_START, args.fit_episodes, args.delay)
         weight, bias = fit(states(weights, fit_x), fit_targets)
@@ -103,7 +104,7 @@ def main(argv: list[str] | None = None, experiments_dir=None) -> int:
             args.split, 0, args.episodes, args.delay, allow_test=args.split == "test")
         eval_states = states(weights, eval_x)
         action_logits, _ = policy.Policy(weights).step(eval_x[-1], eval_states)
-        control = init.init_weights(args.control_seed, 6, 4)
+        control = init.init_weights(args.control_seed, 6, 4, hidden)
         control_weight, control_bias = fit(states(control, fit_x), fit_targets)
         report = {
             "probe_accuracy": _accuracy(eval_states @ weight.T + bias, eval_targets),

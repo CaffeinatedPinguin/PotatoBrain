@@ -1,4 +1,4 @@
-"""Train the E1 cue-recall GRU-64 in NumPy or PyTorch and write a manifest.
+"""Train the E1 cue-recall GRU in NumPy or PyTorch and write a manifest.
 
 ``python -m training.run --backend numpy|torch ... --out DIR`` trains on ``train`` batches of
 ``batch`` episodes, validates on a fixed ``val`` batch and writes ``DIR/checkpoint.npz`` and
@@ -25,6 +25,7 @@ UNKNOWN = "unknown"
 BACKENDS = ("numpy", "torch")
 OUTPUTS = 4
 HIDDEN = 64
+ALLOWED_HIDDEN = (32, 64, 128, 256)
 
 
 def _parser() -> argparse.ArgumentParser:
@@ -32,6 +33,8 @@ def _parser() -> argparse.ArgumentParser:
     parser.add_argument("--backend", required=True, choices=BACKENDS)
     parser.add_argument("--delay", type=int, required=True)
     parser.add_argument("--inputs", type=int, default=6)
+    parser.add_argument("--hidden", type=int, default=HIDDEN,
+                        choices=ALLOWED_HIDDEN)
     parser.add_argument("--seed", type=int, default=0)
     parser.add_argument("--updates", type=int, default=200)
     parser.add_argument("--batch", type=int, default=64)
@@ -55,6 +58,10 @@ def _problem(args: argparse.Namespace) -> str | None:
         return "delay must be non-negative"
     if args.inputs < 6:
         return "inputs must be at least 6"
+    if args.hidden not in ALLOWED_HIDDEN:
+        return f"hidden must be one of {ALLOWED_HIDDEN}"
+    if args.backend == "numpy" and args.hidden != HIDDEN:
+        return "the numpy backend is the frozen reference and supports hidden 64 only"
     if args.updates < 1:
         return "updates must be at least 1"
     if args.batch < 1:
@@ -84,6 +91,11 @@ def _weights_sha256(weights: dict) -> str:
     return digest.hexdigest()
 
 
+def _parameter_count(weights: dict) -> int:
+    """Number of learned numbers in the exported policy."""
+    return int(sum(array.size for array in weights.values()))
+
+
 def _measure(args: argparse.Namespace) -> tuple[dict, dict]:
     """Run the training loop and return ``(manifest, weights)``; writes nothing."""
     from bench import run as bench_run
@@ -104,7 +116,7 @@ def _measure(args: argparse.Namespace) -> tuple[dict, dict]:
     else:
         from training import numpy_trainer as backend
 
-    weights = init.init_weights(args.seed, args.inputs, OUTPUTS)
+    weights = init.init_weights(args.seed, args.inputs, OUTPUTS, args.hidden)
     trainer = backend.Trainer(weights, args.lr)
 
     data_ns = 0
@@ -182,7 +194,7 @@ def _measure(args: argparse.Namespace) -> tuple[dict, dict]:
             "delay": args.delay,
             "inputs": args.inputs,
             "outputs": OUTPUTS,
-            "hidden": HIDDEN,
+            "hidden": args.hidden,
             "seed": args.seed,
             "updates": args.updates,
             "batch": args.batch,
@@ -194,6 +206,9 @@ def _measure(args: argparse.Namespace) -> tuple[dict, dict]:
             "target": args.target,
             "stop_at_target": bool(args.stop_at_target),
         },
+        "parameters": _parameter_count(weights),
+        "trained_parameters": _parameter_count(weights),
+        "state_bytes": 4 * args.hidden,
         "effective_threads": effective_threads,
         "init_weights_sha256": _weights_sha256(weights),
         "train_data_sha256": train_digest.hexdigest(),

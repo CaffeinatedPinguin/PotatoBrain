@@ -1,4 +1,4 @@
-"""Actor-critic RL over the GRU-64 policy (PyTorch, train image only)."""
+"""Actor-critic RL over the GRU policy (PyTorch, train image only)."""
 
 from __future__ import annotations
 
@@ -12,21 +12,22 @@ INPUTS = 6
 OUTPUTS = 4
 
 class ActorCritic(torch.nn.Module):
-    """The policy GRU plus a zero-initialised ``Linear(64, 1)`` value head."""
+    """The policy GRU plus a zero-initialised ``Linear(hidden, 1)`` value head."""
 
     def __init__(self, weights: dict) -> None:
         super().__init__()
         self.net = model.from_weights(weights)
-        self.value = torch.nn.Linear(HIDDEN, 1)
+        self.value = torch.nn.Linear(self.net.gru.hidden_size, 1)
         torch.nn.init.zeros_(self.value.weight)
         torch.nn.init.zeros_(self.value.bias)
 
     def policy_weights(self) -> dict:
         return model.to_weights(self.net)
 
-def make_net(seed: int, inputs: int = INPUTS, outputs: int = OUTPUTS) -> ActorCritic:
-    """Actor-critic from ``init_weights(seed, inputs, outputs)``."""
-    return ActorCritic(init.init_weights(seed, inputs, outputs))
+def make_net(seed: int, inputs: int = INPUTS, outputs: int = OUTPUTS,
+             hidden: int = HIDDEN) -> ActorCritic:
+    """Actor-critic from ``init_weights(seed, inputs, outputs, hidden)``."""
+    return ActorCritic(init.init_weights(seed, inputs, outputs, hidden))
 
 def _tensor(x) -> torch.Tensor:
     return torch.as_tensor(np.ascontiguousarray(x, dtype=np.float32))
@@ -34,7 +35,7 @@ def _tensor(x) -> torch.Tensor:
 def _forward(net: ActorCritic, x: torch.Tensor):
     """One GRU step per tick for the whole batch; logits and values ``(T, B, *)``."""
     ticks, batch, _ = x.shape
-    hidden = torch.zeros(1, batch, HIDDEN, dtype=x.dtype)
+    hidden = torch.zeros(1, batch, net.net.gru.hidden_size, dtype=x.dtype)
     logits, values = [], []
     for tick in range(ticks):
         output, hidden = net.net.gru(x[tick : tick + 1], hidden)
