@@ -1,6 +1,6 @@
 # EXP-005: E3a and E3b controls under the corrected view rule
 
-- Status: planned
+- Status: done
 - Hypothesis: none (environment validity check, acceptance A2 and A4)
 - Date registered: 2026-12-07
 
@@ -25,7 +25,21 @@ seeds 0 to 9; the cell is invalid if `reference - random` is below 0.2. It passe
 Validation: `val` 0 to 999. Test: `test` episodes 1000 to 1999 of each size, not used before.
 
 ## Result
+
+Run once on commit `e4fcbd5` with a clean tree. All six cells passed: reference SPL 1.000; control normalized
+score 0.306, 0.035, 0.000 (E3a 5, 9, 15) and 0.067, 0.024, 0.009 (E3b). Tables, cost and manifests:
+[results](../results/lab-007-grid-controls.md).
+
 ## Verdict
+
+Passed. E3a under the corrected view rule and E3b can be used for the next ladder steps.
+
 ## Limits
 Scripted controls only. A stronger control without planning, such as a wall follower, is a further
 improvement and is not part of this check.
+
+## Research validity (after)
+
+The review rule was added after this experiment was registered and started, so there is no "before" section.
+Answers: [LAB-007 report](../results/lab-007-grid-controls.md#przegląd-zasadności-34). Reviewer of the
+environment and view rule: an independent agent and the owner.
