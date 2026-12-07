@@ -89,6 +89,6 @@ class GridRunTest(unittest.TestCase):
         text = grid_summary.markdown(
             [manifest("random", 0.1, 0.1), manifest("planner", 1.0, 0.5), manifest("greedy", 0.3, 0.3)]
         )
-        self.assertIn("| e3b | 5 | random | 0.100 | 0.100 | 0.000 | 1.50 |", text)
-        self.assertIn("| e3b | 5 | planner | 1.000 | 0.500 | 1.000 | 1.50 |", text)
-        self.assertIn("| e3b | 5 | greedy | 0.300 | 0.300 | 0.500 | 1.50 |", text)
+        self.assertIn("| e3b | 5 | random | 1 | 0.100 | 0.100 | 0.000 | 1.50 |", text)
+        self.assertIn("| e3b | 5 | planner | 1 | 1.000 | 0.500 | 1.000 | 1.50 |", text)
+        self.assertIn("| e3b | 5 | greedy | 1 | 0.300 | 0.300 | 0.500 | 1.50 |", text)

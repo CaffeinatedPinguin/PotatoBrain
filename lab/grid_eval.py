@@ -36,12 +36,18 @@ def _peak_rss_kib() -> int:
 
 
 def evaluate(
-    environment: Any, agent: Any, split: str, episodes: int, allow_test: bool = False
+    environment: Any,
+    agent: Any,
+    split: str,
+    episodes: int,
+    allow_test: bool = False,
+    start: int = 0,
 ) -> Result:
-    """Run ``episodes`` episodes; report success, SPL, trace hash, CPU time and peak memory.
+    """Run episodes ``start .. start + episodes - 1``; report the measured metrics.
 
-    ``cpu_us_per_act`` averages the agent's decision time over non-forced (query) steps only;
-    forced tour steps still appear in the trace but count neither here nor in SPL.
+    With ``start=0`` the trace is exactly the historical one.  ``cpu_us_per_act`` averages the
+    agent's decision time over non-forced (query) steps only; forced tour steps still appear in
+    the trace but count neither here nor in SPL.
     """
     if split not in SPLITS:
         raise ValueError(f"unknown split: {split!r}")
@@ -49,9 +55,11 @@ def evaluate(
         raise ValueError("split 'test' requires allow_test=True")
     if episodes < 1:
         raise ValueError("episodes must be at least 1")
+    if not isinstance(start, int) or start < 0:
+        raise ValueError("start must be a non-negative integer")
     trace = hashlib.sha256(split.encode("ascii"))
     successes, spl_sum, acts, cpu_ns = 0, 0.0, 0, 0
-    for index in range(episodes):
+    for index in range(start, start + episodes):
         episode = environment.episode(split, index)
         session = episode.begin()
         agent.reset()

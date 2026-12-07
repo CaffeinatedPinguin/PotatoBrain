@@ -31,6 +31,8 @@ def _make_agent(name: str, seed: int):
 def _validate(args: argparse.Namespace, experiments_dir: Path) -> str | None:
     if args.episodes < 1:
         return "episodes must be at least 1"
+    if args.start < 0:
+        return "start must be non-negative"
     if args.size < 5 or args.size % 2 == 0:
         return "size must be an odd integer of at least 5"
     if args.agent not in AGENTS[args.env]:
@@ -62,7 +64,7 @@ def _manifest(args: argparse.Namespace, result: grid_eval.Result) -> dict[str, o
         "cpu_model": _cpu_model(),
         "config": {"env": args.env, "agent": args.agent, "size": args.size},
         "split": args.split,
-        "episodes": [0, args.episodes],
+        "episodes": [args.start, args.start + args.episodes],
         "agent_seed": args.agent_seed,
         "success": result.success,
         "spl": result.spl,
@@ -79,6 +81,7 @@ def _parser() -> argparse.ArgumentParser:
     parser.add_argument("--size", required=True, type=int)
     parser.add_argument("--split", required=True, choices=SPLITS)
     parser.add_argument("--episodes", required=True, type=int)
+    parser.add_argument("--start", type=int, default=0, help="first episode index")
     parser.add_argument("--out", required=True, help="output JSON manifest")
     parser.add_argument("--agent-seed", type=int, default=0)
     parser.add_argument("--experiment", help="EXP-NNN, required for the test split")
@@ -106,6 +109,7 @@ def main(argv: list[str] | None = None, experiments_dir: Path | None = None) -> 
         args.split,
         args.episodes,
         allow_test=True,
+        start=args.start,
     )
     _write(args.out, _manifest(args, result))
     return 0

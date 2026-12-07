@@ -1,8 +1,9 @@
 """E3a: limited directional view (17-cell cone) and a tour followed by a return task.
 
-A cell is visible only when every cell crossed by the segment from the agent cell centre to
-its centre is visible and free.  When that segment passes exactly through a cell corner, both
-cells sharing the crossed edge are checked, so a wall on either side occludes the cell.
+A cell is visible only when every cell whose closed unit square meets the segment from the
+agent cell centre to its centre is in the grid, free and, when it belongs to ``VIEW_LAYOUT``,
+itself visible.  A square that only touches the segment at a corner still counts, so the two
+cells beside a diagonal break and all four cells around a crossed corner are required.
 """
 
 from __future__ import annotations
@@ -10,6 +11,7 @@ from __future__ import annotations
 import random
 from collections import deque
 from dataclasses import dataclass
+from fractions import Fraction
 
 from . import grid
 from .env import SPLITS, derive_seed
@@ -22,49 +24,75 @@ UNKNOWN, FREE, WALL, TARGET = grid.UNKNOWN, grid.FREE, grid.WALL, grid.TARGET
 def _inside(cell: Cell, size: int) -> bool: return 0 <= cell[0] < size and 0 <= cell[1] < size
 
 
-def _line(d: int, l: int) -> tuple[tuple[tuple[int, int], ...], ...]:
-    """Cells to check at every forward step toward ``(d, l)``, indexed from 1 to ``d - 1``.
+_HALF = Fraction(1, 2)
+_LAYOUT = frozenset(grid.VIEW_LAYOUT)
 
-    The segment runs from the agent cell centre to the ``(d, l)`` centre.  At forward step
-    ``x`` its right coordinate is ``l * x / d``; that point lies in one cell, or exactly on the
-    boundary between two cells when it is a half-integer, in which case both are returned.
+
+def _touches(d: int, l: int, x: int, y: int) -> bool:
+    """Whether the closed square around ``(x, y)`` meets the segment ``(0, 0)`` to ``(d, l)``.
+
+    Slab clipping on exact fractions: for each axis the segment parameter must stay inside
+    the interval where the coordinate lies within half a cell of the square centre.  A single
+    shared parameter (a corner touch) counts, so no rounding is ever involved.
     """
-    steps: list[tuple[tuple[int, int], ...]] = []
-    for x in range(1, d):
-        twice = 2 * l * x
-        if twice % d == 0 and (twice // d) % 2:
-            first = (twice - d) // (2 * d)
-            cells = ((x, first), (x, first + 1))
-        else:
-            cells = ((x, (twice + d) // (2 * d)),)
-        steps.append(cells)
-    return tuple(steps)
+    low, high = Fraction(0), Fraction(1)
+    for extent, centre in ((d, x), (l, y)):
+        if extent == 0:
+            if not centre - _HALF <= 0 <= centre + _HALF:
+                return False
+            continue
+        left, right = sorted(((centre - _HALF) / extent, (centre + _HALF) / extent))
+        low, high = max(low, left), min(high, right)
+    return low <= high
 
 
-_LINES = {offset: _line(*offset) for offset in grid.VIEW_LAYOUT}
+def _required(d: int, l: int) -> tuple[tuple[int, int], ...]:
+    """Cells, other than the agent and target, whose closed square meets the centre segment.
+
+    Coordinates are ``(forward, side)`` offsets from the agent.  For ``(1, 1)`` the two cells
+    are ``(1, 0)`` and ``(0, 1)``; for ``(3, 1)`` both cells beside the crossed corner,
+    ``(2, 0)`` and ``(2, 1)``, are required as well.
+    """
+    cells = []
+    for x in range(d + 1):
+        for y in range(min(0, l), max(0, l) + 1):
+            if (x, y) not in ((0, 0), (d, l)) and _touches(d, l, x, y):
+                cells.append((x, y))
+    return tuple(cells)
+
+
+_REQUIRED = {offset: _required(*offset) for offset in grid.VIEW_LAYOUT}
+
 
 def view(walls: Walls, size: int, target: Cell, pos: Cell, heading: int) -> tuple[int, ...]:
     """The 17 cone codes in front of ``pos``: 0 unknown, 1 free, 2 wall, 3 target.
 
-    A cell is clear only when every cell crossed by the centre-to-centre segment, including
-    both cells when it passes through their shared edge, was already visible and is free.
+    A cell is clear only when every required cell is in the grid, is not a wall and, when it
+    belongs to ``VIEW_LAYOUT``, is itself clear.  Required cells outside the layout are
+    checked for bounds and walls, but not for their own visibility.
     """
     forward, right = grid.DIRECTIONS[heading], grid.DIRECTIONS[(heading + 1) % 4]
-    visible: dict[Cell, bool] = {}
+
+    def at(x: int, y: int) -> Cell:
+        return (pos[0] + x * forward[0] + y * right[0], pos[1] + x * forward[1] + y * right[1])
+
+    clear: dict[tuple[int, int], bool] = {}
+
+    def is_clear(offset: tuple[int, int]) -> bool:
+        if offset in clear:
+            return clear[offset]
+        clear[offset] = False  # guard; the required graph is acyclic
+        for x, y in _REQUIRED[offset]:
+            cell = at(x, y)
+            if not _inside(cell, size) or cell in walls or ((x, y) in _LAYOUT and not is_clear((x, y))):
+                return False
+        clear[offset] = True
+        return True
+
     codes: list[int] = []
-    for d, l in grid.VIEW_LAYOUT:
-        cell = (pos[0] + d * forward[0] + l * right[0], pos[1] + d * forward[1] + l * right[1])
-        clear = True
-        for step in _LINES[(d, l)]:
-            for x, y in step:
-                middle = (pos[0] + x * forward[0] + y * right[0], pos[1] + x * forward[1] + y * right[1])
-                if not visible.get(middle, False) or middle in walls or not _inside(middle, size):
-                    clear = False
-                    break
-            if not clear:
-                break
-        visible[cell] = clear
-        if not clear:
+    for offset in grid.VIEW_LAYOUT:
+        cell = at(*offset)
+        if not is_clear(offset):
             codes.append(UNKNOWN)
         elif cell == target:
             codes.append(TARGET)

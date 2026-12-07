@@ -40,14 +40,23 @@ python -m lab.grid_run --env e3a --agent memory --size 9 --split val --episodes 
   --out lab/runs/grid/e3a-memory-9.json
 ```
 
-`lab/grid_matrix.sh` runs every allowed pair at sizes 5, 9 and 15 into `lab/runs/grid-<UTC>/` and
-writes `summary.md` (normalized against `random` and the env reference) using `python:3.13.18-slim`
-with `--network none`. A `test` run needs the same `EXP-NNN` entry, commit, image and `--dirty no`.
+`--start N` selects the first episode (default 0), so a run covers `N .. N + episodes - 1`.
+
+`lab/grid_matrix.sh` runs every allowed pair at sizes 5, 9 and 15 into `lab/runs/$NAME/`
+(default `grid-<UTC>`) and writes `summary.md`. Variables: `SPLIT` (`val`), `START` (`0`),
+`EPISODES` (`1000`), `RANDOM_SEEDS` (`0` to `9`, one random run per seed), `EXPERIMENT` and
+`NAME`. A `test` run is refused, before anything is created, without an `EXP-NNN` entry, a clean
+tree or a fresh results directory; it also needs a known commit, image and `--dirty no`.
+
+`lab/grid_summary` prints one row per `(env, size, agent)`. With several `agent_seed` runs the
+success, SPL and CPU columns are the median and `n` counts the seeds; `normalized` uses the median
+`random` and reference. A directory with a repeated seed or manifests that disagree on split,
+episodes, commit, image or experiment is refused.
 
 ## Manifest
 
 The output JSON has exactly these fields: `commit`, `dirty`, `image`, `experiment`, `python`,
-`platform`, `cpu_model`, `config` (`env`, `agent`, `delay`, `k`), `split`, `episodes` (`[0, N]`),
+`platform`, `cpu_model`, `config` (`env`, `agent`, `delay`, `k`), `split`, `episodes` (`[start, start + N]`),
 `agent_seed`, `accuracy`, `trace_sha256`, `cpu_us_per_act`, `peak_rss_kib`. `trace_sha256` covers
 the episode indices, every observation, action and reward; timings and RSS are not hashed.
 
