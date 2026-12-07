@@ -1,4 +1,4 @@
-"""PyTorch mirror of the runtime GRU-64 policy, on exactly the same weights."""
+"""PyTorch mirror of the runtime GRU policy, on exactly the same weights."""
 
 from __future__ import annotations
 
@@ -9,12 +9,12 @@ HIDDEN = 64
 
 
 class Net(torch.nn.Module):
-    """A ``torch.nn.GRU(inputs, 64)`` followed by a linear head."""
+    """A ``torch.nn.GRU(inputs, hidden)`` followed by a linear head."""
 
-    def __init__(self, inputs: int, outputs: int) -> None:
+    def __init__(self, inputs: int, outputs: int, hidden: int = HIDDEN) -> None:
         super().__init__()
-        self.gru = torch.nn.GRU(inputs, HIDDEN)
-        self.linear = torch.nn.Linear(HIDDEN, outputs)
+        self.gru = torch.nn.GRU(inputs, hidden)
+        self.linear = torch.nn.Linear(hidden, outputs)
 
     def forward(self, x, h=None):
         hidden, h = self.gru(x, h)
@@ -26,8 +26,12 @@ def _tensor(array: np.ndarray) -> torch.Tensor:
 
 
 def from_weights(weights: dict) -> Net:
-    """Build a ``Net`` and copy all six arrays into it."""
-    net = Net(weights["weight_ih"].shape[1], weights["weight_out"].shape[0])
+    """Build a ``Net`` of the weight's hidden size and copy all six arrays into it."""
+    net = Net(
+        weights["weight_ih"].shape[1],
+        weights["weight_out"].shape[0],
+        weights["weight_hh"].shape[1],
+    )
     with torch.no_grad():
         for name in ("weight_ih", "weight_hh", "bias_ih", "bias_hh"):
             getattr(net.gru, name + "_l0").copy_(_tensor(weights[name]))

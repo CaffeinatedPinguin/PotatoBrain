@@ -19,7 +19,6 @@ from runtime import checkpoint, policy
 from training import data, guard, model
 
 TOLERANCE = 1e-4
-HIDDEN = 64
 UNKNOWN = "unknown"
 
 def _max_abs(lhs, rhs) -> float:
@@ -39,8 +38,9 @@ def compare(weights: dict, x: np.ndarray) -> dict:
     ticks, episodes, _ = x.shape
     runtime, net = policy.Policy(weights), model.from_weights(weights)
     reference_net = model.from_weights(weights).double()
-    hidden, torch_hidden = runtime.start(episodes), torch.zeros(1, episodes, HIDDEN)
-    double_hidden = torch.zeros(1, episodes, HIDDEN, dtype=torch.float64)
+    width = runtime.hidden
+    hidden, torch_hidden = runtime.start(episodes), torch.zeros(1, episodes, width)
+    double_hidden = torch.zeros(1, episodes, width, dtype=torch.float64)
     output_max = hidden_max = 0.0
     numpy64_max = torch64_max = 0.0
     disagreements, numpy64_disagree, torch64_disagree = 0, 0, 0
