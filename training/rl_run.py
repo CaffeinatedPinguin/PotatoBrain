@@ -27,6 +27,7 @@ def _parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="python -m training.rl_run", description=__doc__)
     parser.add_argument("--task", required=True, choices=TASKS)
     parser.add_argument("--delay", type=int, required=True)
+    parser.add_argument("--decisions", type=int, help="E2b only: number of decision ticks")
     parser.add_argument("--seed", type=int, default=0)
     parser.add_argument("--updates", type=int, default=200)
     parser.add_argument("--batch", type=int, default=64)
@@ -57,6 +58,9 @@ def _problem(args: argparse.Namespace) -> str | None:
         (math.isfinite(args.entropy) and args.entropy >= 0 and math.isfinite(args.value_coef)
          and args.value_coef >= 0, "entropy/value-coef must be non-negative"),
         (math.isfinite(args.target) and 0 < args.target <= 1, "target must be in (0, 1]"),
+        (args.decisions is None or (
+            args.task == "e2b" and 1 <= args.decisions <= args.delay + 1
+        ), "decisions requires --task e2b and must be in 1..delay+1"),
     )
     return next((message for ok, message in checks if not ok), None)
 
@@ -82,7 +86,8 @@ def _measure(args: argparse.Namespace) -> tuple[dict, dict]:
     warm_net = rl.ActorCritic(weights)
     warm_optimizer = torch.optim.Adam(warm_net.parameters(), lr=args.lr)
     warm_x, warm_score = rl_env.batch(
-        args.task, "train", args.seed * 10_000_000, args.batch, args.delay
+        args.task, "train", args.seed * 10_000_000, args.batch, args.delay,
+        decisions=args.decisions,
     )
     warm_actions = rl.rollout(warm_net, warm_x, torch.Generator().manual_seed(args.seed))
     rl.update(warm_net, warm_optimizer, warm_x, warm_actions, warm_score(warm_actions), **hyper)
@@ -91,7 +96,10 @@ def _measure(args: argparse.Namespace) -> tuple[dict, dict]:
     env_s = rollout_s = update_s = eval_s = 0.0
     total_start, cpu_start = time.perf_counter(), time.process_time()
     started = time.perf_counter()
-    val_x, val_score = rl_env.batch(args.task, "val", 0, args.val_episodes, args.delay)
+    val_x, val_score = rl_env.batch(
+        args.task, "val", 0, args.val_episodes, args.delay, decisions=args.decisions
+    )
+    val_symbols = rl_env.visible_symbols(val_x) if args.task == "e2b" else None
     eval_s += time.perf_counter() - started
     curve: list[dict] = []
     target_reached: int | None = None
@@ -102,10 +110,13 @@ def _measure(args: argparse.Namespace) -> tuple[dict, dict]:
         actions, entropy = rl.greedy(net, val_x)
         reward = float(val_score(actions).mean())
         eval_s += time.perf_counter() - started
-        curve.append({
+        entry = {
             "update": update, "val_reward": reward, "entropy": entropy,
             "episodes": update * args.batch, "wall_s": env_s + rollout_s + update_s,
-        })
+        }
+        if val_symbols is not None:
+            entry["val_all_tick_accuracy"] = float((actions == val_symbols).mean())
+        curve.append(entry)
         return reward
 
     reward = evaluate(0)
@@ -118,6 +129,7 @@ def _measure(args: argparse.Namespace) -> tuple[dict, dict]:
         x, score = rl_env.batch(
             args.task, "train",
             args.seed * 10_000_000 + (update - 1) * args.batch, args.batch, args.delay,
+            decisions=args.decisions,
         )
         env_s += time.perf_counter() - started
         started = time.perf_counter()
@@ -142,7 +154,8 @@ def _measure(args: argparse.Namespace) -> tuple[dict, dict]:
         "cpu_model": bench_run._cpu_model(), "mem_total_kib": bench_run._mem_total_kib(),
         "versions": versions,
         "config": {
-            "task": args.task, "delay": args.delay, "seed": args.seed, "updates": args.updates,
+            "task": args.task, "delay": args.delay, "decisions": args.decisions,
+            "seed": args.seed, "updates": args.updates,
             "batch": args.batch, "lr": args.lr, "gamma": args.gamma, "entropy": args.entropy,
             "value_coef": args.value_coef, "threads": args.threads,
             "eval_every": args.eval_every, "val_episodes": args.val_episodes,
@@ -159,6 +172,8 @@ def _measure(args: argparse.Namespace) -> tuple[dict, dict]:
         "target_reached_update": target_reached,
         "episodes_to_target": None if target_reached is None else target_reached * args.batch,
         "final_val_reward": curve[-1]["val_reward"],
+        **({"final_val_all_tick_accuracy": curve[-1]["val_all_tick_accuracy"]}
+           if args.task == "e2b" else {}),
     }
     return manifest, net.policy_weights()
 
