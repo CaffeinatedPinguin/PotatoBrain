@@ -146,6 +146,7 @@ def _measure(args: argparse.Namespace) -> tuple[dict, dict]:
             "batch": args.batch, "lr": args.lr, "gamma": args.gamma, "entropy": args.entropy,
             "value_coef": args.value_coef, "threads": args.threads,
             "eval_every": args.eval_every, "val_episodes": args.val_episodes,
+            "data_start": args.seed * 10_000_000,
             "target": args.target, "stop_at_target": bool(args.stop_at_target),
         },
         "effective_threads": int(torch.get_num_threads()),

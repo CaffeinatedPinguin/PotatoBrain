@@ -41,6 +41,22 @@ fi
 
 # A test run must be refused before anything is created.
 if [ "$SPLIT" = test ]; then
+  [ "$UPDATES" = 4000 ] || die "SPLIT=test requires UPDATES=4000"
+  [ "$EPISODES" = 2000 ] || die "SPLIT=test requires EPISODES=2000"
+  seen=" "
+  count=0
+  for seed in $SEEDS; do
+    case "$seen" in *" $seed "*) die "SPLIT=test requires SEEDS 100..109 without duplicates" ;; esac
+    case " 100 101 102 103 104 105 106 107 108 109 " in
+      *" $seed "*) ;;
+      *) die "SPLIT=test requires SEEDS exactly 100..109" ;;
+    esac
+    seen="$seen$seed "
+    count=$((count + 1))
+  done
+  [ "$count" = 10 ] || die "SPLIT=test requires SEEDS exactly 100..109"
+  [ "$DELAYS" = "5 20 60" ] || die 'SPLIT=test requires DELAYS="5 20 60"'
+  [ "$UNSEEN" = "10 40 90" ] || die 'SPLIT=test requires UNSEEN="10 40 90"'
   [ -n "$EXPERIMENT" ] || die "SPLIT=test requires EXPERIMENT=EXP-NNN"
   git -C "$ROOT" rev-parse --git-dir >/dev/null 2>&1 \
     || die "SPLIT=test requires a git work tree"

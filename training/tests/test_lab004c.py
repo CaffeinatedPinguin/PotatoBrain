@@ -10,7 +10,9 @@ from training import exp_summary
 def write_run(root: pathlib.Path, method: str, delay: int, seed: int, value: float, *,
               split: str = "test", commit: str = "abc", image: str = "img",
               dirty: str = "no", experiment: str | None = "EXP-001",
-              updates: int = 2000, batch: int = 64, lr: float = 0.01,
+              updates: int = 4000, batch: int = 64, lr: float = 0.01,
+              eval_every: int = 50, val_episodes: int = 512,
+              data_start: int | None = None, omit: tuple[str, ...] = (),
               eval_hash: str | None = None, extra: tuple[int, ...] = (),
               probe: bool = True, decisions: bool = True, disagree: int = 0,
               decision_hash: str | None = None, episodes: int = 2000,
@@ -25,10 +27,15 @@ def write_run(root: pathlib.Path, method: str, delay: int, seed: int, value: flo
     field = "val_accuracy" if method == "supervised" else "val_reward"
     curve = curve if curve is not None else [{"update": update, field: 0.5}
                                              for update in (0, 50)]
+    config = {"delay": delay if config_delay is None else config_delay,
+              "seed": seed if config_seed is None else config_seed,
+              "updates": updates, "batch": batch, "lr": lr,
+              "eval_every": eval_every, "val_episodes": val_episodes,
+              "data_start": seed * 10_000_000 if data_start is None else data_start}
+    for name in omit:
+        config.pop(name, None)
     (directory / "manifest.json").write_text(json.dumps({
-        "config": {"delay": delay if config_delay is None else config_delay,
-                   "seed": seed if config_seed is None else config_seed,
-                   "updates": updates, "batch": batch, "lr": lr},
+        "config": config,
         "checkpoint_sha256": sha, "commit": commit, "dirty": dirty, "image": image,
         "data_wall_s": 1.0, "update_wall_s": 2.0, "env_wall_s": 4.0,
         "rollout_wall_s": 8.0, "eval_wall_s": 50.0, "target_update_wall_s": 77.0,

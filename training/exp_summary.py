@@ -27,6 +27,10 @@ REQUIRED_DELAYS = (5, 20, 60)
 UNSEEN_DELAYS = (10, 40, 90)
 PINNED = {"batch": 64, "lr": 0.01}
 ACQUISITION_THRESHOLD = 0.95
+PROTOCOL_SEEDS = tuple(range(100, 110))
+PROTOCOL_UPDATES = 4000
+PROTOCOL_EPISODES = 2000
+PROTOCOL_FIELDS = {"eval_every": 50, "val_episodes": 512}
 
 
 @dataclass(frozen=True)
@@ -87,7 +91,7 @@ def load(sources: list[str]) -> list[Run]:
     return runs
 
 
-def validate(runs: list[Run], split: str) -> list[str]:
+def validate(runs: list[Run], split: str, require_rl: bool = False) -> list[str]:
     """Every reason the run set is not a complete, consistent official evaluation."""
     problems: list[str] = []
     seen: dict[tuple, Run] = {}
@@ -102,6 +106,25 @@ def validate(runs: list[Run], split: str) -> list[str]:
             problems.append(f"{tag}: config.delay {config.get('delay')!r} is not {run.delay}")
         if config.get("seed") != run.seed:
             problems.append(f"{tag}: config.seed {config.get('seed')!r} is not {run.seed}")
+        if split == "test":
+            if config.get("updates") != PROTOCOL_UPDATES:
+                problems.append(f"{tag}: config.updates {config.get('updates')!r} "
+                                f"is not {PROTOCOL_UPDATES}")
+            if run.seed not in PROTOCOL_SEEDS:
+                problems.append(f"{tag}: seed {run.seed} is not in "
+                                f"{PROTOCOL_SEEDS[0]}..{PROTOCOL_SEEDS[-1]}")
+            for field, pinned in PROTOCOL_FIELDS.items():
+                if field not in config:
+                    problems.append(f"{tag}: config.{field} is missing")
+                elif config[field] != pinned:
+                    problems.append(f"{tag}: config.{field} {config[field]!r} "
+                                    f"is not {pinned}")
+            start = run.seed * 10_000_000
+            if "data_start" not in config:
+                problems.append(f"{tag}: config.data_start is missing")
+            elif config["data_start"] != start:
+                problems.append(f"{tag}: config.data_start {config['data_start']!r} "
+                                f"is not {start}")
         if run.delay not in run.evals:
             problems.append(f"{tag}: missing eval-d{run.delay}.json")
         checkpoint = run.directory / "checkpoint.npz"
@@ -129,6 +152,9 @@ def validate(runs: list[Run], split: str) -> list[str]:
                     f"{tag}/{name}: checkpoint_sha256 differs from the manifest or checkpoint.npz")
             if "episodes" in report:
                 episodes.add(report["episodes"])
+            if split == "test" and report.get("episodes") != PROTOCOL_EPISODES:
+                problems.append(f"{tag}/{name}: episodes {report.get('episodes')!r} "
+                                f"is not {PROTOCOL_EPISODES}")
         for delay, report in run.evals.items():
             agents = report.get("agents")
             gru = agents.get("gru") if isinstance(agents, dict) else None
@@ -173,10 +199,17 @@ def validate(runs: list[Run], split: str) -> list[str]:
         for delay in REQUIRED_DELAYS:
             if ("supervised", delay) not in present:
                 problems.append(f"supervised-d{delay}: cell is missing")
-        if any(run.method == "rl" for run in runs):
+        if require_rl or any(run.method == "rl" for run in runs):
             for delay in REQUIRED_DELAYS:
                 if ("rl", delay) not in present:
                     problems.append(f"rl-d{delay}: cell is missing")
+        cells: dict[tuple, set] = {}
+        for run in runs:
+            cells.setdefault((run.method, run.delay), set()).add(run.seed)
+        for (method, delay), seeds in sorted(cells.items()):
+            missing = [seed for seed in PROTOCOL_SEEDS if seed not in seeds]
+            if missing:
+                problems.append(f"{method}-d{delay}: missing seeds {missing}")
         for run in runs:
             if run.delay == 20:
                 for delay in UNSEEN_DELAYS:
@@ -511,6 +544,8 @@ def _parser() -> argparse.ArgumentParser:
     parser.add_argument("--split", choices=("val", "test"), required=True)
     parser.add_argument("--out", required=True, help="output Markdown report")
     parser.add_argument("--json", required=True, help="output JSON report")
+    parser.add_argument("--require-rl", action="store_true",
+                        help="the test split must contain the complete rl set")
     return parser
 
 
@@ -522,7 +557,7 @@ def main(argv: list[str] | None = None) -> int:
         return int(exit_code.code)
     try:
         runs = load(args.run_dir)
-        problems = validate(runs, args.split)
+        problems = validate(runs, args.split, args.require_rl)
         if not runs:
             problems.append("no runs found")
         if problems:
