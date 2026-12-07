@@ -1,6 +1,7 @@
 # LAB-002: inferencja GRU 64 na Ryzen 3700X
 
-Pomiar z 2026-12-07, commit `376322e` (czyste drzewo), [runbook](../runbooks/lab-002-gru-benchmark.md).
+Pomiar z 2026-12-07, commit `fcfb90e` (czyste drzewo), [runbook](../runbooks/lab-002-gru-benchmark.md).
+Surowe manifesty (108) i podsumowanie: [20261207T145853Z.tar.xz](lab-002/20261207T145853Z.tar.xz).
 
 ## Środowisko
 
@@ -9,16 +10,16 @@ flagi: sse4_2, avx, avx2, fma, f16c; Python 3.13.18; NumPy 2.5.5 (scipy-openblas
 2.15.0+cpu. Obraz runtime 278 MB, treningowy 1,51 GB.
 
 GRU 64, 101 wejść, 6 wyjść, float32, identyczne wagi, wejścia i stan początkowy. Zgodność wyników
-NumPy i PyTorch sprawdzona w każdej parze biegów (tolerancja 1e-4).
+NumPy i PyTorch sprawdzona dla wszystkich mieszkańców we wszystkich biegach (tolerancja 1e-4).
 
 ## Wnioski z pomiaru
 
-- NumPy z 1 wątkiem jest szybszy dla 1 agenta (28 wobec 72 µs), wsadu 20 (61 wobec 102 µs) i 20
-  agentów z osobnymi wagami (0,53 wobec 1,47 ms). Przy wsadzie 256 oba są na tym samym poziomie
-  (381 i 383 µs).
-- Pamięć procesu: NumPy ok. 35–43 MiB, PyTorch ok. 233–241 MiB (przy 20 agentach).
+- NumPy z 1 wątkiem jest szybszy dla 1 agenta (29 wobec 70 µs), wsadu 20 (61 wobec 100 µs) i 20
+  agentów z osobnymi wagami (0,52 wobec 1,37 ms). Przy wsadzie 256 oba są na tym samym poziomie
+  (384 i 378 µs).
+- Pamięć procesu przy 1–20 agentach: NumPy ok. 35–42 MiB, PyTorch ok. 232–241 MiB.
 - Więcej wątków nie pomaga przy małych obciążeniach. Przy wsadzie 256 skraca czas najwyżej o
-  ok. 18 % (NumPy) i 34 % (PyTorch), a zużycie CPU rośnie wielokrotnie.
+  ok. 10 % (NumPy) i 30 % (PyTorch), a zużycie CPU rośnie wielokrotnie.
 - Wszystkie biegi 10 i 20 Hz zmieściły się w czasie (0 spóźnionych ticków); inferencja zajmuje
   najwyżej kilka procent jednego rdzenia.
 - Osobne wagi na agenta są w tej implementacji (pętla w Pythonie) ok. 9 razy droższe niż wsad w
@@ -28,62 +29,63 @@ NumPy i PyTorch sprawdzona w każdej parze biegów (tolerancja 1e-4).
 
 - Nic o treningu ani o Dell Wyse 5070 (inny procesor, bez AVX według niepotwierdzonych źródeł).
 - Nic o całej symulacji: tylko przejście w przód.
-- Dwa przebiegi macierzy różniły się o ponad 15 % w 4 z 32 komórek (maksymalnie ok. 50 %); małe
-  różnice między wariantami to szum. Pierwszy przebieg miał brudne drzewo i nie jest wynikiem.
+- Wobec poprzedniego przebiegu (commit `376322e`) mediana p50 różni się o ponad 15 % w 1 z 32
+  komórek (PyTorch, 1 agent, 4 wątki: poprzednio 137 µs, teraz 71 µs); małe różnice między wariantami to szum.
+- Biegi paced wykonano po razie, więc nie mówią nic o rozrzucie.
 - Wybór runtime należy do LAB-003.
 
-## Tabele (mediana z 3 powtórzeń)
+## Tabele
 
-### Unpaced
+### Unpaced (mediana z 3 powtórzeń)
 
-| runtime | agents | weights | threads | wall p50 us | wall p95 us | cpu us/tick | ticks/s | peak RSS KiB | RSS before work KiB |
-|---|---|---|---|---|---|---|---|---|---|
-| numpy | 1 | shared | 1 | 28.31 | 35.68 | 28.73 | 33526.45 | 35840.00 | 34816.00 |
-| numpy | 1 | shared | 2 | 28.76 | 38.01 | 29.33 | 32929.28 | 35768.00 | 34744.00 |
-| numpy | 1 | shared | 4 | 28.96 | 36.08 | 29.08 | 33089.44 | 35916.00 | 34896.00 |
-| numpy | 1 | shared | 8 | 28.50 | 35.86 | 28.94 | 33302.63 | 35692.00 | 34668.00 |
-| numpy | 20 | individual | 1 | 532.47 | 632.97 | 542.88 | 1835.37 | 43344.00 | 43344.00 |
-| numpy | 20 | individual | 2 | 519.41 | 585.40 | 527.52 | 1889.07 | 43324.00 | 43324.00 |
-| numpy | 20 | individual | 4 | 528.37 | 639.02 | 540.00 | 1844.97 | 43336.00 | 43336.00 |
-| numpy | 20 | individual | 8 | 560.90 | 776.23 | 589.07 | 1689.10 | 43352.00 | 43352.00 |
-| numpy | 20 | shared | 1 | 61.47 | 85.67 | 63.56 | 15418.58 | 40504.00 | 40504.00 |
-| numpy | 20 | shared | 2 | 61.27 | 85.77 | 63.14 | 15515.65 | 40372.00 | 40372.00 |
-| numpy | 20 | shared | 4 | 61.61 | 84.74 | 63.04 | 15544.71 | 40532.00 | 40532.00 |
-| numpy | 20 | shared | 8 | 61.94 | 86.94 | 63.80 | 15359.32 | 40676.00 | 40676.00 |
-| numpy | 256 | shared | 1 | 381.30 | 614.27 | 422.00 | 2359.29 | 112164.00 | 112164.00 |
-| numpy | 256 | shared | 2 | 323.43 | 550.90 | 745.50 | 2669.65 | 112088.00 | 112088.00 |
-| numpy | 256 | shared | 4 | 312.25 | 563.11 | 1435.75 | 2776.53 | 112056.00 | 112056.00 |
-| numpy | 256 | shared | 8 | 440.97 | 761.59 | 3884.71 | 2050.01 | 112092.00 | 112092.00 |
-| torch | 1 | shared | 1 | 72.28 | 120.07 | 78.35 | 12449.29 | 238196.00 | 229492.00 |
-| torch | 1 | shared | 2 | 73.54 | 118.85 | 79.67 | 12249.46 | 238292.00 | 229460.00 |
-| torch | 1 | shared | 4 | 136.80 | 371.97 | 207.67 | 4705.39 | 238096.00 | 229520.00 |
-| torch | 1 | shared | 8 | 70.62 | 118.77 | 78.68 | 12333.16 | 238280.00 | 229704.00 |
-| torch | 20 | individual | 1 | 1474.65 | 1969.54 | 1514.56 | 658.30 | 246996.00 | 233900.00 |
-| torch | 20 | individual | 2 | 1379.36 | 1880.52 | 1442.10 | 691.57 | 247188.00 | 234004.00 |
-| torch | 20 | individual | 4 | 1289.33 | 1710.44 | 1345.86 | 741.32 | 247112.00 | 234056.00 |
-| torch | 20 | individual | 8 | 1297.81 | 1685.90 | 1352.33 | 737.50 | 247232.00 | 233920.00 |
-| torch | 20 | shared | 1 | 101.80 | 156.33 | 109.85 | 8928.52 | 242544.00 | 231536.00 |
-| torch | 20 | shared | 2 | 106.37 | 163.29 | 230.73 | 8506.02 | 242432.00 | 231424.00 |
-| torch | 20 | shared | 4 | 117.31 | 185.39 | 499.32 | 7859.81 | 242572.00 | 231564.00 |
-| torch | 20 | shared | 8 | 124.84 | 208.02 | 1092.35 | 7270.75 | 242488.00 | 231428.00 |
-| torch | 256 | shared | 1 | 383.34 | 531.48 | 397.02 | 2503.35 | 290756.00 | 255044.00 |
-| torch | 256 | shared | 2 | 311.99 | 733.89 | 1022.46 | 1944.44 | 290364.00 | 254780.00 |
-| torch | 256 | shared | 4 | 253.49 | 371.81 | 1071.36 | 3705.86 | 290652.00 | 254940.00 |
-| torch | 256 | shared | 8 | 285.23 | 466.64 | 2436.17 | 3270.99 | 290520.00 | 254860.00 |
+| runtime | agents | weights | threads | wall p50 us | wall p95 us | cpu us/tick | ticks/s | peak RSS KiB | RSS before work KiB | runs |
+|---|---|---|---|---|---|---|---|---|---|---|
+| numpy | 1 | shared | 1 | 28.54 | 36.48 | 29.03 | 33251.81 | 35916.00 | 34892.00 | 3 |
+| numpy | 1 | shared | 2 | 28.46 | 35.49 | 28.80 | 33449.10 | 35704.00 | 34788.00 | 3 |
+| numpy | 1 | shared | 4 | 29.49 | 44.84 | 30.69 | 31442.82 | 35944.00 | 34792.00 | 3 |
+| numpy | 1 | shared | 8 | 29.18 | 41.09 | 29.76 | 32337.88 | 35840.00 | 34816.00 | 3 |
+| numpy | 20 | individual | 1 | 521.31 | 585.98 | 527.41 | 1889.44 | 43212.00 | 43212.00 | 3 |
+| numpy | 20 | individual | 2 | 530.70 | 667.16 | 545.75 | 1824.91 | 43320.00 | 43320.00 | 3 |
+| numpy | 20 | individual | 4 | 537.29 | 750.89 | 558.81 | 1782.66 | 43364.00 | 43364.00 | 3 |
+| numpy | 20 | individual | 8 | 538.11 | 733.31 | 558.53 | 1782.85 | 43264.00 | 43264.00 | 3 |
+| numpy | 20 | shared | 1 | 60.95 | 84.99 | 62.86 | 15603.56 | 40524.00 | 40524.00 | 3 |
+| numpy | 20 | shared | 2 | 62.36 | 90.00 | 65.39 | 14996.72 | 40664.00 | 40664.00 | 3 |
+| numpy | 20 | shared | 4 | 62.35 | 88.91 | 64.50 | 15194.78 | 40680.00 | 40680.00 | 3 |
+| numpy | 20 | shared | 8 | 62.82 | 93.01 | 67.23 | 14578.00 | 40576.00 | 40576.00 | 3 |
+| numpy | 256 | shared | 1 | 383.71 | 602.23 | 421.16 | 2364.32 | 112112.00 | 112112.00 | 3 |
+| numpy | 256 | shared | 2 | 345.51 | 647.07 | 792.75 | 2512.73 | 112092.00 | 112092.00 | 3 |
+| numpy | 256 | shared | 4 | 343.52 | 647.52 | 1566.22 | 2548.66 | 112240.00 | 112240.00 | 3 |
+| numpy | 256 | shared | 8 | 386.78 | 670.86 | 3473.47 | 2297.41 | 112260.00 | 112260.00 | 3 |
+| torch | 1 | shared | 1 | 70.27 | 104.74 | 74.32 | 13151.64 | 237988.00 | 229412.00 | 3 |
+| torch | 1 | shared | 2 | 70.92 | 110.28 | 76.19 | 12797.09 | 238084.00 | 229508.00 | 3 |
+| torch | 1 | shared | 4 | 71.39 | 123.44 | 79.62 | 12243.39 | 238252.00 | 229676.00 | 3 |
+| torch | 1 | shared | 8 | 72.02 | 119.09 | 78.12 | 12472.22 | 238420.00 | 229716.00 | 3 |
+| torch | 20 | individual | 1 | 1365.82 | 1913.60 | 1445.99 | 689.97 | 247032.00 | 233720.00 | 3 |
+| torch | 20 | individual | 2 | 1401.39 | 2036.52 | 1491.11 | 668.85 | 247252.00 | 234068.00 | 3 |
+| torch | 20 | individual | 4 | 1353.25 | 1917.75 | 1437.78 | 693.77 | 247184.00 | 234000.00 | 3 |
+| torch | 20 | individual | 8 | 1344.74 | 1920.77 | 1434.61 | 695.07 | 247128.00 | 233944.00 | 3 |
+| torch | 20 | shared | 1 | 100.13 | 139.82 | 105.68 | 9295.19 | 242440.00 | 231560.00 | 3 |
+| torch | 20 | shared | 2 | 103.42 | 160.93 | 227.90 | 8721.58 | 242576.00 | 231444.00 | 3 |
+| torch | 20 | shared | 4 | 105.83 | 185.78 | 475.23 | 8349.71 | 242552.00 | 231416.00 | 3 |
+| torch | 20 | shared | 8 | 124.25 | 231.20 | 1091.00 | 7306.13 | 242604.00 | 231564.00 | 3 |
+| torch | 256 | shared | 1 | 378.00 | 569.24 | 403.78 | 2462.62 | 290312.00 | 254804.00 | 3 |
+| torch | 256 | shared | 2 | 283.68 | 434.29 | 614.55 | 3211.41 | 290768.00 | 255184.00 | 3 |
+| torch | 256 | shared | 4 | 265.50 | 429.03 | 1138.45 | 3490.39 | 290828.00 | 255240.00 | 3 |
+| torch | 256 | shared | 8 | 278.61 | 473.79 | 2397.66 | 3326.39 | 290296.00 | 254712.00 | 3 |
 
-### Paced
+### Paced (pojedynczy bieg)
 
-| runtime | agents | weights | hz | ticks/expected | missed | lateness p95 us | cpu fraction |
-|---|---|---|---|---|---|---|---|
-| numpy | 1 | shared | 10.00 | 100/100 | 0 | 337.76 | 0.00 |
-| numpy | 1 | shared | 20.00 | 200/200 | 0 | 366.94 | 0.00 |
-| numpy | 20 | individual | 10.00 | 100/100 | 0 | 1034.69 | 0.01 |
-| numpy | 20 | individual | 20.00 | 200/200 | 0 | 1052.92 | 0.02 |
-| numpy | 20 | shared | 10.00 | 100/100 | 0 | 351.64 | 0.00 |
-| numpy | 20 | shared | 20.00 | 200/200 | 0 | 357.11 | 0.00 |
-| torch | 1 | shared | 10.00 | 100/100 | 0 | 530.46 | 0.00 |
-| torch | 1 | shared | 20.00 | 200/200 | 0 | 537.31 | 0.01 |
-| torch | 20 | individual | 10.00 | 100/100 | 0 | 2442.24 | 0.02 |
-| torch | 20 | individual | 20.00 | 200/200 | 0 | 2119.92 | 0.04 |
-| torch | 20 | shared | 10.00 | 100/100 | 0 | 775.62 | 0.00 |
-| torch | 20 | shared | 20.00 | 200/200 | 0 | 642.35 | 0.01 |
+| runtime | agents | weights | hz | ticks/expected | missed | lateness p95 us | cpu fraction | runs |
+|---|---|---|---|---|---|---|---|---|
+| numpy | 1 | shared | 10.00 | 100/100 | 0 | 305.78 | 0.00 | 1 |
+| numpy | 1 | shared | 20.00 | 200/200 | 0 | 364.21 | 0.00 | 1 |
+| numpy | 20 | individual | 10.00 | 100/100 | 0 | 1271.97 | 0.01 | 1 |
+| numpy | 20 | individual | 20.00 | 200/200 | 0 | 1211.67 | 0.02 | 1 |
+| numpy | 20 | shared | 10.00 | 100/100 | 0 | 376.29 | 0.00 | 1 |
+| numpy | 20 | shared | 20.00 | 200/200 | 0 | 395.82 | 0.00 | 1 |
+| torch | 1 | shared | 10.00 | 100/100 | 0 | 564.47 | 0.00 | 1 |
+| torch | 1 | shared | 20.00 | 200/200 | 0 | 592.54 | 0.01 | 1 |
+| torch | 20 | individual | 10.00 | 100/100 | 0 | 2232.44 | 0.02 | 1 |
+| torch | 20 | individual | 20.00 | 200/200 | 0 | 2255.06 | 0.04 | 1 |
+| torch | 20 | shared | 10.00 | 100/100 | 0 | 577.21 | 0.00 | 1 |
+| torch | 20 | shared | 20.00 | 200/200 | 0 | 603.51 | 0.01 | 1 |
