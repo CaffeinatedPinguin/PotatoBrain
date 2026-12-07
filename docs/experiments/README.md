@@ -7,6 +7,10 @@ One experiment is one question with a threshold written before the run.
 - Status: `planned` → `running` → `done` or `abandoned`. A `planned` entry is committed before the
   first `test` run; hypothesis, threshold and seeds are not edited afterwards.
 - Screening runs (3 model seeds, `val`) need no entry and are never cited as results.
+- Before a screening or an entry, write one line each: the new knowledge expected and why it is worth its cost.
+- Screen with large difficulty jumps until performance fails, then fill in around the drop. Register and run the
+  official matrix only on a range that separates the compared architectures; all at the ceiling or floor on `val`
+  means no matrix unless the owner accepts a written reason.
 - An official result names a known commit with a clean tree.
 - Tuning uses `train` and `val` only. A `test` block that influenced a choice is marked burnt and
   replaced.

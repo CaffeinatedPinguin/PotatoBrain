@@ -15,6 +15,8 @@ Mandatory for every experiment, pilot and research task, from M1 on. It comes fr
 
 Answer every point. "Not applicable" or "deferred" needs one sentence of reason.
 
+0. **Information value.** What will we know afterwards that we do not know now, and is it worth the compute?
+   A run whose outcome is already clear from `val` is low value: shrink it, replace it or justify it.
 1. **Claim and limits.** What exactly would the result support, and what would it not?
 2. **Shortcuts and leakage.** Can the task be solved without the capability (fixed positions, lengths,
    privileged fields, the zero initial state)? Which intervention would expose it?
