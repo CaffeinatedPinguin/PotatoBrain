@@ -25,17 +25,16 @@
 | Porażka RL przypisana architekturze | odrzucenie dobrego modelu | najpierw test nadzorowany |
 | Efekt sufitu | nie widać różnic | siatka trudności aż do porażki najlepszego agenta |
 | Reward hacking, zapominanie | pozorny postęp | metryki zadania niezależne od nagrody; protokół retencji |
-| Wyniki z Ryzena nie przenoszą się na Wyse | przekroczony budżet | koszt mierzony na urządzeniu przed decyzją o populacji |
+| Wyniki z Ryzena nie przenoszą się na Wyse | przekroczony budżet | żadnych wniosków o Wyse z M1; walidacja w osobnym etapie przed decyzją o populacji |
 | Lab rośnie w framework | brak wyników | jedno środowisko na raz; bez abstrakcji bez drugiego użycia |
 
 ## Decyzje dla właściciela
 
-Każda ma rekomendację (A) i alternatywę (B). Nie blokują LAB-001.
+Każda ma rekomendację (A) i alternatywę (B). Nie blokują LAB-001. O2 (twardy limit CPU) wróci przy walidacji na Wyse; O4 (dostęp do Wyse)
+rozstrzygnięte: w M1 niepotrzebny ([ADR 0005](../decisions/0005-m1-on-the-development-machine.md)).
 
 | # | Pytanie | A (rekomendacja) | B |
 |---|---|---|---|
-| O1 | Trening i inferencja GRU (przed LAB-004) | trening offline w PyTorch na Ryzenie, na Wyse tani runtime wybrany pomiarem | własny trening i inferencja w NumPy, jeśli pomiar pokaże, że to prostsze |
-| O2 | Twardy limit CPU (50 % całej maszyny) | limit kontenera na 2 z 4 rdzeni | niższy limit, np. 1,6 rdzenia, z zapasem |
+| O1 | Trening i inferencja GRU (przed LAB-004) | trening offline w PyTorch, lekki runtime inferencji wybrany pomiarem na Ryzenie | własny trening i inferencja w NumPy, jeśli pomiar pokaże, że to prostsze |
 | O3 | Wagi sieci w świecie | osobne na mieszkańca | wspólny rdzeń i osobna mała głowa |
-| O4 | Dostęp do Wyse, potrzebny przed LAB-003 | właściciel uruchamia podane komendy | agent dostaje dostęp SSH |
 | O5 | Warunki świata (np. pogoda) | generowane lokalnie | z zewnętrznego źródła, z lokalnym zapasem |
