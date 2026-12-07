@@ -15,7 +15,7 @@ gamma 0,99, entropia 0,01, wartość 0,5, batch 64), bez strojenia.
 | E2 | 5 | 50 | 3 200 | ok. 0,4 s |
 | E2 | 20 | 100 | 6 400 | ok. 1,5 s |
 | E2 | 60 | 100–150 | 6 400–9 600 | 3,8–5,3 s |
-| E1 | 5 | 100–150 | 6 400–9 600 | 0,6–1,0 s |
+| E1 | 5 | 100–150 | 6 400–9 600 | 0,6–1,1 s |
 | E1 | 20 | 400–500 | 25 600–32 000 | 6,3–7,7 s |
 
 - Czas treningu to generowanie epizodów, zbieranie doświadczeń i aktualizacje, bez ewaluacji i startu
