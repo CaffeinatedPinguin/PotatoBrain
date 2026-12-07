@@ -31,6 +31,8 @@ PROTOCOL_SEEDS = tuple(range(100, 110))
 PROTOCOL_UPDATES = 4000
 PROTOCOL_EPISODES = 2000
 PROTOCOL_FIELDS = {"eval_every": 50, "val_episodes": 512}
+METHOD_PINS = {"supervised": {"backend": "torch", "hidden": 64, "inputs": 6, "outputs": 4},
+               "rl": {"task": "e1", "gamma": 0.99, "entropy": 0.01, "value_coef": 0.5}}
 
 
 @dataclass(frozen=True)
@@ -65,6 +67,11 @@ def _read(path: Path) -> dict:
 def _config(run: Run) -> dict:
     config = run.manifest.get("config")
     return config if isinstance(config, dict) else {}
+
+
+def _accuracy(agents: dict, name: str) -> object:
+    agent = agents.get(name)
+    return agent.get("accuracy") if isinstance(agent, dict) else None
 
 
 def load(sources: list[str]) -> list[Run]:
@@ -167,6 +174,19 @@ def validate(runs: list[Run], split: str, require_rl: bool = False) -> list[str]
             if not isinstance(gru, dict) or not _number(gru.get("normalized")):
                 problems.append(f"{tag}/eval-d{delay}.json: "
                                 "agents.gru.normalized is missing or not finite")
+            if split == "test" and isinstance(gru, dict) and _number(gru.get("normalized")):
+                base, top = (_accuracy(agents, name) if isinstance(agents, dict) else None
+                             for name in ("random", "scripted_memory"))
+                accuracy = gru.get("accuracy")
+                expected = ((accuracy - base) / (top - base)
+                            if _number(accuracy) and _number(base) and _number(top)
+                            and top != base else None)
+                if expected is None:
+                    problems.append(f"{tag}/eval-d{delay}.json: accuracy fields for "
+                                    "agents.gru.normalized are missing or the gap is zero")
+                elif abs(gru["normalized"] - expected) > 1e-12:
+                    problems.append(f"{tag}/eval-d{delay}.json: agents.gru.normalized "
+                                    f"{gru['normalized']!r} is not the normalized accuracy")
             if split == "test":
                 if not isinstance(report.get("experiment"), str) or not report["experiment"]:
                     problems.append(f"{tag}/eval-d{delay}.json: experiment is missing")
@@ -188,15 +208,42 @@ def validate(runs: list[Run], split: str, require_rl: bool = False) -> list[str]
                 problems.append(f"{tag}/probe.json: experiment is missing")
         if split == "test":
             curve = run.manifest.get("curve")
+            last = curve[-1] if isinstance(curve, list) and curve else None
             if not isinstance(curve, list) or not curve:
                 problems.append(f"{tag}: manifest.curve is missing or empty")
+            elif not isinstance(last, dict) or last.get("update") != PROTOCOL_UPDATES:
+                update = last.get("update") if isinstance(last, dict) else last
+                problems.append(f"{tag}: last manifest.curve update {update!r} "
+                                f"is not {PROTOCOL_UPDATES}")
+            if run.manifest.get("updates_done") != PROTOCOL_UPDATES:
+                problems.append(f"{tag}: manifest.updates_done "
+                                f"{run.manifest.get('updates_done')!r} is not {PROTOCOL_UPDATES}")
+            if config.get("stop_at_target") is not False:
+                problems.append(f"{tag}: config.stop_at_target "
+                                f"{config.get('stop_at_target')!r} is not False")
+            for field, pinned in METHOD_PINS.get(run.method, {}).items():
+                if field not in config:
+                    problems.append(f"{tag}: config.{field} is missing")
+                elif config[field] != pinned:
+                    problems.append(f"{tag}: config.{field} {config[field]!r} "
+                                    f"is not {pinned!r}")
             if run.method == "supervised" and run.probe is None:
                 problems.append(f"{tag}: probe.json is missing")
             if run.decisions is None:
                 problems.append(f"{tag}: decisions.json is missing")
-            if run.decisions is not None and run.decisions.get("disagreements") != 0:
-                problems.append(f"{tag}/decisions.json: "
-                                f"disagreements {run.decisions.get('disagreements')!r} is not 0")
+            if run.decisions is not None:
+                if run.decisions.get("disagreements") != 0:
+                    problems.append(f"{tag}/decisions.json: disagreements "
+                                    f"{run.decisions.get('disagreements')!r} is not 0")
+                if run.decisions.get("start") != 0:
+                    problems.append(f"{tag}/decisions.json: start "
+                                    f"{run.decisions.get('start')!r} is not 0")
+                if run.decisions.get("tolerance") != 1e-4:
+                    problems.append(f"{tag}/decisions.json: tolerance "
+                                    f"{run.decisions.get('tolerance')!r} is not 0.0001")
+                if run.decisions.get("dirty") != "no":
+                    problems.append(f"{tag}/decisions.json: dirty="
+                                    f"{run.decisions.get('dirty')!r}, expected 'no'")
     if split == "test":
         present = {(run.method, run.delay) for run in runs}
         for delay in REQUIRED_DELAYS:
@@ -240,6 +287,8 @@ def validate(runs: list[Run], split: str, require_rl: bool = False) -> list[str]
                         if report.get("commit")}
             commits |= {run.probe.get("commit") for run in items
                         if run.probe and run.probe.get("commit")}
+            commits |= {run.decisions.get("commit") for run in items
+                        if run.decisions and run.decisions.get("commit")}
             if len(commits) > 1:
                 problems.append(f"{method}: commits differ")
             images = {report.get("image") for run in items for report in run.evals.values()
