@@ -40,7 +40,8 @@ Set by the owner on 2026-12-07: stop collecting more 100 % results that add no k
 
 ## Practical usefulness (mandatory)
 
-Set by the owner on 2026-12-08; limits and verdict classes: `docs/specs/practical-limits.md`.
+Set by the owner on 2026-12-08; targets, budgets and verdicts: `docs/specs/practical-limits.md`. Experience targets
+are comparison criteria, not hard limits on residents.
 
 - Judge architectures by what a resident reaches within experience, CPU and simulation-time limits, not by what
   unlimited training could reach. Do not raise a budget until the score is high without a question written first.

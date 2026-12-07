@@ -1,17 +1,27 @@
 # Granica możliwości a granica użyteczności
 
-Rozróżnienie: **obowiązuje** (właściciel, 2026-12-08). Liczby: **propozycja**, czekają na akceptację; są punktem
-wyjścia, nie pomiarem.
+Status: **zaakceptowane przez właściciela 2026-12-08** (z jego zmianami, które są tu wpisane). Liczby to cele i budżety
+początkowe, nie pomiary. Zarejestrowanych eksperymentów i ich progów ten dokument nie zmienia.
 
 ## Dwie granice
 
 - **Teoretyczna:** co architektura mogłaby osiągnąć przy dowolnym treningu. Eksperymentami jej nie wyznaczamy.
-- **Praktyczna:** co mieszkaniec osiąga w limicie doświadczeń, CPU i czasu symulacji. Tylko ta służy do wyboru.
+- **Praktyczna:** co mieszkaniec osiąga przy rozsądnej liczbie doświadczeń, CPU i czasie symulacji. Ta służy do
+  porównania i wyboru.
 
-Każdy wynik dostaje jedną z trzech ocen: **użyteczne** (próg w limitach), **możliwe, ale niepraktyczne** (próg dopiero
-powyżej limitu), **nieosiągnięte w zmierzonym budżecie** (bez wniosku o granicy teoretycznej).
-Budżetu nie podnosimy, aż „wyjdzie 100 %”. Przekroczenie limitu wymaga zapisanego przed przebiegiem pytania, na które
+Limity doświadczeń to **cele użyteczności i kryteria porównania architektur**, nie sztywne ograniczenia biologiczne
+mieszkańców: nikogo nie „odcinamy” po n-tym doświadczeniu.
+
+Każdy wynik dostaje ocenę: **w celu** (próg w limicie), **powyżej celu** (próg osiągnięty później; raport mówi, ile
+później i czy to nadal ma sens) albo **nieosiągnięte w zmierzonym budżecie** (bez wniosku o granicy teoretycznej).
+Budżetu nie podnosimy, aż „wyjdzie 100 %”. Przekroczenie wymaga zapisanego przed przebiegiem pytania, na które
 odpowiada.
+
+## Próg
+
+Wynik ≥ 0,8 liczony jako `(agent − losowy) / (najlepszy z tą samą historią − losowy)`. „Najlepszy” widzi dokładnie te
+obserwacje i nagrody, co agent, bez limitu pamięci; nigdy nie zna ukrytej odpowiedzi. Gdy `najlepszy − losowy` jest
+poniżej 0,2, punkt **nie daje rozstrzygającego wyniku** (jak w [eksperymentach granicznych](limit-experiments.md)).
 
 ## Trzy rodzaje uczenia, raportowane osobno
 
@@ -21,43 +31,51 @@ odpowiada.
 | zapamiętywanie | w życiu | rzeczywiste doświadczenia na jedną informację |
 | umiejętności | w życiu | rzeczywiste doświadczenia do progu i do powrotu po zmianie reguły |
 
-W życiu osobno liczymy: **rzeczywiste doświadczenia**, **powtórki wspomnień**, **aktualizacje wag**, CPU i ticki.
-Rzeczywiste doświadczenie to nowa obserwacja skutku (własnego działania albo zdarzenia); powtórka nim nie jest.
+W życiu zawsze osobno: **rzeczywiste doświadczenia**, **powtórki wspomnień**, **aktualizacje wag** i **koszt
+obliczeniowy**. Rzeczywiste doświadczenie to nowa obserwacja skutku; powtórka nim nie jest.
 
-## Proponowane limity
+## Cele w życiu
 
-Próg to wynik ≥ 0,8 względem najlepszej decyzji możliwej z dostępnej historii. Czas przy 10 tickach/s
-(3600 ticków = 6 minut).
+| Zdolność | Cel (rzeczywiste doświadczenia) |
+|---|---|
+| zapamiętanie jednej informacji | 1–2 |
+| powiązanie działania ze skutkiem (4 możliwości) | do 4 |
+| zmiana prostej reguły | do 8 do powrotu |
+| nowa umiejętność wieloetapowa | 100 prób |
 
-| Zdolność | Rzeczywiste doświadczenia | Trwałość i pojemność | Czas symulacji |
-|---|---|---|---|
-| zapamiętanie jednej informacji | 1 (dopuszczalnie 2) | po 16 kolejnych (cel: 64) i 1000 tickach (cel: 36 000) | natychmiast |
-| prosty związek działanie → skutek (4 możliwości) | ≤ 4 na przypadek (optimum: 3) | spadek starej wiedzy ≤ 0,1 | ≤ 600 ticków |
-| zmiana znanej reguły | ≤ 8 do powrotu | inne reguły: spadek ≤ 0,1 | ≤ 600 ticków |
-| nowa umiejętność wieloetapowa | ≤ 100 prób (powyżej 1000: nieprzydatne) | po 36 000 tickach bez ćwiczenia | ≤ 36 000 ticków |
+- Pierwsze trzy cele dotyczą przypadków **jednoznacznych**. Przy skutkach niepewnych lub losowych liczy się ilość
+  informacji w historii: porównujemy z najlepszym agentem z tą samą historią i podajemy, ile doświadczeń potrzebuje on.
+- Więcej niż 1000 prób przy umiejętności wieloetapowej **nie oznacza automatycznie** nieprzydatności: zależy od jej
+  złożoności i od tego, jak często mieszkaniec ma okazję ćwiczyć. Raport podaje oba.
 
-Powtórki: najwyżej 32 na rzeczywiste doświadczenie, raportowane osobno; mogą dziać się we śnie, bez wstrzymywania
-symulacji.
+## Zapominanie i retencja
+
+- Utrata wiedzy **nadal aktualnej**: najwyżej 0,1. Prawidłowe zastąpienie nieaktualnej wiedzy nie jest zapominaniem.
+- Retencję badamy stopniowo: 1000, 10 000, 100 000 ticków, później dłużej.
+- Trzy osobne czynniki, zmieniane po jednym: **upływ czasu**, **liczba nowych doświadczeń**, **interferencja**
+  (nowe doświadczenia podobne do starych).
 
 ## CPU
 
-Z [wymagań](requirements.md): na mieszkańca 3–4 ms CPU na tick przy 20 tickach/s (Wyse, przy założeniu 4 rdzeni),
-na wszystko razem; decyzja i uczenie najwyżej połowa. Proponowany limit w laboratorium na Ryzenie: **średnio
-≤ 0,4 ms na tick i mieszkańca** na decyzję i uczenie w życiu (z powtórkami). Przelicznik Ryzen → Wyse (przyjęte ok. 4×)
-jest **założeniem**, nie pomiarem.
+- Budżet początkowy na Ryzenie: **średnio ≤ 0,4 ms CPU na tick i mieszkańca** na decyzję i uczenie w życiu.
+- Powtórki: budżet początkowy **32 na rzeczywiste doświadczenie**.
+- Myślenie może być asynchroniczne i chwilowo droższe, o ile średnia mieści się w budżecie i symulacja nie czeka.
+- Pracujemy na Ryzenie. Wydajności Wyse **nie znamy**: żaden przelicznik nie jest potwierdzonym pomiarem, a
+  [budżet z wymagań](requirements.md) dla Wyse pozostaje do sprawdzenia na urządzeniu.
 
-Trening wrodzony: ≤ 30 CPU-minut na seed i wariant; przesiew porównawczy ≤ 3 godzin zegarowych. To limit kosztu
-badań, nie życia mieszkańca; większy trening offline jest dozwolony z uzasadnieniem.
+## Trening wrodzony
+
+Domyślnie ≤ 30 **CPU-minut** na seed i wariant; więcej tylko po uzasadnieniu. Czas CPU podajemy osobno od czasu
+ściennego (ten zależy od równoległości); przesiew porównawczy ma też własny limit czasu ściennego, zwykle 3 godziny.
 
 ## Wybór architektury
 
-1. Mieści się w CPU i pamięci na mieszkańca.
-2. Osiąga próg w limicie rzeczywistych doświadczeń.
-3. Nie traci starej wiedzy ponad limit.
+1. Mieści się w budżecie CPU i pamięci na mieszkańca.
+2. Zbliża się do celów doświadczeń.
+3. Nie traci aktualnej wiedzy ponad 0,1.
 4. Wśród spełniających: mniej doświadczeń, potem mniej CPU w życiu, potem tańszy trening wrodzony.
 
 ## Jak to czytać dla dotychczasowych wyników
 
 Drabina G-4 (4000 i 16 000 aktualizacji) mierzy **trening wrodzony**: wytrenowana sieć dostaje każdą parę raz. Nie mówi,
-ile doświadczeń potrzebuje mieszkaniec, tylko ile kosztuje przygotowanie go do życia. Zarejestrowanych eksperymentów i
-ich progów ten dokument nie zmienia.
+ile doświadczeń potrzebuje mieszkaniec, tylko ile kosztuje przygotowanie go do życia.
