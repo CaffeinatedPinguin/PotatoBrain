@@ -8,13 +8,16 @@
 | [specs/intelligence-lab.md](specs/intelligence-lab.md) | the M1 laboratory design |
 | [specs/acceptance.md](specs/acceptance.md) | M1 acceptance criteria and thresholds |
 | [specs/backlog-m1.md](specs/backlog-m1.md) | M1 tasks |
+| [specs/limit-experiments.md](specs/limit-experiments.md) | proposed capability-limit experiments (M1 and M1.5) |
 | [tasks/lab-001.md](tasks/lab-001.md) | the first implementation task |
 | [architecture/overview.md](architecture/overview.md) | target boundaries and invariants |
 | [decisions/README.md](decisions/README.md) | decision records |
 | [experiments/README.md](experiments/README.md) | experiment registry |
+| [experiments/research-validity.md](experiments/research-validity.md) | mandatory methodology review of experiments |
 | [runbooks/lab-002-gru-benchmark.md](runbooks/lab-002-gru-benchmark.md) | how to run the GRU inference benchmark |
 | [results/lab-002-ryzen.md](results/lab-002-ryzen.md) | measured GRU inference on the development machine |
 | [runbooks/lab-003-training.md](runbooks/lab-003-training.md) | how to run the training measurements |
 | [results/lab-003-training.md](results/lab-003-training.md) | measured training cost and checkpoint parity |
 | [results/lab-007-grid-controls.md](results/lab-007-grid-controls.md) | grid environments, controls and the EXP-004 result |
 | [results/lab-005-rl-pilot.md](results/lab-005-rl-pilot.md) | RL training cost pilot |
+| [results/lab-005-e2b-pilot.md](results/lab-005-e2b-pilot.md) | E2b pilot: many decisions against one delayed decision |

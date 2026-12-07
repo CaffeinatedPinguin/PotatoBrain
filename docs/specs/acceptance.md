@@ -15,6 +15,17 @@
 | A9 | Każdy agent ma zmierzony czas na decyzję i pamięć szczytową |
 | A10 | Koszt planowania zmierzono na Ryzenie dla rosnącej długości planu i liczby planów, zanim wybrano architekturę |
 
+## Przegląd zasadności badań (warunek akceptacji PR)
+
+| ID | Kryterium |
+|---|---|
+| R1 | Zadanie badawcze ma przed startem zapisane: twierdzenie i jego granice, ryzyka skrótów, silne kontrole i zakres trudności |
+| R2 | Wpis lub raport odpowiada na punkty [przeglądu zasadności](../experiments/research-validity.md), a recenzent inny niż autor podważył projekt eksperymentu, nie tylko kod |
+| R3 | Nierozwiązane ryzyko ma zapisaną decyzję: dalszy eksperyment, „nie dotyczy” z uzasadnieniem albo odroczenie z issue |
+
+R1–R3 wymagają udokumentowanego przeglądu, nie wykonania wszystkich propozycji. Nie zmieniają progów H1–H3 ani
+zarejestrowanych protokołów; trwające eksperymenty przechodzą przegląd przy najbliższym raporcie.
+
 ## Zakończenie milestone'u
 
 M1 jest zakończony, gdy agenty 1–6 mają zarejestrowane wyniki na E1–E4 (z jawnym „nie dotyczy”,
