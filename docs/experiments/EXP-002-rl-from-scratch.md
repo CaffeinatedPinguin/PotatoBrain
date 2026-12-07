@@ -22,7 +22,9 @@ Otherwise it is `inconclusive`.
 
 Known before registration: screening on `val` (seeds 0–2, 4000 updates) scored 1.000 at delays 5, 20
 and 60, and a pilot reached 0.95 at delay 60 in 500–550 updates. The outcome is therefore expected to
-reject H2. H2 and its threshold are left as proposed; they are not adjusted to the screening.
+reject H2. H2 and its threshold are left as proposed; they are not adjusted to the screening. Evidence:
+[screening archive](../results/lab-004/screening-20261207.tar.xz) and the
+[RL pilot](../results/lab-005-rl-pilot.md).
 
 ## Seeds
 As in EXP-001; RL training episodes are drawn from `train` starting at seed × 10 000 000.

@@ -25,7 +25,8 @@ both delays are confirmed, rejected if either is rejected, otherwise inconclusiv
   SEEDS="100 101 102 103 104 105 106 107 108 109" bash training/exp_run.sh`.
 
 Screening that chose the budget (`val`, seeds 0–2): with 2000 updates one of three delay-60 seeds
-did not learn (0.27); with 4000 all three reached 1.000. The owner approved 4000 before any `test` run.
+did not learn (0.27); with 4000 all three reached 1.000. The owner approved 4000 before any `test` run. Screening manifests:
+[screening archive](../results/lab-004/screening-20261207.tar.xz).
 
 ## Seeds
 - Train: E1 `train`, episodes from seed × 10 000 000 (1 000 000 000 and up).
