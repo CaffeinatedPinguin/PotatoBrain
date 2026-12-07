@@ -1,8 +1,8 @@
-# Eksperymenty graniczne (propozycja)
+# Eksperymenty graniczne
 
-Status: propozycja do akceptacji właściciela. Nie jest zgodą na implementację ani nowym warunkiem
-zamknięcia M1. Dotyczy [#34](https://github.com/CaffeinatedPinguin/PotatoBrain/issues/34) i może być
-użyty w M1.5 ([#32](https://github.com/CaffeinatedPinguin/PotatoBrain/issues/32)).
+Status: zaakceptowany przez właściciela 2026-12-07 (decyzje na końcu). Nie jest warunkiem zamknięcia M1.
+Dotyczy [#34](https://github.com/CaffeinatedPinguin/PotatoBrain/issues/34) i może być użyty w M1.5
+([#32](https://github.com/CaffeinatedPinguin/PotatoBrain/issues/32)).
 
 ## Po co
 
@@ -19,9 +19,12 @@ się nie zmieniają. Eksperymenty graniczne to osobne wpisy w rejestrze; numery 
 każdej z nich. Każdy wariant „trudniejszy” poniżej to osobne zadanie z nazwanym czynnikiem, własną drabiną
 i kontrolą; nie wchodzi do granicy drabiny podstawowej.
 
-**Punkt odniesienia na każdym szczeblu.** Agent losowy, prosta kontrola bez badanej zdolności i najlepszy
-agent z obserwacji. Wynik: `(agent − losowy) / (najlepszy − losowy)`. Gdy zadanie zawiera szum, „najlepszy”
-to idealny obserwator, nie 100 %.
+**Punkt odniesienia na każdym szczeblu.** Agent losowy, silne proste kontrole i najlepszy agent z obserwacji.
+Silne proste kontrole to co najmniej: ręcznie napisany **automat stanowy** o małej, zadeklarowanej liczbie
+stanów i **jawna pamięć** (zapis stałą regułą, ograniczona liczba miejsc). Obie widzą tylko obserwacje.
+Jeśli któraś rozwiązuje szczebel, sam sukces sieci na nim nie świadczy o niczym więcej.
+Wynik: `(agent − losowy) / (najlepszy − losowy)`. Gdy zadanie zawiera szum, „najlepszy” to idealny
+obserwator, nie 100 %.
 Dla każdego nowego zadania taki agent powstaje razem z nim (np. pełny magazyn klucz–wartość). Obok wyniku
 znormalizowanego raportujemy surową skuteczność. Szczebel z przewagą najlepszego nad losowym poniżej 0,2 jest nieważny.
 
@@ -33,10 +36,12 @@ znormalizowanego raportujemy surową skuteczność. Szczebel z przewagą najleps
 Zawsze pokazujemy całą krzywą. Wynik niemonotoniczny (spadek i powrót) jest oznaczany i wyjaśniany, a nie
 wygładzany.
 
-**Budżet czy architektura.** Spadek sam nie dowodzi granicy modelu. Na pierwszym szczeblu za `D80` i na
-`D50` powtarza się trening z budżetem ×4, a dla RL także trening nadzorowany tej samej sieci. Wniosek:
-„nie nauczył się w budżecie”, „nie umie się nauczyć tą metodą” albo „nie osiągnięto w żadnym wariancie”.
-Żaden z nich nie jest dowodem, że architektura tego nie potrafi w zasadzie.
+**Budżet czy architektura.** Spadek sam nie dowodzi granicy modelu. Mnożnik budżetu (×4) i szczeble, na
+których działa (pierwszy za `D80` oraz `D50`), są zapisane przed kalibracją. Przed testem rejestracja mówi,
+czy ramię ×4 wchodzi do testu i na których szczeblach; po zobaczeniu wyników testu nic się nie dokłada. Dla RL
+na tych samych szczeblach działa też trening nadzorowany tej samej sieci. Wniosek: „nie nauczył się w
+budżecie”, „nie umie się nauczyć tą metodą” albo „nie osiągnięto w żadnym wariancie”. Żaden z nich nie jest
+dowodem, że architektura tego nie potrafi w zasadzie.
 
 **Uczciwe porównanie.** Te same obserwacje, przestrzeń akcji, liczba epizodów i aktualizacji. Tyle samo prób
 strojenia dla każdej architektury (np. trzy wartości kroku uczenia, wybór na `val`). Uczenie nadzorowane i RL
@@ -50,14 +55,32 @@ dodać. Nowe zadania to osobna, wersjonowana rodzina: E1 się nie zmienia.
 
 ## Jak ustala się drabinę
 
-1. Przed kalibracją zapisujemy listę szczebli (rosnąco, zwykle co ×2), budżet treningu, próg i limit czasu.
-2. Kalibracja: tylko `train` i `val`, 3 seedy. Idziemy w górę do dwóch kolejnych szczebli poniżej 0,5.
-3. Gdy najwyższy szczebel nadal jest łatwy, dokładamy następne aż do limitu czasu. Wtedy raport mówi
-   „granicy nie osiągnięto”.
-4. Zamrożenie według reguły zapisanej przed kalibracją: wszystkie porównywane architektury dostają ten sam
-   ciągły odcinek drabiny, od najniższego `D80` wśród nich do najwyższego `D50`, plus łatwy punkt kontrolny.
-5. Rejestracja: pytanie, próg, pełna drabina z kalibracji, szczeble testowe, świeży blok `test`, co najmniej
-   10 seedów, mediana i przedział bootstrap 95 %. Dopiero potem test. Kalibracja nie jest cytowana jako wynik.
+1. Przed kalibracją zapisujemy listę szczebli (rosnąco, zwykle co ×2) wraz z łatwiejszymi szczeblami
+   zapasowymi, budżet treningu, mnożnik, próg i limit czasu całej macierzy.
+2. **Pilot wydajności** przed macierzą: GRU 64, najłatwiejszy i najtrudniejszy planowany szczebel, jeden
+   proces, czas CPU i szczytowy RSS. Z niego powstaje zapisany szacunek kosztu. Macierz, która nie mieści się
+   w limicie, nie rusza bez decyzji właściciela.
+3. Kalibracja: tylko `train` i `val`, 3 seedy, najpierw GRU 64. Idziemy w górę do dwóch kolejnych
+   szczebli poniżej 0,5. Pozostałe rozmiary (32, 128, 256) dostają potem tylko interesujący odcinek trudności,
+   rozszerzany o szczebel, gdy któryś nie ma w nim swojego `D80` lub `D50`.
+4. Przypadki bez granicy:
+
+   | Co wyszło | Co robimy |
+   |---|---|
+   | najwyższy szczebel nadal ≥ 0,8 (sufit) | dokładamy trudniejsze aż do limitu; potem `D80` ≥ ostatni szczebel, `D50` „nie osiągnięto” |
+   | wynik utknął między 0,5 a 0,8 | jak wyżej; `D80` istnieje lub nie, `D50` „nie osiągnięto” |
+   | już pierwszy szczebel < 0,8 | schodzimy na łatwiejsze szczeble zapasowe, aż pojawi się ≥ 0,8 |
+   | wszystkie szczeble porażka, także zapasowe (podłoga) | stop; sprawdzamy kontrole i potok treningiem nadzorowanym; ta architektura nie ma granicy na tej osi |
+   | wszystkie architektury w suficie albo na podłodze | nie rejestrujemy testu porównawczego; opisujemy wynik i proponujemy jakościowo inne zadanie |
+
+5. Szczeble testowe wynikają z reguły, nie z wyboru po obejrzeniu wyników: ciągły odcinek od dolnego do
+   górnego końca plus łatwy punkt kontrolny, ten sam dla porównywanych architektur. Dolny koniec to najniższy
+   `D80` wśród nich, a gdy któraś go nie ma, najłatwiejszy kalibrowany szczebel. Górny koniec to najwyższy
+   `D50`, a gdy któraś go nie ma, najwyższy kalibrowany szczebel. Gdy odcinek nie mieści się w limicie czasu,
+   bierzemy co drugi szczebel, zachowując oba końce.
+6. Rejestracja: pytanie, próg, pełna drabina z kalibracji, szczeble testowe, ramię ×4, świeży blok `test`,
+   co najmniej 10 seedów, mediana i przedział bootstrap 95 %. Dopiero potem test. Kalibracja nie jest cytowana
+   jako wynik.
 
 ## Sześć osi
 
@@ -71,7 +94,7 @@ Zadanie: pary klucz–wartość, dystraktory, pytanie o jeden klucz. E1 przechow
 - Liczba par: 1, 2, 4, 8, 16, 32.
 - Trudniejsze: (a) wiązanie przy losowej kolejności kluczy; (b) nadpisanie — ważna jest najnowsza wartość;
   (c) odtworzenie całej sekwencji w kolejności; (d) pytanie relacyjne: co było po X.
-- Kontrole: agent reaktywny (losowo); pamięć o stałej liczbie miejsc K (ma się łamać powyżej K).
+- Kontrole: agent reaktywny (losowo); jawna pamięć o K miejscach (ma się łamać powyżej K); automat stanowy.
 
 ### 2. Długość retencji
 
@@ -130,16 +153,19 @@ Rozszerza E4 i protokoły LAB-008 ([#11](https://github.com/CaffeinatedPinguin/P
 
 ### Poza sześcioma osiami: przypisanie zasługi
 
-E2 ma stały istotny tick, a E2b mierzy głównie średnie odwzorowanie symbol → akcja. Osobna propozycja z #34:
-mała pętla zamknięta, w której część decyzji zmienia dalsze stany, a część nie. Opóźnienie, liczba istotnych
-decyzji i szum nagrody zmieniane niezależnie. Do decyzji razem z M1.5.
+Właściciel 2026-12-07: E2b nie rozwijamy przez samo wydłużanie epizodów. Następny krok to środowisko z
+**rzeczywistymi konsekwencjami wcześniejszych działań**: mała pętla zamknięta, w której część decyzji zmienia
+dalsze stany i możliwości, a część nie, a dobra akcja zależy od obserwowanego kontekstu. Opóźnienie, liczba
+istotnych decyzji i szum nagrody zmieniane niezależnie; nagroda wynika z zadania, nie z pożądanego
+zachowania. Zakres wymaga osobnej akceptacji.
 
 ## Które architektury
 
 | Architektura | Pojemność, retencja, zakłócenia | Planowanie | Adaptacja |
 |---|---|---|---|
 | MLP / reaktywna (kontrola) | tak | tak | tak |
-| GRU 32, 64, 128, 256 nadzorowana | tak | po zdefiniowaniu wejścia siatki | zamrożone wagi |
+| automat stanowy i jawna pamięć (kontrole) | tak | tak | tak |
+| GRU 64, potem 32, 128, 256, nadzorowana | tak | po zdefiniowaniu wejścia siatki | zamrożone wagi |
 | GRU 64 z RL | tak | po zdefiniowaniu wejścia siatki | tak |
 | GRU + pamięć 5a i 5b (LAB-006) | tak | – | tak |
 | Pamięć + planer (LAB-009) | – | tak | tak |
@@ -170,21 +196,21 @@ Benchmarki czasu idą pojedynczo, nie równolegle z innymi pomiarami. Nic nie za
 
 Koszt (tylko orientacyjnie): w pilocie RL, biegnącym równolegle z innymi zadaniami, przebieg z opóźnieniem 60 (ok. 500 aktualizacji) trwał 25–28 s. Przy liniowym wzroście
 z długością (założenie, nie pomiar) 4000 aktualizacji przy opóźnieniu 2000 to rząd 2 godzin na przebieg.
-Kalibracja zaczyna się od pomiaru kosztu skrajnego szczebla, zanim uruchomi całą macierz.
+To nie zastępuje pilota wydajności z punktu 2.
 
-## Zakres implementacji (po akceptacji, osobne zadania)
+## Zakres implementacji (osobne zadania)
 
 | Krok | Treść |
 |---|---|
-| G-1 | rodzina zadań pamięci (pary, nadpisanie, szum), kontrole i testy przecieków |
+| G-1 | rodzina zadań pamięci (pary, nadpisanie, szum), automat stanowy, jawna pamięć i testy przecieków |
 | G-2 | parametryzacja rozmiaru GRU i liczby wejść/wyjść w treningu i eksporcie |
-| G-3 | runner drabiny: szczeble, reguła stopu, `D80`/`D50`, koszt |
+| G-3 | runner drabiny: pilot wydajności, szczeble, reguła stopu i przypadki bez granicy, `D80`/`D50`, koszt |
 | G-4 | kalibracja fali 1 na `val`, raport, zamrożenie, wpisy eksperymentów |
 
-## Decyzje dla właściciela
+## Decyzje właściciela (2026-12-07)
 
-| # | Pytanie | A (rekomendacja) | B |
-|---|---|---|---|
-| L1 | Próg „zauważalnego spadku” | 0,8, porażka 0,5 | 0,9, porażka 0,5: wcześniejszy sygnał, więcej szumu |
-| L2 | Kiedy fala 1 | teraz, równolegle z LAB-006 | po zamknięciu M1, w M1.5 |
-| L3 | Rozmiary GRU | 32, 64, 128, 256: widać, czy granica rośnie z siecią | tylko 64: tańsze, bez odpowiedzi o skalowaniu |
+| # | Decyzja |
+|---|---|
+| L1 | próg zauważalnego spadku 0,8, porażka 0,5 |
+| L2 | pierwsza fala rusza teraz, równolegle z LAB-006 |
+| L3 | GRU 32, 64, 128 i 256, etapami: najpierw GRU 64 i pomiary kosztu, potem pozostałe w interesujących zakresach |
