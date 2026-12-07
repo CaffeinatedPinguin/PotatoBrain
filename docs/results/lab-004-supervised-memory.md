@@ -53,22 +53,37 @@ sześć z dziesięciu przebiegów przekracza 1e-4:
 | 106 | 2,1e-4 | 2,3e-4 | 1,6e-3 | 1,8e-3 |
 | 107 | 8,4e-4 | 1,1e-3 | 6,7e-4 | 4,5e-4 |
 
-**Wyjaśnienie (hipoteza zgodna z pomiarem):** obie implementacje float32 odchodzą od referencji float64 o ten
-sam rząd wielkości, więc źródłem nie jest sam eksport. Wytrenowana na długim opóźnieniu rekurencja wzmacnia błędy
-zaokrągleń. Rozstrzygnąć ma osobny test stabilności (propozycja w
-[planie eksperymentów granicznych](../specs/limit-experiments.md)).
+**Wyjaśnienie (hipoteza, niezweryfikowana):** obie implementacje float32 odchodzą od referencji float64 o ten
+sam rząd wielkości, co pasuje do narastania zaokrągleń w rekurencji wytrenowanej na długim opóźnieniu, a nie do
+błędu eksportu. Nie rozdzieliliśmy jednak zgodności pojedynczego kroku od narastania różnic w czasie. Zrobiłby to
+proponowany test stabilności z [planu eksperymentów granicznych](../specs/limit-experiments.md). Wpływu na
+skuteczność nie ma: wszystkie decyzje są zgodne.
+
+**Opóźnienia niewidziane.** Oficjalny skrypt porównywał decyzje tylko na opóźnieniu treningowym. Brakujące
+porównanie dla 10, 40 i 90 wykonano po teście, na tych samych checkpointach, epizodach i commicie, bez treningu
+([raporty](lab-004/exp001-unseen-parity-20261207.tar.xz)): zero niezgodnych decyzji. Różnice powyżej 1e-4 ma dwa
+przebiegi przy 40 (seedy 101, 105; najwyżej 3,8e-4) i pięć przy 90 (100, 101, 103, 105, 108; najwyżej 4,6e-3),
+przy podobnym odejściu obu runtime’ów float32 od float64. Spadek wyniku przy 90 nie pochodzi więc z eksportu.
 
 ## Koszt (orientacyjnie)
 
-| opóźnienie | czas treningu na seed, s | szczytowy RSS treningu, MiB | decyzja GRU, µs | RSS inferencji, MiB |
-|---|---|---|---|---|
-| 5 | 49 | 315 | 86 | 32 |
-| 20 | 114 | 326 | 86 | 33 |
-| 60 | 249 | 358 | 71 | 32 |
+| opóźnienie | trening: czas ścienny / CPU samych aktualizacji, s | szczytowy RSS treningu, MiB |
+|---|---|---|
+| 5 | 49 / 28 | 315 |
+| 20 | 114 / 76 | 326 |
+| 60 | 249 / 177 | 358 |
 
-Mierzone przy 8 równoległych przebiegach i innych zadaniach na maszynie: to nie benchmark. Czas decyzji z
-LAB-002 (29 µs) mierzono w izolacji i inną pętlą, więc liczb nie należy porównywać. Pomiar w spokojnym oknie
-pozostaje do zrobienia.
+| opóźnienie | decyzja, µs: GRU | losowy | reaktywny | skryptowa pamięć |
+|---|---|---|---|---|
+| 5 | 86 | 2,4 | 3,0 | 1,9 |
+| 20 | 86 | 2,2 | 2,7 | 1,6 |
+| 60 | 71 | 1,9 | 2,2 | 1,4 |
+
+Mediany 10 seedów. Czas CPU obejmuje aktualizacje, bez generowania danych. Pamięć inferencji (32–33 MiB) to szczyt
+całego procesu ewaluacji, wspólnego dla wszystkich agentów. Osobno, po jednym agencie w procesie (`val`, opóźnienie
+60, 500 epizodów, 3 powtórzenia; [skrypt i wynik](lab-004/a9-memory-20261207.tar.xz)): losowy, reaktywny i skryptowa
+pamięć 31–32 MiB, GRU 33 MiB. Dominuje interpreter z NumPy. Pomiar przy 8 równoległych przebiegach i innych zadaniach na maszynie to nie benchmark; czas decyzji z
+LAB-002 (29 µs) mierzono w izolacji i inną pętlą. Pomiar w spokojnym oknie pozostaje do zrobienia.
 
 ## Przegląd zasadności (#34)
 
@@ -81,7 +96,8 @@ pozostaje do zrobienia.
    dotyczy”, czyli nierozstrzygnięte.
 5. **Uczciwość:** stały budżet i hiperparametry; budżet 4000 wybrano po przesiewie na `val`.
 6. **Generalizacja:** inne opóźnienia tej samej rodziny; przy 90 widać pierwszy spadek.
-7. **Wyniki:** wyniki każdego seeda i krzywe w archiwum; bez porażek.
+7. **Wyniki:** wyniki każdego seeda i krzywe w archiwum; bez porażek. Test uruchomiono raz; skrypt nie wykryłby
+   powtórnego uruchomienia do nowego katalogu, więc ta gwarancja opiera się na zapisie, nie na kodzie.
 8. **Mieszkańcy i koszt:** epizody z resetem stanu; nic o ciągłym działaniu. Koszt orientacyjny.
 9. **Następny test:** drabiny pojemności i zakłóceń (G-1), porównanie z pamięcią jawną na szczeblu, na którym GRU
    spada.
