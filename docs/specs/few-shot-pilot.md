@@ -95,6 +95,10 @@ konsekwencje (dwie ostatnie muszą dać poziom losowy).
 - Z albo ZM poniżej 0,8 już przy najłatwiejszym punkcie: „nie nauczył się w budżecie”, bez dalszych wniosków.
 - Przesiew rozstrzyga, gdy warianty różnią się o ≥ 0,2 w co najmniej dwóch punktach; inaczej zmieniamy jeden czynnik.
 
+Próg i cele według ustaleń właściciela z 2026-12-08 (`docs/specs/practical-limits.md`, osobna gałąź): wynik liczony
+względem losowego i najlepszego z tą samą historią; różnica poniżej 0,2 = punkt nierozstrzygający; zapominanie dotyczy
+tylko wiedzy nadal aktualnej. Pilot ma krótkie przerwy, więc nie mierzy retencji w tickach.
+
 ## Koszt i cięcia
 
 Sieci: Z i ZM, dwa tryby, 3 seedy = 12 treningów; O i H startują z ich wag. Szacunek poniżej 2 godzin, najpierw pilot
