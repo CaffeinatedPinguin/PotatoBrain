@@ -48,23 +48,24 @@ class MemoryTask:
     keys: int = 32
     values: int = 4
     jitter: int = 8
+    spread: int = 8
 
     def __post_init__(self) -> None:
         if not 1 <= self.pairs <= self.keys or min(self.keys, self.values) < 1:
             raise ValueError("need 1 <= pairs <= keys and positive keys/values")
-        if min(self.delay, self.overwrites, self.jitter) < 0:
-            raise ValueError("delay, overwrites and jitter must be non-negative")
+        if min(self.delay, self.overwrites, self.jitter, self.spread) < 0:
+            raise ValueError("delay, overwrites, jitter and spread must be non-negative")
         if self.overwrites and self.values < 2:
             raise ValueError("overwrites need at least two values")
 
     def episode(self, split: str, index: int) -> MemoryEpisode:
-        """Episode ``(split, index)``; separate streams seed prefix, keys, values, noise, query."""
+        """Episode ``(split, index)``; separate streams seed prefix, keys, values, noise, query, spread."""
         if split not in SPLITS or index < 0:
             raise ValueError(f"bad split {split!r} or index {index}")
         seed = derive_seed("memory_task", split, index)
         streams = {
             name: random.Random(derive_seed(seed, name))
-            for name in ("prefix", "keys", "values", "distractors", "query")
+            for name in ("prefix", "keys", "values", "distractors", "query", "spread")
         }
         noise = streams["distractors"]
 
@@ -86,7 +87,8 @@ class MemoryTask:
             store[key] = value
             overwritten.append(key)
             sequence.append((key, value, 1))
-        sequence.extend(distractor() for _ in range(self.delay))
+        extra = streams["spread"].randint(0, self.spread)
+        sequence.extend(distractor() for _ in range(self.delay + extra))
         # The query key is uniform over every shown key, never only over the overwritten ones:
         # otherwise a single overwrite would make the freshest pair the answer (a recency shortcut).
         query_key = chosen[streams["query"].randrange(self.pairs)]

@@ -68,9 +68,11 @@ episodes, commit, image or experiment is refused.
 
 ## Memory family (G-1)
 
-`mem.MemoryTask(pairs, delay, overwrites=0, keys=32, values=4, jitter=8)` builds a key-value
+`mem.MemoryTask(pairs, delay, overwrites=0, keys=32, values=4, jitter=8, spread=8)` builds a key-value
 episode: `0..jitter` distractors, `pairs` pairs with distinct keys, `overwrites` pairs that give an
-already shown key a new value, `delay` distractors, then one query tick. The observation width is
+already shown key a new value, `delay + U{0..spread}` distractors (the `spread` draw uses its own
+stream), then one query tick. With `spread=0` the last pair sits a fixed number of ticks before the
+question; with `spread>0` that position varies. The observation width is
 fixed at `keys + values + 2` on every rung: one-hot key, one-hot value, `is_pair`, `is_query`.
 Distractors look like pairs but carry `is_pair=0`. The query key is drawn uniformly from **all**
 shown keys, never only from the overwritten ones, so one overwrite cannot reveal the answer through
@@ -83,6 +85,27 @@ memory, existing keys move to the newest slot and the oldest slot is evicted) an
 pair; the best observer). `mem_eval.evaluate` returns the fraction of correctly answered episodes;
 `mem_eval.evaluate_by_rewrite` returns `all`, `rewritten` and `kept` (effectiveness per group, `None`
 for an empty group). Both refuse `test` without `allow_test=True`.
+
+`mem_eval.shortcut_table(task, split, episodes)` scores the trivial shortcuts below and returns
+`random`, `first_pair`, `last_value`, `frequent_key`, `fixed_offset`, `latch`, `slot4` and `full`.
+`fixed_offset` is the best score over offsets `1 .. delay + spread + pairs + overwrites + 1`.
+
+| Shortcut | What it uses | Works at | Reduced by |
+|---|---|---|---|
+| `first_pair` | first pair value | `pairs=1` | `pairs>=4`: the query key is uniform over all keys |
+| `last_value` | last pair value | `pairs=1` | `pairs>=4` |
+| `frequent_key` | most written key | `pairs=1` | `pairs>=4` (and overwrites) |
+| `fixed_offset` | value at a fixed tick | `spread=0`, `pairs=1` | `spread>0` |
+| `latch` | last pair, keyed | `pairs=1` | `pairs>=4` |
+| `slot4` | four explicit slots | `pairs<=4` | `pairs>=16` |
+| `full` | every pair | always | — |
+
+"Closed" means reduced, not removed: an agent that keeps one pair still answers `1/pairs` of the questions,
+so its normalized score is about `1/pairs` (0.5 at two pairs, 0.25 at four). Read every rung against these
+controls, not against the random agent.
+
+At `pairs=1` the first/last/frequent controls score 1.0. That is a retention control point, not a
+capacity test: with one pair every positional and single-pair shortcut still has the answer.
 
 ## Manifest
 

@@ -5,6 +5,16 @@ from __future__ import annotations
 from typing import Any
 
 from lab.env import SPLITS
+from lab.mem_agents import (
+    FirstPair,
+    FixedOffset,
+    FrequentKey,
+    FullStore,
+    LatchAutomaton,
+    LastValue,
+    RandomAgent,
+    SlotMemory,
+)
 
 
 def _check(split: str, episodes: int, allow_test: bool) -> None:
@@ -53,3 +63,30 @@ def evaluate_by_rewrite(
             hits[name] += reward
             counts[name] += 1
     return {name: (hits[name] / counts[name] if counts[name] else None) for name in hits}
+
+
+def shortcut_table(
+    task: Any, split: str, episodes: int, allow_test: bool = False
+) -> dict[str, float]:
+    """Accuracy of trivial observation-only shortcuts on one memory task.
+
+    ``fixed_offset`` is the best score over the positional offsets ``1`` to
+    ``delay + spread + pairs + overwrites + 1``; that upper bound covers every tick a pair can
+    occupy, so a pre-``spread`` task would show the positional shortcut here.
+    """
+    _check(split, episodes, allow_test)
+
+    def score(agent: Any) -> float:
+        return evaluate(task, agent, split, episodes, allow_test)
+
+    offsets = range(1, task.delay + task.spread + task.pairs + task.overwrites + 2)
+    return {
+        "random": score(RandomAgent(0)),
+        "first_pair": score(FirstPair()),
+        "last_value": score(LastValue()),
+        "frequent_key": score(FrequentKey()),
+        "fixed_offset": max(score(FixedOffset(offset)) for offset in offsets),
+        "latch": score(LatchAutomaton()),
+        "slot4": score(SlotMemory(4)),
+        "full": score(FullStore()),
+    }
