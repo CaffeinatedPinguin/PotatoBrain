@@ -41,6 +41,7 @@ def evaluate(
     agent_seed: int = 0,
     *,
     env_name: str = "e1",
+    decisions: int | None = None,
     allow_test: bool = False,
 ) -> Result:
     """Run one configuration and return the measured metrics.
@@ -55,12 +56,14 @@ def evaluate(
         raise ValueError(f"unknown env: {env_name}")
     if split == "test" and not allow_test:
         raise ValueError("split 'test' requires allow_test=True from the validated CLI")
+    if decisions is not None and env_name != "e2b":
+        raise ValueError("decisions only apply to e2b")
     if env_name == "e1":
         environment = CueRecall(delay=delay)
     elif env_name == "e2":
         environment = E2(delay=delay)
     else:
-        environment = E2b(delay=delay)
+        environment = E2b(delay=delay, decisions=decisions)
     agent = make_agent(agent_name, seed=agent_seed)
     trace = hashlib.sha256()
     correct = 0
@@ -143,6 +146,11 @@ def _validate(args: argparse.Namespace, experiments_dir: Path) -> str | None:
         return "episodes must be at least 1"
     if args.delay < 0:
         return "delay must be non-negative"
+    if args.decisions is not None:
+        if args.env != "e2b":
+            return "--decisions is only allowed with --env e2b"
+        if not 1 <= args.decisions <= args.delay + 1:
+            return "decisions must be in 1..delay+1"
     if args.env != "e1" and args.agent == "scripted_memory":
         return f"the {args.env} environment allows only the random and reactive agents"
     if args.experiment is not None and not EXPERIMENT_ID.fullmatch(args.experiment):
@@ -175,6 +183,7 @@ def _manifest(args: argparse.Namespace, result: Result) -> dict[str, object]:
             "agent": args.agent,
             "delay": args.delay,
             "k": K,
+            **({"decisions": args.decisions} if args.decisions is not None else {}),
         },
         "split": args.split,
         "episodes": [0, args.episodes],
@@ -201,6 +210,7 @@ def _parser() -> argparse.ArgumentParser:
     parser.add_argument("--episodes", required=True, type=int)
     parser.add_argument("--out", required=True, help="output JSON manifest")
     parser.add_argument("--agent-seed", type=int, default=0)
+    parser.add_argument("--decisions", type=int, help="E2b only: number of decision ticks")
     parser.add_argument("--experiment", help="EXP-NNN, required for the test split")
     parser.add_argument("--commit", default=UNKNOWN)
     parser.add_argument("--dirty", choices=("yes", "no", UNKNOWN), default=UNKNOWN)
@@ -226,6 +236,7 @@ def main(argv: list[str] | None = None, experiments_dir: Path | None = None) -> 
         args.episodes,
         args.agent_seed,
         env_name=args.env,
+        decisions=args.decisions,
         allow_test=True,
     )
     _write(args.out, _manifest(args, result))

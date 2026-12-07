@@ -38,16 +38,22 @@ class Episode:
 
 @dataclass(frozen=True)
 class E2b:
-    """E2b environment: a fresh symbol every tick, one hidden tick that gets credited."""
+    """E2b environment: a fresh symbol every tick, one hidden tick that gets credited.
+
+    ``decisions`` limits the hidden tick to ``0..decisions-1``; symbols never change.
+    """
 
     delay: int
     k: int = 4
+    decisions: int | None = None
 
     def __post_init__(self) -> None:
         if self.delay < 0:
             raise ValueError("delay must be non-negative")
         if self.k < 1:
             raise ValueError("k must be positive")
+        if self.decisions is not None and not 1 <= self.decisions <= self.delay + 1:
+            raise ValueError("decisions must be in 1..delay+1")
 
     def episode(self, split: str, index: int, tau: int | None = None) -> Episode:
         """Episode ``(split, index)``; ``tau`` is only needed by leak tests."""
@@ -59,7 +65,8 @@ class E2b:
             raise ValueError("tau outside the episode range")
         seed = derive_seed("e2b", split, index)
         if tau is None:
-            tau = random.Random(derive_seed(seed, "tau")).randrange(self.delay + 1)
+            range_ = self.decisions if self.decisions is not None else self.delay + 1
+            tau = random.Random(derive_seed(seed, "tau")).randrange(range_)
         symbol_stream = random.Random(derive_seed(seed, "symbols"))
         symbols = tuple(symbol_stream.randrange(self.k) for _ in range(self.delay + 1))
         return Episode(split, index, self.delay, self.k, symbols, tau, seed)
