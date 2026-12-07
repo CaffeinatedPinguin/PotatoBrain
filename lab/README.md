@@ -12,6 +12,9 @@ python -m lab.run --agent scripted_memory --delay 5 --split val --episodes 100 -
 (`>= 0`); `--split` is `train`, `val` or `test`; `--episodes` is `>= 1`. Optional flags are
 `--agent-seed`, `--experiment EXP-NNN`, `--commit`, `--dirty yes|no` and `--image`.
 
+`--env` selects `e1` (default cue recall) or `e2` (a visible symbol, only the tick-0 action counts).
+E2 allows only `random` and `reactive`; its `config.env` is `e2`, while E1 keeps `cue_recall`.
+
 A `test` run is accepted only with `--experiment EXP-NNN` (exactly this form), a matching
 `docs/experiments/EXP-NNN-*.md` entry, known `--commit` and `--image`, and `--dirty no`. A refused
 run exits non-zero and writes no output file.
