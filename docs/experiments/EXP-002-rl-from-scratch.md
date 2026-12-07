@@ -29,6 +29,19 @@ reject H2. H2 and its threshold are left as proposed; they are not adjusted to t
 ## Seeds
 As in EXP-001; RL training episodes are drawn from `train` starting at seed × 10 000 000.
 
+## Research validity (before)
+The review rule arrived after registration; this section was added before any `test` run and changes no
+hypothesis, threshold, setup or seed.
+
+- Claim: whether reward-only training from random weights learns E1. Not delayed credit assignment in general.
+- Shortcuts: one decision at a fixed tick and a cue at a fixed tick; the zero initial state can mark both.
+- Controls: the same as EXP-001, plus the E2 and E2b pilots as evidence that these tasks are easy.
+- Difficulty: screening is saturated, so a rejection of H2 is expected and says little about harder tasks.
+- Fairness: supervised training receives the correct label, RL only the reward; updates and episodes are
+  matched, information is not.
+- Outcomes: per-seed scores, learning curves and CPU cost.
+- Next discriminating test: an environment where earlier actions change later states.
+
 ## Result
 ## Verdict
 ## Limits

@@ -34,6 +34,21 @@ did not learn (0.27); with 4000 all three reached 1.000. The owner approved 4000
 - Validation: `val` episodes 0–511 for curves.
 - Test: `test` episodes 0–1999, not used before this experiment.
 
+## Research validity (before)
+The review rule arrived after registration; this section was added before any `test` run and changes no
+hypothesis, threshold, setup or seed.
+
+- Claim: a supervised GRU 64 can keep one of four cues (2 bits) over these delays. Not memory capacity.
+- Shortcuts: the cue is always on tick 0 and the question always on the last tick, so the network may rely
+  on position and the zero initial state. No intervention on the position is run here.
+- Controls: scripted one-cue memory (upper bound) and random; a reactive agent is at chance by construction.
+- Difficulty: screening is saturated at 1.000, so this is a basic capability check and cannot rank
+  architectures.
+- Fairness and held-out data: unseen delays 10, 40, 90 and fresh episode seeds of the same generator; no new
+  task family.
+- Outcomes: per-seed scores, learning curves, probe, export differences and CPU cost.
+- Next discriminating test: the capacity, retention and interference ladders of the limit experiments.
+
 ## Result
 ## Verdict
 ## Limits
