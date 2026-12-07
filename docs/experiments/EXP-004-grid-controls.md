@@ -1,6 +1,6 @@
 # EXP-004: do E3a and E3b isolate spatial memory and planning?
 
-- Status: planned
+- Status: done
 - Hypothesis: none (environment validity check, acceptance A2 and A4)
 - Date registered: 2026-12-07
 
@@ -26,11 +26,13 @@ Validation (development): episodes `val` 0 to 999. Test: episodes `test` 0 to 99
 
 ## Result
 
-Not run yet.
+Run once on commit `ea501b0` with a clean tree. All six cells passed: reference SPL 1.000, control normalized score
+0.319, 0.032, 0.000 (E3a 5, 9, 15) and 0.070, 0.030, 0.007 (E3b). Tables, cost and manifests:
+[results](../results/lab-007-grid-controls.md).
 
 ## Verdict
 
-Not run yet.
+Passed. E3a and E3b can be used for the next ladder steps.
 
 ## Limits
 

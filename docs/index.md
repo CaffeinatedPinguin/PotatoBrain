@@ -16,3 +16,4 @@
 | [results/lab-002-ryzen.md](results/lab-002-ryzen.md) | measured GRU inference on the development machine |
 | [runbooks/lab-003-training.md](runbooks/lab-003-training.md) | how to run the training measurements |
 | [results/lab-003-training.md](results/lab-003-training.md) | measured training cost and checkpoint parity |
+| [results/lab-007-grid-controls.md](results/lab-007-grid-controls.md) | grid environments, controls and the EXP-004 result |
