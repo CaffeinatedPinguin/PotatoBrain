@@ -13,6 +13,7 @@ from lab.mem_agents import (
     LatchAutomaton,
     LastValue,
     RandomAgent,
+    ReactiveAgent,
     SlotMemory,
 )
 
@@ -72,7 +73,8 @@ def shortcut_table(
 
     ``fixed_offset`` is the best score over the positional offsets ``1`` to
     ``delay + spread + pairs + overwrites + 1``; that upper bound covers every tick a pair can
-    occupy, so a pre-``spread`` task would show the positional shortcut here.
+    occupy, so a pre-``spread`` task would show the positional shortcut here. Every control is
+    built with the task's ``keys`` and ``values`` so a narrower task is read correctly.
     """
     _check(split, episodes, allow_test)
 
@@ -81,12 +83,13 @@ def shortcut_table(
 
     offsets = range(1, task.delay + task.spread + task.pairs + task.overwrites + 2)
     return {
-        "random": score(RandomAgent(0)),
-        "first_pair": score(FirstPair()),
-        "last_value": score(LastValue()),
-        "frequent_key": score(FrequentKey()),
-        "fixed_offset": max(score(FixedOffset(offset)) for offset in offsets),
-        "latch": score(LatchAutomaton()),
-        "slot4": score(SlotMemory(4)),
-        "full": score(FullStore()),
+        "random": score(RandomAgent(0, task.keys, task.values)),
+        "reactive": score(ReactiveAgent(task.keys, task.values)),
+        "first_pair": score(FirstPair(task.keys, task.values)),
+        "last_value": score(LastValue(task.keys, task.values)),
+        "frequent_key": score(FrequentKey(task.keys, task.values)),
+        "fixed_offset": max(score(FixedOffset(offset, task.keys, task.values)) for offset in offsets),
+        "latch": score(LatchAutomaton(task.keys, task.values)),
+        "slot4": score(SlotMemory(4, task.keys, task.values)),
+        "full": score(FullStore(task.keys, task.values)),
     }

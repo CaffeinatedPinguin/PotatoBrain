@@ -74,10 +74,10 @@ already shown key a new value, `delay + U{0..spread}` distractors (the `spread` 
 stream), then one query tick. With `spread=0` the last pair sits a fixed number of ticks before the
 question; with `spread>0` that position varies. The observation width is
 fixed at `keys + values + 2` on every rung: one-hot key, one-hot value, `is_pair`, `is_query`.
-Distractors look like pairs but carry `is_pair=0`. The query key is drawn uniformly from **all**
-shown keys, never only from the overwritten ones, so one overwrite cannot reveal the answer through
-recency; the reward is 1 only for the newest value of that key. `episode.rewritten` says whether the
-query key was overwritten.
+Distractors look like pairs but carry `is_pair=0`. The query key is drawn uniformly from the
+**stored pair keys**, never only from the overwritten ones, so one overwrite cannot reveal the answer
+through recency; the reward is 1 only for the newest value of that key. `episode.rewritten` says
+whether the query key was overwritten.
 
 The controls in `mem_agents` see observations only: `RandomAgent(seed)`, `ReactiveAgent` (current
 observation, 0 on a blank value), `LatchAutomaton` (one last pair), `SlotMemory(slots=4)` (explicit
@@ -87,11 +87,13 @@ pair; the best observer). `mem_eval.evaluate` returns the fraction of correctly 
 for an empty group). Both refuse `test` without `allow_test=True`.
 
 `mem_eval.shortcut_table(task, split, episodes)` scores the trivial shortcuts below and returns
-`random`, `first_pair`, `last_value`, `frequent_key`, `fixed_offset`, `latch`, `slot4` and `full`.
+`random`, `reactive`, `first_pair`, `last_value`, `frequent_key`, `fixed_offset`, `latch`, `slot4`
+and `full`. Every control is built with the task's `keys` and `values`.
 `fixed_offset` is the best score over offsets `1 .. delay + spread + pairs + overwrites + 1`.
 
 | Shortcut | What it uses | Works at | Reduced by |
 |---|---|---|---|
+| `reactive` | value in the current observation | never (the query value is blank) | — |
 | `first_pair` | first pair value | `pairs=1` | `pairs>=4`: the query key is uniform over all keys |
 | `last_value` | last pair value | `pairs=1` | `pairs>=4` |
 | `frequent_key` | most written key | `pairs=1` | `pairs>=4` (and overwrites) |

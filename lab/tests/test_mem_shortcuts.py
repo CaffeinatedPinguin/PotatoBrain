@@ -59,11 +59,17 @@ class ShortcutAgentTest(unittest.TestCase):
 class ShortcutTableTest(unittest.TestCase):
     def test_keys_and_one_pair_retention_point(self) -> None:
         table = shortcut_table(MemoryTask(1, 5), "val", 100)
-        self.assertEqual(set(table), {"random", "first_pair", "last_value", "frequent_key",
-                                      "fixed_offset", "latch", "slot4", "full"})
+        self.assertEqual(set(table), {"random", "reactive", "first_pair", "last_value",
+                                      "frequent_key", "fixed_offset", "latch", "slot4", "full"})
         for name in ("first_pair", "last_value", "frequent_key", "full"):
             self.assertEqual(table[name], 1.0, name)
         self.assertTrue(0.15 < table["random"] < 0.35)
+
+    def test_controls_read_the_task_width(self) -> None:
+        table = shortcut_table(MemoryTask(4, 5, keys=8, values=2), "val", 200)
+        self.assertEqual(table["full"], 1.0)
+        self.assertIn("reactive", table)
+        self.assertTrue(0.25 < table["reactive"] < 0.75, table["reactive"])
 
     def test_shortcuts_lose_with_many_pairs(self) -> None:
         for pairs in (4, 8):

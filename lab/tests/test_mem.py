@@ -2,11 +2,12 @@
 
 from __future__ import annotations
 
+import hashlib
 import unittest
 
 from lab.env import SPLITS, derive_seed
 from lab.mem import MemoryTask
-from lab.mem_agents import FullStore, LatchAutomaton, RandomAgent, SlotMemory
+from lab.mem_agents import FixedOffset, FullStore, LatchAutomaton, LastValue, RandomAgent, SlotMemory
 from lab.mem_eval import evaluate
 
 KEYS, VALUES = 32, 4
@@ -14,6 +15,77 @@ KEYS, VALUES = 32, 4
 
 def _hot(symbol: int, size: int) -> tuple[int, ...]:
     return tuple(int(index == symbol) for index in range(size))
+
+
+def _pair(key: int, value: int) -> tuple[int, ...]:
+    return _hot(key, KEYS) + _hot(value, VALUES) + (1, 0)
+
+
+def _query(key: int) -> tuple[int, ...]:
+    return _hot(key, KEYS) + (0,) * VALUES + (0, 1)
+
+
+def _fingerprint(split: str, episodes: int = 5) -> str:
+    digest = hashlib.sha256()
+    task = MemoryTask(4, 5)
+    for index in range(episodes):
+        episode = task.episode(split, index)
+        digest.update(repr((index, episode.observations(), episode.answer)).encode("utf-8"))
+    return digest.hexdigest()
+
+
+class GeneratorFingerprintTest(unittest.TestCase):
+    EXPECTED = {
+        "train": "e26696297ba22e85adf434e731ee12ed67d0a75a5d99011503e5b3bb2cf4af19",
+        "val": "f42f3ce998d893598332914d4e88cfd7c000fb299d827a2ccab83081e947a219",
+        "test": "258de534659452098a3d0ccd6213295d9f08eb2163cc70c91b67328f6d36ae3d",
+    }
+
+    def test_fingerprints_are_pinned_and_split_specific(self) -> None:
+        actual = {split: _fingerprint(split) for split in SPLITS}
+        self.assertEqual(actual, self.EXPECTED)
+        self.assertEqual(len(set(actual.values())), len(SPLITS))
+
+
+class SlotMemoryTest(unittest.TestCase):
+    def test_slots_evict_the_oldest_after_an_overwrite(self) -> None:
+        agent = SlotMemory(4, KEYS, VALUES)
+        for key, value in ((1, 1), (2, 2), (3, 3), (4, 4)):
+            agent.act(_pair(key, value))
+        agent.act(_pair(1, 0))  # the overwritten key moves to the newest slot
+        agent.act(_pair(5, 3))  # the fifth key evicts key 2, the oldest slot
+        self.assertEqual(agent.act(_query(1)), 0)
+        self.assertEqual(agent.act(_query(5)), 3)
+        self.assertEqual(agent.act(_query(2)), 0)  # evicted; key 2 had value 2
+
+
+class HintRemovalTest(unittest.TestCase):
+    def test_zeroing_the_queried_pair_drops_controls_to_chance(self) -> None:
+        task, episodes, offset = MemoryTask(1, 5, jitter=0, spread=0), 200, 6
+
+        def controls() -> tuple[tuple[str, object], ...]:
+            return (("full", FullStore()), ("fixed_offset", FixedOffset(offset)),
+                    ("last_value", LastValue()))
+
+        def score(observations: list[tuple[int, ...]], answer: int,
+                  hits: dict[str, int]) -> None:
+            for name, agent in controls():
+                agent.reset()
+                hits[name] += [agent.act(o) for o in observations][-1] == answer
+
+        kept = {name: 0 for name, _ in controls()}
+        removed = dict(kept)
+        for index in range(episodes):
+            episode = task.episode("val", index)
+            observations = list(episode.observations())
+            tick = max(n for n, observation in enumerate(observations[:-1])
+                       if observation[-2] and observation.index(1) == episode.query_key)
+            score(observations, episode.answer, kept)
+            observations[tick] = (0,) * (KEYS + VALUES + 2)
+            score(observations, episode.answer, removed)
+        self.assertEqual(set(kept.values()), {episodes})
+        for name, count in removed.items():
+            self.assertTrue(0.1 < count / episodes < 0.4, (name, count / episodes))
 
 
 def _answer(agent: FullStore, observations: list[tuple[int, ...]]) -> int:
