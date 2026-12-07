@@ -3,7 +3,9 @@
 Backlogiem są GitHub Issues #4–#13; ta tabela je streszcza. Cały M1 działa na Ryzen 3700X
 ([ADR 0005](../decisions/0005-m1-on-the-development-machine.md)).
 
-Jedno zadanie to jeden mały diff z testami, wykonywany przez agenta implementującego.
+Jedno zadanie to jeden mały diff z testami, wykonywany przez agenta implementującego. Zadanie badawcze
+linkuje [przegląd zasadności](../experiments/research-validity.md) i w definicji ukończenia podaje swoje
+ryzyka, silne kontrole, zakres trudności i granice wniosków ([kryteria R1–R3](acceptance.md)).
 
 | ID | Zadanie | Zależy od | Gotowe, gdy |
 |---|---|---|---|

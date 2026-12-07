@@ -23,6 +23,17 @@ laboratory; no world is built yet.
 - Agents see observations only; rewards come from the task or from needs, never from behaviour such as exploring.
 - Owner-facing specs are Polish; agent docs, decisions, tasks and code are English.
 
+## Research validity (mandatory)
+
+Before designing, running, reporting or reviewing any experiment or research task, read and answer
+`docs/experiments/research-validity.md`. It applies whether or not anyone mentions it.
+
+- State what the result would and would not show. A 100 % score on a toy task is not general intelligence.
+- Look for shortcuts and leakage, and compare with strong simple controls, not only a random agent.
+- A ceiling or floor effect makes a comparison inconclusive; say so and propose the discriminating test.
+- Reviewers challenge the experimental design, not just the code and CI.
+- Never change a registered hypothesis, threshold or test block.
+
 ## Verify
 
 - `bash scripts/ci.sh` — what CI runs: diff check and unit tests in Docker; show the command and its output.
