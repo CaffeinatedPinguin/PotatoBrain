@@ -27,3 +27,23 @@
 - Difficulty: if GRU 64 is still at the ceiling at 32 pairs, extend qualitatively (overwrites, more keys), do not
   repeat the same range.
 - Residents: episodes with a state reset and offline BPTT; nothing about lifelong learning.
+
+## Outcome (val screening, 3 seeds, normalized medians; not citable results)
+
+| pairs | 1 | 2 | 4 | 8 | 16 | 32 |
+|---|---|---|---|---|---|---|
+| GRU 64, 4000 updates | 1.00 | 0.92 | 0.63 | 0.29 | 0.27 | 0.10 |
+| GRU 64, 16000 updates | - | - | 0.98 | 0.94 | 0.62 (0.50-0.87) | 0.26 (0.17-0.39) |
+| slot memories (rule and learned gate), 4000 | 1.00 | - | 1.00 | - | 1.00 | 1.00 |
+
+16 and 32 pairs at 16000 were added after seeing wave 2. Chosen rung for a follow-up, by the rule written before the
+numbers were seen (lowest rung with all seeds below 0.8 at 16000): **32 pairs**. Curves were still rising, so this is
+not a capacity limit. About 19-20 CPU-minutes per seed at 32 pairs. No checkpoints were saved.
+
+## Proposed follow-up at 32 pairs (not run)
+
+Same 3 seeds and `val` episodes, within the 30 CPU-minute default; cost pilot first; save weights.
+1. GRU 128, 16000 updates (stop at 30 CPU-minutes): size.
+2. GRU 64 with a curriculum 4 -> 8 -> 16 -> 32 pairs, same total updates: training method.
+3. GRU 64 with a 16-slot content-addressed memory: bounded memory that must evict.
+A larger budget is not proposed: it exceeds the default and answers no question that these three do not.
