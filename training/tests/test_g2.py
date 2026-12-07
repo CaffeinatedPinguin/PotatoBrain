@@ -85,8 +85,8 @@ class TrainingExportTest(unittest.TestCase):
                     "--val-episodes", "4", "--threads", "1", "--out", str(out)]), 0)
                 manifest = json.loads((out / "manifest.json").read_text(encoding="utf-8"))
                 self.assertEqual((manifest["config"]["hidden"], manifest["state_bytes"],
-                                  manifest["parameters"]),
-                                 (hidden, 4 * hidden, parameters(hidden)))
+                                  manifest["parameters"], manifest["trained_parameters"]),
+                                 (hidden, 4 * hidden, parameters(hidden), parameters(hidden)))
                 weights = checkpoint.load(out / "checkpoint.npz")
                 self.assertEqual(policy.Policy(weights).start(2).shape, (2, hidden))
                 self.assertEqual(model.from_weights(weights).gru.hidden_size, hidden)
@@ -114,6 +114,19 @@ class TrainingExportTest(unittest.TestCase):
             self.assertEqual((manifest["config"]["hidden"], manifest["state_bytes"],
                               manifest["parameters"]), (32, 128, parameters(32)))
             self.assertEqual(policy.load_policy(out / "checkpoint.npz").hidden, 32)
+
+    def test_rl_trained_parameters_include_the_value_head(self) -> None:
+        with tempfile.TemporaryDirectory() as name:
+            for hidden in (64, 128):
+                out = pathlib.Path(name) / f"h{hidden}"
+                self.assertEqual(rl_run.main([
+                    "--task", "e2", "--delay", "0", "--hidden", str(hidden), "--updates", "1",
+                    "--batch", "2", "--eval-every", "1", "--val-episodes", "2", "--threads", "1",
+                    "--out", str(out)]), 0)
+                manifest = json.loads((out / "manifest.json").read_text(encoding="utf-8"))
+                self.assertEqual(manifest["parameters"], parameters(hidden))
+                self.assertEqual(manifest["trained_parameters"],
+                                 manifest["parameters"] + hidden + 1)
 
 
 class SummaryHiddenTest(unittest.TestCase):

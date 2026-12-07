@@ -180,6 +180,7 @@ def _measure(args: argparse.Namespace) -> tuple[dict, dict]:
             "target": args.target, "stop_at_target": bool(args.stop_at_target),
         },
         "parameters": _parameter_count(weights),
+        "trained_parameters": sum(parameter.numel() for parameter in net.parameters()),
         "state_bytes": 4 * args.hidden,
         "effective_threads": int(torch.get_num_threads()),
         "updates_done": updates_done, "episodes": episodes, "env_steps": env_steps,
