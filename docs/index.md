@@ -14,3 +14,5 @@
 | [experiments/README.md](experiments/README.md) | experiment registry |
 | [runbooks/lab-002-gru-benchmark.md](runbooks/lab-002-gru-benchmark.md) | how to run the GRU inference benchmark |
 | [results/lab-002-ryzen.md](results/lab-002-ryzen.md) | measured GRU inference on the development machine |
+| [runbooks/lab-003-training.md](runbooks/lab-003-training.md) | how to run the training measurements |
+| [results/lab-003-training.md](results/lab-003-training.md) | measured training cost and checkpoint parity |

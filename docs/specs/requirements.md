@@ -56,8 +56,9 @@ Budżet wynikający z H4, przy założeniu 4 rdzeni (do potwierdzenia): twardy l
 
 | ID | Fakt | Dowód | Ograniczenie |
 |---|---|---|---|
-| F1 | Maszyna deweloperska: Ryzen 7 3700X, 16 wątków, ok. 31 GiB w WSL2, AVX2 i FMA | [LAB-002](../results/lab-002-ryzen.md) | widok z kontenera |
+| F1 | Maszyna deweloperska: Ryzen 7 3700X, 16 wątków, 64 GB RAM i GTX 1660 Super 6 GB (od właściciela), kontener widzi ok. 31 GiB w WSL2, AVX2 i FMA | [LAB-002](../results/lab-002-ryzen.md) | widok z kontenera |
 | F2 | GRU 64, 1 wątek: NumPy 29 µs (1 agent), 61 µs (wsad 20); PyTorch 70 i 100 µs; wyniki zgodne do 1e-4 | [LAB-002](../results/lab-002-ryzen.md) | tylko inferencja, tylko Ryzen |
+| F3 | Trening E1, 1 wątek, 6 wejść: NumPy 210, PyTorch 133 aktualizacji/s; cel 0,99 na `val` przy opóźnieniu 20 po 350–600 aktualizacjach | [LAB-003](../results/lab-003-training.md) | próba na 3 seedach, tylko Ryzen |
 
 Liczby z §15 wizji to relacja właściciela o poprzednim projekcie: motywują hipotezy, ale nie są
 punktem odniesienia.

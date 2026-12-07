@@ -31,10 +31,9 @@
 ## Decyzje dla właściciela
 
 Każda ma rekomendację (A) i alternatywę (B). Nie blokują LAB-001. O2 (twardy limit CPU) wróci przy walidacji na Wyse; O4 (dostęp do Wyse)
-rozstrzygnięte: w M1 niepotrzebny ([ADR 0005](../decisions/0005-m1-on-the-development-machine.md)).
+rozstrzygnięte: w M1 niepotrzebny ([ADR 0005](../decisions/0005-m1-on-the-development-machine.md)). O1 (trening i inferencja GRU) rozstrzygnięte: trening w PyTorch, inferencja w NumPy ([ADR 0007](../decisions/0007-train-in-pytorch-infer-in-numpy.md)).
 
 | # | Pytanie | A (rekomendacja) | B |
 |---|---|---|---|
-| O1 | Trening i inferencja GRU (przed LAB-004) | trening offline w PyTorch, lekki runtime inferencji wybrany pomiarem na Ryzenie | własny trening i inferencja w NumPy, jeśli pomiar pokaże, że to prostsze |
 | O3 | Wagi sieci w świecie | osobne na mieszkańca | wspólny rdzeń i osobna mała głowa |
 | O5 | Warunki świata (np. pogoda) | generowane lokalnie | z zewnętrznego źródła, z lokalnym zapasem |
