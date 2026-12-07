@@ -49,8 +49,8 @@ Przepustowość (opóźnienie 20, 200 aktualizacji, mediana z 3, 1 wątek):
   7,5 ms w teście przepustowości). Przyczyny nie badano; nie wykluczono innego obciążenia komputera.
 - Mierzony krok PyTorch liczy głowę wyjściową na wszystkich tickach, NumPy tylko na ostatnim, i nie ma
   rozgrzewki. Oba działają na niekorzyść PyTorch; wielkości efektu nie zmierzono.
-- `training.summarize` nie wiąże parity z hashem checkpointu, nie sprawdza liczby wątków, maszyny ani
-  obrazu i rozpoznaje biegi do celu po nazwie. Dla tego pomiaru sprawdzono to ręcznie. Znane luki, nie
-  poprawione.
+- `training.summarize` nie sprawdza liczby wątków, maszyny ani obrazu i rozpoznaje biegi do celu po
+  nazwie; dla tego pomiaru sprawdzono to ręcznie. Powiązanie parity z hashem checkpointu i kontrolę liczb
+  dodano po pomiarze; zapisane wyniki przechodzą nową walidację.
 - Przepływ nie zapisuje stanu optymalizatora, więc treningu nie da się wznowić z checkpointu.
 - Nic o GPU, Wyse, RL ani uczeniu w trakcie życia agenta.

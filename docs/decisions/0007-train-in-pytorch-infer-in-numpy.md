@@ -1,6 +1,6 @@
 # 0007 — Train offline in CPU PyTorch, infer in NumPy
 
-- Status: proposed
+- Status: accepted
 - Date: 2026-12-07
 - Evidence: [LAB-002](../results/lab-002-ryzen.md), [LAB-003](../results/lab-003-training.md)
 
