@@ -1,0 +1,33 @@
+# One job = one required check "ci-required" (the ruleset on main requires it).
+# The repository has no code yet, so the check covers the diff only. When the
+# first code lands, add lint/test/build to scripts/ci.sh.
+name: ci
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  ci-required:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Diff has no whitespace errors or conflict markers
+        env:
+          BASE_REF: ${{ github.base_ref }}
+        run: scripts/ci.sh
