@@ -38,3 +38,9 @@ Passed. E3a and E3b can be used for the next ladder steps.
 
 Scripted controls only: nothing about learned agents. `greedy` is the control named by the specification; a stronger
 control without planning, such as a wall follower, was not tested.
+
+## Later note (2026-12-07)
+
+The view rule used here was incomplete (corner contacts did not occlude), found in the owner's review.
+The result stands for that rule only; the corrected rule is checked in
+[EXP-005](EXP-005-grid-controls-corner-view.md).

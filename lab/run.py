@@ -14,6 +14,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from .agents import AGENTS, make_agent
+from .e2 import E2
 from .env import SPLITS, CueRecall
 
 EXPERIMENT_ID = re.compile(r"EXP-\d{3}")
@@ -36,16 +37,21 @@ def evaluate(
     episodes: int,
     agent_seed: int = 0,
     *,
+    env_name: str = "e1",
     allow_test: bool = False,
 ) -> Result:
     """Run one configuration and return the measured metrics.
 
-    The ``test`` split is refused unless ``allow_test`` is set; only :func:`main` does that, and
-    only after :func:`_validate` accepted the experiment, commit, image and dirty flag.
+    ``env_name`` selects ``e1`` (cue recall, the default) or ``e2`` (symbol visible, tick-0
+    action credited). The ``test`` split is refused unless ``allow_test`` is set; only
+    :func:`main` does that, and only after :func:`_validate` accepted the experiment, commit,
+    image and dirty flag.
     """
+    if env_name not in ("e1", "e2"):
+        raise ValueError(f"unknown env: {env_name}")
     if split == "test" and not allow_test:
         raise ValueError("split 'test' requires allow_test=True from the validated CLI")
-    environment = CueRecall(delay=delay)
+    environment = CueRecall(delay=delay) if env_name == "e1" else E2(delay=delay)
     agent = make_agent(agent_name, seed=agent_seed)
     trace = hashlib.sha256()
     correct = 0
@@ -56,14 +62,20 @@ def evaluate(
         agent.reset()
         trace.update(b"episode")
         trace.update(struct.pack("<Q", index))
+        first_action = 0
         for tick in range(episode.length):
             observation = episode.observation(tick)
             started = time.process_time_ns()
             action = agent.act(observation)
             cpu_ns += time.process_time_ns() - started
             acts += 1
-            reward = episode.reward(tick, action)
-            done = episode.is_query(tick)
+            if env_name == "e1":
+                reward = episode.reward(tick, action)
+                done = episode.is_query(tick)
+            else:
+                first_action = action if tick == 0 else first_action
+                reward = episode.reward(tick, first_action)
+                done = tick == episode.length - 1
             agent.observe(reward, done)
             trace.update(bytes(observation))
             trace.update(struct.pack("<ii", action, reward))
@@ -117,6 +129,8 @@ def _validate(args: argparse.Namespace, experiments_dir: Path) -> str | None:
         return "episodes must be at least 1"
     if args.delay < 0:
         return "delay must be non-negative"
+    if args.env == "e2" and args.agent == "scripted_memory":
+        return "the e2 environment allows only the random and reactive agents"
     if args.experiment is not None and not EXPERIMENT_ID.fullmatch(args.experiment):
         return "experiment id must match EXP-NNN"
     if args.split == "test":
@@ -142,7 +156,12 @@ def _manifest(args: argparse.Namespace, result: Result) -> dict[str, object]:
         "python": platform.python_version(),
         "platform": platform.platform(),
         "cpu_model": _cpu_model(),
-        "config": {"env": "cue_recall", "agent": args.agent, "delay": args.delay, "k": K},
+        "config": {
+            "env": "cue_recall" if args.env == "e1" else "e2",
+            "agent": args.agent,
+            "delay": args.delay,
+            "k": K,
+        },
         "split": args.split,
         "episodes": [0, args.episodes],
         "agent_seed": args.agent_seed,
@@ -161,6 +180,7 @@ def _write(path: str, manifest: dict[str, object]) -> None:
 
 def _parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="python -m lab.run", description=__doc__)
+    parser.add_argument("--env", choices=("e1", "e2"), default="e1")
     parser.add_argument("--agent", required=True, choices=AGENTS)
     parser.add_argument("--delay", required=True, type=int, help="number of distractor ticks")
     parser.add_argument("--split", required=True, choices=SPLITS)
@@ -186,7 +206,13 @@ def main(argv: list[str] | None = None, experiments_dir: Path | None = None) -> 
         print(f"lab.run: {problem}", file=sys.stderr)
         return 2
     result = evaluate(
-        args.agent, args.delay, args.split, args.episodes, args.agent_seed, allow_test=True
+        args.agent,
+        args.delay,
+        args.split,
+        args.episodes,
+        args.agent_seed,
+        env_name=args.env,
+        allow_test=True,
     )
     _write(args.out, _manifest(args, result))
     return 0
