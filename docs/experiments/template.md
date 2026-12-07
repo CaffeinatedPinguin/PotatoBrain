@@ -11,7 +11,8 @@ Environment, agents, difficulty grid, training budget, screening result that cho
 Train, validation and test ranges.
 ## Research validity (before)
 Answers to the points of [research-validity.md](research-validity.md): claim, shortcuts, controls,
-difficulty range, fairness, held-out data, planned outcomes. Written before the first `test` run.
+difficulty range, fairness, held-out data, planned outcomes. Written before the experiment is registered
+or the pilot starts, not later before the first `test` run.
 ## Result
 Median and 95 % bootstrap interval per cell; CPU time and peak memory; commit and device.
 ## Verdict
