@@ -265,16 +265,34 @@ zmiennych. Punkt wyjścia z EXP-001 (opisowy): przy opóźnieniu 90 modele treno
 
 ### Stabilność numeryczna przy ciągłym działaniu (propozycja testu)
 
-Pytanie: czy różnice PyTorch–NumPy pochodzą z eksportu, z precyzji obliczeń czy z dynamiki sieci.
+Pytanie: skąd biorą się różnice PyTorch–NumPy i jaki mają wpływ na skuteczność. Nie wymagamy identycznych decyzji
+różnych runtime’ów przez całe życie mieszkańca; wymagamy zrozumienia przyczyn rozbieżności i ich skutków.
 
-- Wytrenowane checkpointy, strumień obserwacji bez resetu stanu: 1000, 10 000 i 100 000 ticków, z pytaniami
-  w stałych odstępach.
-- Cztery przebiegi na tych samych wejściach: NumPy float32, PyTorch float32, NumPy float64, PyTorch float64.
-  Porównujemy stany ukryte, logity i decyzje w funkcji liczby ticków.
-- Rozstrzyganie przyczyny:
-  - **eksport:** NumPy64 i PyTorch64 się rozjeżdżają (ta sama precyzja, inna implementacja);
-  - **precyzja:** 64-bitowe są zgodne, a 32-bitowe odchodzą od nich;
-  - **dynamika:** w float64 mikrozaburzenie stanu początkowego (rzędu 1e-7) rośnie z czasem zamiast zanikać.
-- Raport: pierwszy tick z różnicą powyżej 1e-4, pierwsza niezgodna decyzja, wzrost różnicy z czasem.
-- Ograniczenie: sieci trenowane na krótkich epizodach mogą bez resetu wyjść poza rozkład treningowy; to część
-  wyniku, istotna dla mieszkańców, a nie powód do dodania resetów.
+To propozycja, nie zlecony eksperyment: nie ma pierwszeństwa przed trwającymi zadaniami.
+
+**1. Zgodność parametrów i pojedynczego kroku** (czy eksport jest poprawny):
+
+- parametry po eksporcie porównane tablica po tablicy;
+- jeden krok z tego samego stanu i wejścia (stan wstrzykiwany do obu implementacji, bez przenoszenia błędu na
+  następny tick), w float32 i float64, dla wielu stanów i wejść;
+- różnica na poziomie zaokrągleń danej precyzji oznacza zgodny krok. Większa wskazuje na eksport albo
+  implementację i wymaga zbadania.
+
+**2. Narastanie różnic w dynamice** (identyczne wejścia, bez sprzężenia z działaniami):
+
+- 1000, 10 000 i 100 000 ticków bez resetu, z pytaniami w stałych odstępach; NumPy i PyTorch, float32 i float64;
+  stany ukryte, logity i decyzje w funkcji liczby ticków;
+- samo rozejście się NumPy64 i PyTorch64 nie dowodzi błędu eksportu: układ wzmacniający zaburzenia rozdzieli też
+  dwie poprawne implementacje różniące się kolejnością działań. Rozstrzyga punkt 1;
+- mikrozaburzenia stanu (rzędu 1e-7, w float64): wiele stanów początkowych, checkpointów i strumieni obserwacji.
+  Raportujemy rozkład wzrostu lub zaniku, nie pojedynczy przypadek.
+
+Raport: pierwszy tick z różnicą powyżej 1e-4, pierwsza niezgodna decyzja, wzrost różnicy z czasem oraz skuteczność
+odpowiedzi w każdym runtime’ie.
+
+**3. Stabilność behawioralna** (osobne, późniejsze badanie): w środowisku z konsekwencjami działań jedna inna
+decyzja zmienia dalsze obserwacje, więc porównuje się rozkłady skuteczności i zachowania wielu żyć, a nie tick po
+ticku. Wynik z punktu 2 tego nie zastępuje.
+
+Ograniczenie: sieci trenowane na krótkich epizodach mogą bez resetu wyjść poza rozkład treningowy; to część
+wyniku, istotna dla mieszkańców, a nie powód do dodania resetów.
