@@ -7,7 +7,7 @@ użyty w M1.5 ([#32](https://github.com/CaffeinatedPinguin/PotatoBrain/issues/32
 ## Po co
 
 Przesiewy na `val` pokazały efekt sufitu: GRU 64 dochodzi do 1,000 na E1 z opóźnieniem 60 (także z samym
-RL), a E2 i E2b uczą się w kilkaset aktualizacji. Takie zadania mówią, że zdolność istnieje, ale nie gdzie
+RL), a E2 i E2b ([PR #35](https://github.com/CaffeinatedPinguin/PotatoBrain/pull/35)) uczą się w kilkaset aktualizacji. Takie zadania mówią, że zdolność istnieje, ale nie gdzie
 się kończy ani która architektura ma zapas.
 
 E1–E4 zostają **podstawowymi testami zdolności**. H1–H3, zarejestrowane protokoły i dotychczasowe wyniki
@@ -16,28 +16,37 @@ się nie zmieniają. Eksperymenty graniczne to osobne wpisy w rejestrze; numery 
 ## Wspólne zasady
 
 **Jedna oś naraz.** Zmienia się jeden czynnik, reszta jest przypięta. Łączenie osi dopiero po zmierzeniu
-każdej z nich.
+każdej z nich. Każdy wariant „trudniejszy” poniżej to osobne zadanie z nazwanym czynnikiem, własną drabiną
+i kontrolą; nie wchodzi do granicy drabiny podstawowej.
 
 **Punkt odniesienia na każdym szczeblu.** Agent losowy, prosta kontrola bez badanej zdolności i najlepszy
 agent z obserwacji. Wynik: `(agent − losowy) / (najlepszy − losowy)`. Gdy zadanie zawiera szum, „najlepszy”
-to idealny obserwator, nie 100 %. Szczebel z przewagą najlepszego nad losowym poniżej 0,2 jest nieważny.
+to idealny obserwator, nie 100 %.
+Dla każdego nowego zadania taki agent powstaje razem z nim (np. pełny magazyn klucz–wartość). Obok wyniku
+znormalizowanego raportujemy surową skuteczność. Szczebel z przewagą najlepszego nad losowym poniżej 0,2 jest nieważny.
 
 **Co znaczy granica.** Dla każdej architektury i osi:
-- `D80`: ostatni szczebel, na którym mediana wyniku jest co najmniej 0,8;
-- `D50`: pierwszy szczebel z medianą poniżej 0,5;
+- `D80`: najwyższy szczebel, do którego włącznie wszystkie mediany są co najmniej 0,8;
+- `D50`: pierwszy z dwóch kolejnych szczebli z medianą poniżej 0,5;
 - odsetek seedów powyżej 0,8 na każdym szczeblu (częściowe porażki nie giną w medianie).
 
-**Budżet czy architektura.** Spadek sam nie dowodzi granicy modelu. Na pierwszym szczeblu poniżej 0,8
-powtarza się trening z budżetem ×4, a dla RL także trening nadzorowany tej samej sieci. Wniosek:
+Zawsze pokazujemy całą krzywą. Wynik niemonotoniczny (spadek i powrót) jest oznaczany i wyjaśniany, a nie
+wygładzany.
+
+**Budżet czy architektura.** Spadek sam nie dowodzi granicy modelu. Na pierwszym szczeblu za `D80` i na
+`D50` powtarza się trening z budżetem ×4, a dla RL także trening nadzorowany tej samej sieci. Wniosek:
 „nie nauczył się w budżecie”, „nie umie się nauczyć tą metodą” albo „nie osiągnięto w żadnym wariancie”.
 Żaden z nich nie jest dowodem, że architektura tego nie potrafi w zasadzie.
 
-**Uczciwe porównanie.** Te same obserwacje, akcje i liczba epizodów. Tyle samo prób strojenia dla każdej
-architektury (np. trzy wartości kroku uczenia, wybór na `val`). Osobno raportowane: etykiety nadzorowane,
-liczba parametrów, bajty stanu i pamięci jawnej, czas CPU.
+**Uczciwe porównanie.** Te same obserwacje, przestrzeń akcji, liczba epizodów i aktualizacji. Tyle samo prób
+strojenia dla każdej architektury (np. trzy wartości kroku uczenia, wybór na `val`). Uczenie nadzorowane i RL
+nie dostają tej samej informacji, więc etykiety są raportowane osobno, podobnie jak parametry, bajty stanu i
+pamięci jawnej oraz czas CPU.
 
-**Bez skrótów.** Pozycja wskazówki i pytania losowa; długość epizodu nie zdradza odpowiedzi. Każde zadanie
-ma test interwencyjny: usunięcie lub podmiana wskazówki i reset pamięci muszą zepsuć wynik.
+**Bez skrótów.** W nowych zadaniach pozycja wskazówki i pytania jest losowa, a długość epizodu nie zdradza
+odpowiedzi. Testy interwencyjne: usunięcie wskazówki i reset pamięci w środku epizodu sprowadzają wynik do
+losowego, a po podmianie wskazówki agent odpowiada nową. Runner nie ma dziś takiego punktu wejścia; trzeba go
+dodać. Nowe zadania to osobna, wersjonowana rodzina: E1 się nie zmienia.
 
 ## Jak ustala się drabinę
 
@@ -45,10 +54,10 @@ ma test interwencyjny: usunięcie lub podmiana wskazówki i reset pamięci musz�
 2. Kalibracja: tylko `train` i `val`, 3 seedy. Idziemy w górę do dwóch kolejnych szczebli poniżej 0,5.
 3. Gdy najwyższy szczebel nadal jest łatwy, dokładamy następne aż do limitu czasu. Wtedy raport mówi
    „granicy nie osiągnięto”.
-4. Zamrożenie: do czterech szczebli na oś — łatwy punkt kontrolny, `D80`, pośredni, `D50`. Porównywane
-   architektury dostają te same szczeble (sumę ich punktów granicznych).
-5. Rejestracja: pytanie, próg, szczeble, świeży blok `test`, co najmniej 10 seedów, mediana i przedział
-   bootstrap 95 %. Dopiero potem test. Kalibracja nie jest cytowana jako wynik.
+4. Zamrożenie według reguły zapisanej przed kalibracją: wszystkie porównywane architektury dostają ten sam
+   ciągły odcinek drabiny, od najniższego `D80` wśród nich do najwyższego `D50`, plus łatwy punkt kontrolny.
+5. Rejestracja: pytanie, próg, pełna drabina z kalibracji, szczeble testowe, świeży blok `test`, co najmniej
+   10 seedów, mediana i przedział bootstrap 95 %. Dopiero potem test. Kalibracja nie jest cytowana jako wynik.
 
 ## Sześć osi
 
@@ -140,13 +149,14 @@ decyzji i szum nagrody zmieniane niezależnie. Do decyzji razem z M1.5.
 
 Dla każdej osi, architektury i szczebla:
 - wynik znormalizowany: seedy osobno, mediana, przedział; `D80` i `D50`;
-- szybkość uczenia: krzywe, aktualizacje i interakcje do 0,8; przebiegi bez progu oznaczone, nie pomijane;
+- szybkość uczenia: krzywe z `val`, aktualizacje i interakcje do 0,8; zawsze razem z odsetkiem seedów, które
+  próg osiągnęły; brak progu liczy się jako „więcej niż budżet”, nie wypada z mediany;
 - koszt: CPU-sekundy do progu i za cały trening, µs na decyzję, szczytowy RSS, bajty stanu i pamięci,
   parametry, rozwinięte węzły planera;
 - wykresy wynik / trudność i koszt / trudność;
 - przegląd zasadności z #34: co wynik pokazuje, czego nie, jaki jest najmniejszy następny test.
 
-Benchmarki czasu idą pojedynczo, nie równolegle z innymi pomiarami.
+Benchmarki czasu idą pojedynczo, nie równolegle z innymi pomiarami. Nic nie zatrzymuje się na `test`.
 
 ## Kolejność
 
@@ -158,7 +168,7 @@ Benchmarki czasu idą pojedynczo, nie równolegle z innymi pomiarami.
 4. **M1.5:** zamrożone szczeble są stałą linijką dla nowych mechanizmów. Kto zmienia drabinę, rejestruje
    nową wersję i nie porównuje wyników między wersjami.
 
-Koszt: z pilota RL przebieg z opóźnieniem 60 (ok. 500 aktualizacji) trwał 25–28 s. Przy liniowym wzroście
+Koszt (tylko orientacyjnie): w pilocie RL, biegnącym równolegle z innymi zadaniami, przebieg z opóźnieniem 60 (ok. 500 aktualizacji) trwał 25–28 s. Przy liniowym wzroście
 z długością (założenie, nie pomiar) 4000 aktualizacji przy opóźnieniu 2000 to rząd 2 godzin na przebieg.
 Kalibracja zaczyna się od pomiaru kosztu skrajnego szczebla, zanim uruchomi całą macierz.
 
