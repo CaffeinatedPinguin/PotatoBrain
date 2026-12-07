@@ -11,10 +11,13 @@ on E1 at delay 60, separately for 5a and 5b; not applicable when the GRU scores 
 The baseline is the official EXP-001 delay-60 result (median 1.000), so H3 is expected to be not applicable. The
 run is still made: LAB-006 requires 5a and 5b to be evaluated on E1 including delay 60.
 
+Owner decision 2026-12-07 (variant A): delay 60 only, 20 trainings instead of 60, H3 unchanged. A local draft of
+this entry with the full three-delay matrix existed (commit `2dd5816`); it was never pushed and no run used it.
+
 ## Setup
 - 5a writes the cue symbols when `is_cue` is set (a given rule). 5b writes through a learned scalar gate; the trainer
   receives no information about what to write. Memory: 4 float32 values, private, zero at reset.
-- Same environment, GRU 64, delays 5/20/60, unseen 10/40/90, budget (4000 updates, batch 64, lr 0.01), seeds and
+- Same environment, GRU 64, delay 60 only, no unseen delays, budget (4000 updates, batch 64, lr 0.01), seeds and
   test episodes as EXP-001. The GRU has 4 more inputs than the baseline.
 - Diagnostics, not part of the threshold: memory reset, hidden reset and memory swap just before the question, the
   mean 5b gate on cue and distractor ticks, updates to 0.95, cost.
@@ -37,7 +40,7 @@ As in EXP-001.
   means the GRU state decides, not that the memory is unused in training.
 - Difficulty: saturated; the experiment cannot rank the variants.
 - Fairness: same experience and updates; the memory variants have more parameters and inputs.
-- Generalization: unseen delays only.
+- Generalization: none measured; this run says nothing about other delays.
 - Outcomes: per-seed scores, curves, gate values, export differences and cost.
 - Next discriminating test: a G-1 rung on which the GRU drops (proposed to the owner after calibration).
 
