@@ -10,7 +10,7 @@ Interpretacja [wizji](vision.md). Cztery klasy są rozdzielne: **W** to wymagani
 | ID | Wymaganie | Wizja |
 |---|---|---|
 | W1 | Długotrwała, autonomiczna symulacja; możliwości są dane, sposoby użycia nie są narzucane | §1 |
-| W2 | CPU-only na Dell Wyse 5070; średnio 30–40 % CPU, maksymalnie 50 %; praca 24/7 | §2 |
+| W2 | Platforma docelowa: CPU-only Dell Wyse 5070; cała symulacja średnio 30–40 % CPU, maksymalnie 50 %; praca 24/7 | §2 |
 | W3 | Brak GPU i zewnętrznych usług AI w czasie życia świata; trening offline dozwolony | §2 |
 | W4 | Lokalne obserwacje, stożek widzenia, zasłanianie; rozróżnienie puste / nieznane / zapamiętane | §3 |
 | W5 | Dotyk i pasywna elektrorecepcja, bez węchu i bez ujawniania ukrytych informacji | §3 |
@@ -28,6 +28,8 @@ Interpretacja [wizji](vision.md). Cztery klasy są rozdzielne: **W** to wymagani
 | W17 | Naśladowanie, sygnały bez narzuconego znaczenia, umiejętności wieloetapowe, trwałe oznaczenia, przekazywanie i utrata wiedzy, odizolowane populacje | §13 |
 | W18 | Obserwator: podgląd na żywo, biografie, kronika, decyzje i użyte wspomnienia, sny, muzeum odkryć, odtwarzanie, kopie świata | §14 |
 | W19 | Dopuszczone heurystyki poznawcze: nawigacja, motoryka, analogia, dekompozycja, kompozycja działań, priorytetyzacja, przywoływanie doświadczeń, odrzucanie niemożliwego | §6 |
+| W20 | Cały M1 (trening, inferencja, testy, benchmarki) działa lokalnie na Ryzen 3700X; nic na Wyse i bez wymogu dostępu do niego; walidacja Wyse to osobny, późniejszy etap | właściciel, 2026-12-07 |
+| W21 | Limit 50 % CPU dotyczy docelowej symulacji, nie eksperymentów treningowych | właściciel, 2026-12-07 |
 
 ## Decyzje
 
@@ -41,7 +43,7 @@ PotatoBrain ([ADR 0003](../decisions/0003-start-from-scratch.md)).
 | H1 | GRU 64 uczona nadzorowanie utrzymuje wskazówkę przez 20 i 60 ticków | EXP-001 |
 | H2 | W nowym labie ta sama GRU 64 nauczona nadzorowanie utrzymuje wskazówkę, a z samym RL od zera nie | EXP-002 (po EXP-001) |
 | H3 | Jawna pamięć daje zysk, którego sama GRU nie daje: (a) przy automatycznym zapisie, (b) gdy agent sam uczy się, co zapisać | EXP-003 |
-| H4 | 20 mieszkańców przy 10–20 tickach/s mieści się w budżecie CPU | benchmark na Wyse |
+| H4 | 20 mieszkańców przy 10–20 tickach/s mieści się w budżecie CPU | benchmark na Wyse po M1; w M1 niezweryfikowana |
 | H5 | Modele do 1 mln parametrów wystarczą; duży model nie jest potrzebny (GRU 64 ma ich dużo mniej niż 100 tys.) | większy szczebel dopiero, gdy GRU 64 zawiedzie |
 | H6 | Homeostaza bez innych nagród nie prowadzi do całkowitej stagnacji | dopiero w świecie, nie w M1 |
 | H7 | Destylacja jest potrzebna | tylko gdy GRU bez niej nie przechodzi zadań |
@@ -56,6 +58,8 @@ Brak potwierdzonych wyników tego projektu. Liczby z §15 wizji to relacja wła�
 poprzednim projekcie: motywują hipotezy, ale nie są punktem odniesienia.
 
 ## Założenia sprzętowe i zewnętrzne (sprawdzone 2026-12-07, tylko w sieci)
+
+Sprawdzenie na Wyse jest odłożone poza M1. Pomiary z Ryzena nie są dowodem dla Wyse.
 
 | Założenie | Stan |
 |---|---|

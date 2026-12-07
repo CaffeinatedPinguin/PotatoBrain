@@ -1,8 +1,8 @@
 # 0002 — One model-agnostic, observation-only agent interface
 
-- Status: proposed
+- Status: accepted
 - Date: 2026-12-07
-- Evidence: none: design choice
+- Evidence: design choice, approved by the owner on 2026-12-07 (issue #4)
 
 ## Context
 Random, scripted, GRU, memory and planner agents must be comparable and replaceable.

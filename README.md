@@ -12,6 +12,12 @@ The project starts with a small intelligence laboratory and grows only on experi
 - [Documentation index](docs/index.md)
 - [Current backlog](docs/specs/backlog-m1.md)
 
+## Run the laboratory
+
+```sh
+docker run --rm --network none -v "$PWD:/w" -w /w python:3.13-slim python -m lab.run --agent scripted_memory --delay 5 --split val --episodes 100 --out lab/runs/run.json
+```
+
 ## Support
 
 Bug reports and feature requests: [open an issue](https://github.com/CaffeinatedPinguin/PotatoBrain/issues/new/choose)

@@ -30,8 +30,8 @@ jest światem: nie ma w nim populacji, fizjologii ani kultury.
 | Generalizacja | opóźnienia, rozmiary i układy nieobecne w treningu |
 | Nowe umiejętności | liczba epizodów do progu po wcześniejszym treningu na innym zadaniu |
 | Zachowanie wiedzy | wynik na starym zadaniu przed i po nauce nowego |
-| Koszt | czas CPU na `act` i na krok uczenia, pamięć szczytowa; docelowo na Wyse |
-| Koszt planowania | czas i pamięć w funkcji długości planu, rozgałęzienia i liczby niedokończonych planów; na Wyse, przed wyborem architektury |
+| Koszt | czas CPU na `act` i na krok uczenia, pamięć szczytowa; w M1 na Ryzen 3700X |
+| Koszt planowania | czas i pamięć w funkcji długości planu, rozgałęzienia i liczby niedokończonych planów; na Ryzenie, przed wyborem architektury |
 
 ## Drabina agentów
 
@@ -69,5 +69,6 @@ w treningu. Projekt powstaje po M1.
 
 ## Poza M1
 
-Świat z fizjologią, elektrorecepcja, sen, społeczność, destylacja, epoki, rozmnażanie, archipelag,
+Walidacja na Wyse, limit CPU docelowej symulacji,
+świat z fizjologią, elektrorecepcja, sen, społeczność, destylacja, epoki, rozmnażanie, archipelag,
 viewer.
