@@ -30,5 +30,9 @@ docker build -q --target runtime -t ala-bench:runtime bench
 docker build -q --target train -t ala-bench:train bench
 tests ala-bench:runtime bench/tests # proves the runtime path works without PyTorch
 tests ala-bench:train bench/tests   # includes the NumPy against PyTorch parity tests
+for directory in runtime/tests training/tests; do
+  tests ala-bench:runtime "$directory" # torch tests skip here
+  tests ala-bench:train "$directory"
+done
 
 echo "ci: all checks passed"
