@@ -80,7 +80,24 @@ przy podobnym odejściu obu runtime’ów float32 od float64. Spadek wyniku przy
 | 60 | 71 | 1,9 | 2,2 | 1,4 |
 
 Mediany 10 seedów. Czas CPU obejmuje aktualizacje, bez generowania danych. Pamięć inferencji (32–33 MiB) to szczyt
-całego procesu ewaluacji, wspólnego dla wszystkich agentów, więc osobnej pamięci na agenta nie znamy (A9 spełnione
-częściowo). Pomiar przy 8 równoległych przebiegach i innych zadaniach na maszynie to nie benchmark; czas decyzji z
+całego procesu ewaluacji, wspólnego dla wszystkich agentów. Osobno, po jednym agencie w procesie (`val`, opóźnienie
+60, 500 epizodów, 3 powtórzenia; [skrypt i wynik](lab-004/a9-memory-20261207.tar.xz)): losowy, reaktywny i skryptowa
+pamięć 31–32 MiB, GRU 33 MiB. Dominuje interpreter z NumPy. Pomiar przy 8 równoległych przebiegach i innych zadaniach na maszynie to nie benchmark; czas decyzji z
 LAB-002 (29 µs) mierzono w izolacji i inną pętlą. Pomiar w spokojnym oknie pozostaje do zrobienia.
 
+## Przegląd zasadności (#34)
+
+1. **Twierdzenie:** GRU 64 uczona nadzorowanie utrzymuje jedną z czterech wskazówek (2 bity) przez 20 i 60
+   ticków. Nie mówi o pojemności, planowaniu ani uczeniu w trakcie życia.
+2. **Skróty:** wskazówka zawsze na ticku 0, pytanie na końcu; sieć może korzystać z pozycji i zerowego stanu
+   początkowego. Sonda na losowej sieci pokazuje, że opóźnienie 5 częściowo rozwiązuje się samo.
+3. **Kontrole:** skryptowa pamięć jednej wskazówki (górna granica) i agent losowy.
+4. **Trudność: sufit.** Wszystkie seedy 1,000, więc zadanie nie porównuje architektur. H3 na E1 będzie „nie
+   dotyczy”, czyli nierozstrzygnięte.
+5. **Uczciwość:** stały budżet i hiperparametry; budżet 4000 wybrano po przesiewie na `val`.
+6. **Generalizacja:** inne opóźnienia tej samej rodziny; przy 90 widać pierwszy spadek.
+7. **Wyniki:** wyniki każdego seeda i krzywe w archiwum; bez porażek. Test uruchomiono raz; skrypt nie wykryłby
+   powtórnego uruchomienia do nowego katalogu, więc ta gwarancja opiera się na zapisie, nie na kodzie.
+8. **Mieszkańcy i koszt:** epizody z resetem stanu; nic o ciągłym działaniu. Koszt orientacyjny.
+9. **Następny test:** drabiny pojemności i zakłóceń (G-1), porównanie z pamięcią jawną na szczeblu, na którym GRU
+   spada.
