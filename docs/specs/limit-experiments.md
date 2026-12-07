@@ -36,12 +36,14 @@ znormalizowanego raportujemy surową skuteczność. Szczebel z przewagą najleps
 Zawsze pokazujemy całą krzywą. Wynik niemonotoniczny (spadek i powrót) jest oznaczany i wyjaśniany, a nie
 wygładzany.
 
-**Budżet czy architektura.** Spadek sam nie dowodzi granicy modelu. Mnożnik budżetu (×4) i szczeble, na
-których działa (pierwszy za `D80` oraz `D50`), są zapisane przed kalibracją. Przed testem rejestracja mówi,
-czy ramię ×4 wchodzi do testu i na których szczeblach; po zobaczeniu wyników testu nic się nie dokłada. Dla RL
-na tych samych szczeblach działa też trening nadzorowany tej samej sieci. Wniosek: „nie nauczył się w
-budżecie”, „nie umie się nauczyć tą metodą” albo „nie osiągnięto w żadnym wariancie”. Żaden z nich nie jest
-dowodem, że architektura tego nie potrafi w zasadzie.
+**Budżet czy architektura.** Spadek sam nie dowodzi granicy modelu. Przed kalibracją zapisujemy regułę:
+×4 oznacza cztery razy więcej aktualizacji i epizodów treningowych (te same jednostki dla RL i nadzoru), a
+dostają ją pierwszy szczebel za `D80` oraz `D50`. Gdy takiego szczebla nie ma (`D80` na szczycie albo brak
+`D50`), zastępuje go najwyższy kalibrowany. Konkretne, wspólne dla architektur szczeble wynikają z reguły po
+kalibracji i są wpisane do rejestracji przed testem; po wynikach testu nic się nie dokłada. Dla RL na tych
+samych szczeblach działa też trening nadzorowany tej samej sieci. Wniosek: „nie nauczył się w budżecie”, „nie
+umie się nauczyć tą metodą” albo „nie osiągnięto w żadnym wariancie”. Żaden z nich nie jest dowodem, że
+architektura tego nie potrafi w zasadzie.
 
 **Uczciwe porównanie.** Te same obserwacje, przestrzeń akcji, liczba epizodów i aktualizacji. Tyle samo prób
 strojenia dla każdej architektury (np. trzy wartości kroku uczenia, wybór na `val`). Uczenie nadzorowane i RL
@@ -60,27 +62,45 @@ dodać. Nowe zadania to osobna, wersjonowana rodzina: E1 się nie zmienia.
 2. **Pilot wydajności** przed macierzą: GRU 64, najłatwiejszy i najtrudniejszy planowany szczebel, jeden
    proces, czas CPU i szczytowy RSS. Z niego powstaje zapisany szacunek kosztu. Macierz, która nie mieści się
    w limicie, nie rusza bez decyzji właściciela.
+   Przed uruchomieniem każdego następnego rozmiaru i ramienia (32, 128, 256, RL, ×4) oraz każdego szczebla
+   trudniejszego niż pilotowany robimy taki sam pomiar i uzupełniamy szacunek. Pomiary czasu mają własne okno,
+   w którym nic innego nie liczy, także LAB-006.
 3. Kalibracja: tylko `train` i `val`, 3 seedy, najpierw GRU 64. Idziemy w górę do dwóch kolejnych
    szczebli poniżej 0,5. Pozostałe rozmiary (32, 128, 256) dostają potem tylko interesujący odcinek trudności,
    rozszerzany o szczebel, gdy któryś nie ma w nim swojego `D80` lub `D50`.
-4. Przypadki bez granicy:
+4. Przypadki bez granicy. To decyzje z przesiewu (3 seedy, `val`): sterują doborem szczebli i w raporcie są
+   oznaczone jako **niepotwierdzone**. Twierdzenie o architekturze wymaga testu z co najmniej 10 seedami.
 
    | Co wyszło | Co robimy |
    |---|---|
-   | najwyższy szczebel nadal ≥ 0,8 (sufit) | dokładamy trudniejsze aż do limitu; potem `D80` ≥ ostatni szczebel, `D50` „nie osiągnięto” |
-   | wynik utknął między 0,5 a 0,8 | jak wyżej; `D80` istnieje lub nie, `D50` „nie osiągnięto” |
-   | już pierwszy szczebel < 0,8 | schodzimy na łatwiejsze szczeble zapasowe, aż pojawi się ≥ 0,8 |
-   | wszystkie szczeble porażka, także zapasowe (podłoga) | stop; sprawdzamy kontrole i potok treningiem nadzorowanym; ta architektura nie ma granicy na tej osi |
-   | wszystkie architektury w suficie albo na podłodze | nie rejestrujemy testu porównawczego; opisujemy wynik i proponujemy jakościowo inne zadanie |
+   | sufit: najtrudniejszy szczebel nadal ≥ 0,8 | dokładamy trudniejsze aż do limitu; potem `D80` ≥ ostatni szczebel, `D50` „nie osiągnięto” |
+   | wynik utknął między 0,5 a 0,8 | `D80` bierzemy z niższych szczebli (może go nie być); idziemy w górę szukać `D50`, do limitu |
+   | najłatwiejszy planowany szczebel < 0,8 | schodzimy po łatwiejszych zapasowych, aż pojawi się ≥ 0,8 albo skończą się; w górę idziemy niezależnie od tego, aż do `D50` |
+   | podłoga: także najłatwiejszy zapasowy < 0,5 | stop; sprawdzamy kontrole i potok treningiem nadzorowanym; granicy tej architektury nie wyznaczamy |
+   | wszystkie porównywane architektury w suficie albo na podłodze | nie rejestrujemy testu porównawczego; wynik opisujemy jako niepotwierdzony i proponujemy jakościowo inne zadanie |
 
 5. Szczeble testowe wynikają z reguły, nie z wyboru po obejrzeniu wyników: ciągły odcinek od dolnego do
    górnego końca plus łatwy punkt kontrolny, ten sam dla porównywanych architektur. Dolny koniec to najniższy
-   `D80` wśród nich, a gdy któraś go nie ma, najłatwiejszy kalibrowany szczebel. Górny koniec to najwyższy
-   `D50`, a gdy któraś go nie ma, najwyższy kalibrowany szczebel. Gdy odcinek nie mieści się w limicie czasu,
-   bierzemy co drugi szczebel, zachowując oba końce.
+   `D80` wśród nich, a gdy któraś go nie ma, najłatwiejszy kalibrowany szczebel. Górny koniec to drugi
+   szczebel pary wyznaczającej najwyższe `D50`, a gdy któraś go nie ma, najwyższy kalibrowany szczebel. Gdy
+   odcinek nie mieści się w limicie czasu, bierzemy co drugi szczebel, zachowując oba końce.
 6. Rejestracja: pytanie, próg, pełna drabina z kalibracji, szczeble testowe, ramię ×4, świeży blok `test`,
    co najmniej 10 seedów, mediana i przedział bootstrap 95 %. Dopiero potem test. Kalibracja nie jest cytowana
    jako wynik.
+
+## Kontrole według osi
+
+Rozmiary (liczba stanów, `K` miejsc, budżet węzłów) są wpisane przed kalibracją.
+
+| Oś | Automat stanowy | Jawna pamięć | Gdzie ma się łamać | Zadanie |
+|---|---|---|---|---|
+| pojemność | pamięta jedną ostatnią parę | `K` miejsc, `K` = 4 | powyżej `K` par | G-1 |
+| retencja | zatrzask na wskazówce | jedno miejsce | nie łamie się z samym opóźnieniem: pokazuje, że długość nie wymaga pojemności; łamie się przy drugim zadaniu w przerwie | G-1 |
+| zakłócenia | zatrzask na pierwszej fladze | `K` miejsc, zapis na fladze | fałszywa flaga i przekłamania | G-1 |
+| planowanie | podążanie wzdłuż ściany | mapa i przeszukiwanie z limitem węzłów | zależności i limit węzłów | przy LAB-009 |
+| adaptacja | „zostań po nagrodzie, zmień po porażce” | okno ostatnich `K` prób | nagroda losowo błędna, reguły z kontekstem | przy LAB-008 |
+
+Generalizacja używa kontroli osi, z której pochodzi model.
 
 ## Sześć osi
 
@@ -202,7 +222,7 @@ To nie zastępuje pilota wydajności z punktu 2.
 
 | Krok | Treść |
 |---|---|
-| G-1 | rodzina zadań pamięci (pary, nadpisanie, szum), automat stanowy, jawna pamięć i testy przecieków |
+| G-1 | rodzina zadań pamięci (pary, opóźnienie, nadpisanie, szum), automaty stanowe, jawna pamięć i testy przecieków |
 | G-2 | parametryzacja rozmiaru GRU i liczby wejść/wyjść w treningu i eksporcie |
 | G-3 | runner drabiny: pilot wydajności, szczeble, reguła stopu i przypadki bez granicy, `D80`/`D50`, koszt |
 | G-4 | kalibracja fali 1 na `val`, raport, zamrożenie, wpisy eksperymentów |
