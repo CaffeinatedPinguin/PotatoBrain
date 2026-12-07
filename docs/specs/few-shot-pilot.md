@@ -1,72 +1,93 @@
 # Pilot: uczenie z niewielu doświadczeń (one-shot / few-shot)
 
-Status: **propozycja**, czeka na akceptację właściciela. Przesiew na `val`, bez wpisu `EXP`, wyników nie cytujemy.
-Łączy drabinę G-1–G-4 z protokołami LAB-008 ([#11](https://github.com/CaffeinatedPinguin/PotatoBrain/issues/11));
-nie zastępuje ich kryteriów. Bez świata.
+Status: **zaakceptowany przez właściciela 2026-12-07** (z poprawkami, które są tu wpisane); rusza po krzywej
+pojemności G-4. Przesiew na `val` (3 seedy), bez wpisu `EXP`; to nie jest dowód. Limit 3 godzin zegarowych.
+Wykorzystuje G-1–G-4 i jest pierwszym kawałkiem LAB-008
+([#11](https://github.com/CaffeinatedPinguin/PotatoBrain/issues/11)); nie zastępuje jego kryteriów.
 
 ## Pytanie
 
-Czy po jednym doświadczeniu z nieznanym obiektem mieszkaniec podejmie później dobrą decyzję i nie straci przy tym
-tego, co wiedział wcześniej, bez resetu stanu?
+Czy po niewielu doświadczeniach z nieznanym obiektem mieszkaniec podejmie później dobrą decyzję i nie straci
+wcześniejszej wiedzy, bez resetu stanu? Co daje do tego pamięć jawna, aktualizacja wag i powtórki?
 
 ## Zadanie
 
-Strumień bez resetu: obiekt → konsekwencja (która z 4 akcji jest dla niego dobra), potem dystraktory i pytania.
+Strumień bez resetu: obiekt → doświadczenie → dystraktory → następne obiekty. Obiekt to losowy kod 16-bitowy,
+nie stały klucz; kody `train`, `val`, `test` są rozłączne. Dobra akcja (1 z 4) jest losowana dla strumienia.
 
-- Obiekt to losowy kod binarny (16 bitów), a nie jeden z 32 stałych kluczy. Kody `train` i `val` są rozłączne.
-- Dobra akcja jest losowana dla każdego strumienia, więc nie wynika z żadnej reguły o obiekcie.
-- Każdy wariant dostaje te same obserwacje i konsekwencje, w tej samej kolejności.
+Dwa tryby, ten sam generator:
+- **pokazana odpowiedź** (test pamięci): doświadczenie podaje dobrą akcję;
+- **tylko konsekwencje:** mieszkaniec sam wybiera akcję i dostaje nagrodę 0/1 za tę jedną. Sieć przewiduje nagrodę
+  akcji; trening i uczenie online używają wyłącznie nagrody za wybraną akcję. Mały zakres: 1 i 4 obiekty.
 
-| Co rozdzielamy | Pomiar |
+### Pytania nie uczą
+
+Każde pytanie jest zadawane **kopii** mieszkańca (stan, wagi, optymalizator, pamięć), którą potem wyrzucamy: bez
+nagrody, gradientu i zapisu. Test: strumień z pytaniami i bez nich kończy się bit w bit tym samym stanem.
+
+## Wyniki, osobno (bez łączenia w jedną liczbę)
+
+| Wynik | Pomiar |
 |---|---|
-| ogólny mechanizm zapamiętywania | trening na `train`, potem sprawdzian na nieznanych kodach |
-| zapamiętanie po jednym doświadczeniu | pytanie zaraz po jedynej ekspozycji |
-| użycie w decyzji | po przerwie wybór: który z dwóch obiektów daje wskazany skutek (losowo 0,5) |
-| trwała aktualizacja | zmiana skutku jednego obiektu: nowa odpowiedź i stare obiekty bez zmian |
+| zapamiętanie | pytanie o akcję dla obiektu zaraz po jego ostatnim doświadczeniu |
+| wykorzystanie | wybór z dwóch obiektów (niżej), po przerwie |
+| aktualizacja | jeden obiekt zmienia dobrą akcję: pytanie o nową |
+| zapominanie | te same stare obiekty: wynik przed i po późniejszych doświadczeniach (oraz przed i po aktualizacji) |
 
-Dwie krzywe, każda dla 1, 2, 4, 8, 16, 32, 64: (a) **powtórzenia** tego samego nowego obiektu, (b) **obciążenie**,
-czyli liczba różnych obiektów od początku strumienia (osobno: ostatni, losowy, pierwszy).
+**Wybór z dwóch:** pytanie podaje akcję `v`, potem kolejno dwa **widziane** obiekty; trzeba wskazać pierwszy albo
+drugi. Dokładnie jeden ma dobrą akcję `v`. Obiekty i `v` losowane, poprawna pozycja po równo. Poziom losowy 0,5;
+kontrola „wskaż nowszy” też musi dać 0,5. Wymaga co najmniej dwóch obiektów o różnych akcjach, więc od 4 obiektów;
+tylko w trybie z pokazaną odpowiedzią. Trening sieci zawiera takie pytania na kodach `train`.
 
 ## Warianty
 
-| Wariant | Co się uczy w trakcie życia | Uwagi |
+| Wariant | W trakcie życia | Co izoluje |
 |---|---|---|
-| Z: GRU 64 zamrożona | tylko stan | ten sam punkt startowy co O |
-| O: GRU 64 online | wagi, po jednym kroku gradientu na doświadczenie, bez bufora powtórek | krok uczenia: 3 wartości, wybór na `val` |
-| M: pamięć jawna | nic; zapis po konsekwencji, odczyt najbliższego kodu, `K` = 16 | bez sieci; na czystych kodach do `K` dobra z konstrukcji |
-| H: hybryda | wagi online + pamięć `K` = 16, powtórki tylko z własnej pamięci | czy wagi utrwalają to, co pamięć wyrzuca |
+| Z: GRU 64 zamrożona | stan | punkt odniesienia |
+| ZM: GRU zamrożona + pamięć 16 | stan, pamięć | ZM − Z: sama pamięć |
+| O: GRU online | stan, wagi (jeden krok na doświadczenie, bez powtórek) | O − Z: same aktualizacje wag |
+| H: online + pamięć 16 + powtórki z własnej pamięci | wszystko | H − ZM: wagi z powtórkami |
+| M: sama pamięć 16, reguła | pamięć | silna kontrola; na czystych kodach dobra z konstrukcji |
 
-Kontrole: losowy (0,25), pełny magazyn (1,0), pytanie o obiekt nigdy niepokazany i strumień z przetasowanymi
-konsekwencjami (oba muszą dać poziom losowy).
+Jeśli H różni się od ZM o co najmniej 0,2, dokładamy H bez powtórek, żeby oddzielić powtórki od aktualizacji.
 
-## Zakres i koszt
+**Pojemność a mechanizm (pamięć 16):** do 16 obiektów porażka nie wynika z pojemności. Przy 64 wynik jest podany
+osobno dla obiektów obecnych w pamięci i wyrzuconych, a ta sama wytrenowana sieć jest oceniona także z pamięcią 64
+(bez treningu). Poprawa przy 64 miejscach = ograniczenie pojemności; brak = ograniczenie mechanizmu.
 
-- Nowy kod: generator strumienia z wieloma pytaniami (`lab/`, wzorem G-1), pamięć adresowana podobieństwem i
-  ocena z aktualizacją online (`training/`, na bazie trenera drabiny). Szacunek: ok. 500 linii, 3 zadania workerów.
-  Tablica indeksowana kluczem z drabiny się tu nie nadaje: to gotowa reguła o znanych obiektach.
-- Obliczenia (szacunek, do potwierdzenia pilotem kosztu): 6 treningów (Z i H, 3 seedy) po 15–25 min, ocena online
-  ok. 20 min; razem poniżej 2 godzin zegarowych na Ryzenie. Limit: 3 godziny.
-- Najpierw pilot kosztu: jeden proces, najkrótszy i najdłuższy strumień.
+## Skoki
 
-## Kryteria akceptacji (zapisane przed uruchomieniem)
+Najpierw 1, 4, 16, 64 dla dwóch osi: liczba różnych obiektów oraz liczba powtórzeń przy 4 obiektach (przy jednym
+obiekcie wystarczy stałe przesunięcie wyjścia, więc nic by to nie mówiło). 2, 8, 32 tylko tam, gdzie warianty różnią
+się o co najmniej 0,2. Trening na 1–16 obiektach; 64 to wyjście poza trening i tak jest opisane.
 
-Wynik znormalizowany `(skuteczność − losowy) / (1 − losowy)`, 3 seedy, `val`.
+## Punkt odniesienia
 
-1. **Poprawność:** obie kontrole bez informacji w granicach ±0,1 od 0; pełny magazyn 1,0.
-2. **Mechanizm:** wariant z wynikiem < 0,8 po jednym doświadczeniu przy jednym obiekcie (po treningu) ma „nie
-   nauczył się mechanizmu w budżecie”; dalszych wniosków o nim nie wyciągamy (nie dotyczy O: patrz punkt 3).
-3. **One-shot / few-shot:** najmniejsza liczba powtórzeń z wynikiem ≥ 0,8; brak = „> 64”.
-4. **Decyzja:** ≥ 0,8 w pytaniu o wybór.
-5. **Aktualizacja:** nowy skutek ≥ 0,8 **i** spadek na niezmienionych obiektach ≤ 0,1.
-6. **Rozstrzygalność:** pilot jest użyteczny, gdy warianty różnią się o ≥ 0,2 w co najmniej dwóch punktach. Wszystkie
-   w suficie albo na podłodze: zmieniamy jeden czynnik (przekłamane bity w pytaniu albo więcej obiektów), bez
-   dużej macierzy.
+- Pokazana odpowiedź: `(skuteczność − 0,25) / 0,75`; dla wyboru `(skuteczność − 0,5) / 0,5`.
+- Tylko konsekwencje: najlepszy agent **z tą samą historią** (zna dobrą akcję, jeśli ją nagrodzono, inaczej wybiera
+  spośród niewypróbowanych). Wynik: `(skuteczność − 0,25) / (granica z historii − 0,25)`. Osobno podajemy jakość
+  eksploracji: granicę z własnej historii wobec optymalnej (po 1, 2, 3 próbach: 0,5, 0,75, 1,0).
+
+Kontrole: losowy, pełny magazyn, ostatnia konsekwencja, pytanie o obiekt nigdy niepokazany i przetasowane
+konsekwencje (dwie ostatnie muszą dać poziom losowy).
+
+## Progi
+
+- Poprawność: kontrole bez informacji w ±0,1 od zera; pytania nie zmieniają mieszkańca.
+- Zdolność jest, gdy dany wynik ≥ 0,8 w 3 z 3 seedów; zapominanie: spadek ≤ 0,1.
+- Z albo ZM poniżej 0,8 już przy najłatwiejszym punkcie: „nie nauczył się w budżecie”, bez dalszych wniosków.
+- Przesiew rozstrzyga, gdy warianty różnią się o ≥ 0,2 w co najmniej dwóch punktach; inaczej zmieniamy jeden czynnik.
+
+## Koszt i cięcia
+
+Sieci: Z i ZM, dwa tryby, 3 seedy = 12 treningów; O i H startują z ich wag. Szacunek poniżej 2 godzin, najpierw pilot
+kosztu. Krok uczenia online: 3 wartości na osobnym bloku `val`, wynik mierzony na innym.
+Przy przekroczeniu tniemy w kolejności: H bez powtórek, punkty zagęszczające, H w trybie konsekwencji. Seedów,
+kontroli i izolacji pytań nie tniemy.
 
 ## Przegląd metodologiczny (przed)
 
-- Pokaże: uczenie skojarzeń z nowymi obiektami z jednej rodziny. Nie pokaże uczenia nowych umiejętności ani życia
-  przez długi czas.
-- Konsekwencja wprost podaje dobrą akcję. Uczenie z samej nagrody 0/1 (trzeba próbować) to następny krok, w LAB-008.
-- M ma przewagę z konstrukcji; wyznacza koszt i sufit, nie „inteligencję”.
-- H wykonuje więcej obliczeń na doświadczenie; raportujemy CPU, pamięć i µs na decyzję obok skuteczności.
-- Budżet strojenia: po 3 próby dla O i H. Z i M nie są strojone.
+- Pokaże: uczenie skojarzeń z nowymi obiektami z jednej rodziny. Nie pokaże uczenia nowych umiejętności ani
+  trwałości przez długie życie.
+- M i pełny magazyn mają przewagę z konstrukcji; wyznaczają koszt i granicę.
+- H liczy więcej na doświadczenie; CPU, pamięć i µs na decyzję raportujemy obok skuteczności.
