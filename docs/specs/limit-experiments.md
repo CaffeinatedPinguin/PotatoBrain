@@ -263,6 +263,18 @@ Później: opóźnienia dłuższe niż treningowe oraz porównanie treningu na s
 zmiennych. Punkt wyjścia z EXP-001 (opisowy): przy opóźnieniu 90 modele trenowane na 20 mają medianę 0,83
 (przedział 0,66–1,00).
 
+### Dlaczego RL przy dłuższych opóźnieniach wypadł lepiej (pytanie właściciela)
+
+Obserwacja z EXP-001 i EXP-002 (jeden zestaw hiperparametrów, zadanie w suficie): przy opóźnieniu 60 RL doszedł do
+0,95 po medianie 650 aktualizacji wobec około 1825 przy uczeniu nadzorowanym; modele trenowane na 20 miały przy 90
+medianę 1,000 wobec 0,831; różnice PyTorch–NumPy były mniejsze (najwyżej 1,0e-5 wobec 3,9e-3 przy 60).
+
+To nie jest ranking metod. Kandydaci na przyczynę, żaden niesprawdzony: dodatkowa funkcja wartości (sygnał na każdym
+ticku), premia za entropię (mniejsze wagi, łagodniejsza rekurencja), brak strojenia kroku uczenia, który mógł
+szkodzić nadzorowi, oraz dynamika wytrenowanej rekurencji (np. wartości własne i saturacja bramek). Rozstrzygałyby
+ablacje: nadzór z premią za entropię albo głową wartości, RL bez nich, kilka kroków uczenia dla obu, pomiar
+wzmacniania zaburzeń. Bez osobnego dużego eksperymentu; wracamy do pytania, gdy pojawi się szczebel różnicujący.
+
 ### Stabilność numeryczna przy ciągłym działaniu (propozycja testu)
 
 Pytanie: skąd biorą się różnice PyTorch–NumPy i jaki mają wpływ na skuteczność. Nie wymagamy identycznych decyzji
