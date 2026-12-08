@@ -101,6 +101,9 @@ tylko wiedzy nadal aktualnej. Pilot ma krótkie przerwy, więc nie mierzy retenc
 
 ## Koszt i cięcia
 
+Budżet treningu mechanizmu, ustalony przed przebiegiem: 4000 aktualizacji po 32 strumienie, lr 0,01, ocena co 500 na 200
+strumieniach `val`; limit 30 CPU-minut na seed i wariant.
+
 Sieci: Z i ZM, dwa tryby, 3 seedy = 12 treningów; O i H startują z ich wag. Szacunek poniżej 2 godzin, najpierw pilot
 kosztu. Krok uczenia online: 3 wartości na osobnym bloku `val`, wynik mierzony na innym.
 Przy przekroczeniu tniemy w kolejności: punkty zagęszczające, HW, H w trybie konsekwencji. Seedów,
