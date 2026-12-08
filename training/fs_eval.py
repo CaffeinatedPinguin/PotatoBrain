@@ -141,8 +141,9 @@ def _measure(args):
             updates += outcome["updates"]
             ticks += outcome["ticks"]
             if args.mode == "reward":
-                bound_sum += _bound(outcome["history"], stream.codes)
-                optimal_sum += OPTIMAL.get(repetitions, 1.0)
+                # Both sums are per object, like the count they are divided by.
+                bound_sum += _bound(outcome["history"], stream.codes) * len(stream.codes)
+                optimal_sum += OPTIMAL.get(repetitions, 1.0) * len(stream.codes)
                 code_count += len(stream.codes)
         bound_history = bound_sum / code_count if code_count else None
         entry = {metric: (hits[metric] / counts[metric] if counts[metric] else None)

@@ -108,5 +108,19 @@ class FsEvalTest(unittest.TestCase):
                 self.assertNotIn("Traceback", stderr.getvalue())
 
 
+
+
+class RewardBoundTest(unittest.TestCase):
+    def test_bounds_are_per_object_with_several_objects(self) -> None:
+        with tempfile.TemporaryDirectory() as name:
+            out = Path(name) / "m.json"
+            self.assertEqual(fs_eval.main([
+                "--mode", "reward", "--variant", "m", "--block", "measure", "--streams", "20",
+                "--configs", "o4r4", "--out", str(out)]), 0)
+            entry = json.loads(out.read_text(encoding="utf-8"))["results"]["o4r4"]
+        self.assertEqual((entry["bound_history"], entry["bound_optimal"]), (1.0, 1.0))
+        self.assertAlmostEqual(entry["normalized"]["retention"], 1.0)
+
+
 if __name__ == "__main__":
     unittest.main()
