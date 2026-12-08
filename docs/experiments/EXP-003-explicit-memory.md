@@ -1,6 +1,6 @@
 # EXP-003: explicit memory next to the GRU
 
-- Status: planned
+- Status: run complete, 5b export check failed for one seed
 - Hypothesis: H3
 - Date registered: 2026-12-07
 
@@ -45,5 +45,17 @@ As in EXP-001.
 - Next discriminating test: a G-1 rung on which the GRU drops (proposed to the owner after calibration).
 
 ## Result
+Run on 2026-12-08 at commit `4b8c8e0`; raw runs: [archive](../results/lab-006/exp003-test-20261208.tar.xz).
+
+- 5a: 10 of 10 seeds score 1.000; no decision disagreement between the NumPy export and PyTorch.
+- 5b: median 1.000; 9 seeds score 1.000. Seed 100 scores 0.629 and **fails the export check** (ADR 0008): 2 of 2000
+  decisions differ, largest output difference 1.6. The cause is not yet diagnosed. Nothing was rerun.
+- The official summary refuses a test set with a decision disagreement, so none was written.
+- Memory reset and swap leave the answers of the 1.000 runs unchanged: the GRU state alone is enough there.
+
 ## Verdict
+H3 not applicable by its own rule (EXP-001 GRU median 1.000 at delay 60). The export check of 5b is not passed;
+how to close it is an owner decision.
+
 ## Limits
+Saturated task, one delay; says nothing about the value of the memory.
