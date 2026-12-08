@@ -207,6 +207,7 @@ def _measure(args: argparse.Namespace) -> tuple[dict, dict]:
             "stop_at_target": bool(args.stop_at_target),
         },
         "parameters": _parameter_count(weights),
+        "trained_parameters": _parameter_count(weights),
         "state_bytes": 4 * args.hidden,
         "effective_threads": effective_threads,
         "init_weights_sha256": _weights_sha256(weights),

@@ -2,11 +2,12 @@
 
 from __future__ import annotations
 
+import math
+
 import numpy as np
 
 HIDDEN = 64
 ALLOWED_HIDDEN = (32, 64, 128, 256)
-BOUND = 1.0 / 8.0
 
 
 def _positive(value: int, name: str) -> int:
@@ -22,14 +23,20 @@ def _hidden(value: int) -> int:
     return int(value)
 
 
+def _bound(hidden: int) -> float:
+    """The ``torch.nn.GRU`` default init range ``1 / sqrt(hidden)``."""
+    return 1.0 / math.sqrt(hidden)
+
+
 def init_weights(seed: int, inputs: int, outputs: int, hidden: int = HIDDEN) -> dict:
-    """Uniform(-1/8, 1/8) weights for the six arrays of one GRU policy."""
+    """Uniform(-1/sqrt(hidden), 1/sqrt(hidden)) weights for the six arrays of one GRU policy."""
     inputs, outputs = _positive(inputs, "inputs"), _positive(outputs, "outputs")
     hidden = _hidden(hidden)
+    bound = _bound(hidden)
     rng = np.random.default_rng(seed)
 
     def uniform(*shape: int) -> np.ndarray:
-        return rng.uniform(-BOUND, BOUND, shape).astype(np.float32)
+        return rng.uniform(-bound, bound, shape).astype(np.float32)
 
     gate = 3 * hidden
     return {

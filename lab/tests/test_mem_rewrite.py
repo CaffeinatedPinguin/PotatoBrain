@@ -7,6 +7,7 @@ kept and rewritten groups separately.
 
 from __future__ import annotations
 
+import tempfile
 import unittest
 
 from lab.mem import MemoryTask
@@ -37,12 +38,14 @@ class RewriteQueryTest(unittest.TestCase):
         self.assertIsNone(scores["rewritten"])
         self.assertEqual(scores["kept"], 1.0)
 
-    def test_test_split_needs_allow_test(self) -> None:
+    def test_test_split_needs_a_registered_experiment(self) -> None:
         self.assertRaises(ValueError, evaluate_by_rewrite, OVERWRITE_TASK, FullStore(), "test", 2)
         self.assertRaises(ValueError, evaluate_by_rewrite, OVERWRITE_TASK, FullStore(), "nope", 2)
-        self.assertEqual(
-            evaluate_by_rewrite(OVERWRITE_TASK, FullStore(), "test", 2, allow_test=True)["all"], 1.0
-        )
+        with tempfile.TemporaryDirectory() as directory:
+            open(directory + "/EXP-000-rewrite.md", "w", encoding="utf-8").close()
+            self.assertEqual(evaluate_by_rewrite(
+                OVERWRITE_TASK, FullStore(), "test", 2, "EXP-000", experiments_dir=directory
+            )["all"], 1.0)
 
 
 if __name__ == "__main__":

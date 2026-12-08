@@ -14,14 +14,15 @@ from runtime import checkpoint
 KEYS = checkpoint.KEYS
 
 
-def weights(inputs: int = 6, outputs: int = 4, seed: int = 0) -> dict:
+def weights(inputs: int = 6, outputs: int = 4, hidden: int = 64, seed: int = 0) -> dict:
     rng = np.random.default_rng(seed)
+    gate = 3 * hidden
     shapes = {
-        "weight_ih": (192, inputs),
-        "weight_hh": (192, 64),
-        "bias_ih": (192,),
-        "bias_hh": (192,),
-        "weight_out": (outputs, 64),
+        "weight_ih": (gate, inputs),
+        "weight_hh": (gate, hidden),
+        "bias_ih": (gate,),
+        "bias_hh": (gate,),
+        "weight_out": (outputs, hidden),
         "bias_out": (outputs,),
     }
     return {key: rng.uniform(-0.3, 0.3, shape).astype(np.float32) for key, shape in shapes.items()}
@@ -71,6 +72,22 @@ class CheckpointTest(unittest.TestCase):
             },
         )
 
+    def test_roundtrip_every_allowed_hidden_size(self) -> None:
+        for hidden in (32, 128, 256):
+            with self.subTest(hidden=hidden):
+                data = weights(6, 4, hidden, seed=hidden)
+                path = self.tmp / f"model-h{hidden}.ckpt"
+                checkpoint.save(path, data)
+                loaded = checkpoint.load(path)
+                self.assertEqual(set(loaded), set(KEYS))
+                for key in KEYS:
+                    np.testing.assert_array_equal(loaded[key], data[key])
+                    self.assertEqual(loaded[key].dtype, np.float32)
+                    self.assertEqual(loaded[key].shape, data[key].shape)
+                with np.load(path, allow_pickle=False) as archive:
+                    meta = json.loads(str(archive["meta"]))
+                self.assertEqual(meta["hidden"], hidden)
+
     def test_save_rejects_bad_weights(self) -> None:
         good = weights()
         cases = {
@@ -113,7 +130,7 @@ class CheckpointTest(unittest.TestCase):
             "version": {**meta, "version": 2},
             "dtype": {**meta, "dtype": "float64"},
             "gates": {**meta, "gate_order": ["z", "r", "n"]},
-            "hidden": {**meta, "hidden": 32},
+            "hidden": {**meta, "hidden": 48},
             "inputs": {**meta, "inputs": 7},
             "outputs": {**meta, "outputs": 5},
             "reset": {**meta, "reset": "random"},

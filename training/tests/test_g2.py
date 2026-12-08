@@ -20,6 +20,8 @@ except ImportError:  # runtime image: torch is training-only
     HAVE_TORCH = False
 
 SIZES = (32, 64, 128, 256)
+# SHA-256 of ``init.init_weights(0, 6, 4)`` recorded before the 1/sqrt(hidden) change.
+INIT_SHA_64 = "b1724e78c23c14918d7854055e27c9c65a77ddf80b038665c4a2db4fac26e92a"
 
 
 def parameters(hidden: int, inputs: int = 6, outputs: int = 4) -> int:
@@ -28,6 +30,20 @@ def parameters(hidden: int, inputs: int = 6, outputs: int = 4) -> int:
 
 
 class InitHiddenTest(unittest.TestCase):
+    def test_bounds_follow_one_over_sqrt_hidden(self) -> None:
+        for hidden in SIZES:
+            bound = 1.0 / np.sqrt(hidden)
+            data = init.init_weights(3, 6, 4, hidden)
+            largest = max(float(np.abs(value).max()) for value in data.values())
+            for key, value in data.items():
+                self.assertLessEqual(float(np.abs(value).max()), bound, key)
+            self.assertGreater(largest, 0.9 * bound)
+            if hidden < 64:
+                self.assertGreater(largest, 0.125)
+
+    def test_hidden64_matches_the_recorded_hash(self) -> None:
+        self.assertEqual(run._weights_sha256(init.init_weights(0, 6, 4)), INIT_SHA_64)
+
     def test_sizes_default_and_refusals(self) -> None:
         for hidden in SIZES:
             data = init.init_weights(0, 6, 4, hidden)
@@ -69,8 +85,8 @@ class TrainingExportTest(unittest.TestCase):
                     "--val-episodes", "4", "--threads", "1", "--out", str(out)]), 0)
                 manifest = json.loads((out / "manifest.json").read_text(encoding="utf-8"))
                 self.assertEqual((manifest["config"]["hidden"], manifest["state_bytes"],
-                                  manifest["parameters"]),
-                                 (hidden, 4 * hidden, parameters(hidden)))
+                                  manifest["parameters"], manifest["trained_parameters"]),
+                                 (hidden, 4 * hidden, parameters(hidden), parameters(hidden)))
                 weights = checkpoint.load(out / "checkpoint.npz")
                 self.assertEqual(policy.Policy(weights).start(2).shape, (2, hidden))
                 self.assertEqual(model.from_weights(weights).gru.hidden_size, hidden)
@@ -99,6 +115,19 @@ class TrainingExportTest(unittest.TestCase):
                               manifest["parameters"]), (32, 128, parameters(32)))
             self.assertEqual(policy.load_policy(out / "checkpoint.npz").hidden, 32)
 
+    def test_rl_trained_parameters_include_the_value_head(self) -> None:
+        with tempfile.TemporaryDirectory() as name:
+            for hidden in (64, 128):
+                out = pathlib.Path(name) / f"h{hidden}"
+                self.assertEqual(rl_run.main([
+                    "--task", "e2", "--delay", "0", "--hidden", str(hidden), "--updates", "1",
+                    "--batch", "2", "--eval-every", "1", "--val-episodes", "2", "--threads", "1",
+                    "--out", str(out)]), 0)
+                manifest = json.loads((out / "manifest.json").read_text(encoding="utf-8"))
+                self.assertEqual(manifest["parameters"], parameters(hidden))
+                self.assertEqual(manifest["trained_parameters"],
+                                 manifest["parameters"] + hidden + 1)
+
 
 class SummaryHiddenTest(unittest.TestCase):
     def test_test_split_refuses_another_hidden_size(self) -> None:
@@ -114,6 +143,34 @@ class SummaryHiddenTest(unittest.TestCase):
             self.assertNotEqual(code, 0)
             self.assertIn("config.hidden 32 is not 64", stderr)
             self.assertFalse(out.exists() or document.exists())
+
+    def test_every_split_refuses_mixed_hidden_sizes(self) -> None:
+        for split in ("val", "test"):
+            with self.subTest(split=split), tempfile.TemporaryDirectory() as name:
+                root = pathlib.Path(name) / "runs"
+                root.mkdir()
+                matrix(root, BASE, split=split)
+                path = root / "supervised-d20-s100" / "manifest.json"
+                manifest = json.loads(path.read_text(encoding="utf-8"))
+                manifest["config"]["hidden"] = 128
+                path.write_text(json.dumps(manifest), encoding="utf-8")
+                code, _, out, document, stderr = summarize([root], split)
+                self.assertNotEqual(code, 0)
+                self.assertIn("config.hidden differs", stderr)
+                self.assertFalse(out.exists() or document.exists())
+
+    def test_missing_hidden_counts_as_64(self) -> None:
+        with tempfile.TemporaryDirectory() as name:
+            root = pathlib.Path(name) / "runs"
+            root.mkdir()
+            matrix(root, BASE, split="val")
+            path = root / "supervised-d20-s100" / "manifest.json"
+            manifest = json.loads(path.read_text(encoding="utf-8"))
+            del manifest["config"]["hidden"]
+            path.write_text(json.dumps(manifest), encoding="utf-8")
+            code, _, _, document, stderr = summarize([root], "val")
+            self.assertEqual(code, 0, stderr)
+            self.assertTrue(document.exists())
 
 
 if __name__ == "__main__":

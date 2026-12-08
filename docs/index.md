@@ -9,6 +9,7 @@
 | [specs/acceptance.md](specs/acceptance.md) | M1 acceptance criteria and thresholds |
 | [specs/backlog-m1.md](specs/backlog-m1.md) | M1 tasks |
 | [specs/limit-experiments.md](specs/limit-experiments.md) | proposed capability-limit experiments (M1 and M1.5) |
+| [specs/research-priorities.md](specs/research-priorities.md) | proposed priorities by information value |
 | [tasks/lab-001.md](tasks/lab-001.md) | the first implementation task |
 | [architecture/overview.md](architecture/overview.md) | target boundaries and invariants |
 | [decisions/README.md](decisions/README.md) | decision records |
@@ -21,4 +22,5 @@
 | [results/lab-004-supervised-memory.md](results/lab-004-supervised-memory.md) | EXP-001: supervised GRU 64 on E1 |
 | [results/lab-007-grid-controls.md](results/lab-007-grid-controls.md) | grid environments, controls, EXP-004 and EXP-005 |
 | [results/lab-005-rl-pilot.md](results/lab-005-rl-pilot.md) | RL training cost pilot |
+| [results/lab-005-rl-exp002.md](results/lab-005-rl-exp002.md) | EXP-002: RL from random weights on E1 |
 | [results/lab-005-e2b-pilot.md](results/lab-005-e2b-pilot.md) | E2b pilot: many decisions against one delayed decision |

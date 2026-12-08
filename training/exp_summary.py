@@ -299,6 +299,9 @@ def validate(runs: list[Run], split: str, require_rl: bool = False) -> list[str]
                             if run.probe and run.probe.get("image")}
             if len(probe_images) > 1:
                 problems.append(f"{method}: probe images differ")
+    hiddens = {json.dumps(_config(run).get("hidden", 64)) for run in runs}
+    if len(hiddens) > 1:
+        problems.append(f"config.hidden differs between runs: {sorted(hiddens)}")
     if split == "test":
         counts: dict[tuple, int] = {}
         for run in runs:

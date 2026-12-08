@@ -1,6 +1,6 @@
 # EXP-002: RL from random weights against supervised training
 
-- Status: planned
+- Status: done
 - Hypothesis: H2
 - Date registered: 2026-12-07
 
@@ -43,7 +43,19 @@ hypothesis, threshold, setup or seed.
 - Next discriminating test: an environment where earlier actions change later states.
 
 ## Result
+
+Commit `bb55de7`, clean tree. RL median normalized score 1.000 with interval 1.000-1.000 at delays 5, 20 and
+60; zero export disagreements, largest difference 1.03e-5. Tables, learning speed and cost:
+[report](../results/lab-005-rl-exp002.md).
+
 ## Verdict
+
+H2 rejected. The task is saturated for both methods, so it does not rank them by final score.
+
 ## Limits
 E1 gives one decision with the cue shown on the first tick. It may not isolate credit assignment, so a
 rejection says RL learns this task, not that RL learns delayed credit in general.
+
+## Research validity (after)
+
+See [the report](../results/lab-005-rl-exp002.md#przegląd-zasadności-34).
