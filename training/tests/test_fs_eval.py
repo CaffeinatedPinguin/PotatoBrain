@@ -110,6 +110,7 @@ class FsEvalTest(unittest.TestCase):
 
 
 
+@unittest.skipUnless(HAVE_TORCH, "torch is installed only in the training image")
 class RewardBoundTest(unittest.TestCase):
     def test_bounds_are_per_object_with_several_objects(self) -> None:
         with tempfile.TemporaryDirectory() as name:
