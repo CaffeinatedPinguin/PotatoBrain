@@ -109,6 +109,12 @@ kosztu. Krok uczenia online: 3 wartości na osobnym bloku `val`, wynik mierzony 
 Przy przekroczeniu tniemy w kolejności: punkty zagęszczające, HW, H w trybie konsekwencji. Seedów,
 kontroli i izolacji pytań nie tniemy.
 
+## Ocena, ustalone przed przebiegiem
+
+Krok uczenia online z {0,003; 0,03; 0,3} osobno dla O, HW, H i trybu: seed 0, blok `tune`, 20 strumieni; wybór po
+średniej znormalizowanej retencji (pokazana odpowiedź: o4r1, o16r1, o4r16; nagroda: o4r4, o4r16). Pomiar: blok
+`measure`, 50 strumieni, 3 seedy; H z 4 powtórkami na doświadczenie; 64 miejsca bez treningu dla ZM i M przy 64 obiektach.
+
 ## Przegląd metodologiczny (przed)
 
 - Pokaże: uczenie skojarzeń z nowymi obiektami z jednej rodziny. Nie pokaże uczenia nowych umiejętności ani
