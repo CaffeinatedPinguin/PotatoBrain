@@ -9,7 +9,9 @@
 | [specs/acceptance.md](specs/acceptance.md) | M1 acceptance criteria and thresholds |
 | [specs/backlog-m1.md](specs/backlog-m1.md) | M1 tasks |
 | [specs/limit-experiments.md](specs/limit-experiments.md) | proposed capability-limit experiments (M1 and M1.5) |
+| [results/few-shot-pilot.md](results/few-shot-pilot.md) | one-shot / few-shot screening results (not citable) |
 | [specs/research-priorities.md](specs/research-priorities.md) | proposed priorities by information value |
+| [specs/few-shot-pilot.md](specs/few-shot-pilot.md) | proposed one-shot / few-shot learning pilot |
 | [tasks/lab-001.md](tasks/lab-001.md) | the first implementation task |
 | [architecture/overview.md](architecture/overview.md) | target boundaries and invariants |
 | [decisions/README.md](decisions/README.md) | decision records |
