@@ -11,8 +11,9 @@ from pathlib import Path
 import torch
 
 from lab.env import derive_seed
-from lab.fewshot import ACTIONS, FewShotTask
+from lab.fewshot import FewShotTask
 from lab.fewshot_agents import SlotStore
+from lab.fewshot_eval import best_bound
 from training import fs_data, fs_model, fs_online
 
 FIRST = {"measure": 0, "tune": 1_000_000}
@@ -87,21 +88,11 @@ def _load_checkpoint(path, variant, mode, slots):
     return net.eval()
 
 
-def _bound(history, codes):
-    total = 0.0
-    for code in codes:
-        outcomes = history.get(code, ())
-        total += (1.0 if any(reward == 1 for _, reward in outcomes) else
-                  1.0 / max(1, ACTIONS - len({a for a, _ in outcomes})))
-    return total / len(codes) if codes else 0.0
-
-
-def _normalized(metric, value, mode, bound):
+def _normalized(metric, value, bound):
     if value is None or metric == "unseen":
         return None
     if metric == "choice":
         return (value - 0.5) / 0.5
-    bound = 1.0 if mode == "shown" else bound
     return None if bound is None or bound - 0.25 < 0.2 else (value - 0.25) / (bound - 0.25)
 
 
@@ -116,23 +107,33 @@ def _measure(args):
         hits, counts = {}, {}
         groups = {"memory": [0, 0], "evicted": [0, 0]}
         bound_sum = optimal_sum = code_count = 0.0
-        experiences = replays = updates = ticks = cpu = 0.0
+        bound_sums = {metric: 0.0 for metric in fs_online.METRICS}
+        bound_counts = dict.fromkeys(fs_online.METRICS, 0)
+        experiences = replays = updates = ticks = cpu = evaluation_cpu = 0.0
         for index in range(args.streams):
             stream = fs_data.stream(task, "val", first + index)
             layout = fs_data.linearize(stream, args.mode)
-            started = time.process_time()
+            resident = None
+            if args.variant != "m":
+                started = time.process_time()
+                resident = copy.deepcopy(template)
+                evaluation_cpu += time.process_time() - started
             if args.variant == "m":
-                outcome = fs_online.play_store(SlotStore(args.slots, first + index), layout, args.mode)
+                outcome = fs_online.play_store(SlotStore(args.slots, first + index), layout,
+                                               args.mode)
             else:
                 outcome = fs_online.play(
-                    copy.deepcopy(template), layout, args.mode,
+                    resident, layout, args.mode,
                     lr=args.lr if args.variant in fs_online.ONLINE else None,
                     replays=args.replays if args.variant == "h" else 0,
                     replay_rng=random.Random(derive_seed("fs-replay", "val", first + index)))
-            cpu += time.process_time() - started
+            cpu += outcome["cpu_life"]
+            evaluation_cpu += outcome["cpu_eval"]
             for metric in fs_online.METRICS:
                 hits[metric] = hits.get(metric, 0) + outcome["hits"].get(metric, 0)
                 counts[metric] = counts.get(metric, 0) + outcome["counts"].get(metric, 0)
+                bound_sums[metric] += outcome["bound_sums"].get(metric, 0.0)
+                bound_counts[metric] += outcome["bound_counts"].get(metric, 0)
             for group in groups:
                 groups[group][0] += outcome["groups"][group][0]
                 groups[group][1] += outcome["groups"][group][1]
@@ -142,14 +143,17 @@ def _measure(args):
             ticks += outcome["ticks"]
             if args.mode == "reward":
                 # Both sums are per object, like the count they are divided by.
-                bound_sum += _bound(outcome["history"], stream.codes) * len(stream.codes)
+                bound_sum += sum(best_bound(outcome["history"], code)
+                                 for code in stream.codes)
                 optimal_sum += OPTIMAL.get(repetitions, 1.0) * len(stream.codes)
                 code_count += len(stream.codes)
         bound_history = bound_sum / code_count if code_count else None
         entry = {metric: (hits[metric] / counts[metric] if counts[metric] else None)
                  for metric in fs_online.METRICS}
-        entry["normalized"] = {metric: _normalized(metric, entry[metric], args.mode,
-                                                   bound_history)
+        entry["bound"] = {metric: (bound_sums[metric] / bound_counts[metric]
+                                   if bound_counts[metric] else None)
+                          for metric in fs_online.METRICS}
+        entry["normalized"] = {metric: _normalized(metric, entry[metric], entry["bound"][metric])
                                for metric in fs_online.METRICS}
         memory = args.variant in fs_online.WITH_MEMORY
         inside, evicted = groups["memory"], groups["evicted"]
@@ -163,9 +167,10 @@ def _measure(args):
             "real_experiences": experiences / args.streams,
             "replays": replays / args.streams,
             "weight_updates": updates / args.streams,
-            "cpu_us_per_tick": cpu / ticks * 1e6 if ticks else None,
-            "cpu_ms_per_experience": cpu / experiences * 1e3 if experiences else None,
-            "cpu_s": cpu,
+            "life_us_per_tick": cpu / ticks * 1e6 if ticks else None,
+            "life_ms_per_experience": cpu / experiences * 1e3 if experiences else None,
+            "life_cpu_s": cpu,
+            "evaluation_cpu_s": evaluation_cpu,
         }
         results[name] = entry
     config = {"mode": args.mode, "variant": args.variant, "block": args.block,
