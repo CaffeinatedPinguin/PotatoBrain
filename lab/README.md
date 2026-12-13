@@ -111,6 +111,32 @@ controls, not against the random agent.
 At `pairs=1` the first/last/frequent controls score 1.0. That is a retention control point, not a
 capacity test: with one pair every positional and single-pair shortcut still has the answer.
 
+## Skill acquisition (S0/S1)
+
+`lab.skill` is a world of 8-bit items with hidden one-bit rules; `lab.skill_agents`, `skill_model`
+and `skill_tasks` hold the observation-only controls, the S1 feature model and the verified tasks.
+
+```sh
+python -m lab.skill_eval --split val --worlds 3 --tasks 32 --depths 2,4,8 \
+  --practice 0,64,512 --agents random,table,history,greedy --seeds 0,1,2 \
+  --commit "$(git rev-parse HEAD)" --dirty no --image python:3.13.18-slim \
+  --out lab/runs/skill.json
+```
+
+`results` has one row per `(depth, practice, seed, agent)` with `planner` and planner-only `nodes`
+(`null` for `random`/`greedy`); `summary` holds the per-seed `solved_median`, the `normalized`
+fraction over the `history` reference, `beats_reference` (`random` and `history` excluded) and a
+`ceiling` flag
+when the reference is at 1.0; `cells_beaten` lists the cells someone beat. `history` is a
+family-aware reference (it uses `condition != target` and distinct targets), while `model` is the
+general learner, so `normalized` measures recovery of that reference, not general intelligence.
+`manifest` records `commit`, `dirty`, `image` and the Python version; `peak_rss_kib` covers the
+whole process (measured after the task checks), and `cpu_us_per_act`/`cpu_us_per_observe` matter
+only off a shared CI. `task_checks` reports the `chain_lengths` min/max over every shortest path,
+the share of tasks with min chain equal to the depth, and the `random_walk_control` (seed from the
+split, world and task position, so a task keeps its stream when `--tasks` or `--worlds` changes), `greedy_true` (oracle with the
+hidden rules, not an agent) and `fixed_ops` controls. `test` is refused: no S0/S1 experiment is registered.
+
 ## Manifest
 
 The output JSON has exactly these fields: `commit`, `dirty`, `image`, `experiment`, `python`,

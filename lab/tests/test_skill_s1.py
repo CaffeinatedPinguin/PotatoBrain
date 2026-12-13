@@ -3,10 +3,12 @@
 from __future__ import annotations
 
 import random
-import time
 import unittest
 
+from lab import skill_tasks
 from lab.skill import OPS, Item, World, items, practice_items, world
+from lab.skill_agent import MAX_NODES
+from lab.skill_agents import TableAgent
 from lab.skill_model import FeatureModelAgent
 
 
@@ -54,6 +56,20 @@ class GeneralizationTest(unittest.TestCase):
         self.assertGreater(scores[-1], baseline + 0.3)
         self.assertGreater(scores[-1], scores[0] + 0.05)
         self.assertGreaterEqual(scores[-1], scores[-2])
+        table_correct = table_total = 0
+        for index in (0, 1, 2):
+            hidden = world("val", index)
+            table = TableAgent(0)
+            for item in sorted(practice_items("val", index)):
+                for op in range(OPS):
+                    table.observe(item, op, hidden.apply(item, op))
+            for item in items():
+                if item in practice_items("val", index):
+                    continue
+                for op in range(OPS):
+                    table_total += 1
+                    table_correct += int(table.predict(item, op) == hidden.apply(item, op))
+        self.assertGreater(scores[-1], table_correct / table_total + 0.3)
 
 
 class ContractTest(unittest.TestCase):
@@ -136,9 +152,48 @@ class OutsideFamilyTest(unittest.TestCase):
 
 
 class CostTest(unittest.TestCase):
-    def test_full_planning_budget_is_fast(self) -> None:
-        agent = _train(0, 256)
-        start, goal = items()[3], tuple(2 for _ in items()[3])
-        began = time.perf_counter()
-        self.assertIsNone(agent.plan(start, goal))
-        self.assertLess(time.perf_counter() - began, 0.1)
+    def test_planning_work_is_counted_in_predict_calls(self) -> None:
+        hidden, agent = world("val", 0), _PredictCounter(0)
+        pairs = [(item, op) for item in sorted(practice_items("val", 0)) for op in range(OPS)]
+        random.Random(7000).shuffle(pairs)
+        for item, op in pairs:
+            agent.observe(item, op, hidden.apply(item, op))
+        task = skill_tasks.tasks("val", 0, 4, 1)[0]
+        path = agent.plan(task.start, task.goal)
+        self.assertIsNotNone(path)
+        self.assertEqual(len(path), 4)
+        self.assertGreater(agent.calls, 0)
+        self.assertLessEqual(agent.calls, MAX_NODES * OPS)
+
+
+class WidthTest(unittest.TestCase):
+    def test_growing_width_does_not_reuse_narrow_trees(self) -> None:
+        agent = FeatureModelAgent(0)
+        agent.observe((0, 0, 0, 0), 0, (1, 0, 0, 0))
+
+        def rule(item: Item) -> Item:
+            return _flip(item, 0) if item[1] == 0 else item
+
+        for item in items():
+            if item[0] == 0:
+                agent.observe(item, 0, rule(item))
+        probe = next(item for item in items() if item[0] == 1 and item[1] == 0)
+        prediction = agent.predict(probe, 0)
+        self.assertEqual(prediction, rule(probe))
+
+    def test_narrow_item_after_a_wide_one_does_not_pollute_the_samples(self) -> None:
+        agent = FeatureModelAgent(0)
+        agent.observe((0,) * 8, 0, (1,) + (0,) * 7)
+        agent.observe((0, 0, 0, 0), 1, (1, 0, 0, 0))
+        self.assertEqual(agent.predict((0, 0, 0, 0), 1), (1, 0, 0, 0))
+        self.assertIsNone(agent.predict(items()[1], 1))
+
+
+class _PredictCounter(FeatureModelAgent):
+    def __init__(self, seed: int = 0) -> None:
+        super().__init__(seed)
+        self.calls = 0
+
+    def predict(self, item: Item, op: int) -> Item | None:
+        self.calls += 1
+        return super().predict(item, op)

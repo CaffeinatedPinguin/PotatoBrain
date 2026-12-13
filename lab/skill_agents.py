@@ -4,8 +4,9 @@ from __future__ import annotations
 
 import random
 
-from lab.skill import BITS, OPS
+from lab.skill import BITS, OPS, Item
 from lab.skill_agent import PlanningAgent
+from lab.skill_model import FeatureModelAgent
 
 
 def _hamming(left, right):
@@ -85,25 +86,53 @@ class TableAgent(_CountingPlanner):
 
 
 class HistoryAgent(_CountingPlanner):
-    """Every ``(condition, value, target)`` rule consistent with the observations, with no
-    assumption of one rule per target bit; it predicts only when all of them agree."""
+    """The strongest reference here that uses only observations plus the facts of this family.
 
-    RULES = tuple((c, v, t) for c in range(BITS) for v in (0, 1) for t in range(BITS))
+    Family knowledge (nothing else): a rule is ``(condition, value, target)`` with
+    ``condition != target``, and the operations have pairwise different target bits (the targets
+    are a permutation). A single changed bit pins the target; a quiet step removes candidates whose
+    condition matches it. A target pinned for one operation is removed from every other operation
+    until nothing changes; this propagates pinned targets (injectivity), not a full
+    permutation/Hall search. ``predict`` answers only when every surviving rule agrees, so it never
+    predicts wrongly; without a plan it tries the untried operation with the most candidates left.
+    """
+
+    RULES = tuple((c, v, t) for c in range(BITS) for v in (0, 1) for t in range(BITS) if c != t)
 
     def __init__(self, seed=0):
         super().__init__(seed)
         self._rules = {op: self.RULES for op in range(OPS)}
 
+    def _eliminate(self):
+        """Remove targets pinned by one operation from every other operation's candidates."""
+        while True:
+            owned = {}
+            for op, rules in self._rules.items():
+                targets = {rule[2] for rule in rules}
+                if len(targets) == 1:
+                    owned[op] = targets.pop()
+            removed = False
+            for op, rules in self._rules.items():
+                banned = {target for other, target in owned.items() if other != op}
+                if banned:
+                    kept = tuple(rule for rule in rules if rule[2] not in banned)
+                    if len(kept) != len(rules):
+                        self._rules[op], removed = kept, True
+            if not removed:
+                return
+
     def observe(self, item, op, result):
         super().observe(item, op, result)
         changed = [bit for bit in range(BITS) if item[bit] != result[bit]]
+        rules = self._rules[op]
         if len(changed) > 1:
             self._rules[op] = ()
         elif changed:
-            self._rules[op] = tuple(r for r in self._rules[op]
-                                    if r[2] == changed[0] and item[r[0]] == r[1])
+            target = changed[0]
+            self._rules[op] = tuple(r for r in rules if r[2] == target and item[r[0]] == r[1])
         else:
-            self._rules[op] = tuple(r for r in self._rules[op] if item[r[0]] != r[1])
+            self._rules[op] = tuple(r for r in rules if item[r[0]] != r[1])
+        self._eliminate()
 
     def predict(self, item, op):
         self._expand(item)
@@ -122,6 +151,20 @@ class HistoryAgent(_CountingPlanner):
         target = fired.pop()
         return item[:target] + (1 - item[target],) + item[target + 1:]
 
+    def _explore(self, item):
+        untried = [op for op in range(OPS) if (item, op) not in self.tried]
+        if not untried:
+            return self.rng.choice(list(range(OPS)))
+        return max(untried, key=lambda op: (len(self._rules[op]), -op))
+
+
+class ModelAgent(FeatureModelAgent, _CountingPlanner):
+    """The S1 feature model with the same node counting as the other planners."""
+
+    def predict(self, item: Item, op: int) -> Item | None:
+        self._expand(item)
+        return super().predict(item, op)
+
 
 AGENTS = {"random": RandomAgent, "greedy": GreedyAgent, "table": TableAgent,
-          "history": HistoryAgent}
+          "history": HistoryAgent, "model": ModelAgent}

@@ -6,7 +6,7 @@ import random
 
 from lab.skill import OPS, Item
 
-MAX_NODES = 256  # one node per expanded item; the same budget for every agent
+MAX_NODES = 256  # the whole 8-bit state space (2 ** 8); the planning budget is an S2 topic
 
 
 class PlanningAgent:
@@ -27,7 +27,12 @@ class PlanningAgent:
         self.tried.add((item, op))
 
     def plan(self, item: Item, goal: Item) -> list[int] | None:
-        """Shortest predicted operation list from ``item`` to ``goal`` within the node budget."""
+        """Shortest predicted operation list from ``item`` to ``goal`` within the node budget.
+
+        ``[]`` when the item already is the goal; no prediction is consulted then.
+        """
+        if item == goal:
+            return []
         paths: dict[Item, list[int]] = {item: []}
         queue = [item]
         for expanded, node in enumerate(queue):
@@ -43,9 +48,14 @@ class PlanningAgent:
                 queue.append(result)
         return None
 
-    def act(self, item: Item, goal: Item) -> int:
-        path = self.plan(item, goal)
-        if path:
-            return path[0]
+    def _explore(self, item: Item) -> int:
+        """Operation to try when no plan exists; subclasses prefer informative pairs."""
         untried = [op for op in range(OPS) if (item, op) not in self.tried]
         return self.rng.choice(untried or list(range(OPS)))
+
+    def act(self, item: Item, goal: Item) -> int:
+        """First operation of the plan, else an exploratory one; 0 at the goal, without planning."""
+        if item == goal:
+            return 0
+        path = self.plan(item, goal)
+        return path[0] if path else self._explore(item)

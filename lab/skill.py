@@ -2,8 +2,9 @@
 
 Operation ``op`` flips bit ``target`` of an item when its bit ``condition`` equals ``value``
 and otherwise changes nothing. Each bit is the target of exactly one operation, so flips can
-undo each other and chains arise; agents are not told this. The world and the items derive
-from ``(split, index)``; agents see items and the results of operations, never the rules.
+undo each other and chains arise; the general agents are not told this. The world and the items
+derive from ``(split, index)``; agents see items and the results of operations, never the rules.
+A family-aware reference (``HistoryAgent``) is allowed to assume the one-target-per-bit structure.
 """
 
 from __future__ import annotations

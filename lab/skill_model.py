@@ -80,10 +80,15 @@ class FeatureModelAgent(PlanningAgent):
 
     def observe(self, item: Item, op: int, result: Item) -> None:
         super().observe(item, op, result)
-        self._width = max(self._width, len(item))
+        if len(item) > self._width:
+            self._width = len(item)
+            self._trees.clear()
+            self._flips.clear()  # narrower samples cannot inform a wider item
         self._results.setdefault(op, {})[item] = result
-        self._flips.setdefault(op, {})[item] = tuple(int(a != b) for a, b in zip(item, result))
-        self._dirty.add(op)
+        if len(item) == self._width:
+            self._flips.setdefault(op, {})[item] = tuple(
+                int(a != b) for a, b in zip(item, result))
+            self._dirty.add(op)
 
     def predict(self, item: Item, op: int) -> Item | None:
         results = self._results.get(op)
@@ -91,11 +96,12 @@ class FeatureModelAgent(PlanningAgent):
             return None
         if item in results:
             return results[item]
-        if len(results) < self.confidence or len(item) != self._width:
+        flips = self._flips.get(op)
+        if len(item) != self._width or flips is None or len(flips) < self.confidence:
             return None
         if op in self._dirty or op not in self._trees:
             self._trees[op] = tuple(
-                _build([(sample, bool(flips[j])) for sample, flips in self._flips[op].items()],
+                _build([(sample, bool(item_flips[j])) for sample, item_flips in flips.items()],
                        tuple(range(self._width)))
                 for j in range(self._width))
             self._dirty.discard(op)
