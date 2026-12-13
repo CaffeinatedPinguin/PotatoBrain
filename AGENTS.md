@@ -38,6 +38,16 @@ Set by the owner on 2026-12-07: stop collecting more 100 % results that add no k
 - Spot low-value experiments yourself and propose a smaller or different scope.
 - This never edits a registered protocol and never drops a mandatory M1 criterion.
 
+## Practical usefulness (mandatory)
+
+Set by the owner on 2026-12-08; targets, budgets and verdicts: `docs/specs/practical-limits.md`. Experience targets
+are comparison criteria, not hard limits on residents.
+
+- Judge architectures by what a resident reaches within experience, CPU and simulation-time limits, not by what
+  unlimited training could reach. Do not raise a budget until the score is high without a question written first.
+- Report apart: pre-life training of innate abilities, memorizing in life, learning skills in life. In life, count
+  real experiences, memory replays and weight updates separately.
+
 ## Research validity (mandatory)
 
 Before designing, running, reporting or reviewing any experiment or research task, read and answer
@@ -48,6 +58,18 @@ Before designing, running, reporting or reviewing any experiment or research tas
 - A ceiling or floor effect makes a comparison inconclusive; say so and propose the discriminating test.
 - Reviewers challenge the experimental design, not just the code and CI.
 - Never change a registered hypothesis, threshold or test block.
+
+## Keep research code small (mandatory)
+
+Set by the owner on 2026-12-13. KISS, YAGNI and DRY apply to experiment code too. The goal is to grow what the
+residents can do, not to keep polishing the laboratory.
+
+- Do not polish one-off experiment code that has answered its research question and will not be reused.
+- Fix only errors that affect the credibility of an important conclusion, future experiments, an architecture
+  choice or the target runtime. Document the other limitations.
+- Before every fix, in review too, ask: will it change our decision, make a result we need more credible or speed
+  up further research? If not, skip it.
+- Priority: S0/S1, knowledge transfer, skill composition, planning and generalization.
 
 ## Verify
 

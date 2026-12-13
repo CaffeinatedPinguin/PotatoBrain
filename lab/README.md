@@ -141,6 +141,17 @@ goal equals the depth, and the `random_walk_control` (seed from the
 split, world and task position, so a task keeps its stream when `--tasks` or `--worlds` changes), `greedy_true` (oracle with the
 hidden rules, not an agent) and `fixed_ops` controls. `test` is refused: no S0/S1 experiment is registered.
 
+## Few-shot pilot (fs1)
+
+`fewshot.FewShotTask(mode, objects, repetitions=1, update=False, shuffled=False, distractors=2, gap=4)`
+builds a deterministic stream (`stream(split, index).codes`) of 30-number observations: a 16-bit code,
+the action, the reward, a requested action and five flags. Codes belong to a split when
+`derive_seed("fewshot-code", code) % 3 == SPLITS.index(split)`. `shown` reveals the good action with
+reward 1; `reward` shows the agent's own action and reward; `shuffled` randomises the shown action and
+`update` (shown only) changes one object's good action. `fewshot_agents` has `RandomAgent`, `FullStore`,
+`SlotStore` and `LastConsequence`; `fewshot_eval.evaluate` returns the nine effectiveness keys and runs
+every question on `copy.deepcopy(agent)`; `test` needs an `EXP-NNN` entry.
+
 ## Manifest
 
 The output JSON has exactly these fields: `commit`, `dirty`, `image`, `experiment`, `python`,
