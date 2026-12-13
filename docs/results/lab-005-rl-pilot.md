@@ -1,8 +1,10 @@
 # LAB-005: pilot kosztu treningu RL
 
+> Archives were removed from the tree on 2026-12-13. They remain in Git history: `git show eea3ce5:<path> > <file>`.
+
 Pomiar z 2026-12-07, commit `c32187f` (czyste drzewo), Ryzen 3700X, Docker na WSL2, PyTorch 2.15.0+cpu,
 1 wątek na trening, tylko seedy `train` i `val`. Skrypt: `training/rl_pilot.sh`. Manifesty obu przebiegów:
-[rl-pilot-20261207.tar.xz](lab-005/rl-pilot-20261207.tar.xz).
+[rl-pilot-20261207.tar.xz](https://github.com/CaffeinatedPinguin/PotatoBrain/raw/eea3ce54da93b384faeca16f5dc9567aca2ebf49/docs/results/lab-005/rl-pilot-20261207.tar.xz).
 
 To pilot kosztu i uczalności, nie wynik EXP-002: 3 seedy, `val`, hiperparametry domyślne (lr 0,01,
 gamma 0,99, entropia 0,01, wartość 0,5, batch 64), bez strojenia.
@@ -65,7 +67,7 @@ eksperymentów to 8 treningów naraz.
 
 Commit `08711a5` (czyste drzewo), budżet ustalony przed startem: 5000 aktualizacji, 3 seedy,
 `val`, zatrzymanie przy 0,95, te same hiperparametry. Manifesty z pełnymi krzywymi:
-[rl-e1d60-20261207.tar.xz](lab-005/rl-e1d60-20261207.tar.xz).
+[rl-e1d60-20261207.tar.xz](https://github.com/CaffeinatedPinguin/PotatoBrain/raw/eea3ce54da93b384faeca16f5dc9567aca2ebf49/docs/results/lab-005/rl-e1d60-20261207.tar.xz).
 
 | aktualizacje | seed 0 | seed 1 | seed 2 |
 |---|---|---|---|
@@ -89,7 +91,7 @@ wytrenowane sieci spadają do 0,26 / 0,23 / 0,23, więc wskazówka nie przecieka
 Niezależne review wskazało, że flaga `is_first` w obserwacji E2 oznacza akurat istotny tick, a zadaniu nie
 jest potrzebna. Od commitu `809d8b4` obserwacja E2 jest taka sama na każdym ticku. Wszystkie pomiary E2
 wyżej powstały jeszcze z flagą. Powtórka uczalności (3 seedy, `val`, te same hiperparametry,
-[manifesty](lab-005/rl-e2-no-flag-20261207.tar.xz)):
+[manifesty](https://github.com/CaffeinatedPinguin/PotatoBrain/raw/eea3ce54da93b384faeca16f5dc9567aca2ebf49/docs/results/lab-005/rl-e2-no-flag-20261207.tar.xz)):
 
 | opóźnienie | aktualizacje do 0,95 | z flagą |
 |---|---|---|

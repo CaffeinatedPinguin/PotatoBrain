@@ -1,8 +1,10 @@
 # LAB-006: diagnosis of seed 100 (5b, delay 60)
 
+> Archives were removed from the tree on 2026-12-13. They remain in Git history: `git show eea3ce5:<path> > <file>`.
+
 2026-12-13. Exploratory, run after the registered EXP-003 result; no training and no change to the hypothesis,
 threshold or verdict. LAB-006 stays open. Tool: `training/mem_diag.py`; raw reports:
-[diagnosis-20261213.tar.xz](lab-006/diagnosis-20261213.tar.xz).
+[diagnosis-20261213.tar.xz](https://github.com/CaffeinatedPinguin/PotatoBrain/raw/eea3ce54da93b384faeca16f5dc9567aca2ebf49/docs/results/lab-006/diagnosis-20261213.tar.xz).
 
 ## Provenance
 

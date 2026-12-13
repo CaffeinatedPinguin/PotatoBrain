@@ -81,5 +81,5 @@ residents can do, not to keep polishing the laboratory.
 - Do not push or merge without the owner's OK.
 - Do not edit `LICENSE` or the owner's text in `docs/specs/vision.md`.
 - Do not tune on `test` seeds.
-- Do not commit experiment archives or results with local user names or private paths (check the file contents and the
-  tar owners). Do not rewrite Git history to remove already published data without the owner's OK.
+- Do not commit experiment archives (`.tar.xz` and the like). Commit the summary table, the command and a small
+  plain-text manifest; raw data stays out of Git. Keep local user names and private paths out of them. Do not rewrite Git history to remove already published data without the owner's OK.

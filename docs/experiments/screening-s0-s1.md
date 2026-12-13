@@ -1,9 +1,11 @@
 # S0/S1 screening: composed skills and reusing experience
 
+> Archives were removed from the tree on 2026-12-13. They remain in Git history: `git show eea3ce5:<path> > <file>`.
+
 `val` screening for candidate selection, not an experiment entry and not citable; no number here is a result.
 Run 2026-12-13, commit `6ae4360`, image `python:3.13.18-slim`, Python 3.13.18; the manifest's
 `dirty: no` is declared, not a git check; the command records current `HEAD` and dirty state, so check out
-`6f7c560` to reproduce (`6ae4360` is local and not published; `lab/` is identical at `6f7c560`); [archive](../results/skill/s0s1-val-20261213.tar.xz) (`s0s1-val.json`, 30 worlds, 10 tasks, seeds 0-2).
+`6f7c560` to reproduce (`6ae4360` is local and not published; `lab/` is identical at `6f7c560`); [archive](https://github.com/CaffeinatedPinguin/PotatoBrain/raw/eea3ce54da93b384faeca16f5dc9567aca2ebf49/docs/results/skill/s0s1-val-20261213.tar.xz) (`s0s1-val.json`, 30 worlds, 10 tasks, seeds 0-2).
 
 ```sh
 DIRTY=unknown

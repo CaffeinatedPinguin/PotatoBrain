@@ -1,7 +1,9 @@
 # Pilot one-shot / few-shot: wyniki przesiewu
 
+> Archives were removed from the tree on 2026-12-13. They remain in Git history: `git show eea3ce5:<path> > <file>`.
+
 2026-12-08. Przesiew: 3 seedy, `val`, 50 strumieni na punkt, bez wpisu `EXP`. **To nie jest dowód.** **Liczby poprawione 2026-12-13**, patrz [Korekta](#korekta-2026-12-13). Plan:
-[opis pilota](../specs/few-shot-pilot.md). Surowe wyniki i wagi: [archiwum](few-shot/pilot-20261208.tar.xz).
+[opis pilota](../specs/few-shot-pilot.md). Surowe wyniki i wagi: [archiwum](https://github.com/CaffeinatedPinguin/PotatoBrain/raw/eea3ce54da93b384faeca16f5dc9567aca2ebf49/docs/results/few-shot/pilot-20261208.tar.xz).
 
 Wynik: 0 = losowo, 1 = najlepsza decyzja możliwa z tej samej historii; mediana z 3 seedów, a przy wnioskach
 obok niej wartości per seed i kryterium 3/3. Tabele są w tej skali; surowo tylko tam, gdzie zaznaczono. Próg 0,8.
@@ -109,7 +111,7 @@ tryb nagrody policzono od nowa, razem z doborem kroku. Wyniki sprzed poprawki s�
 ## Korekta 2026-12-13
 
 Przegląd kodu znalazł błędy. Całość przeliczono tymi samymi wagami, na `val`, razem z doborem kroku
-([surowe wyniki i skrypty](few-shot/pilot-20261213-fixed.tar.xz), bez wag: są w archiwum z 2026-12-08).
+([surowe wyniki i skrypty](https://github.com/CaffeinatedPinguin/PotatoBrain/raw/eea3ce54da93b384faeca16f5dc9567aca2ebf49/docs/results/few-shot/pilot-20261213-fixed.tar.xz), bez wag: są w archiwum z 2026-12-08).
 
 - Krok uczenia HW i H czytał **pustą** pamięć, a powtórki H używały stanu innego doświadczenia.
 - Koszt życia zawierał koszt pytań ewaluacji; granica dla obiektu nigdy niepokazanego była za wysoka.

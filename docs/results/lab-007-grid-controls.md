@@ -1,9 +1,11 @@
 # LAB-007: siatki E3a i E3b, kontrole i test końcowy
 
+> Archives were removed from the tree on 2026-12-13. They remain in Git history: `git show eea3ce5:<path> > <file>`.
+
 2026-12-07, Ryzen 3700X, `python:3.13.18-slim`. Aktualny wynik:
 [EXP-005](../experiments/EXP-005-grid-controls-corner-view.md), commit testu `e4fcbd5` (czyste drzewo),
-epizody `test` 1000–1999. Manifesty: [test](lab-007/exp005-test-20261207.tar.xz),
-[walidacja](lab-007/grid-val-corner-20261207.tar.xz). Wcześniejszy
+epizody `test` 1000–1999. Manifesty: [test](https://github.com/CaffeinatedPinguin/PotatoBrain/raw/eea3ce54da93b384faeca16f5dc9567aca2ebf49/docs/results/lab-007/exp005-test-20261207.tar.xz),
+[walidacja](https://github.com/CaffeinatedPinguin/PotatoBrain/raw/eea3ce54da93b384faeca16f5dc9567aca2ebf49/docs/results/lab-007/grid-val-corner-20261207.tar.xz). Wcześniejszy
 [EXP-004](../experiments/EXP-004-grid-controls.md) (niepełna reguła zasłaniania) jest zachowany niżej.
 
 ## EXP-005: poprawiona reguła widzenia (1000 epizodów na komórkę)
@@ -52,7 +54,7 @@ zasłaniały. Znalazł to właściciel. Testy geometrii mają teraz ręcznie wyp
 
 ## EXP-004 (zastąpiony: niepełna reguła widzenia, commit `ea501b0`, epizody 0–999)
 
-Manifesty: [test](lab-007/exp004-test-20261207.tar.xz), [walidacja](lab-007/grid-val-20261207.tar.xz).
+Manifesty: [test](https://github.com/CaffeinatedPinguin/PotatoBrain/raw/eea3ce54da93b384faeca16f5dc9567aca2ebf49/docs/results/lab-007/exp004-test-20261207.tar.xz), [walidacja](https://github.com/CaffeinatedPinguin/PotatoBrain/raw/eea3ce54da93b384faeca16f5dc9567aca2ebf49/docs/results/lab-007/grid-val-20261207.tar.xz).
 
 ### Wynik testu (1000 epizodów na komórkę)
 

@@ -1,10 +1,12 @@
 # LAB-005: RL od losowych wag na E1 (EXP-002)
 
+> Archives were removed from the tree on 2026-12-13. They remain in Git history: `git show eea3ce5:<path> > <file>`.
+
 2026-12-07, Ryzen 3700X, CPU. Wpis: [EXP-002](../experiments/EXP-002-rl-from-scratch.md). Commit testu
 `bb55de7` (czyste drzewo; hash sprzed squash merge), ten sam co w [EXP-001](lab-004-supervised-memory.md). Ta sama
 sieć GRU 64, 10 seedów (100–109), 4000 aktualizacji po 64 epizody, 2000 epizodów `test`. Trener RL dostaje
 tylko nagrodę na końcu epizodu. Manifesty i wspólne podsumowanie:
-[exp002-test.tar.xz](lab-005/exp002-test-20261207.tar.xz).
+[exp002-test.tar.xz](https://github.com/CaffeinatedPinguin/PotatoBrain/raw/eea3ce54da93b384faeca16f5dc9567aca2ebf49/docs/results/lab-005/exp002-test-20261207.tar.xz).
 
 ## Wynik
 
@@ -45,7 +47,7 @@ Zero niezgodnych decyzji; największa różnica 1,03e-5, więc nic nie przekracz
 treningu na opóźnieniu 60 były przekroczenia; różnicy między metodami nie badaliśmy.
 
 Przy opóźnieniach niewidzianych (10, 40, 90) porównanie wykonano po teście na tych samych checkpointach,
-epizodach i commicie ([raporty](lab-005/exp002-unseen-parity-20261207.tar.xz)): zero niezgodnych decyzji,
+epizodach i commicie ([raporty](https://github.com/CaffeinatedPinguin/PotatoBrain/raw/eea3ce54da93b384faeca16f5dc9567aca2ebf49/docs/results/lab-005/exp002-unseen-parity-20261207.tar.xz)): zero niezgodnych decyzji,
 największa różnica 2,2e-5.
 
 ## Koszt (orientacyjnie)

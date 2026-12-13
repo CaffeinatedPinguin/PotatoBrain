@@ -1,5 +1,7 @@
 # EXP-003: explicit memory next to the GRU
 
+> Archives were removed from the tree on 2026-12-13. They remain in Git history: `git show eea3ce5:<path> > <file>`.
+
 - Status: run complete, 5b export check failed for one seed
 - Hypothesis: H3
 - Date registered: 2026-12-07
@@ -45,7 +47,7 @@ As in EXP-001.
 - Next discriminating test: a G-1 rung on which the GRU drops (proposed to the owner after calibration).
 
 ## Result
-Run on 2026-12-08 at commit `4b8c8e0`; raw runs: [archive](../results/lab-006/exp003-test-20261208.tar.xz).
+Run on 2026-12-08 at commit `4b8c8e0`; raw runs: [archive](https://github.com/CaffeinatedPinguin/PotatoBrain/raw/eea3ce54da93b384faeca16f5dc9567aca2ebf49/docs/results/lab-006/exp003-test-20261208.tar.xz).
 
 - 5a: 10 of 10 seeds score 1.000; no decision disagreement between the NumPy export and PyTorch.
 - 5b: median 1.000; 9 seeds score 1.000. Seed 100 scores 0.629 and **fails the export check** (ADR 0008): 2 of 2000

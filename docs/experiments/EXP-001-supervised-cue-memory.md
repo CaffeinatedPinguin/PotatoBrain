@@ -1,5 +1,7 @@
 # EXP-001: supervised GRU 64 holding a cue
 
+> Archives were removed from the tree on 2026-12-13. They remain in Git history: `git show eea3ce5:<path> > <file>`.
+
 - Status: done
 - Hypothesis: H1
 - Date registered: 2026-12-07
@@ -26,7 +28,7 @@ both delays are confirmed, rejected if either is rejected, otherwise inconclusiv
 
 Screening that chose the budget (`val`, seeds 0–2): with 2000 updates one of three delay-60 seeds
 did not learn (0.27); with 4000 all three reached 1.000. The owner approved 4000 before any `test` run. Screening manifests:
-[screening archive](../results/lab-004/screening-20261207.tar.xz).
+[screening archive](https://github.com/CaffeinatedPinguin/PotatoBrain/raw/eea3ce54da93b384faeca16f5dc9567aca2ebf49/docs/results/lab-004/screening-20261207.tar.xz).
 
 ## Seeds
 - Train: E1 `train`, episodes from seed × 10 000 000 (1 000 000 000 and up).
