@@ -84,9 +84,9 @@ Jakość eksploracji (najlepsza decyzja z własnej historii; optimum 1,00): Z ok
   psuło korzystanie z pamięci.
 - Kontrole z planu są niepełne i to luka, nie wyjątek: `RandomAgent`, `FullStore` i `LastConsequence` są w kodzie,
   ale w archiwum nie ma ich wyników; policzono tylko M i obiekt niepokazany. Dla `shuffled` granica 1,0 psuje
-  normalizację, lecz kontrola ma dać 0,25 **surowo**, więc da się ją zmierzyć bez normalizacji. Nie ma zgody
-  właściciela na cięcie kontroli, a raport nie twierdzi, że przesiew jest kompletny; przed PR potrzebny jest
-  przebieg albo pisemna zgoda właściciela.
+  normalizację, lecz kontrola ma dać 0,25 **surowo**, więc da się ją zmierzyć bez normalizacji. Właściciel
+  zaakceptował ten brak (2026-12-13) wyłącznie jako ograniczenie niepełnego przesiewu; przesiew nie jest
+  kompletny i nie będzie powtarzany.
 - Normalizacja używa średniej trafności i średniej granicy, a nie średniej `(trafienie − 0,25)/(granica − 0,25)`
   po pytaniach; wynik może się różnić (przykład: 0,33 vs −0,20), więc liczby znormalizowane są przybliżeniem,
   a próg 0,8 bez zmian.
@@ -96,8 +96,8 @@ Jakość eksploracji (najlepsza decyzja z własnej historii; optimum 1,00): Z ok
 - W trybie „tylko konsekwencje” **offline'owy trening Z i ZM** dostaje dodatkowo po jednym terminie 0/1 za
   losową akcję w każdym pytaniu poza `unseen`; to sygnał bandytowy spoza doświadczeń strumienia, a nie nagroda
   za wybraną akcję. O/HW/H startują z tych wag, a ich aktualizacje online używają tylko doświadczeń. To
-  odstępstwo od planu (spec: wyłącznie nagroda za wybraną akcję), utrzymane decyzją orkiestratora; wymaga
-  świadomej zgody właściciela.
+  odstępstwo od planu (spec: wyłącznie nagroda za wybraną akcję), zaakceptowane przez
+  właściciela (2026-12-13) wyłącznie jako ograniczenie niepełnego przesiewu, bez poprawek i powtórek.
 - Krótkie przerwy: nic o retencji w tickach. 3 seedy.
 
 ## Błędy znalezione przy przeglądzie
@@ -161,5 +161,5 @@ poniżej 0,2, więc bez wniosku). Wniosek o pamięci jawnej się nie zmienił. P
   (`curve`), których nie ma w archiwum poprawionym. Timeouty nie dotyczą: wszystkie przebiegi zmieściły się
   w limicie (ok. 26 + 25 min).
 - **8. Długie życie i koszt.** Krótkie przerwy, brak retencji w tickach; koszty CPU w sekcji Koszty.
-- **9. Następny test.** Dodać brakujące kontrole w obecnym zakresie. Usunięcie terminu `expected` z trybu
-  nagrody to **alternatywny przyszły eksperyment**, nie krok tego PR; wymaga zgody właściciela.
+- **9. Następny test.** Tego przesiewu nie powtarzamy (decyzja właściciela 2026-12-13); konsolidacja pozostaje
+  nierozstrzygnięta i wymaga osobnego eksperymentu.
