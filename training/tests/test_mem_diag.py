@@ -236,6 +236,20 @@ class DiagnosticTest(unittest.TestCase):
                          {"memory", "hidden", "output"})
         self.assertEqual(len(result["decision_changes_per_tick"]), x.shape[0])
 
+    def test_5b_numpy_reference_matches_runtime_and_torch_float64(self) -> None:
+        values = runtime_weights("5b", seed=4)
+        policy = memory.Policy(values)
+        x, _ = data.batch("val", 0, 4, 1)
+        base = mem_diag._run(policy, x)
+        direct = mem_diag._numpy_trace(values, "5b", x, np.float32)
+        for name, trace in (("output", base[0]), ("hidden", base[1]), ("memory", base[2]),
+                            ("gate", base[3])):
+            np.testing.assert_allclose(direct[name], trace, rtol=0, atol=1e-6)
+        reference = mem_diag._numpy_trace(values, "5b", x, np.float64)
+        torch64 = mem_diag._torch_trace(values, "5b", x, torch.float64)
+        for name in ("gate", "memory", "hidden", "output"):
+            np.testing.assert_allclose(reference[name], torch64[name], rtol=0, atol=1e-12)
+
     def test_reference_closer_uses_the_error_gap(self) -> None:
         targets = np.array([0, 0])
         reference = {"output": np.zeros((1, 2, 4), np.float32)}

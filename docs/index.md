@@ -20,7 +20,7 @@
 | [runbooks/lab-003-training.md](runbooks/lab-003-training.md) | how to run the training measurements |
 | [results/lab-003-training.md](results/lab-003-training.md) | measured training cost and checkpoint parity |
 | [results/lab-004-supervised-memory.md](results/lab-004-supervised-memory.md) | EXP-001: supervised GRU 64 on E1 |
-| [results/lab-006-diagnosis.md](results/lab-006-diagnosis.md) | why 5b seed 100 fails the export check; when memory is read |
+| [results/lab-006-diagnosis.md](results/lab-006-diagnosis.md) | exploratory diagnosis of the 5b seed 100 export difference; when memory is read |
 | [results/lab-007-grid-controls.md](results/lab-007-grid-controls.md) | grid environments, controls, EXP-004 and EXP-005 |
 | [results/lab-005-rl-pilot.md](results/lab-005-rl-pilot.md) | RL training cost pilot |
 | [results/lab-005-rl-exp002.md](results/lab-005-rl-exp002.md) | EXP-002: RL from random weights on E1 |
