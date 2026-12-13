@@ -43,7 +43,8 @@ Per seed (s0/s1/s2) i kryterium 3/3 dla punktów, na których opierają się wni
 
 **64 obiekty:** obiekty obecne w pamięci 1,00; wyrzucone 0,25 **surowo** = 0,00 w skali wyniku (losowo); całość
 0,24 w skali wyniku (surowo 0,43) [ZM; HW/H/M podobnie]. Ta sama sieć z 64 miejscami: 1,00.
-To ograniczenie **pojemności**, nie mechanizmu. Aktualizacje wag i powtórki nie uratowały wyrzuconych.
+To ograniczenie **pojemności**, nie mechanizmu. Aktualizacje wag nie uratowały wyrzuconych, a powtórki widzą
+tylko miejsca obecne w pamięci, więc nie mogły.
 
 ## Tylko konsekwencje (4 obiekty, retencja)
 
@@ -116,6 +117,29 @@ Przegląd kodu znalazł błędy. Całość przeliczono tymi samymi wagami, na `v
 
 Zmiana wniosku: przy samej nagrodzie HW i H **nie** są lepsze od ZM (0,88 i 0,87 wobec 0,92 przy 64 próbach; różnica
 poniżej 0,2, więc bez wniosku). Wniosek o pamięci jawnej się nie zmienił. Poprzednie liczby: historia tego pliku.
+
+## Replay and consolidation
+
+- Partly fixed before the 2026-12-13 run ([Korekta](#korekta-2026-12-13)): the HW/H update now reads the memory
+  (`fs_online.play` passes it to `_update`), and H replays with the state of the stored place (`snapshots[stored]`),
+  not another experience's. The earlier "replays from the state after the experience" fix was not enough: H used
+  another place's state until this run.
+- Still open: the memory view is not historical. `Memory.view` copies the current codes/values and filters by the
+  current tick (`fs_data.py`), and `write` overwrites the oldest slot; after the 17th code a replay loses what that
+  place saw, and the overwriting update loses the replaced entry (`write` runs before `_update`). H and HW rows at
+  64 objects with 16 slots stay affected; 4/16 objects have no eviction.
+- Invalidated: every HW and H row from the 2026-12-08 archive. Z, ZM and M do not update weights online; O updates
+  without a memory and does not replay, so the other rows stand.
+- Still open (`fs_online.play`): the draw is with replacement and includes the place just written, so H's four
+  replays may hit one place; only H replays, so HW → H does not isolate replay of older memories.
+- Still open: replays run only at a write tick, inside the online loop; no idle or offline phase, so nothing here
+  tests sleep-like consolidation.
+- Still open: `replay_rng` (`fs_eval.py`) is seeded from `val` and the stream index, not the run seed, so all three
+  seeds replay the same slot order.
+- Missing controls (see [Ograniczenia](#ograniczenia)): no `RandomAgent`, `FullStore`, `LastConsequence` or
+  `shuffled` results; `unseen` is noisy. Replay does not substitute for them.
+- **Consolidation: unresolved.** At 64 objects capacity confounds the comparison; with-replacement sampling
+  affects H alone; at 4/16 objects ZM, HW and H stay within 0.2. Needs a registered run, not this PR.
 
 ## Research validity (after)
 
