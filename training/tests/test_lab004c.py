@@ -68,14 +68,21 @@ def write_run(root: pathlib.Path, method: str, delay: int, seed: int, value: flo
             "probe_accuracy": 1.0, "action_accuracy": 0.9,
             "control_probe_accuracy": 0.3}), encoding="utf-8")
     if decisions:
-        (directory / "decisions.json").write_text(json.dumps({
-            **provenance, "delay": delay, "start": 0, "tolerance": 1e-4,
-            "checkpoint_sha256": sha if decision_hash is None else decision_hash,
-            "disagreements": disagree, "output_max_abs": 0.2,
-            "hidden_max_abs": 0.1, "min_margin": 1.0, "passed": disagree == 0,
-            "tolerance_exceeded": exceeded, "numpy_float64_hidden_max_abs": 0.05,
-            "torch_float64_hidden_max_abs": 0.02, "float64_disagreements_numpy": 0,
-            "float64_disagreements_torch": 0}), encoding="utf-8")
+        def decisions_report(eval_delay: int) -> dict:
+            return {**provenance, "delay": eval_delay, "start": 0, "tolerance": 1e-4,
+                    "checkpoint_sha256": sha if decision_hash is None else decision_hash,
+                    "disagreements": disagree, "single_disagreements": 0,
+                    "output_max_abs": 0.2, "hidden_max_abs": 0.1, "min_margin": 1.0,
+                    "passed": disagree == 0, "tolerance_exceeded": exceeded,
+                    "numpy_float64_hidden_max_abs": 0.05,
+                    "torch_float64_hidden_max_abs": 0.02,
+                    "float64_disagreements_numpy": 0, "float64_disagreements_torch": 0}
+
+        (directory / "decisions.json").write_text(
+            json.dumps(decisions_report(delay)), encoding="utf-8")
+        for eval_delay in unseen:
+            (directory / f"decisions-d{eval_delay}.json").write_text(
+                json.dumps(decisions_report(eval_delay)), encoding="utf-8")
 
 
 def matrix(root: pathlib.Path, values: dict, n: int = 10, **kwargs) -> None:
@@ -284,6 +291,7 @@ class RefusalTest(unittest.TestCase):
             root = pathlib.Path(name) / "runs"
             root.mkdir()
             matrix(root, {**BASE, **RL, ("rl", 20): 0.2})
+            (root / "test-block-shared-with.txt").write_text("EXP-000\n", encoding="utf-8")
             code, payload, _, _, stderr = summarize([root])
             self.assertEqual(code, 0, stderr)
             cells = payload["training"]["cells"]
@@ -300,6 +308,8 @@ class RefusalTest(unittest.TestCase):
             decisions = payload["export"]["cells"]["supervised-d20"]
             self.assertEqual((decisions["n"], decisions["output_max_abs"],
                               decisions["hidden_max_abs"]), (10, 0.2, 0.1))
+            self.assertEqual(decisions["single_disagreements"], 0)
+            self.assertEqual(payload["test_block"]["shared_with"], ["EXP-000"])
 
     def test_rl_may_come_from_another_commit(self) -> None:
         with tempfile.TemporaryDirectory() as name:

@@ -19,6 +19,11 @@ THRESHOLDS = {("supervised", 20): 0.9, ("supervised", 60): 0.5}
 H2_THRESHOLD = 0.5
 RUN_NAME = re.compile(r"(supervised|rl)-d(\d+)-s(\d+)")
 EVAL_NAME = re.compile(r"eval-d(\d+)\.json")
+DECISIONS_NAME = re.compile(r"decisions-d(\d+)\.json")
+SHARED_BLOCK = "test-block-shared-with.txt"
+# Official EXP-001/EXP-002 test runs were produced before infra45, on this commit (short hash).
+LEGACY_COMMITS = ("bb55de7",)
+LEDGER = Path(__file__).resolve().parent.parent / "docs" / "experiments" / "test-ledger.tsv"
 PROBE_FIELDS = {"probe": "probe_accuracy", "action": "action_accuracy",
                 "control": "control_probe_accuracy"}
 WALL_FIELDS = {"supervised": ("data_wall_s", "update_wall_s"),
@@ -47,11 +52,50 @@ class Run:
     evals: dict[int, dict]
     probe: dict | None
     decisions: dict | None
+    unseen_decisions: dict[int, dict]
+    shared_block: str | None
 
 
 def _number(value: object) -> bool:
     return (isinstance(value, (int, float)) and not isinstance(value, bool)
             and math.isfinite(float(value)))
+
+
+def _batch_invariance(report: dict | None) -> bool:
+    """Whether a decision report carries the field written since the parity check (infra45)."""
+    return isinstance(report, dict) and "single_disagreements" in report
+
+
+def _legacy_shape(run: Run) -> bool:
+    """True when every decision report of the run predates the batch-invariance field."""
+    present = ([run.decisions] if run.decisions is not None else []) \
+        + list(run.unseen_decisions.values())
+    return bool(present) and not any(_batch_invariance(report) for report in present)
+
+
+def _ledger_rows(path: Path) -> list[dict]:
+    """Rows of ``test-ledger.tsv`` as dicts; a missing or malformed file gives no rows."""
+    try:
+        lines = path.read_text(encoding="utf-8").splitlines()
+    except OSError:
+        return []
+    names = lines[0].split("\t") if lines else []
+    return [dict(zip(names, line.split("\t"))) for line in lines[1:] if line.count("\t") >= 6]
+
+
+def _legacy_blockers(run: Run, rows: list[dict]) -> list[str]:
+    """Why an all-legacy-shaped run is not one of the recorded pre-infra45 runs."""
+    tag = f"{run.method}-d{run.delay}-s{run.seed}"
+    commit = run.manifest.get("commit")
+    experiment = run.decisions.get("experiment") if run.decisions else None
+    if not (isinstance(commit, str)
+            and any(commit.startswith(item) for item in LEGACY_COMMITS)):
+        return [f"{tag}: single_disagreements is missing and commit {commit!r} "
+                f"is not one of {list(LEGACY_COMMITS)}"]
+    if not any(row.get("experiment") == experiment and row.get("commit")
+               and commit.startswith(row["commit"]) for row in rows):
+        return [f"{tag}: no test-ledger.tsv row for legacy {experiment!r} at {commit!r}"]
+    return []
 
 
 def _read(path: Path) -> dict:
@@ -78,6 +122,9 @@ def load(sources: list[str]) -> list[Run]:
     """Every run under the given directories; a malformed run directory is an error."""
     runs = []
     for source in sources:
+        shared_path = Path(source) / SHARED_BLOCK
+        shared_block = shared_path.read_text(encoding="utf-8").strip() \
+            if shared_path.is_file() else None
         for path in sorted(Path(source).rglob("manifest.json")):
             directory = path.parent
             match = RUN_NAME.fullmatch(directory.name)
@@ -91,18 +138,27 @@ def load(sources: list[str]) -> list[Run]:
                 evals[int(eval_match.group(1))] = _read(eval_path)
             probe_path = directory / "probe.json"
             decisions_path = directory / "decisions.json"
+            unseen_decisions = {}
+            for unseen_path in sorted(directory.glob("decisions-d*.json")):
+                match_decisions = DECISIONS_NAME.fullmatch(unseen_path.name)
+                if match_decisions is None:
+                    raise ValueError(f"{unseen_path}: not decisions-d<N>.json")
+                unseen_decisions[int(match_decisions.group(1))] = _read(unseen_path)
             runs.append(Run(match.group(1), int(match.group(2)), int(match.group(3)),
                             directory, _read(path), evals,
                             _read(probe_path) if probe_path.is_file() else None,
-                            _read(decisions_path) if decisions_path.is_file() else None))
+                            _read(decisions_path) if decisions_path.is_file() else None,
+                            unseen_decisions, shared_block))
     return runs
 
 
-def validate(runs: list[Run], split: str, require_rl: bool = False) -> list[str]:
+def validate(runs: list[Run], split: str, require_rl: bool = False,
+             ledger: Path | None = None) -> list[str]:
     """Every reason the run set is not a complete, consistent official evaluation."""
     problems: list[str] = []
     seen: dict[tuple, Run] = {}
     episodes: set = set()
+    ledger_rows: list[dict] | None = None
     for run in runs:
         tag = f"{run.method}-d{run.delay}-s{run.seed}"
         config = _config(run)
@@ -153,6 +209,8 @@ def validate(runs: list[Run], split: str, require_rl: bool = False) -> list[str]
             reports.append(("probe.json", run.probe))
         if run.decisions is not None:
             reports.append(("decisions.json", run.decisions))
+        for delay, report in sorted(run.unseen_decisions.items()):
+            reports.append((f"decisions-d{delay}.json", report))
         for name, report in reports:
             if report.get("split") != split:
                 problems.append(f"{tag}/{name}: split {report.get('split')!r} is not {split!r}")
@@ -192,10 +250,15 @@ def validate(runs: list[Run], split: str, require_rl: bool = False) -> list[str]
                     problems.append(f"{tag}/eval-d{delay}.json: experiment is missing")
                 if report.get("dirty") != "no" or run.manifest.get("dirty") not in (None, "no"):
                     problems.append(f"{tag}: dirty={report.get('dirty')!r}, expected 'no'")
-        for name, report in (("probe.json", run.probe), ("decisions.json", run.decisions)):
-            if report is not None and report.get("delay") != run.delay:
-                problems.append(f"{tag}/{name}: delay {report.get('delay')!r} "
-                                f"is not training delay {run.delay}")
+        if run.probe is not None and run.probe.get("delay") != run.delay:
+            problems.append(f"{tag}/probe.json: delay {run.probe.get('delay')!r} "
+                            f"is not training delay {run.delay}")
+        decisions_reports = [("decisions.json", run.decisions, run.delay)]
+        decisions_reports += [(f"decisions-d{delay}.json", report, delay)
+                              for delay, report in sorted(run.unseen_decisions.items())]
+        for name, report, delay in decisions_reports:
+            if report is not None and report.get("delay") != delay:
+                problems.append(f"{tag}/{name}: delay {report.get('delay')!r} is not {delay}")
         if run.probe is not None:
             for field in PROBE_FIELDS.values():
                 if not _number(run.probe.get(field)):
@@ -231,19 +294,38 @@ def validate(runs: list[Run], split: str, require_rl: bool = False) -> list[str]
                 problems.append(f"{tag}: probe.json is missing")
             if run.decisions is None:
                 problems.append(f"{tag}: decisions.json is missing")
-            if run.decisions is not None:
-                if run.decisions.get("disagreements") != 0:
-                    problems.append(f"{tag}/decisions.json: disagreements "
-                                    f"{run.decisions.get('disagreements')!r} is not 0")
-                if run.decisions.get("start") != 0:
-                    problems.append(f"{tag}/decisions.json: start "
-                                    f"{run.decisions.get('start')!r} is not 0")
-                if run.decisions.get("tolerance") != 1e-4:
-                    problems.append(f"{tag}/decisions.json: tolerance "
-                                    f"{run.decisions.get('tolerance')!r} is not 0.0001")
-                if run.decisions.get("dirty") != "no":
-                    problems.append(f"{tag}/decisions.json: dirty="
-                                    f"{run.decisions.get('dirty')!r}, expected 'no'")
+            # Reports written before the batch-invariance check carry no ``single_disagreements``;
+            # only the recorded pre-infra45 commits keep the old requirements, and the run is
+            # marked as lacking the new evidence.
+            legacy_shape = _legacy_shape(run)
+            if legacy_shape:
+                if ledger_rows is None:
+                    ledger_rows = _ledger_rows(ledger if ledger is not None else LEDGER)
+                problems.extend(_legacy_blockers(run, ledger_rows))
+            for name, report, _ in decisions_reports:
+                if report is None:
+                    continue
+                if report.get("disagreements") != 0:
+                    problems.append(f"{tag}/{name}: disagreements "
+                                    f"{report.get('disagreements')!r} is not 0")
+                if not legacy_shape:
+                    if report.get("single_disagreements") != 0:
+                        problems.append(f"{tag}/{name}: single_disagreements "
+                                        f"{report.get('single_disagreements')!r} is not 0")
+                    if report.get("passed") is not True:
+                        problems.append(f"{tag}/{name}: passed "
+                                        f"{report.get('passed')!r} is not True")
+                if report.get("start") != 0:
+                    problems.append(f"{tag}/{name}: start "
+                                    f"{report.get('start')!r} is not 0")
+                if report.get("tolerance") != 1e-4:
+                    problems.append(f"{tag}/{name}: tolerance "
+                                    f"{report.get('tolerance')!r} is not 0.0001")
+                if report.get("dirty") != "no":
+                    problems.append(f"{tag}/{name}: dirty="
+                                    f"{report.get('dirty')!r}, expected 'no'")
+                if not isinstance(report.get("experiment"), str) or not report["experiment"]:
+                    problems.append(f"{tag}/{name}: experiment is missing")
     if split == "test":
         present = {(run.method, run.delay) for run in runs}
         for delay in REQUIRED_DELAYS:
@@ -266,6 +348,10 @@ def validate(runs: list[Run], split: str, require_rl: bool = False) -> list[str]
                     if delay not in run.evals:
                         problems.append(f"{run.method}-d20-s{run.seed}: "
                                         f"missing eval-d{delay}.json")
+                    if not _legacy_shape(run) \
+                            and delay not in run.unseen_decisions:
+                        problems.append(f"{run.method}-d20-s{run.seed}: "
+                                        f"missing decisions-d{delay}.json")
         if len(episodes) > 1:
             problems.append(f"episodes differ between reports: {sorted(episodes)}")
         updates = {json.dumps(_config(run).get("updates")) for run in runs}
@@ -289,6 +375,8 @@ def validate(runs: list[Run], split: str, require_rl: bool = False) -> list[str]
                         if run.probe and run.probe.get("commit")}
             commits |= {run.decisions.get("commit") for run in items
                         if run.decisions and run.decisions.get("commit")}
+            commits |= {report.get("commit") for run in items
+                        for report in run.unseen_decisions.values() if report.get("commit")}
             if len(commits) > 1:
                 problems.append(f"{method}: commits differ")
             images = {report.get("image") for run in items for report in run.evals.values()
@@ -462,10 +550,14 @@ def summarize(runs: list[Run], split: str) -> dict:
             rss_cells.setdefault(cell, []).append(peak)
         if run.decisions is not None:
             bucket = export_cells.setdefault(cell, {"output_max_abs": [],
-                                                    "hidden_max_abs": []})
+                                                    "hidden_max_abs": [],
+                                                    "single_disagreements": []})
             for field in ("output_max_abs", "hidden_max_abs"):
                 if _number(run.decisions.get(field)):
                     bucket[field].append(float(run.decisions[field]))
+            if _number(run.decisions.get("single_disagreements")):
+                bucket["single_disagreements"].append(
+                    float(run.decisions["single_disagreements"]))
             if run.decisions.get("tolerance_exceeded") is True:
                 exceeded.append({
                     "run": f"{run.method}-d{run.delay}-s{run.seed}",
@@ -500,6 +592,9 @@ def summarize(runs: list[Run], split: str) -> dict:
             if rss_cells.get((method, delay)) else None}
         for method, delay in sorted(set(cost_cells) | set(rss_cells))}
     h1 = _h1(entries, split)
+    shared = sorted({run.shared_block for run in runs if run.shared_block})
+    no_evidence = sorted(f"{run.method}-d{run.delay}-s{run.seed}" for run in runs
+                         if _legacy_shape(run))
     return {
         "split": split, "cells": entries,
         "unknown_delays": {f"{method}-d{delay}": _entry(items)
@@ -515,12 +610,16 @@ def summarize(runs: list[Run], split: str) -> dict:
                 "output_max_abs": max(values["output_max_abs"])
                 if values["output_max_abs"] else None,
                 "hidden_max_abs": max(values["hidden_max_abs"])
-                if values["hidden_max_abs"] else None}
+                if values["hidden_max_abs"] else None,
+                "single_disagreements": max(values["single_disagreements"])
+                if values["single_disagreements"] else None}
                 for (method, delay), values in sorted(export_cells.items())},
             "exceeded": exceeded},
         "acquisition": {f"{method}-d{delay}": _acquisition(seeds)
                         for (method, delay), seeds in sorted(acquisition_seeds.items())},
         "H1": h1, "H2": _h2(entries, h1, split),
+        "test_block": {"shared_with": shared},
+        "batch_invariance": {"runs_without_evidence": no_evidence},
     }
 
 
@@ -568,10 +667,11 @@ def markdown(payload: dict) -> str:
             lines.append(f"| {cell} | {name} | {value['median']:.3f} |")
     lines.append("GRU peak RSS is measured before the other agents run in the same process.")
     lines += ["", "## Export parity per cell", "",
-              "| cell | n | output_max_abs | hidden_max_abs |", "|---|---|---|---|"]
+              "| cell | n | output_max_abs | hidden_max_abs | single_disagreements |",
+              "|---|---|---|---|---|"]
     for cell, entry in payload["export"]["cells"].items():
         lines.append(f"| {cell} | {entry['n']} | {entry['output_max_abs']} "
-                     f"| {entry['hidden_max_abs']} |")
+                     f"| {entry['hidden_max_abs']} | {entry['single_disagreements']} |")
     lines += ["", "Runs above the 1e-4 tolerance:", "",
               "| run | output_max_abs | hidden_max_abs | numpy float64 | torch float64 |",
               "|---|---|---|---|---|"]
@@ -589,7 +689,14 @@ def markdown(payload: dict) -> str:
         if entry["median_curve"]:
             lines += ["", f"Median curve {cell}:", "", "| update | median |", "|---|---|"]
             lines += [f"| {update} | {value} |" for update, value in entry["median_curve"]]
-    lines += ["", "## Verdicts", "", f"- H1: {payload['H1']}", f"- H2: {payload['H2']}", ""]
+    lines += ["", "## Verdicts", "", f"- H1: {payload['H1']}", f"- H2: {payload['H2']}"]
+    if payload["test_block"]["shared_with"]:
+        lines.append("- shared test block with: "
+                     + ", ".join(payload["test_block"]["shared_with"]))
+    if payload["batch_invariance"]["runs_without_evidence"]:
+        lines.append("- no batch-invariance evidence for: "
+                     + ", ".join(payload["batch_invariance"]["runs_without_evidence"]))
+    lines.append("")
     return "\n".join(lines)
 
 
