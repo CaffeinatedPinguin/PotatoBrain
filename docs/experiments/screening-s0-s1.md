@@ -3,7 +3,7 @@
 `val` screening for candidate selection, not an experiment entry and not citable; no number here is a result.
 Run 2026-12-13, commit `6ae4360`, image `python:3.13.18-slim`, Python 3.13.18; the manifest's
 `dirty: no` is declared, not a git check; the command records current `HEAD` and dirty state, so check out
-`6ae4360` to reproduce; [archive](../results/skill/s0s1-val-20261213.tar.xz) (`s0s1-val.json`, 30 worlds, 10 tasks, seeds 0-2).
+`6f7c560` to reproduce (`6ae4360` is local and not published; `lab/` is identical at `6f7c560`); [archive](../results/skill/s0s1-val-20261213.tar.xz) (`s0s1-val.json`, 30 worlds, 10 tasks, seeds 0-2).
 
 ```sh
 DIRTY=unknown
