@@ -1,0 +1,19 @@
+# S4 planning val screening (not citable)
+status: run 2026-12-13
+commit: local
+dirty: yes
+image: python:3.13.18-slim
+python: 3.13.18
+split: val
+worlds: 30
+tasks: 4
+depths: 4,8 (detour); 3,6 (detour-free control)
+practice: 32,48,64,96
+agents: model,oneshot,greedy (random and history are added by the evaluator)
+seeds: 0,1,2
+frozen: yes
+planner_limit_nodes: 256
+cpu: about 90 s for both runs
+command: docker run --rm --network none -v "$PWD:/w" -w /w python:3.13.18-slim python -m lab.skill_eval --split val --variant composition --frozen yes --worlds 30 --tasks 4 --depths 4,8 --practice 32,48,64,96 --agents model,oneshot,greedy --seeds 0,1,2 --commit local --dirty yes --image python:3.13.18-slim --out lab/runs/s4-composition-val.json
+command: docker run --rm --network none -v "$PWD:/w" -w /w python:3.13.18-slim python -m lab.skill_eval --split val --variant open --frozen yes --worlds 30 --tasks 4 --depths 3,6 --practice 32,48,64,96 --agents model,oneshot,greedy --seeds 0,1,2 --commit local --dirty yes --image python:3.13.18-slim --out lab/runs/s4-open-val.json
+output: lab/runs/s4-composition-val.json, lab/runs/s4-open-val.json (git-ignored, not archived)

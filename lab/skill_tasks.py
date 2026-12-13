@@ -298,6 +298,7 @@ def detour_tasks(split: str, index: int, depth: int, count: int) -> list[Task]:
 
 
 COMPOSITION_DEPTHS = (4, 8)  # one forced chain, both forced chains
+COMPOSITION_OPEN_DEPTHS = (3, 6)  # the same tasks after the detour step, one or both gadgets
 COMPOSITION_GOAL = (0, 1, 1)  # one gadget: detour off, both chain bits set
 
 
@@ -350,6 +351,39 @@ def composition_practice(split: str, index: int, count: int) -> list[tuple[Item,
     ordered.extend((item, op) for item, op in practice(split, index, (1 << (BITS - 1)) * OPS)
                    if item in allowed and (item, op) not in seen)
     return ordered[:count]
+
+
+def composition_open_tasks(split: str, index: int, depth: int, count: int) -> list[Task]:
+    """Up to ``count`` tasks whose remaining path has no step away from the goal.
+
+    The start is a composition start with the detour operation already applied, so the path left
+    is a forced decrease of ``depth`` steps: 3 for one gadget and 6 for both (the composition
+    depths 4 and 8 minus one detour step per gadget). This is the control in which a one-step
+    selector is not ruled out by construction. Starts are outside composition practice, the BFS
+    distance matches ``depth``, and ``all_shortest_paths_detour`` must be False (Hamming equal to
+    depth makes every shortest path free of an increasing step); ``count`` is a prefix length.
+    """
+    _check(split, index)
+    if depth not in COMPOSITION_OPEN_DEPTHS:
+        raise ValueError("composition open depth must be 3 (one gadget) or 6 (both)")
+    if count < 0:
+        raise ValueError("count must be a non-negative integer")
+    if count == 0:
+        return []
+    env, roles = composition_world(split, index), composition_roles(split, index)
+    practice_set = composition_practice_items(split, index)
+    open_gadget = (1, 0, 0)  # detour already taken: detour bit 1, both chain bits 0
+    configs = (((open_gadget, COMPOSITION_GOAL), (COMPOSITION_GOAL, open_gadget))
+               if depth == 3 else ((open_gadget, open_gadget),))
+    candidates = [Task(_with_config(spare, roles, config),
+                       _with_config(spare, roles, (COMPOSITION_GOAL, COMPOSITION_GOAL)), depth)
+                  for spare in _spare_items(roles) for config in configs]
+    random.Random(derive_seed("skill-composition-open", split, index, depth)).shuffle(candidates)
+    found = [task for task in candidates
+             if task.start not in practice_set
+             and _depths(env, task.start).get(task.goal) == depth
+             and all_shortest_paths_detour(env, task.start, task.goal) is False]
+    return found[:count]
 
 
 def composition_tasks(split: str, index: int, depth: int, count: int) -> list[Task]:

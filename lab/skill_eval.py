@@ -17,13 +17,14 @@ from pathlib import Path
 from lab.env import SPLITS
 from lab.skill import OPS, composition_world, detour_world, world
 from lab.skill_agents import AGENTS, RandomAgent
-from lab.skill_tasks import (all_shortest_paths_detour, chain_bounds, composition_practice,
-                             composition_tasks, detour_tasks, practice, tasks as make_tasks)
+from lab.skill_tasks import (all_shortest_paths_detour, chain_bounds, composition_open_tasks,
+                             composition_practice, composition_tasks, detour_tasks, practice,
+                             tasks as make_tasks)
 
 BUDGET = 2  # applications per depth
 PRIOR = 0.2  # minimum usable (history - random) gap
 UNKNOWN = "unknown"
-VARIANTS = ("s0", "detour", "composition")
+VARIANTS = ("s0", "detour", "composition", "open")
 
 
 def normalized(agent, random, history):
@@ -114,8 +115,9 @@ def _task_checks(split, worlds, count, depths, variant="s0"):
             elif variant == "detour":
                 env, generated = detour_world(split, w, depth), detour_tasks(split, w, depth, count)
             else:
-                env, generated = composition_world(split, w), composition_tasks(
-                    split, w, depth, count)
+                env = composition_world(split, w)
+                make = composition_tasks if variant == "composition" else composition_open_tasks
+                generated = make(split, w, depth, count)
             if not generated:
                 no_tasks += 1
                 continue
@@ -204,10 +206,11 @@ def evaluate(split, worlds, count, depths, practices, agents, seeds=(0,), *,
     ``seeds`` are the agent seeds; every ``(depth, practice, seed, agent)`` cell is reported and
     ``summary`` holds the per-seed medians. ``commit``, ``dirty`` and ``image`` are recorded in
     ``manifest`` with the Python version. ``variant`` selects the world and task family: ``s0``
-    (the original world), ``detour`` (the S2 variant) or ``composition`` (the S3 variant with two
-    independent chains; depth 4 is one chain and depth 8 is both). With ``frozen`` the agent is
-    deep-copied after practice and sees one task per copy without ``observe``; the old in-test
-    learning pass is reported as ``solved_learning``. ``test`` is refused: no experiment is
+    (the original world), ``detour`` (the S2 variant), ``composition`` (the S3 variant with two
+    independent chains; depth 4 is one chain and depth 8 is both) or ``open`` (the same chains
+    with the detour step already taken; depth 3 is one chain and depth 6 is both). With ``frozen``
+    the agent is deep-copied after practice and sees one task per copy without ``observe``; the old
+    in-test learning pass is reported as ``solved_learning``. ``test`` is refused: no experiment is
     registered.
     """
     if split not in SPLITS:
@@ -226,7 +229,8 @@ def evaluate(split, worlds, count, depths, practices, agents, seeds=(0,), *,
     if not seeds or any(not isinstance(seed, int) for seed in seeds):
         raise ValueError("seeds must be a non-empty list of integers")
     names = list(dict.fromkeys([*agents, "random", "history"]))
-    practice_pairs = composition_practice if variant == "composition" else practice
+    practice_pairs = (composition_practice if variant in ("composition", "open")
+                      else practice)
     pairs = {size: {w: practice_pairs(split, w, size) for w in range(worlds)}
              for size in practices}
     rows = []
@@ -239,7 +243,8 @@ def evaluate(split, worlds, count, depths, practices, agents, seeds=(0,), *,
             generated = {w: detour_tasks(split, w, depth, count) for w in range(worlds)}
         else:
             environments = {w: composition_world(split, w) for w in range(worlds)}
-            generated = {w: composition_tasks(split, w, depth, count) for w in range(worlds)}
+            make = composition_tasks if variant == "composition" else composition_open_tasks
+            generated = {w: make(split, w, depth, count) for w in range(worlds)}
         for size in practices:
             for seed in seeds:
                 for name in names:
@@ -293,6 +298,10 @@ def evaluate(split, worlds, count, depths, practices, agents, seeds=(0,), *,
                         "real_experiences": {"test": experiences,
                                              "practice": sum(len(v) for v in pairs[size].values())},
                         "build_cpu_us": build_ns / 1000.0,
+                        "observe_cpu_us": observe_ns / 1000.0,
+                        "act_cpu_us": act_ns / 1000.0,
+                        "decisions": decisions,
+                        "nodes_total": nodes,
                         "nodes": nodes / decisions if planner and decisions else None,
                         "planner": planner,
                         "plan_nodes_solved": (nodes_solved / count_solved
@@ -339,7 +348,7 @@ def _parser():
     parser = argparse.ArgumentParser(prog="python -m lab.skill_eval", description=__doc__)
     parser.add_argument("--split", choices=SPLITS, default="val")
     parser.add_argument("--variant", choices=VARIANTS, default="s0",
-                        help="s0 (original), detour (S2) or composition (S3)")
+                        help="s0 (original), detour (S2), composition (S3) or open (S3 control)")
     parser.add_argument("--frozen", choices=("yes", "no"), default="no",
                         help="freeze the agent after practice; report test learning separately")
     parser.add_argument("--worlds", type=int, default=1)
