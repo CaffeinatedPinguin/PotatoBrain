@@ -94,8 +94,8 @@ class TestSplitRefusalTest(unittest.TestCase):
 
 @unittest.skipUnless(HAVE_TORCH, "torch is installed only in the training image")
 class DecisionsContractTest(unittest.TestCase):
-    RESULT = {"episodes": 2, "disagreements": 0, "output_max_abs": 0.5,
-              "hidden_max_abs": 0.3, "min_margin": 1.0,
+    RESULT = {"episodes": 2, "disagreements": 0, "single_disagreements": 0,
+              "output_max_abs": 0.5, "hidden_max_abs": 0.3, "min_margin": 1.0,
               "numpy_float64_hidden_max_abs": 1e-7, "torch_float64_hidden_max_abs": 1e-7,
               "float64_disagreements_numpy": 0, "float64_disagreements_torch": 0}
 
