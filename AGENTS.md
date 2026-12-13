@@ -38,6 +38,16 @@ Set by the owner on 2026-12-07: stop collecting more 100 % results that add no k
 - Spot low-value experiments yourself and propose a smaller or different scope.
 - This never edits a registered protocol and never drops a mandatory M1 criterion.
 
+## Practical usefulness (mandatory)
+
+Set by the owner on 2026-12-08; targets, budgets and verdicts: `docs/specs/practical-limits.md`. Experience targets
+are comparison criteria, not hard limits on residents.
+
+- Judge architectures by what a resident reaches within experience, CPU and simulation-time limits, not by what
+  unlimited training could reach. Do not raise a budget until the score is high without a question written first.
+- Report apart: pre-life training of innate abilities, memorizing in life, learning skills in life. In life, count
+  real experiences, memory replays and weight updates separately.
+
 ## Research validity (mandatory)
 
 Before designing, running, reporting or reviewing any experiment or research task, read and answer
