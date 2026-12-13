@@ -189,6 +189,32 @@ class SlotModelTest(unittest.TestCase):
         self.assertIsNone(ladder_run._memory_hit_rate(
             LadderNet("slots-rule"), zeros, torch.zeros(1, dtype=torch.long)))
 
+    def test_bounded_hit_rate_frequency_and_slot_store_control(self) -> None:
+        args = ["--arch", "slots-bounded", "--pairs", "32", "--delay", "5",
+                "--overwrites", "0", "--slots", "16", "--seed", "0",
+                "--updates", "1", "--batch", "2", "--eval-every", "1",
+                "--val-episodes", "1000"]
+        with tempfile.TemporaryDirectory() as name:
+            out = Path(name) / "run"
+            self.assertEqual(ladder_run.main([*args, "--out", str(out)]), 0)
+            manifest = json.loads((out / "manifest.json").read_text(encoding="utf-8"))
+        task = MemoryTask(pairs=32, delay=5)
+        hits, store_hits = [], []
+        for index in range(1000):
+            episode = task.episode("val", index)
+            read = _bounded_reference(episode.observations(), 16)[episode.length - 1]
+            hit = float(np.abs(read).sum() > 0)
+            hits.append(hit)
+            # On a hit the store answers; on a miss it returns 0 and is right only for value 0.
+            store_hits.append(1.0 if hit else float(episode.answer == 0))
+        # 16 of 32 keys survive; these 1000 val episodes give the archived frequency 0.527.
+        self.assertAlmostEqual(manifest["memory_hit_rate"], 0.527, places=6)
+        self.assertAlmostEqual(manifest["memory_hit_rate"], float(np.mean(hits)), places=6)
+        self.assertAlmostEqual(manifest["memory_hit_rate"], 16 / 32, delta=0.05)
+        control = manifest["controls"]["slot_store"]
+        self.assertAlmostEqual(control, float(np.mean(store_hits)), places=6)
+        self.assertAlmostEqual(control, 0.656, places=6)
+
     def test_fixed_table_runs_record_slots_as_null(self) -> None:
         args = ["--arch", "slots-gate", "--pairs", "1", "--delay", "0", "--updates", "1",
                 "--batch", "2", "--eval-every", "1", "--val-episodes", "2"]
