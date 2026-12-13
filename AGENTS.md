@@ -59,6 +59,18 @@ Before designing, running, reporting or reviewing any experiment or research tas
 - Reviewers challenge the experimental design, not just the code and CI.
 - Never change a registered hypothesis, threshold or test block.
 
+## Keep research code small (mandatory)
+
+Set by the owner on 2026-12-13. KISS, YAGNI and DRY apply to experiment code too. The goal is to grow what the
+residents can do, not to keep polishing the laboratory.
+
+- Do not polish one-off experiment code that has answered its research question and will not be reused.
+- Fix only errors that affect the credibility of an important conclusion, future experiments, an architecture
+  choice or the target runtime. Document the other limitations.
+- Before every fix, in review too, ask: will it change our decision, make a result we need more credible or speed
+  up further research? If not, skip it.
+- Priority: S0/S1, knowledge transfer, skill composition, planning and generalization.
+
 ## Verify
 
 - `bash scripts/ci.sh` — what CI runs: diff check and unit tests in Docker; show the command and its output.
