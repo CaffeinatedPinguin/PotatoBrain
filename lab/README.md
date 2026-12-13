@@ -153,6 +153,12 @@ The old `world` and generator are unchanged; one bit is targeted twice, so `hist
 pairwise-target prior does not hold there, `normalized` is not a ranking, and `beats_reference`
 (`null`) and `cells_beaten` (`[]`) are not computed for it.
 
+`--variant composition` selects the S3 variant (`lab.skill.composition_world`,
+`lab.skill_tasks.composition_tasks`): two independent depth-4 detour gadgets on disjoint bits, so
+depth 4 is a one-chain task and depth 8 a two-chain task. `composition_practice` removes the four
+states with both gadgets ready, so a two-chain task never appears in practice. Each detour bit is
+targeted twice, so `history`'s prior fails here too and `normalized` is not a ranking.
+
 `--frozen yes` deep-copies the agent after practice for every task and never observes during the test:
 `solved` and the planner cost (`plan_nodes_solved`/`_unsolved`, `plan_cpu_us_solved`/`_unsolved`, mean
 per task) then describe the frozen check, while `solved_learning` and `solved_learning_median` come
