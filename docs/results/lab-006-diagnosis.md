@@ -7,7 +7,7 @@ threshold or verdict. LAB-006 stays open. Tool: `training/mem_diag.py`; raw repo
 ## Provenance
 
 All numbers below come from those five reports (2000 episodes each, delay 60). The tool recorded commit
-`199bd61a5e60059be647f1ba97df49014489a4d1`, image
+`199bd61a5e60059be647f1ba97df49014489a4d1` (local, not published; `lab/` and `training/` are identical at `b5bc53c`), image
 `sha256:7456fccabe0c43e7effcb0d7ed6f3c19a6673848711a60145fb4389fde597b09` and `dirty=no`. The 5b seed 100
 checkpoint `e6e892382b18ec43c389bf567b4c4c1e455cc9229403a53699417563a2f9feb4` was used on `test` (EXP-003) and
 `val`; every report records its own checkpoint hash. Commands for that pair:
