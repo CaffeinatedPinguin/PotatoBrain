@@ -1,8 +1,10 @@
 # LAB-003: trening na CPU i granica trening / inferencja
 
+> Archives were removed from the tree on 2026-12-13. They remain in Git history: `git show eea3ce5:<path> > <file>`.
+
 Pomiar z 2026-12-07, commit `159922e` (czyste drzewo), Ryzen 3700X, Docker na WSL2,
 [runbook](../runbooks/lab-003-training.md). Surowe manifesty, parity, podsumowanie i checkpointy
-seeda 0: [20261207T162837Z.tar.xz](lab-003/20261207T162837Z.tar.xz).
+seeda 0: [20261207T162837Z.tar.xz](https://github.com/CaffeinatedPinguin/PotatoBrain/raw/eea3ce54da93b384faeca16f5dc9567aca2ebf49/docs/results/lab-003/20261207T162837Z.tar.xz).
 
 ## Co porównano
 

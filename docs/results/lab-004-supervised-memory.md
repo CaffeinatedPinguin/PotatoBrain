@@ -1,9 +1,11 @@
 # LAB-004: nadzorowana GRU 64 na E1 (EXP-001)
 
+> Archives were removed from the tree on 2026-12-13. They remain in Git history: `git show eea3ce5:<path> > <file>`.
+
 2026-12-07, Ryzen 3700X, CPU. Wpis: [EXP-001](../experiments/EXP-001-supervised-cue-memory.md). Commit testu
 `bb55de7` (czyste drzewo; hash sprzed squash merge). 10 seedów modelu (100–109), 4000 aktualizacji po 64
 epizody, 2000 epizodów `test`. Manifesty, raporty i podsumowanie:
-[exp001-test.tar.xz](lab-004/exp001-test-20261207.tar.xz).
+[exp001-test.tar.xz](https://github.com/CaffeinatedPinguin/PotatoBrain/raw/eea3ce54da93b384faeca16f5dc9567aca2ebf49/docs/results/lab-004/exp001-test-20261207.tar.xz).
 
 ## Wynik
 
@@ -61,7 +63,7 @@ skuteczność nie ma: wszystkie decyzje są zgodne.
 
 **Opóźnienia niewidziane.** Oficjalny skrypt porównywał decyzje tylko na opóźnieniu treningowym. Brakujące
 porównanie dla 10, 40 i 90 wykonano po teście, na tych samych checkpointach, epizodach i commicie, bez treningu
-([raporty](lab-004/exp001-unseen-parity-20261207.tar.xz)): zero niezgodnych decyzji. Różnice powyżej 1e-4 ma dwa
+([raporty](https://github.com/CaffeinatedPinguin/PotatoBrain/raw/eea3ce54da93b384faeca16f5dc9567aca2ebf49/docs/results/lab-004/exp001-unseen-parity-20261207.tar.xz)): zero niezgodnych decyzji. Różnice powyżej 1e-4 ma dwa
 przebiegi przy 40 (seedy 101, 105; najwyżej 3,8e-4) i pięć przy 90 (100, 101, 103, 105, 108; najwyżej 4,6e-3),
 przy podobnym odejściu obu runtime’ów float32 od float64. Spadek wyniku przy 90 nie pochodzi więc z eksportu.
 
@@ -81,7 +83,7 @@ przy podobnym odejściu obu runtime’ów float32 od float64. Spadek wyniku przy
 
 Mediany 10 seedów. Czas CPU obejmuje aktualizacje, bez generowania danych. Pamięć inferencji (32–33 MiB) to szczyt
 całego procesu ewaluacji, wspólnego dla wszystkich agentów. Osobno, po jednym agencie w procesie (`val`, opóźnienie
-60, 500 epizodów, 3 powtórzenia; [skrypt i wynik](lab-004/a9-memory-20261207.tar.xz)): losowy, reaktywny i skryptowa
+60, 500 epizodów, 3 powtórzenia; [skrypt i wynik](https://github.com/CaffeinatedPinguin/PotatoBrain/raw/eea3ce54da93b384faeca16f5dc9567aca2ebf49/docs/results/lab-004/a9-memory-20261207.tar.xz)): losowy, reaktywny i skryptowa
 pamięć 31–32 MiB, GRU 33 MiB. Dominuje interpreter z NumPy. Pomiar przy 8 równoległych przebiegach i innych zadaniach na maszynie to nie benchmark; czas decyzji z
 LAB-002 (29 µs) mierzono w izolacji i inną pętlą. Pomiar w spokojnym oknie pozostaje do zrobienia.
 

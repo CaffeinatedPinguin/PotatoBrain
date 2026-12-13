@@ -1,7 +1,9 @@
 # LAB-002: inferencja GRU 64 na Ryzen 3700X
 
+> Archives were removed from the tree on 2026-12-13. They remain in Git history: `git show eea3ce5:<path> > <file>`.
+
 Pomiar z 2026-12-07, commit `fcfb90e` (czyste drzewo), [runbook](../runbooks/lab-002-gru-benchmark.md).
-Surowe manifesty (108) i podsumowanie: [20261207T145853Z.tar.xz](lab-002/20261207T145853Z.tar.xz).
+Surowe manifesty (108) i podsumowanie: [20261207T145853Z.tar.xz](https://github.com/CaffeinatedPinguin/PotatoBrain/raw/eea3ce54da93b384faeca16f5dc9567aca2ebf49/docs/results/lab-002/20261207T145853Z.tar.xz).
 
 ## Środowisko
 

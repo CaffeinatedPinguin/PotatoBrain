@@ -1,5 +1,7 @@
 # LAB-003 — training cost and time to target (NumPy vs CPU PyTorch)
 
+> Archives were removed from the tree on 2026-12-13. They remain in Git history: `git show eea3ce5:<path> > <file>`.
+
 One offline E1 training run per configuration: the same cue-recall GRU-64 weights started from
 `init_weights(seed, inputs, 4)` and the same `train` batches in both backends. Only `train` and
 `val` splits are used. This is a pilot measurement, not a technology decision.

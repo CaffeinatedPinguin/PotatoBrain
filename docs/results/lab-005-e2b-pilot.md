@@ -1,10 +1,12 @@
 # LAB-005: pilot E2b (ukryty istotny tick)
 
+> Archives were removed from the tree on 2026-12-13. They remain in Git history: `git show eea3ce5:<path> > <file>`.
+
 Pomiar z 2026-12-07, czyste drzewo, seedy `train` i `val`, 3 seedy przebiegu (inicjalizacja, dane i losowanie
 akcji), te same hiperparametry co w [pilocie RL](lab-005-rl-pilot.md). Budżet ustalony przed startem: 5000
 aktualizacji po 64 epizody, zatrzymanie przy nagrodzie 0,95, ewaluacja co 50. Manifesty z krzywymi:
-[warianty „wiele” i „tick 0”](lab-005/e2b-pilot-20261207.tar.xz) (manifesty zapisują commit `d96273d`, po rebase
-ten sam kod to `dd36774`), [kontrola środkowego ticku](lab-005/e2b-mid-20261207.tar.xz) (commit `3f0d7f0`).
+[warianty „wiele” i „tick 0”](https://github.com/CaffeinatedPinguin/PotatoBrain/raw/eea3ce54da93b384faeca16f5dc9567aca2ebf49/docs/results/lab-005/e2b-pilot-20261207.tar.xz) (manifesty zapisują commit `d96273d`, po rebase
+ten sam kod to `dd36774`), [kontrola środkowego ticku](https://github.com/CaffeinatedPinguin/PotatoBrain/raw/eea3ce54da93b384faeca16f5dc9567aca2ebf49/docs/results/lab-005/e2b-mid-20261207.tar.xz) (commit `3f0d7f0`).
 Hashe sprzed squash merge nie trafią do `main`. To przesiew, nie wynik eksperymentu.
 
 ## Zadanie

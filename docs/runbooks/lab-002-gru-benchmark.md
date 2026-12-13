@@ -1,5 +1,7 @@
 # LAB-002 — GRU-64 forward-pass benchmark (NumPy vs CPU PyTorch)
 
+> Archives were removed from the tree on 2026-12-13. They remain in Git history: `git show eea3ce5:<path> > <file>`.
+
 Inference only: no training and no technology decision. Both runtimes use the same weights,
 input pool and initial hidden state (`bench/gru.py` builds them from one explicit seed).
 

@@ -1,5 +1,7 @@
 # EXP-002: RL from random weights against supervised training
 
+> Archives were removed from the tree on 2026-12-13. They remain in Git history: `git show eea3ce5:<path> > <file>`.
+
 - Status: done
 - Hypothesis: H2
 - Date registered: 2026-12-07
@@ -23,7 +25,7 @@ Otherwise it is `inconclusive`.
 Known before registration: screening on `val` (seeds 0–2, 4000 updates) scored 1.000 at delays 5, 20
 and 60, and a pilot reached 0.95 at delay 60 in 500–550 updates. The outcome is therefore expected to
 reject H2. H2 and its threshold are left as proposed; they are not adjusted to the screening. Evidence:
-[screening archive](../results/lab-004/screening-20261207.tar.xz) and the
+[screening archive](https://github.com/CaffeinatedPinguin/PotatoBrain/raw/eea3ce54da93b384faeca16f5dc9567aca2ebf49/docs/results/lab-004/screening-20261207.tar.xz) and the
 [RL pilot](../results/lab-005-rl-pilot.md).
 
 ## Seeds

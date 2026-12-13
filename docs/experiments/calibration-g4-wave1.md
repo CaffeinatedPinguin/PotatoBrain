@@ -1,5 +1,7 @@
 # G-4 calibration, wave 1: capacity (plan written before the run)
 
+> Archives were removed from the tree on 2026-12-13. They remain in Git history: `git show eea3ce5:<path> > <file>`.
+
 `val` screening, not an experiment entry; its numbers are never cited as results. Rules:
 [limit experiments](../specs/limit-experiments.md).
 
@@ -97,7 +99,7 @@ Raw accuracies in the same seed order: GRU 128 0.384/0.265/0.338, curriculum 0.7
   archived 576 B. A global clock is not part of the state: a row's age is stored and a new age is max+1.
 - CLI: for `slots-rule` and `slots-gate`, `--slots` is unused and must now be omitted or 32; manifests record
   `"slots": null`, and older commands with another value exit with an error.
-- [Manifests, weights and the run script](../results/g4/wave3-20261213.tar.xz). The training path is unchanged
+- [Manifests, weights and the run script](https://github.com/CaffeinatedPinguin/PotatoBrain/raw/eea3ce54da93b384faeca16f5dc9567aca2ebf49/docs/results/g4/wave3-20261213.tar.xz). The training path is unchanged
   between the archived commit and this branch; the later changes are `state_bytes`, the added control, CLI
   validation and write recovery.
 - Known limits of the tooling: some save-failure tests are weak.
