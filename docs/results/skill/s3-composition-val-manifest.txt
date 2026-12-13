@@ -1,0 +1,17 @@
+# S3 composition val screening (not citable)
+status: run 2026-12-13
+commit: local
+dirty: yes
+image: python:3.13.18-slim
+python: 3.13.18
+split: val
+worlds: 30
+tasks: 4
+depths: 4,8
+practice: 8,32,128,512
+agents: random,greedy,table,model
+seeds: 0,1,2
+frozen: yes
+planner_limit_nodes: 256
+command: docker run --rm --network none -v "$PWD:/w" -w /w python:3.13.18-slim python -m lab.skill_eval --split val --variant composition --frozen yes --worlds 30 --tasks 4 --depths 4,8 --practice 8,32,128,512 --agents random,greedy,table,model --seeds 0,1,2 --commit local --dirty yes --image python:3.13.18-slim --out lab/runs/s3-composition-val.json
+output: lab/runs/s3-composition-val.json (git-ignored, not archived)

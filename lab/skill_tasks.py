@@ -7,8 +7,8 @@ from collections import deque
 from dataclasses import dataclass
 
 from lab.env import SPLITS, derive_seed
-from lab.skill import (BITS, OPS, Item, World, detour_ops, detour_roles, detour_world, items,
-                       practice_items, world)
+from lab.skill import (BITS, OPS, Item, World, composition_roles, composition_world, detour_ops,
+                       detour_roles, detour_world, items, practice_items, world)
 
 
 @dataclass(frozen=True)
@@ -295,3 +295,87 @@ def detour_tasks(split: str, index: int, depth: int, count: int) -> list[Task]:
         if len(found) >= count:
             break
     return found
+
+
+COMPOSITION_DEPTHS = (4, 8)  # one forced chain, both forced chains
+COMPOSITION_GOAL = (0, 1, 1)  # one gadget: detour off, both chain bits set
+
+
+def _with_config(item: Item, roles, configs) -> Item:
+    """Return ``item`` with each gadget's three active bits set to its config."""
+    result = list(item)
+    for bits, config in zip(roles, configs):
+        for bit, value in zip(bits[:3], config):
+            result[bit] = value
+    return tuple(result)
+
+
+def _single_starts(roles, spare: Item = (0,) * BITS) -> tuple[Item, Item]:
+    """The two starts where one gadget is ready and the other is already at its goal."""
+    configs = (((0, 0, 0), COMPOSITION_GOAL), (COMPOSITION_GOAL, (0, 0, 0)))
+    return tuple(_with_config(spare, roles, config) for config in configs)
+
+
+def _spare_items(roles) -> tuple[Item, ...]:
+    """The four items with both gadgets ready and the two spare bits free."""
+    found = []
+    for first in (0, 1):
+        for second in (0, 1):
+            item = [0] * BITS
+            item[roles[0][3]], item[roles[1][3]] = first, second
+            found.append(tuple(item))
+    return tuple(found)
+
+
+def composition_practice_items(split: str, index: int) -> frozenset[Item]:
+    """Practice items: the usual half plus two single-chain starts, never both gadgets ready."""
+    _check(split, index)
+    roles = composition_roles(split, index)
+    return (practice_items(split, index) | frozenset(_single_starts(roles))
+            ) - frozenset(_spare_items(roles))
+
+
+def composition_practice(split: str, index: int, count: int) -> list[tuple[Item, int]]:
+    """Up to ``count`` pairs: single-chain starts first, seeded practice next, never both ready.
+
+    The four states with both gadgets ready are absent, so a two-chain task never appears in
+    practice; ``count`` is a prefix, a smaller list is contained in a larger one.
+    """
+    _check(split, index)
+    if count < 0:
+        raise ValueError("count must be a non-negative integer")
+    roles, allowed = composition_roles(split, index), composition_practice_items(split, index)
+    ordered = [(item, op) for item in _single_starts(roles) for op in range(OPS)]
+    seen = set(ordered)
+    ordered.extend((item, op) for item, op in practice(split, index, (1 << (BITS - 1)) * OPS)
+                   if item in allowed and (item, op) not in seen)
+    return ordered[:count]
+
+
+def composition_tasks(split: str, index: int, depth: int, count: int) -> list[Task]:
+    """Up to ``count`` verified tasks: depth 4 uses one chain, depth 8 uses both.
+
+    Depth 4 starts with one gadget ready and the other at its goal; depth 8 starts with both
+    ready. Starts are outside composition practice; ``count`` is not part of the seed, so a
+    smaller list is a prefix of the larger list.
+    """
+    _check(split, index)
+    if depth not in COMPOSITION_DEPTHS:
+        raise ValueError("composition depth must be 4 (one chain) or 8 (two chains)")
+    if count < 0:
+        raise ValueError("count must be a non-negative integer")
+    if count == 0:
+        return []
+    env, roles = composition_world(split, index), composition_roles(split, index)
+    practice_set = composition_practice_items(split, index)
+    goal = (COMPOSITION_GOAL, COMPOSITION_GOAL)
+    candidates = []
+    for spare in _spare_items(roles):
+        configs = (((0, 0, 0), (0, 0, 0)),) if depth == 8 else (
+            ((0, 0, 0), COMPOSITION_GOAL), (COMPOSITION_GOAL, (0, 0, 0)))
+        candidates.extend(Task(_with_config(spare, roles, config),
+                               _with_config(spare, roles, goal), depth) for config in configs)
+    random.Random(derive_seed("skill-composition-tasks", split, index, depth)).shuffle(candidates)
+    found = [task for task in candidates
+             if task.start not in practice_set and _depths(env, task.start).get(task.goal) == depth]
+    return found[:count]

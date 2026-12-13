@@ -111,3 +111,45 @@ def detour_world(split: str, index: int, depth: int = 4) -> World:
         rules[ops[position]] = Rule(chain[position - 2], 1, chain[position - 1])
     rules[ops[-1]] = Rule(chain[-1], 1, detour)
     return World(tuple(rules[op] for op in range(OPS)))
+
+
+def composition_roles(split: str, index: int) -> tuple[tuple[int, ...], tuple[int, ...]]:
+    """Two depth-4 detour gadgets on disjoint bit sets; each is ``(detour, chain, chain, spare)``.
+
+    The spare bit is never targeted or read, so a gadget changes only its own three active bits.
+    """
+    if split not in SPLITS:
+        raise ValueError(f"unknown split {split!r}")
+    if not isinstance(index, int) or index < 0:
+        raise ValueError("world index must be a non-negative integer")
+    bits = random.Random(derive_seed("skill-composition", split, index)).sample(range(BITS), BITS)
+    return tuple(bits[:4]), tuple(bits[4:])
+
+
+def composition_ops(split: str, index: int) -> tuple[int, ...]:
+    """Operation indices of both gadgets: the first four for gadget 0, the last four for gadget 1."""
+    if split not in SPLITS:
+        raise ValueError(f"unknown split {split!r}")
+    if not isinstance(index, int) or index < 0:
+        raise ValueError("world index must be a non-negative integer")
+    rng = random.Random(derive_seed("skill-composition-ops", split, index))
+    return tuple(rng.sample(range(OPS), OPS))
+
+
+def composition_world(split: str, index: int) -> World:
+    """S3 variant with two independent depth-4 detour gadgets on disjoint bits.
+
+    Each gadget's unique shortest path flips its detour bit away from the goal and restores it at
+    the end. The gadgets share no bit, so changing one never changes the other; a task that needs
+    both is solved only by interleaving the two forced chains.
+    """
+    roles, ops = composition_roles(split, index), composition_ops(split, index)
+    rules = {}
+    for gadget, bits in enumerate(roles):
+        detour, first, second = bits[:3]
+        head, step, walk, restore = ops[4 * gadget:4 * gadget + 4]
+        rules[head] = Rule(first, 0, detour)
+        rules[step] = Rule(detour, 1, first)
+        rules[walk] = Rule(first, 1, second)
+        rules[restore] = Rule(second, 1, detour)
+    return World(tuple(rules[op] for op in range(OPS)))

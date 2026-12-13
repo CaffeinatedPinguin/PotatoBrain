@@ -15,15 +15,15 @@ import time
 from pathlib import Path
 
 from lab.env import SPLITS
-from lab.skill import OPS, detour_world, world
+from lab.skill import OPS, composition_world, detour_world, world
 from lab.skill_agents import AGENTS, RandomAgent
-from lab.skill_tasks import (all_shortest_paths_detour, chain_bounds, detour_tasks, practice,
-                             tasks as make_tasks)
+from lab.skill_tasks import (all_shortest_paths_detour, chain_bounds, composition_practice,
+                             composition_tasks, detour_tasks, practice, tasks as make_tasks)
 
 BUDGET = 2  # applications per depth
 PRIOR = 0.2  # minimum usable (history - random) gap
 UNKNOWN = "unknown"
-VARIANTS = ("s0", "detour")
+VARIANTS = ("s0", "detour", "composition")
 
 
 def normalized(agent, random, history):
@@ -111,8 +111,11 @@ def _task_checks(split, worlds, count, depths, variant="s0"):
         for w in range(worlds):
             if variant == "s0":
                 env, generated = world(split, w), make_tasks(split, w, depth, count)
-            else:
+            elif variant == "detour":
                 env, generated = detour_world(split, w, depth), detour_tasks(split, w, depth, count)
+            else:
+                env, generated = composition_world(split, w), composition_tasks(
+                    split, w, depth, count)
             if not generated:
                 no_tasks += 1
                 continue
@@ -201,9 +204,11 @@ def evaluate(split, worlds, count, depths, practices, agents, seeds=(0,), *,
     ``seeds`` are the agent seeds; every ``(depth, practice, seed, agent)`` cell is reported and
     ``summary`` holds the per-seed medians. ``commit``, ``dirty`` and ``image`` are recorded in
     ``manifest`` with the Python version. ``variant`` selects the world and task family: ``s0``
-    (the original world) or ``detour`` (the S2 variant). With ``frozen`` the agent is deep-copied
-    after practice and sees one task per copy without ``observe``; the old in-test learning pass is
-    reported as ``solved_learning``. ``test`` is refused: no experiment is registered.
+    (the original world), ``detour`` (the S2 variant) or ``composition`` (the S3 variant with two
+    independent chains; depth 4 is one chain and depth 8 is both). With ``frozen`` the agent is
+    deep-copied after practice and sees one task per copy without ``observe``; the old in-test
+    learning pass is reported as ``solved_learning``. ``test`` is refused: no experiment is
+    registered.
     """
     if split not in SPLITS:
         raise ValueError(f"unknown split {split!r}")
@@ -221,15 +226,20 @@ def evaluate(split, worlds, count, depths, practices, agents, seeds=(0,), *,
     if not seeds or any(not isinstance(seed, int) for seed in seeds):
         raise ValueError("seeds must be a non-empty list of integers")
     names = list(dict.fromkeys([*agents, "random", "history"]))
-    pairs = {size: {w: practice(split, w, size) for w in range(worlds)} for size in practices}
+    practice_pairs = composition_practice if variant == "composition" else practice
+    pairs = {size: {w: practice_pairs(split, w, size) for w in range(worlds)}
+             for size in practices}
     rows = []
     for depth in depths:
         if variant == "s0":
             environments = {w: world(split, w) for w in range(worlds)}
             generated = {w: make_tasks(split, w, depth, count) for w in range(worlds)}
-        else:
+        elif variant == "detour":
             environments = {w: detour_world(split, w, depth) for w in range(worlds)}
             generated = {w: detour_tasks(split, w, depth, count) for w in range(worlds)}
+        else:
+            environments = {w: composition_world(split, w) for w in range(worlds)}
+            generated = {w: composition_tasks(split, w, depth, count) for w in range(worlds)}
         for size in practices:
             for seed in seeds:
                 for name in names:
@@ -329,7 +339,7 @@ def _parser():
     parser = argparse.ArgumentParser(prog="python -m lab.skill_eval", description=__doc__)
     parser.add_argument("--split", choices=SPLITS, default="val")
     parser.add_argument("--variant", choices=VARIANTS, default="s0",
-                        help="s0 (original world) or detour (S2 variant)")
+                        help="s0 (original), detour (S2) or composition (S3)")
     parser.add_argument("--frozen", choices=("yes", "no"), default="no",
                         help="freeze the agent after practice; report test learning separately")
     parser.add_argument("--worlds", type=int, default=1)
