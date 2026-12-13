@@ -90,6 +90,21 @@ class FeatureModelAgent(PlanningAgent):
                 int(a != b) for a, b in zip(item, result))
             self._dirty.add(op)
 
+    def _build_trees(self, op: int) -> None:
+        """Rebuild the trees of ``op`` from its samples and clear the dirty flag."""
+        flips = self._flips.get(op, {})
+        self._trees[op] = tuple(
+            _build([(sample, bool(item_flips[j])) for sample, item_flips in flips.items()],
+                   tuple(range(self._width)))
+            for j in range(self._width))
+        self._dirty.discard(op)
+
+    def prepare(self) -> None:
+        """Build every tree once, outside the act measurement (a second call rebuilds nothing)."""
+        for op in sorted(self._flips):
+            if op in self._dirty or op not in self._trees:
+                self._build_trees(op)
+
     def predict(self, item: Item, op: int) -> Item | None:
         results = self._results.get(op)
         if results is None:
@@ -100,9 +115,5 @@ class FeatureModelAgent(PlanningAgent):
         if len(item) != self._width or flips is None or len(flips) < self.confidence:
             return None
         if op in self._dirty or op not in self._trees:
-            self._trees[op] = tuple(
-                _build([(sample, bool(item_flips[j])) for sample, item_flips in flips.items()],
-                       tuple(range(self._width)))
-                for j in range(self._width))
-            self._dirty.discard(op)
+            self._build_trees(op)
         return tuple(bit ^ int(_predict(tree, item)) for bit, tree in zip(item, self._trees[op]))

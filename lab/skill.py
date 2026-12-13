@@ -4,7 +4,8 @@ Operation ``op`` flips bit ``target`` of an item when its bit ``condition`` equa
 and otherwise changes nothing. Each bit is the target of exactly one operation, so flips can
 undo each other and chains arise; the general agents are not told this. The world and the items
 derive from ``(split, index)``; agents see items and the results of operations, never the rules.
-A family-aware reference (``HistoryAgent``) is allowed to assume the one-target-per-bit structure.
+A family-aware reference (``HistoryAgent``) is allowed to assume the one-target-per-bit structure; the
+S2 variant (``detour_world``) targets one bit twice and one bit never, so that holds only for ``world``.
 """
 
 from __future__ import annotations
@@ -61,3 +62,52 @@ def practice_items(split: str, index: int) -> frozenset[Item]:
     """The half of all items available in the practice phase; test tasks start outside it."""
     rng = random.Random(derive_seed("skill-practice", split, index))
     return frozenset(rng.sample(items(), 1 << (BITS - 1)))
+
+
+DETOUR_DEPTHS = (4, 5, 6, 7, 8)
+
+
+def detour_roles(split: str, index: int, depth: int
+                 ) -> tuple[int, tuple[int, ...], int, tuple[int, ...]]:
+    """Detour world roles: the detour/start bit, the chain bits, a fixed bit and the free bits."""
+    if split not in SPLITS:
+        raise ValueError(f"unknown split {split!r}")
+    if not isinstance(index, int) or index < 0:
+        raise ValueError("world index must be a non-negative integer")
+    if not isinstance(depth, int) or depth not in DETOUR_DEPTHS:
+        raise ValueError("detour depth must be one of 4, 5, 6, 7, 8")
+    rng = random.Random(derive_seed("skill-detour", split, index, depth))
+    chosen = rng.sample(range(BITS), depth - 1)
+    rest = tuple(bit for bit in range(BITS) if bit not in chosen)
+    return chosen[0], tuple(chosen[1:]), rest[0], rest[1:]
+
+
+def detour_ops(split: str, index: int, depth: int) -> tuple[int, ...]:
+    """Operation indices of the forced chain, in order; the index order is not the chain order."""
+    if split not in SPLITS:
+        raise ValueError(f"unknown split {split!r}")
+    if not isinstance(index, int) or index < 0:
+        raise ValueError("world index must be a non-negative integer")
+    if not isinstance(depth, int) or depth not in DETOUR_DEPTHS:
+        raise ValueError("detour depth must be one of 4, 5, 6, 7, 8")
+    rng = random.Random(derive_seed("skill-detour-ops", split, index, depth))
+    return tuple(rng.sample(range(OPS), depth))
+
+
+def detour_world(split: str, index: int, depth: int = 4) -> World:
+    """S2 variant whose unique forced chain leaves the goal and returns to it.
+
+    The chain flips the detour bit while the first chain bit is 0, walks the chain and restores the
+    detour bit once the last chain bit is 1; unused operations never fire and the seeded operation
+    permutation hides the chain order. The old ``world`` is unchanged.
+    """
+    detour, chain, fixed, free = detour_roles(split, index, depth)
+    ops = detour_ops(split, index, depth)
+    unused = tuple(op for op in range(OPS) if op not in ops)
+    rules = {op: Rule(fixed, 1, bit) for op, bit in zip(unused, free)}
+    rules[ops[0]] = Rule(chain[0], 0, detour)
+    rules[ops[1]] = Rule(detour, 1, chain[0])
+    for position in range(2, depth - 1):
+        rules[ops[position]] = Rule(chain[position - 2], 1, chain[position - 1])
+    rules[ops[-1]] = Rule(chain[-1], 1, detour)
+    return World(tuple(rules[op] for op in range(OPS)))

@@ -7,6 +7,7 @@ and gate could legitimise it (``intelligence-lab.md``).
 from __future__ import annotations
 
 import argparse
+import copy
 import json
 import platform
 import sys
@@ -14,13 +15,15 @@ import time
 from pathlib import Path
 
 from lab.env import SPLITS
-from lab.skill import OPS, world
+from lab.skill import OPS, detour_world, world
 from lab.skill_agents import AGENTS, RandomAgent
-from lab.skill_tasks import chain_bounds, practice, tasks as make_tasks
+from lab.skill_tasks import (all_shortest_paths_detour, chain_bounds, detour_tasks, practice,
+                             tasks as make_tasks)
 
 BUDGET = 2  # applications per depth
 PRIOR = 0.2  # minimum usable (history - random) gap
 UNKNOWN = "unknown"
+VARIANTS = ("s0", "detour")
 
 
 def normalized(agent, random, history):
@@ -62,13 +65,54 @@ def _share(hits, total):
     return hits / total if total else None
 
 
-def _task_checks(split, worlds, count, depths):
+def _run_tasks(env, agent, tasks, limit, learn):
+    """Play ``tasks`` from one knowledge state; ``learn=False`` copies the agent per task.
+
+    Frozen tasks never call ``observe``, so every task sees the same knowledge and the result is
+    independent of the task order. Returns the solved count, decisions, expanded nodes, act and
+    observe time, test observations, and the (count, nodes, act time) of solved and unsolved tasks.
+    """
+    solved = decisions = nodes = act_ns = tests = observe_ns = 0
+    groups = {"solved": [0, 0, 0], "unsolved": [0, 0, 0]}
+    for task in tasks:
+        player = agent if learn else copy.deepcopy(agent)
+        item, task_nodes, task_ns = task.start, 0, 0
+        for _ in range(limit):
+            if item == task.goal:
+                break
+            started = time.process_time_ns()
+            op = player.act(item, task.goal)
+            task_ns += time.process_time_ns() - started
+            task_nodes += getattr(player, "nodes", 0)
+            result = env.apply(item, op)
+            if learn:
+                started = time.process_time_ns()
+                player.observe(item, op, result)
+                observe_ns += time.process_time_ns() - started
+                tests += 1
+            decisions += 1
+            item = result
+        hit = item == task.goal
+        solved += hit
+        nodes += task_nodes
+        act_ns += task_ns
+        group = groups["solved" if hit else "unsolved"]
+        group[0] += 1
+        group[1] += task_nodes
+        group[2] += task_ns
+    return solved, decisions, nodes, act_ns, tests, observe_ns, groups
+
+
+def _task_checks(split, worlds, count, depths, variant="s0"):
     checks = {}
     for depth in depths:
-        no_tasks = total = random_hits = greedy_hits = fixed_hits = hamming = pinned = 0
+        no_tasks = total = random_hits = greedy_hits = fixed_hits = hamming = pinned = detours = 0
         minimums, maximums = {}, {}
         for w in range(worlds):
-            env, generated = world(split, w), make_tasks(split, w, depth, count)
+            if variant == "s0":
+                env, generated = world(split, w), make_tasks(split, w, depth, count)
+            else:
+                env, generated = detour_world(split, w, depth), detour_tasks(split, w, depth, count)
             if not generated:
                 no_tasks += 1
                 continue
@@ -80,6 +124,7 @@ def _task_checks(split, worlds, count, depths):
                 maximums[maximum] = maximums.get(maximum, 0) + 1
                 pinned += minimum == depth
                 hamming += _hamming(task.start, task.goal) == depth
+                detours += all_shortest_paths_detour(env, task.start, task.goal) is True
                 solver, limit = RandomAgent(f"{split}-{w}-{position}"), BUDGET * depth
                 random_hits += _play(env, task, lambda i, g, s: solver.act(i, g), limit)
                 greedy_hits += _play(env, task, lambda i, g, s: _greedy_true(env, i, g), limit)
@@ -94,6 +139,7 @@ def _task_checks(split, worlds, count, depths):
                           "greedy_true": _share(greedy_hits, total),
                           "fixed_ops": _share(fixed_hits, total)},
             "hamming_equals_depth": _share(hamming, total),
+            "every_path_detours": _share(detours, total),
         }
     return checks
 
@@ -109,12 +155,18 @@ def _peak_rss_kib():
     return int(value)
 
 
-def summarize(rows):
-    """Per (depth, practice, agent) medians, the normalisation and the reference-beaten flags."""
+def summarize(rows, reference=True):
+    """Per (depth, practice, agent) medians, normalisation and reference-beaten flags.
+
+    ``reference=False`` skips ``beats_reference``/``cells_beaten``: the detour variant has no valid
+    reference family to beat.
+    """
     cells: dict[tuple[int, int], dict[str, list[float]]] = {}
+    learning: dict[tuple[int, int], dict[str, list[float]]] = {}
     for row in rows:
-        cells.setdefault((row["depth"], row["practice"]), {}).setdefault(
-            row["agent"], []).append(row["solved"])
+        key = row["depth"], row["practice"]
+        cells.setdefault(key, {}).setdefault(row["agent"], []).append(row["solved"])
+        learning.setdefault(key, {}).setdefault(row["agent"], []).append(row.get("solved_learning"))
     summary, beaten = [], []
     for depth, size in sorted(cells):
         by_agent = cells[(depth, size)]
@@ -124,14 +176,18 @@ def summarize(rows):
         cell_beaten = False
         for name in sorted(by_agent):
             solved = medians[name]
-            beats = (name not in ("history", "random") and solved is not None
+            beats = (reference and name not in ("history", "random") and solved is not None
                      and history is not None and solved > history)
             cell_beaten = cell_beaten or beats
+            learned = learning[(depth, size)][name]
             summary.append({
                 "depth": depth, "practice": size, "agent": name,
                 "seeds": len(by_agent[name]), "solved_median": solved,
+                "solved_learning_median": _median([value for value in learned
+                                                   if value is not None]),
                 "normalized": normalized(solved, random_rate, history),
-                "beats_reference": beats, "ceiling": history is not None and history >= 1.0,
+                "beats_reference": beats if reference else None,
+                "ceiling": history is not None and history >= 1.0,
             })
         if cell_beaten:
             beaten.append({"depth": depth, "practice": size})
@@ -139,17 +195,22 @@ def summarize(rows):
 
 
 def evaluate(split, worlds, count, depths, practices, agents, seeds=(0,), *,
-             commit=UNKNOWN, dirty=UNKNOWN, image=UNKNOWN):
+             variant="s0", frozen=False, commit=UNKNOWN, dirty=UNKNOWN, image=UNKNOWN):
     """Run every cell and return the metrics, the per-seed rows and the task checks.
 
     ``seeds`` are the agent seeds; every ``(depth, practice, seed, agent)`` cell is reported and
     ``summary`` holds the per-seed medians. ``commit``, ``dirty`` and ``image`` are recorded in
-    ``manifest`` with the Python version. ``test`` is refused: no experiment is registered.
+    ``manifest`` with the Python version. ``variant`` selects the world and task family: ``s0``
+    (the original world) or ``detour`` (the S2 variant). With ``frozen`` the agent is deep-copied
+    after practice and sees one task per copy without ``observe``; the old in-test learning pass is
+    reported as ``solved_learning``. ``test`` is refused: no experiment is registered.
     """
     if split not in SPLITS:
         raise ValueError(f"unknown split {split!r}")
     if split == "test":
         raise ValueError("the test split is refused; no S0/S1 experiment is registered")
+    if variant not in VARIANTS:
+        raise ValueError(f"unknown variant {variant!r}; available: {', '.join(VARIANTS)}")
     if worlds < 1 or count < 0 or not depths or min(depths) < 1:
         raise ValueError("worlds must be positive, tasks non-negative, depths positive")
     if not practices or min(practices) < 0:
@@ -163,47 +224,75 @@ def evaluate(split, worlds, count, depths, practices, agents, seeds=(0,), *,
     pairs = {size: {w: practice(split, w, size) for w in range(worlds)} for size in practices}
     rows = []
     for depth in depths:
-        generated = {w: make_tasks(split, w, depth, count) for w in range(worlds)}
+        if variant == "s0":
+            environments = {w: world(split, w) for w in range(worlds)}
+            generated = {w: make_tasks(split, w, depth, count) for w in range(worlds)}
+        else:
+            environments = {w: detour_world(split, w, depth) for w in range(worlds)}
+            generated = {w: detour_tasks(split, w, depth, count) for w in range(worlds)}
         for size in practices:
             for seed in seeds:
                 for name in names:
                     solved = total = decisions = nodes = observes = 0
-                    act_ns = observe_ns = experiences = 0
+                    act_ns = observe_ns = experiences = build_ns = 0
+                    learned_solved = learned_total = 0
+                    groups = {"solved": [0, 0, 0], "unsolved": [0, 0, 0]}
                     planner = False
                     for w in range(worlds):
-                        env, agent = world(split, w), AGENTS[name](seed)
+                        env, agent = environments[w], AGENTS[name](seed)
                         planner = planner or hasattr(agent, "nodes")
                         for item, op in pairs[size][w]:
                             started = time.process_time_ns()
                             agent.observe(item, op, env.apply(item, op))
                             observe_ns += time.process_time_ns() - started
                             observes += 1
-                        for task in generated[w]:
-                            total += 1
-                            item = task.start
-                            for _ in range(BUDGET * depth):
-                                if item == task.goal:
-                                    break
-                                started = time.process_time_ns()
-                                op = agent.act(item, task.goal)
-                                act_ns += time.process_time_ns() - started
-                                nodes += getattr(agent, "nodes", 0)
-                                result = env.apply(item, op)
-                                started = time.process_time_ns()
-                                agent.observe(item, op, result)
-                                observe_ns += time.process_time_ns() - started
-                                observes += 1
-                                decisions += 1
-                                experiences += 1
-                                item = result
-                            solved += item == task.goal
+                        prepare = getattr(agent, "prepare", None)  # once, before copy and tasks
+                        if prepare is not None:
+                            started = time.process_time_ns()
+                            prepare()
+                            build_ns += time.process_time_ns() - started
+                        tasks = generated[w]
+                        total += len(tasks)
+                        if frozen:
+                            snapshot = copy.deepcopy(agent)
+                            learned = _run_tasks(env, agent, tasks, BUDGET * depth, learn=True)
+                            learned_solved += learned[0]
+                            learned_total += len(tasks)
+                            primary = _run_tasks(env, snapshot, tasks, BUDGET * depth,
+                                                learn=False)
+                        else:
+                            primary = _run_tasks(env, agent, tasks, BUDGET * depth, learn=True)
+                        solved += primary[0]
+                        decisions += primary[1]
+                        nodes += primary[2]
+                        act_ns += primary[3]
+                        experiences += primary[4]
+                        observes += primary[4]
+                        observe_ns += primary[5]
+                        for key, group in primary[6].items():
+                            groups[key][0] += group[0]
+                            groups[key][1] += group[1]
+                            groups[key][2] += group[2]
+                    count_solved, nodes_solved, ns_solved = groups["solved"]
+                    count_unsolved, nodes_unsolved, ns_unsolved = groups["unsolved"]
                     rows.append({
                         "agent": name, "depth": depth, "practice": size, "seed": seed,
                         "tasks": total, "solved": solved / total if total else None,
+                        "solved_learning": (learned_solved / learned_total
+                                            if frozen and learned_total else None),
                         "real_experiences": {"test": experiences,
                                              "practice": sum(len(v) for v in pairs[size].values())},
+                        "build_cpu_us": build_ns / 1000.0,
                         "nodes": nodes / decisions if planner and decisions else None,
                         "planner": planner,
+                        "plan_nodes_solved": (nodes_solved / count_solved
+                                              if planner and count_solved else None),
+                        "plan_nodes_unsolved": (nodes_unsolved / count_unsolved
+                                                if planner and count_unsolved else None),
+                        "plan_cpu_us_solved": (ns_solved / count_solved / 1000.0
+                                               if planner and count_solved else None),
+                        "plan_cpu_us_unsolved": (ns_unsolved / count_unsolved / 1000.0
+                                                 if planner and count_unsolved else None),
                         "cpu_us_per_act": act_ns / decisions / 1000.0 if decisions else 0.0,
                         "cpu_us_per_observe": (observe_ns / observes / 1000.0
                                                if observes else 0.0)})
@@ -213,10 +302,11 @@ def evaluate(split, worlds, count, depths, practices, agents, seeds=(0,), *,
         key = row["depth"], row["practice"], row["seed"]
         row["normalized"] = normalized(row["solved"], rates[(*key, "random")],
                                        rates[(*key, "history")])
-    summary, beaten = summarize(rows)
-    checks = _task_checks(split, worlds, count, depths)
+    summary, beaten = summarize(rows, reference=variant == "s0")
+    checks = _task_checks(split, worlds, count, depths, variant)
     peak_rss_kib = _peak_rss_kib()  # after the task checks, the most expensive stage
-    return {"split": split, "worlds": worlds, "tasks": count, "depths": list(depths),
+    return {"split": split, "variant": variant, "frozen": frozen, "worlds": worlds,
+            "tasks": count, "depths": list(depths),
             "practice": list(practices), "agents": names, "seeds": list(seeds),
             "manifest": {"commit": commit, "dirty": dirty, "image": image,
                          "python": platform.python_version()},
@@ -238,6 +328,10 @@ def _ints(value, name):
 def _parser():
     parser = argparse.ArgumentParser(prog="python -m lab.skill_eval", description=__doc__)
     parser.add_argument("--split", choices=SPLITS, default="val")
+    parser.add_argument("--variant", choices=VARIANTS, default="s0",
+                        help="s0 (original world) or detour (S2 variant)")
+    parser.add_argument("--frozen", choices=("yes", "no"), default="no",
+                        help="freeze the agent after practice; report test learning separately")
     parser.add_argument("--worlds", type=int, default=1)
     parser.add_argument("--tasks", type=int, default=1)
     parser.add_argument("--depths", default="2,4", help="comma separated, e.g. 2,4,8")
@@ -261,8 +355,9 @@ def main(argv=None):
         report = evaluate(args.split, args.worlds, args.tasks, _ints(args.depths, "depths"),
                           _ints(args.practice, "practice"),
                           [name.strip() for name in args.agents.split(",") if name.strip()],
-                          _ints(args.seeds, "seeds"), commit=args.commit, dirty=args.dirty,
-                          image=args.image)
+                          _ints(args.seeds, "seeds"), variant=args.variant,
+                          frozen=args.frozen == "yes",
+                          commit=args.commit, dirty=args.dirty, image=args.image)
     except ValueError as error:
         print(f"lab.skill_eval: {error}", file=sys.stderr)
         return 2
