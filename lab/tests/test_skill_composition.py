@@ -4,8 +4,11 @@ import unittest
 
 from lab import skill_eval
 from lab.skill import BITS, OPS, composition_ops, composition_roles, composition_world, items
-from lab.skill_tasks import (COMPOSITION_DEPTHS, composition_practice,
-                             composition_practice_items, composition_tasks, shortest_paths)
+from lab.skill_agents import ModelAgent, OneStepAgent
+from lab.skill_tasks import (COMPOSITION_DEPTHS, COMPOSITION_OPEN_DEPTHS,
+                             all_shortest_paths_detour, composition_open_tasks,
+                             composition_practice, composition_practice_items, composition_tasks,
+                             shortest_paths)
 
 
 def _composed(roles):
@@ -80,6 +83,63 @@ class CompositionTaskTest(unittest.TestCase):
                      lambda: composition_tasks("val", 0, 8, -1),
                      lambda: composition_tasks("nope", 0, 8, 1),
                      lambda: composition_practice("val", 0, -1)):
+            with self.assertRaises(ValueError):
+                call()
+
+
+def _hamming(left, right):
+    return sum(a != b for a, b in zip(left, right))
+
+
+class PlanningSelectionTest(unittest.TestCase):
+    def test_one_step_and_planning_share_the_model_and_differ_in_act(self):
+        indices = [index for index in range(10) if composition_tasks("val", index, 4, 1)]
+        self.assertTrue(indices)
+        for index in indices[:3]:
+            env = composition_world("val", index)
+            planner, selector = ModelAgent(0), OneStepAgent(0)
+            for item, op in composition_practice("val", index, 32):
+                result = env.apply(item, op)
+                planner.observe(item, op, result)
+                selector.observe(item, op, result)
+            planner.prepare()
+            selector.prepare()
+            for name in ("_results", "_flips", "_trees"):
+                self.assertEqual(getattr(planner, name), getattr(selector, name))
+            task = composition_tasks("val", index, 4, 1)[0]
+            for item in items():  # exact model, so only the action rule can differ
+                for op in range(OPS):
+                    result = env.apply(item, op)
+                    planner.observe(item, op, result)
+                    selector.observe(item, op, result)
+            start_distance = _hamming(task.start, task.goal)
+            planned = planner.act(task.start, task.goal)
+            selected = selector.act(task.start, task.goal)
+            self.assertGreater(_hamming(env.apply(task.start, planned), task.goal),
+                               start_distance)
+            self.assertLessEqual(_hamming(env.apply(task.start, selected), task.goal),
+                                 start_distance)
+            self.assertNotEqual(planned, selected)
+
+    def test_open_tasks_have_no_step_away_from_the_goal(self):
+        checked = 0
+        for index in range(10):
+            env, allowed = composition_world("val", index), composition_practice_items("val", index)
+            for depth in COMPOSITION_OPEN_DEPTHS:
+                for task in composition_open_tasks("val", index, depth, 4):
+                    checked += 1
+                    self.assertEqual(task.depth, depth)
+                    self.assertNotIn(task.start, allowed)
+                    paths = shortest_paths(env, task.start, task.goal)
+                    self.assertTrue(paths)
+                    self.assertTrue(all(len(path) == depth for path in paths))
+                    self.assertFalse(all_shortest_paths_detour(env, task.start, task.goal))
+        self.assertGreater(checked, 0)
+
+    def test_open_arguments(self):
+        for call in (lambda: composition_open_tasks("val", 0, 4, 1),
+                     lambda: composition_open_tasks("val", 0, 3, -1),
+                     lambda: composition_open_tasks("nope", 0, 3, 1)):
             with self.assertRaises(ValueError):
                 call()
 

@@ -166,5 +166,25 @@ class ModelAgent(FeatureModelAgent, _CountingPlanner):
         return super().predict(item, op)
 
 
+class OneStepAgent(FeatureModelAgent):
+    """The same feature model, but the action comes from one-step predictions only.
+
+    For every operation it predicts the next item (an unknown prediction is treated as no change)
+    and takes the operation whose predicted result is closest to the goal in Hamming distance;
+    ties are broken with the seeded stream. There is no search, so no nodes are expanded.
+    """
+
+    def act(self, item: Item, goal: Item) -> int:
+        if item == goal:
+            return 0
+        distances = []
+        for op in range(OPS):
+            predicted = self.predict(item, op)
+            distances.append(_hamming(item if predicted is None else predicted, goal))
+        closest = min(distances)
+        return self.rng.choice([op for op, distance in enumerate(distances)
+                                if distance == closest])
+
+
 AGENTS = {"random": RandomAgent, "greedy": GreedyAgent, "table": TableAgent,
-          "history": HistoryAgent, "model": ModelAgent}
+          "history": HistoryAgent, "model": ModelAgent, "oneshot": OneStepAgent}

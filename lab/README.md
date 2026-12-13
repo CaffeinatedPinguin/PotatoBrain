@@ -133,9 +133,11 @@ docker run --rm --network none -v "$PWD:/w" -w /w python:3.13.18-slim \
 (`null` for `random`/`greedy`); `summary` holds the `solved_median` across seeds (per-seed rows are in
 `results`), the `normalized` fraction over the `history` reference, `beats_reference` (`random` and
 `history` excluded) and a `ceiling` flag when the reference is at 1.0; `cells_beaten` lists the
-cells someone beat. `history` is a partial family reference (pinned-target propagation, not a full
-permutation search); `model` gets object features, so `normalized` measures recovery of that
-reference, not general intelligence, and can exceed 1.0 when the learner beats it.
+cells someone beat. Each row also has totals over its 30 worlds: `real_experiences`, `observe_cpu_us`
+and `build_cpu_us` (learning), `act_cpu_us`, `nodes_total` and `decisions` (test actions), so a cell
+cost can be read without the per-act means. `history` is a partial family reference (pinned-target
+propagation, not a full permutation search); `model` gets object features, so `normalized` measures
+recovery of that reference, not general intelligence, and can exceed 1.0 when the learner beats it.
 `manifest` records `commit`, `dirty`, `image` and the Python version; `peak_rss_kib` covers the
 whole process (measured after the task checks), and `cpu_us_per_act`/`cpu_us_per_observe` matter
 only off a shared CI. `build_cpu_us` is one `prepare()` per world after practice: the feature model
@@ -158,6 +160,13 @@ pairwise-target prior does not hold there, `normalized` is not a ranking, and `b
 depth 4 is a one-chain task and depth 8 a two-chain task. `composition_practice` removes the four
 states with both gadgets ready, so a two-chain task never appears in practice. Each detour bit is
 targeted twice, so `history`'s prior fails here too and `normalized` is not a ranking.
+
+`--variant open` keeps the composition world and practice but pre-applies the detour step to every
+start (`composition_open_tasks`): depth 3 is one chain and depth 6 both, and every shortest path has
+no Hamming-increasing step. `oneshot` (`OneStepAgent`) is the same `FeatureModelAgent` without
+search: it takes the operation whose predicted result is closest to the goal in Hamming distance (an
+unknown prediction is no change), breaks ties with its seed and expands no nodes. A test checks that
+`model` and `oneshot` hold the same model state after the same practice.
 
 `--frozen yes` deep-copies the agent after practice for every task and never observes during the test:
 `solved` and the planner cost (`plan_nodes_solved`/`_unsolved`, `plan_cpu_us_solved`/`_unsolved`, mean
