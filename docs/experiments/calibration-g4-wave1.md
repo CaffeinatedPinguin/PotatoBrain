@@ -40,10 +40,28 @@
 numbers were seen (lowest rung with all seeds below 0.8 at 16000): **32 pairs**. Curves were still rising, so this is
 not a capacity limit. About 19-20 CPU-minutes per seed at 32 pairs. No checkpoints were saved.
 
-## Proposed follow-up at 32 pairs (not run)
+## Follow-up at 32 pairs (approved by the owner; run 2026-12-13)
 
 Same 3 seeds and `val` episodes, within the 30 CPU-minute default; cost pilot first; save weights.
 1. GRU 128, 16000 updates (stop at 30 CPU-minutes): size.
 2. GRU 64 with a curriculum 4 -> 8 -> 16 -> 32 pairs, same total updates: training method.
 3. GRU 64 with a 16-slot content-addressed memory: bounded memory that must evict.
 A larger budget is not proposed: it exceeds the default and answers no question that these three do not.
+
+### Outcome (val screening, seeds 0 / 1 / 2, normalized; not citable)
+
+| variant, 16000 updates | seed 0 | seed 1 | seed 2 | state per resident |
+|---|---|---|---|---|
+| GRU 128 | 0.18 | 0.02 | 0.12 | 512 B |
+| GRU 64, curriculum 4-8-16-32 | 0.63 | 0.65 | 0.31 | 256 B |
+| GRU 64 + 16 slots | 0.54 | 0.55 | 0.60 | 768 B |
+
+- The curriculum beats the bigger GRU in all three seeds; one curriculum seed lags. Training method matters more here
+  than size. GRU 128 is below GRU 64 from wave 1 (0.26 median), so more size did not help within this budget.
+- The 16-slot variant keeps the key in memory for 53% of questions; two seeds score above what slots alone explain,
+  so the GRU state also carries something. How much each part gives is not measured.
+- CPU times were measured with 6 runs in parallel and are not compared. GRU 128 used about 16.5 CPU-minutes per seed.
+- [Manifests, weights and the run script](../results/g4/wave3-20261213.tar.xz). They were produced by the code before
+  the last save and `state_bytes` fixes; training is unchanged, but the manifests report 576 B for the slot variant.
+- Known limits of the tooling: `state_bytes` omits the slot clock; some save-failure tests are weak.
+- G-3 and G-4 stay open: their other criteria are not met.
