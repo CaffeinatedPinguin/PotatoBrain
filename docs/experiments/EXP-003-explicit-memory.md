@@ -53,6 +53,8 @@ Run on 2026-12-08 at commit `4b8c8e0`; raw runs: [archive](../results/lab-006/ex
 - The official summary refuses a test set with a decision disagreement, so none was written.
 - Memory reset and swap leave the answers of the 1.000 runs unchanged: the GRU state alone is enough there.
 
+Later exploratory diagnosis: [lab-006-diagnosis.md](../results/lab-006-diagnosis.md).
+
 ## Verdict
 H3 not applicable by its own rule (EXP-001 GRU median 1.000 at delay 60). The export check of 5b is not passed;
 how to close it is an owner decision.
