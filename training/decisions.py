@@ -1,11 +1,15 @@
 """Compare NumPy runtime decisions with PyTorch on E1 (LAB-004).
 
 Both sides start from a zero hidden state; outputs and hidden states are compared on every
-tick and argmax decisions at the query tick. The criterion is decision agreement: ``passed``
-means zero disagreements, while a difference above ``TOLERANCE`` sets ``tolerance_exceeded``
-and is explained by a PyTorch float64 reference run instead of failing the run. The CLI
-refuses ``test`` unless :func:`training.guard.check_split` allows it; non-finite or refused
-runs write no report and never print a traceback.
+tick and argmax decisions at the query tick. Batch invariance is checked separately: the query
+decisions of the batched NumPy path and of one :class:`runtime.agent.GruAgent` per episode (one
+observation at a time, reset before each episode) must match; ``single_disagreements`` counts
+mismatches and ``passed`` requires zero on both paths. The single-agent check is not a second
+implementation, so ``numpy_min_margin`` (the NumPy top-two gap) shows whether a mismatch is a
+near-tie. A difference above ``TOLERANCE`` sets ``tolerance_exceeded`` and is explained by a
+PyTorch float64 reference run instead of failing the run. The CLI refuses ``test`` unless
+:func:`training.guard.check_split` allows it and the ``--test-block`` token matches the run;
+non-finite or refused runs write no report and never print a traceback.
 """
 
 from __future__ import annotations
@@ -16,6 +20,7 @@ import numpy as np
 import torch
 
 from runtime import checkpoint, policy
+from runtime.agent import GruAgent
 from training import data, guard, model
 
 TOLERANCE = 1e-4
@@ -26,7 +31,18 @@ def _max_abs(lhs, rhs) -> float:
         difference = np.abs(np.asarray(lhs, np.float64) - np.asarray(rhs, np.float64))
     return float("inf") if not np.isfinite(difference).all() else float(difference.max())
 
-def compare(weights: dict, x: np.ndarray) -> dict:
+def single_decisions(weights: dict, x: np.ndarray, agent_factory=GruAgent) -> np.ndarray:
+    """Batch-invariance check: one agent per episode, reset first, one observation at a time."""
+    agent = agent_factory(policy.Policy(weights))
+    actions = np.empty(x.shape[1], dtype=np.int64)
+    for episode in range(x.shape[1]):
+        agent.reset()
+        for tick in range(x.shape[0]):
+            action = agent.act(x[tick, episode])
+        actions[episode] = int(action)
+    return actions
+
+def compare(weights: dict, x: np.ndarray, agent_factory=GruAgent) -> dict:
     """Compare outputs, states and query decisions; ``min_margin`` is PyTorch's top-two gap.
 
     The float64 fields measure the NumPy path and the float32 PyTorch mirror against the same
@@ -44,6 +60,8 @@ def compare(weights: dict, x: np.ndarray) -> dict:
     output_max = hidden_max = 0.0
     numpy64_max = torch64_max = 0.0
     disagreements, numpy64_disagree, torch64_disagree = 0, 0, 0
+    batch_actions = np.zeros(episodes, dtype=np.int64)
+    numpy_min_margin = 0.0
     min_margin = float("inf")
     with torch.no_grad():
         for tick in range(ticks):
@@ -60,15 +78,21 @@ def compare(weights: dict, x: np.ndarray) -> dict:
                               _max_abs(torch_hidden[0].numpy(), double_hidden[0].numpy()))
             if tick == ticks - 1:
                 finite = np.isfinite(outputs).all(1) & np.isfinite(reference).all(1)
+                batch_actions = outputs.argmax(1)
+                top2_numpy = np.sort(outputs, axis=1)[:, -2:]
+                numpy_min_margin = float((top2_numpy[:, 1] - top2_numpy[:, 0]).min())
                 disagreements = int((~finite | (outputs.argmax(1) != reference.argmax(1))).sum())
                 numpy64_disagree = int((outputs.argmax(1) != double_reference.argmax(1)).sum())
                 torch64_disagree = int((reference.argmax(1) != double_reference.argmax(1)).sum())
                 if finite.all():
                     top2 = np.sort(reference, axis=1)[:, -2:]
                     min_margin = float((top2[:, 1] - top2[:, 0]).min())
+    single = single_decisions(weights, x, agent_factory)
+    single_disagreements = int((single != batch_actions).sum())
     return {"episodes": int(episodes), "disagreements": disagreements,
+            "single_disagreements": single_disagreements,
             "output_max_abs": output_max, "hidden_max_abs": hidden_max,
-            "min_margin": min_margin,
+            "min_margin": min_margin, "numpy_min_margin": numpy_min_margin,
             "numpy_float64_hidden_max_abs": numpy64_max,
             "torch_float64_hidden_max_abs": torch64_max,
             "float64_disagreements_numpy": numpy64_disagree,
@@ -85,19 +109,39 @@ def _parser() -> argparse.ArgumentParser:
     parser.add_argument("--commit", default=UNKNOWN)
     parser.add_argument("--dirty", choices=("yes", "no", UNKNOWN), default=UNKNOWN)
     parser.add_argument("--image", default=UNKNOWN)
+    parser.add_argument("--test-block",
+                        help="token written by training/exp_run.sh before a test run")
     parser.add_argument("--out", required=True, help="output JSON report")
     return parser
+
+def _test_block_problem(args) -> str | None:
+    """A test run must carry the token that ``training/exp_run.sh`` wrote for its block."""
+    if not args.test_block:
+        return "a test run must be started by training/exp_run.sh (--test-block)"
+    try:
+        token = json.loads(pathlib.Path(args.test_block).read_text(encoding="utf-8"))
+    except (OSError, ValueError) as error:
+        return f"invalid test block {args.test_block}: {error}"
+    if not isinstance(token, dict) or token.get("experiment") != args.experiment \
+            or token.get("commit") != args.commit:
+        return f"test block {args.test_block} does not match this experiment and commit"
+    return None
 
 def _problem(args, directory) -> str | None:
     if args.delay < 0 or args.start < 0:
         return "delay and start must be non-negative"
     if args.episodes < 1:
         return "episodes must be at least 1"
-    return guard.check_split(args.split, args.experiment, args.commit, args.image,
-                             args.dirty, directory)
+    problem = guard.check_split(args.split, args.experiment, args.commit, args.image,
+                                args.dirty, directory)
+    if problem is not None:
+        return problem
+    if args.split == "test":
+        return _test_block_problem(args)
+    return None
 
 def main(argv: list[str] | None = None, experiments_dir=None) -> int:
-    """Run the CLI; 0 when the query decisions agree, also above the tolerance."""
+    """Run the CLI; 0 when batch and single-agent decisions agree, also above the tolerance."""
     try:
         args = _parser().parse_args(argv)
     except SystemExit as exit_code:
@@ -127,7 +171,8 @@ def main(argv: list[str] | None = None, experiments_dir=None) -> int:
                   "tolerance_exceeded": tolerance_exceeded,
                   "checkpoint_sha256": hashlib.sha256(
                       pathlib.Path(args.checkpoint).read_bytes()).hexdigest()}
-        report["passed"] = bool(result["disagreements"] == 0)
+        report["passed"] = bool(result["disagreements"] == 0
+                                and result["single_disagreements"] == 0)
         pathlib.Path(args.out).write_text(
             json.dumps(report, indent=2, sort_keys=True, allow_nan=False) + "\n", encoding="utf-8")
     except checkpoint.CheckpointError as exc:

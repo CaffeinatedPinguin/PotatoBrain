@@ -72,6 +72,71 @@ class TestSplitGateTest(unittest.TestCase):
                 ({"start": 1000}, "decisions.json: start 1000 is not 0"),
                 ({"tolerance": 0.1}, "decisions.json: tolerance 0.1 is not 0.0001"),
                 ({"dirty": "yes"}, "decisions.json: dirty='yes', expected 'no'"),
+                ({"single_disagreements": 3},
+                 "decisions.json: single_disagreements 3 is not 0"),
+                ({"passed": False}, "decisions.json: passed False is not True"),
                 ({"commit": "other"}, "commits differ")):
             with self.subTest(expected):
                 self._refuse(decisions(fields), expected)
+
+    def test_every_unseen_decision_report_is_required_and_checked(self) -> None:
+        def missing(root: pathlib.Path) -> None:
+            for path in root.glob("*/decisions-d90.json"):
+                path.unlink()
+
+        def bad_delay(root: pathlib.Path) -> None:
+            edit(root, "*/decisions-d10.json", lambda item: item.update(delay=11))
+
+        def bad_single(root: pathlib.Path) -> None:
+            edit(root, "*/decisions-d40.json",
+                 lambda item: item.update(single_disagreements=1))
+
+        def not_passed(root: pathlib.Path) -> None:
+            edit(root, "*/decisions-d10.json", lambda item: item.update(passed=False))
+
+        def other_commit(root: pathlib.Path) -> None:
+            edit(root, "*/decisions-d40.json", lambda item: item.update(commit="other"))
+
+        self._refuse(missing, "missing decisions-d90.json")
+        self._refuse(bad_delay, "decisions-d10.json: delay 11 is not 10")
+        self._refuse(bad_single, "decisions-d40.json: single_disagreements 1 is not 0")
+        self._refuse(not_passed, "decisions-d10.json: passed False is not True")
+        self._refuse(other_commit, "commits differ")
+
+    def test_pre_parity_reports_summarize_without_new_evidence(self) -> None:
+        """Runs from the recorded pre-infra45 commit keep the old requirements and are marked."""
+        with tempfile.TemporaryDirectory() as name:
+            root = pathlib.Path(name) / "runs"
+            root.mkdir()
+            matrix(root, {**BASE, **RL, ("rl", 20): 0.2}, commit="bb55de7")
+            for path in root.glob("*/decisions-d*.json"):
+                path.unlink()
+            for path in root.glob("*/decisions.json"):
+                report = json.loads(path.read_text(encoding="utf-8"))
+                report.pop("single_disagreements")
+                path.write_text(json.dumps(report), encoding="utf-8")
+            code, payload, out, _, stderr = summarize([root])
+            self.assertEqual(code, 0, stderr)
+            self.assertEqual(len(payload["batch_invariance"]["runs_without_evidence"]), 60)
+            self.assertIn("no batch-invariance evidence for",
+                          out.read_text(encoding="utf-8"))
+
+    def test_a_run_without_the_field_is_refused_outside_the_legacy_commits(self) -> None:
+        def strip(root: pathlib.Path) -> None:
+            for path in root.glob("*/decisions-d*.json"):
+                path.unlink()
+            for path in root.glob("*/decisions.json"):
+                report = json.loads(path.read_text(encoding="utf-8"))
+                report.pop("single_disagreements")
+                path.write_text(json.dumps(report), encoding="utf-8")
+
+        self._refuse(strip, "is not one of ['bb55de7']")
+
+    def test_every_decision_report_of_a_run_needs_the_same_status(self) -> None:
+        def mixed(root: pathlib.Path) -> None:
+            for path in root.glob("*/decisions-d40.json"):
+                report = json.loads(path.read_text(encoding="utf-8"))
+                report.pop("single_disagreements")
+                path.write_text(json.dumps(report), encoding="utf-8")
+
+        self._refuse(mixed, "single_disagreements None is not 0")
