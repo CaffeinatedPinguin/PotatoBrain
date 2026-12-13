@@ -7,7 +7,8 @@ są zarejestrowane; zarejestrowanych protokołów (H1–H3) i obowiązkowych kry
 
 1. Pierwsza krzywa od sukcesu do porażki: pojemność na G-1 (GRU 64), od razu z pamięcią jawną w tym samym zakresie.
 2. Retencja (duże skoki: 60, 500, 2000) i nadpisywanie.
-3. LAB-008 od razu w trudnych wariantach; LAB-009 (koszt planowania, A10).
+3. **Przyspieszanie nabywania złożonych umiejętności** ([opis](skill-acquisition.md)); właściciel 2026-12-08:
+   przed rozpoczęciem właściwego świata. LAB-008 od razu w trudnych wariantach; LAB-009 (koszt planowania, A10).
 4. Reszta M1 i decyzja LAB-010; M1.5 tam, gdzie jest zmierzony powód (skuteczność, koszt, szybkość, generalizacja, ciągłość).
 
 ## G-1 – G-4
@@ -39,7 +40,8 @@ jego koszt, szybkość uczenia, generalizacja albo ograniczenia uczenia ciągłe
 | Priorytet | Issues | Powód |
 |---|---|---|
 | najpierw | #19, #20 (pamięć) | po krzywej pojemności i interferencji mają gdzie pokazać różnicę |
+| potem, **przed światem** | #25, #22, #24, #30, #23 (kolejność S0–S6 w [opisie](skill-acquisition.md)) | czy ogólne mechanizmy skracają naukę złożonych umiejętności |
 | potem | #18 (uczenie online), #21 (plastyczność) | najbliżej mieszkańca żyjącego bez resetu; po LAB-008 |
-| odłożyć | #22–#27, #30, #31 | wrócić, gdy któryś z powyższych powodów wskaże konkretny mechanizm |
+| odłożyć | #26, #27, #31 | wrócić, gdy któryś z powyższych powodów wskaże konkretny mechanizm |
 
 Test stabilności numerycznej pozostaje propozycją po powyższych.
