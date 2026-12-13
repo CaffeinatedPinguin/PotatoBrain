@@ -50,8 +50,10 @@ Run on 2026-12-08 at commit `4b8c8e0`; raw runs: [archive](../results/lab-006/ex
 - 5a: 10 of 10 seeds score 1.000; no decision disagreement between the NumPy export and PyTorch.
 - 5b: median 1.000; 9 seeds score 1.000. Seed 100 scores 0.629 and **fails the export check** (ADR 0008): 2 of 2000
   decisions differ, largest output difference 1.6. An exploratory diagnosis finds the difference consistent with
-  amplified rounding but does not test the export mapping; it is not a proof. No training or registered run was
-  rerun; the diagnosis replayed inference on the same checkpoint only.
+  amplified rounding; a separate test checks the export mapping on a random model (every array by name, shape and
+  value, float64 outputs atol 1e-12), but seed 100's pre-export weights were never saved, so that run's mapping
+  cannot be replayed. No training or registered run was rerun; the diagnosis replayed inference on the same
+  checkpoint only.
 - The official summary refuses a test set with a decision disagreement, so none was written.
 - Memory reset and a swap just before the question leave the answers of the 1.000 runs unchanged: the GRU state
   alone is enough there.

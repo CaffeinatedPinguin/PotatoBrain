@@ -33,9 +33,13 @@ checkpoint `e6e892382b18ec43c389bf567b4c4c1e455cc9229403a53699417563a2f9feb4` wa
   and saturation cannot be excluded. For 5b the perturbation is not read-only: a perturbed hidden enters the
   write gate at the same tick and every changed hidden feeds it later, so the stored memory changes too.
 - Reading: the two float32 paths diverge sharply on this checkpoint, consistent with rounding differences
-  amplified by the trained model. Both paths start from the same exported weights, so a shape-preserving
-  weight-mapping error would affect both and would not be seen; the export step is not replayed and an export
-  bug is not excluded. The export check of ADR 0008 is still not passed.
+  amplified by the trained model. The export mapping is covered separately by
+  `training/tests/test_mem_diag.py::DiagnosticTest::test_export_maps_every_array_and_float64_outputs`: a
+  random torch model goes through the production export and every array then matches its torch parameter by
+  name, shape and value while the float64 outputs agree (atol 1e-12), so a swapped or transposed array would
+  fail. This says nothing about seed 100: its pre-export PyTorch parameters were never saved, so that run's
+  export cannot be replayed and an export bug there is not excluded. The export check of ADR 0008 is still
+  not passed.
 
 ## Is explicit memory used earlier in the episode?
 
@@ -75,8 +79,9 @@ hypothesis, threshold or verdict, and the mechanism is shown on `val`. It is the
 
 0. Information value: tests whether the two float32 paths diverge and locates the memory read on `val`; five
    reports, each about 100 inference traces of 2000 episodes, no training.
-1. Claim and limits: the decision difference is consistent with amplified rounding; the export mapping is
-   untested, so an export bug is not excluded; nothing about capacity or other delays.
+1. Claim and limits: the decision difference is consistent with amplified rounding; the export code maps
+   every array correctly on a random model, but seed 100's pre-export weights were not saved, so an export
+   bug in that run is not excluded; nothing about capacity or other delays.
 2. Shortcuts and leakage: the cue is in the observation at tick 0, so a zero initial state and early reads can
    carry the answer; donor swaps and zero reads expose this for 5a, weakly for 5b.
 3. Controls: scripted memory 1.00; `val` random 0.256 and reactive 0.2375, `test` 0.25 and 0.2315; plus donor

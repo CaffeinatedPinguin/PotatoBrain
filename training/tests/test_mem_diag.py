@@ -20,7 +20,7 @@ try:
 except ModuleNotFoundError:  # the runtime image has no torch
     HAVE_TORCH = False
 else:
-    from training import mem_diag
+    from training import mem_diag, mem_model, mem_run
 
     HAVE_TORCH = True
 
@@ -249,6 +249,38 @@ class DiagnosticTest(unittest.TestCase):
         torch64 = mem_diag._torch_trace(values, "5b", x, torch.float64)
         for name in ("gate", "memory", "hidden", "output"):
             np.testing.assert_allclose(reference[name], torch64[name], rtol=0, atol=1e-12)
+
+    def test_export_maps_every_array_and_float64_outputs(self) -> None:
+        rng = np.random.default_rng(11)
+        for variant in ("5a", "5b"):
+            with self.subTest(variant=variant), tempfile.TemporaryDirectory() as name:
+                net = mem_model.Net(variant)
+                with torch.no_grad():
+                    for parameter in net.parameters():
+                        values = rng.uniform(-0.3, 0.3, tuple(parameter.shape))
+                        parameter.copy_(torch.from_numpy(np.asarray(values, np.float32)))
+                root = pathlib.Path(name)
+                mem_run._write({}, mem_model.to_weights(net), root)
+                loaded = memory.load(root / "checkpoint.npz")
+                names = {"weight_ih": "gru.weight_ih_l0", "weight_hh": "gru.weight_hh_l0",
+                         "bias_ih": "gru.bias_ih_l0", "bias_hh": "gru.bias_hh_l0",
+                         "weight_out": "linear.weight", "bias_out": "linear.bias"}
+                if variant == "5b":
+                    names.update({"gate_weight_x": "gate_weight_x",
+                                  "gate_weight_h": "gate_weight_h",
+                                  "gate_bias": "gate_bias"})
+                self.assertEqual(set(loaded), set(names))
+                parameters = dict(net.named_parameters())
+                for key, attribute in names.items():
+                    expected = parameters[attribute].detach().numpy()
+                    self.assertEqual(loaded[key].shape, expected.shape)
+                    np.testing.assert_array_equal(loaded[key], expected)
+                x = rng.uniform(0.0, 1.0, (6, 5, memory.OBSERVATIONS))
+                with torch.no_grad():
+                    expected_output = net.double()(torch.from_numpy(x))[0].numpy()
+                actual = mem_diag._numpy_trace(loaded, variant, x, np.float64)
+                np.testing.assert_allclose(actual["output"], expected_output,
+                                           rtol=0, atol=1e-12)
 
     def test_reference_closer_uses_the_error_gap(self) -> None:
         targets = np.array([0, 0])
