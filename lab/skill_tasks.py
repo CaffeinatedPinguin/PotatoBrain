@@ -7,7 +7,8 @@ from collections import deque
 from dataclasses import dataclass
 
 from lab.env import SPLITS, derive_seed
-from lab.skill import BITS, OPS, Item, World, items, practice_items, world
+from lab.skill import (BITS, OPS, Item, World, detour_ops, detour_roles, detour_world, items,
+                       practice_items, world)
 
 
 @dataclass(frozen=True)
@@ -216,3 +217,81 @@ def chain_length(env: World, start: Item, path: list[int]) -> int:
         longest = max(longest, current)
         item = rule.apply(item)
     return longest
+
+
+def _hamming(left: Item, right: Item) -> int:
+    return sum(a != b for a, b in zip(left, right))
+
+
+def all_shortest_paths_detour(env: World, start: Item, goal: Item) -> bool | None:
+    """True when every shortest path has a step that increases the Hamming distance to ``goal``.
+
+    ``False`` for ``start == goal`` and ``None`` when the goal is unreachable. The dynamic program
+    walks the shortest-path DAG; a Hamming-increasing edge covers every completion below it.
+    """
+    if start == goal:
+        return False
+    distances = _distances(env, start, goal)
+    if distances is None:
+        return None
+    forward, backward = distances
+    depth = forward[goal]
+    memo: dict[Item, bool] = {}
+
+    def every(node: Item) -> bool:
+        if node in memo:
+            return memo[node]
+        if node == goal:
+            memo[node] = False
+            return False
+        found = True
+        for op in range(OPS):
+            nxt = env.apply(node, op)
+            if (forward.get(nxt) != forward[node] + 1
+                    or backward.get(nxt) != depth - forward[node] - 1):
+                continue
+            if _hamming(nxt, goal) > _hamming(node, goal):
+                continue
+            if not every(nxt):
+                found = False
+                break
+        memo[node] = found
+        return found
+
+    return every(start)
+
+
+def detour_tasks(split: str, index: int, depth: int, count: int) -> list[Task]:
+    """Up to ``count`` detour tasks: every shortest path is a forced chain of ``depth`` with a
+    Hamming-increasing step. Only the seeded chain pattern outside practice is tried, and a task is
+    kept after the BFS distance, ``chain_bounds`` and ``all_shortest_paths_detour`` agree. ``count``
+    is not part of the seed, so a smaller list is a prefix of the larger list.
+    """
+    _check(split, index)
+    if count < 0:
+        raise ValueError("count must be a non-negative integer")
+    env = detour_world(split, index, depth)
+    if count == 0:
+        return []
+    start_bit, chain, fixed, _ = detour_roles(split, index, depth)
+    ops = detour_ops(split, index, depth)
+    practice_set = practice_items(split, index)
+    pattern = [item for item in items() if item not in practice_set
+               and item[start_bit] == 0 and item[fixed] == 0
+               and all(item[bit] == 0 for bit in chain)]
+    random.Random(derive_seed("skill-detour-tasks", split, index, depth)).shuffle(pattern)
+    found: list[Task] = []
+    for start in pattern:
+        goal = start
+        for op in ops:
+            goal = env.apply(goal, op)
+        if _depths(env, start).get(goal) != depth:
+            continue
+        if chain_bounds(env, start, goal) != (depth, depth):
+            continue
+        if all_shortest_paths_detour(env, start, goal) is not True:
+            continue
+        found.append(Task(start, goal, depth))
+        if len(found) >= count:
+            break
+    return found

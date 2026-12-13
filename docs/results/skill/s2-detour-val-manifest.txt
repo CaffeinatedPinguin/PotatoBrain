@@ -1,0 +1,10 @@
+S2 detour screening on val, 2026-12-13: no archive, this manifest is the record.
+commit: local (not published)
+image: python:3.13.18-slim (Python 3.13.18)
+seeds: 0,1,2
+run:
+docker run --rm --network none -v "$PWD:/w" -w /w python:3.13.18-slim \
+  python -m lab.skill_eval --split val --variant detour --frozen yes --worlds 30 --tasks 4 \
+  --depths 4,6,8 --practice 0,8,32,128 --agents random,greedy,table,history,model \
+  --seeds 0,1,2 --commit local --dirty yes --image python:3.13.18-slim \
+  --out lab/runs/s2-detour-val.json

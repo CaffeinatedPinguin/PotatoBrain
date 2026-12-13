@@ -2,6 +2,9 @@
 
 `lab` is a small, deterministic harness for the M1 laboratory. Standard library only.
 
+Results are never archived in the repository: a run is recorded by a manifest (commit, image, command,
+seeds) under `docs/results/` and its JSON stays outside git.
+
 ## Run
 
 ```sh
@@ -135,11 +138,26 @@ permutation search); `model` gets object features, so `normalized` measures reco
 reference, not general intelligence, and can exceed 1.0 when the learner beats it.
 `manifest` records `commit`, `dirty`, `image` and the Python version; `peak_rss_kib` covers the
 whole process (measured after the task checks), and `cpu_us_per_act`/`cpu_us_per_observe` matter
-only off a shared CI. `task_checks` reports the `chain_lengths` min/max over every shortest path,
+only off a shared CI. `build_cpu_us` is one `prepare()` per world after practice: the feature model
+builds its trees there, before the frozen copy and the per-task measurement, so the cost columns
+exclude the build. `task_checks` reports the `chain_lengths` min/max over every shortest path,
 the share of tasks with min chain equal to the depth, the share whose Hamming distance from start to
-goal equals the depth, and the `random_walk_control` (seed from the
+goal equals the depth, the share of tasks where every shortest path has a Hamming-increasing step
+(`every_path_detours`), and the `random_walk_control` (seed from the
 split, world and task position, so a task keeps its stream when `--tasks` or `--worlds` changes), `greedy_true` (oracle with the
 hidden rules, not an agent) and `fixed_ops` controls. `test` is refused: no S0/S1 experiment is registered.
+
+`--variant detour` selects the S2 variant (`lab.skill.detour_world`, `lab.skill_tasks.detour_tasks`,
+depth 4..8): a unique forced chain flips a detour bit away from the goal and restores it at the end.
+The old `world` and generator are unchanged; one bit is targeted twice, so `history`'s
+pairwise-target prior does not hold there, `normalized` is not a ranking, and `beats_reference`
+(`null`) and `cells_beaten` (`[]`) are not computed for it.
+
+`--frozen yes` deep-copies the agent after practice for every task and never observes during the test:
+`solved` and the planner cost (`plan_nodes_solved`/`_unsolved`, `plan_cpu_us_solved`/`_unsolved`, mean
+per task) then describe the frozen check, while `solved_learning` and `solved_learning_median` come
+from a separate pass that observes during the test. The default `no` keeps the old behaviour: S0/S1
+learned during the test, and their published numbers include that.
 
 ## Few-shot pilot (fs1)
 
