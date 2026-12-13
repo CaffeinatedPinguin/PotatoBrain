@@ -4,7 +4,7 @@ import unittest
 
 from lab.fewshot import Event, FewShotTask, Stream
 from lab.fewshot_agents import FullStore
-from lab.fewshot_eval import evaluate
+from lab.fewshot_eval import _normalized, best_bound, evaluate
 
 CODE = (1,) + (0,) * 15
 STREAM = Stream(codes=(CODE,), good_actions=(2,), repetitions=1, events=(
@@ -39,6 +39,19 @@ class _Scripted(FullStore):
 
 
 class BoundTest(unittest.TestCase):
+    def test_malformed_exhausted_history_is_zero(self):
+        """Defensive only: the stream generator never produces this history."""
+        history = {CODE: [(0, 0), (1, 0), (2, 0), (3, 0)]}
+        self.assertEqual(best_bound(history, CODE), 0.0)
+
+    def test_zero_bound_stays_unormalized(self):
+        self.assertIsNone(_normalized("retention", 0.0, 0.0))
+
+    def test_unseen_partial_and_rewarded_histories(self):
+        self.assertEqual(best_bound({}, CODE), 0.25)
+        self.assertAlmostEqual(best_bound({CODE: [(0, 0)]}, CODE), 1.0 / 3.0)
+        self.assertEqual(best_bound({CODE: [(0, 0), (1, 1)]}, CODE), 1.0)
+
     def test_bound_is_taken_at_each_question(self):
         result = evaluate(_Task(), lambda index: _Scripted(0), "val", 1)
         self.assertAlmostEqual(result["bound"]["acquisition"], 1.0 / 3.0)

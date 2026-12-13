@@ -113,7 +113,16 @@ def supervised_loss(answers):
 
 
 def reward_terms(data, logits, answers, split):
-    """``(logit, reward)`` pairs: the chosen action only, never the hidden good action."""
+    """``(logit, reward)`` pairs for the intrinsic training in reward mode.
+
+    The first part is the stream's experience actions with their 0/1 rewards; the
+    offline trainer draws those actions at random. The second adds one bandit term per
+    question except ``unseen``: an action drawn from a derived seed gets the 0/1 reward
+    implied by the hidden ``expected`` action. That uses ``expected`` and is a signal
+    outside the stream's experiences; it is a deviation from the pilot spec (reward for
+    the chosen action only), kept by the orchestrator's decision, and needs the owner's
+    explicit consent.
+    """
     terms = [(logits[tick, index, action], reward)
              for index, tick, action, reward in data.experiences]
     for _, metric, expected, logit, index, number in answers:
@@ -125,7 +134,7 @@ def reward_terms(data, logits, answers, split):
 
 
 def reward_loss(data, logits, answers, split):
-    """Mean BCE of the taken actions' 0/1 rewards; no other label enters."""
+    """Mean BCE over the terms of ``reward_terms``: stream actions and question terms."""
     return torch.stack([
         functional.binary_cross_entropy_with_logits(logit, torch.tensor(reward))
         for logit, reward in reward_terms(data, logits, answers, split)]).mean()

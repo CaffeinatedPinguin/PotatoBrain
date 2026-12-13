@@ -19,11 +19,17 @@ def best_bound(history, code):
     """Best hit rate possible from the outcomes of ``code`` known so far.
 
     The reward mode never changes an object's good action, so one reward is enough.
+    The generator always rewards one of the actions, so a valid history cannot exhaust
+    all of them. The exhausted case returns 0.0 as a defensive answer for histories
+    from another caller; ``_normalized`` then yields None for such a bound.
     """
     outcomes = history.get(code, ())
     if any(reward == 1 for _, reward in outcomes):
         return 1.0
-    return 1.0 / max(1, ACTIONS - len({action for action, _ in outcomes}))
+    tried = {action for action, _ in outcomes}
+    if len(tried) >= ACTIONS:
+        return 0.0
+    return 1.0 / (ACTIONS - len(tried))
 
 def question_bound(history, code, metric, mode):
     """Unseen is at chance. The shuffled bound is not computed: the random 0.25 ceiling is
