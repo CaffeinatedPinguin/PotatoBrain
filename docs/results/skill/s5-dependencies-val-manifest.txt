@@ -1,0 +1,19 @@
+# S5 dependency val screening (not citable)
+status: run 2026-12-13
+commit: local
+dirty: yes
+image: python:3.13.18-slim
+python: 3.13.18
+split: val
+worlds: 30
+tasks: 4
+depths: 3
+practice: 16,32,48,64,96
+agents: random,table,model,oneshot,ideal,ideal_oneshot (history is added by the evaluator)
+seeds: 0,1,2
+frozen: yes
+planner_limit_nodes: 256
+cpu: 21.7 s dependency + 21.1 s control; peak RSS 34,864 / 34,988 KiB
+command: docker run --rm --network none -v "$PWD:/w" -w /w python:3.13.18-slim python -m lab.skill_eval --split val --variant dependency --frozen yes --worlds 30 --tasks 4 --depths 3 --practice 16,32,48,64,96 --agents random,table,model,oneshot,ideal,ideal_oneshot --seeds 0,1,2 --commit local --dirty yes --image python:3.13.18-slim --out lab/runs/s5-dependency-val.json
+command: docker run --rm --network none -v "$PWD:/w" -w /w python:3.13.18-slim python -m lab.skill_eval --split val --variant dependency_free --frozen yes --worlds 30 --tasks 4 --depths 3 --practice 16,32,48,64,96 --agents random,table,model,oneshot,ideal,ideal_oneshot --seeds 0,1,2 --commit local --dirty yes --image python:3.13.18-slim --out lab/runs/s5-control-val.json
+output: lab/runs/s5-dependency-val.json, lab/runs/s5-control-val.json (git-ignored, not archived)
