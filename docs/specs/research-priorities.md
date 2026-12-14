@@ -45,3 +45,22 @@ jego koszt, szybkość uczenia, generalizacja albo ograniczenia uczenia ciągłe
 | odłożyć | #26, #27, #31 | wrócić, gdy któryś z powyższych powodów wskaże konkretny mechanizm |
 
 Test stabilności numerycznej pozostaje propozycją po powyższych.
+
+## Planowanie (decyzja właściciela 2026-12-13)
+
+Planowanie to jeden z podstawowych mechanizmów inteligencji mieszkańców i ma wysoki priorytet. **0,4 ms na tick to
+średni budżet CPU, nie limit jednego rozumowania** ([ograniczenia](practical-limits.md)): myślenie może trwać wiele
+ticków, równolegle z działaniem. Dostarczamy ogólne mechanizmy, nie gotowe rozwiązania; mieszkaniec sam odkrywa ich
+zastosowania.
+
+| Krok | Pytanie | Porównanie |
+|---|---|---|
+| P1 | Czy myślenie rozłożone na wiele ticków działa? | wznawialne przeszukiwanie w trakcie działania vs limit na jedną decyzję, przy tej samej średniej |
+| P2 | Kiedy opłaca się planować wstecz? | w przód vs od celu, na tych samych poznanych regułach, w większym świecie z dystraktorami |
+| P3 | Czy hierarchia daje coś na długim horyzoncie? | podcele i makra odkryte z własnych planów vs płaskie i wsteczne |
+| P4 | Czego uczy nieudana próba? | poprawianie reguł i pamięć ślepych dróg vs ich brak |
+| P5 | Jak planować przy niepewności? | plan warunkowy i alternatywny vs samo przeplanowanie; akcje zbierające informację |
+| P6 | Cele długoterminowe z terminami i zasobami | dopiero w świecie, który je ma |
+
+Po jednym nowym mechanizmie naraz. Trudność taka, żeby prostszy wariant zawodził, z kontrolą idealnych reguł, która
+oddziela błąd uczenia od błędu planowania. Bez powtarzania nasyconych komórek i bez infrastruktury ponad większy świat.

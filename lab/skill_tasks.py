@@ -54,16 +54,18 @@ def _depths(env: World, start: Item) -> dict[Item, int]:
     return seen
 
 
-def tasks(split: str, index: int, depth: int, count: int) -> list[Task]:
+def tasks(split: str, index: int, depth: int, count: int, env: World | None = None) -> list[Task]:
     """Up to ``count`` deterministic tasks of exactly ``depth``; ``[]`` when there are none.
 
     Goals are taken round-robin over the shuffled starts, so more tasks do not mean one start.
-    ``count`` is not part of the seed, so a smaller list is a prefix of the larger list.
+    ``count`` is not part of the seed, so a smaller list is a prefix of the larger list. ``env``
+    overrides the world (an S8 renamed B keeps the same practice starts).
     """
     _check(split, index)
     if depth < 1 or count < 0:
         raise ValueError("depth must be positive and count non-negative")
-    env, practice_set = world(split, index), practice_items(split, index)
+    practice_set = practice_items(split, index)
+    env = world(split, index) if env is None else env
     starts = [item for item in items() if item not in practice_set]
     rng = random.Random(derive_seed("skill-tasks", split, index, depth))
     rng.shuffle(starts)
