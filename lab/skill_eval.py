@@ -16,12 +16,14 @@ from pathlib import Path
 
 from lab.env import SPLITS
 from lab.skill import OPS, composition_world, detour_world, world
-from lab.skill_agents import AGENTS, RandomAgent
+from lab.skill_agent import MAX_NODES
+from lab.skill_agents import AGENTS, REUSE_AGENTS, RandomAgent
 from lab.skill_tasks import (all_shortest_paths_detour, chain_bounds, composition_open_tasks,
                              composition_practice, composition_tasks, detour_tasks, practice,
                              tasks as make_tasks)
 
 BUDGET = 2  # applications per depth
+ALL_AGENTS = {**AGENTS, **REUSE_AGENTS}
 PRIOR = 0.2  # minimum usable (history - random) gap
 UNKNOWN = "unknown"
 VARIANTS = ("s0", "detour", "composition", "open")
@@ -66,17 +68,24 @@ def _share(hits, total):
     return hits / total if total else None
 
 
-def _run_tasks(env, agent, tasks, limit, learn):
+def _run_tasks(env, agent, tasks, limit, learn, order="forward"):
     """Play ``tasks`` from one knowledge state; ``learn=False`` copies the agent per task.
 
-    Frozen tasks never call ``observe``, so every task sees the same knowledge and the result is
-    independent of the task order. Returns the solved count, decisions, expanded nodes, act and
-    observe time, test observations, and the (count, nodes, act time) of solved and unsolved tasks.
+    Frozen tasks never call ``observe``. Frozen copies share ``plan_memory`` (and only that), so
+    a plan cache crosses tasks; ``order`` reverses the list for the order control. Returns the
+    solved count, decisions, nodes, act and observe time, observations and the solved/unsolved
+    (count, nodes, act time).
     """
+    tasks = list(reversed(tasks)) if order == "reverse" else tasks
+    shared = getattr(agent, "plan_memory", None)
     solved = decisions = nodes = act_ns = tests = observe_ns = 0
     groups = {"solved": [0, 0, 0], "unsolved": [0, 0, 0]}
     for task in tasks:
         player = agent if learn else copy.deepcopy(agent)
+        if not learn and shared is not None:
+            player.plan_memory = shared
+        if hasattr(player, "reset_plan"):
+            player.reset_plan()
         item, task_nodes, task_ns = task.start, 0, 0
         for _ in range(limit):
             if item == task.goal:
@@ -200,7 +209,8 @@ def summarize(rows, reference=True):
 
 
 def evaluate(split, worlds, count, depths, practices, agents, seeds=(0,), *,
-             variant="s0", frozen=False, commit=UNKNOWN, dirty=UNKNOWN, image=UNKNOWN):
+             variant="s0", frozen=False, budget=MAX_NODES, order="forward",
+             commit=UNKNOWN, dirty=UNKNOWN, image=UNKNOWN):
     """Run every cell and return the metrics, the per-seed rows and the task checks.
 
     ``seeds`` are the agent seeds; every ``(depth, practice, seed, agent)`` cell is reported and
@@ -210,8 +220,9 @@ def evaluate(split, worlds, count, depths, practices, agents, seeds=(0,), *,
     independent chains; depth 4 is one chain and depth 8 is both) or ``open`` (the same chains
     with the detour step already taken; depth 3 is one chain and depth 6 is both). With ``frozen``
     the agent is deep-copied after practice and sees one task per copy without ``observe``; the old
-    in-test learning pass is reported as ``solved_learning``. ``test`` is refused: no experiment is
-    registered.
+    in-test learning pass is reported as ``solved_learning``. ``budget`` bounds planning nodes per
+    action for every planner, and ``order`` reverses the tasks of a world for the reuse control.
+    ``test`` is refused: no experiment is registered.
     """
     if split not in SPLITS:
         raise ValueError(f"unknown split {split!r}")
@@ -223,8 +234,12 @@ def evaluate(split, worlds, count, depths, practices, agents, seeds=(0,), *,
         raise ValueError("worlds must be positive, tasks non-negative, depths positive")
     if not practices or min(practices) < 0:
         raise ValueError("practice must be non-negative integers")
-    if not agents or any(name not in AGENTS for name in agents):
-        raise ValueError(f"unknown agents; available: {', '.join(AGENTS)}")
+    if not agents or any(name not in ALL_AGENTS for name in agents):
+        raise ValueError(f"unknown agents; available: {', '.join(ALL_AGENTS)}")
+    if not isinstance(budget, int) or budget < 1:
+        raise ValueError("budget must be a positive integer")
+    if order not in ("forward", "reverse"):
+        raise ValueError("order must be forward or reverse")
     seeds = tuple(seeds)
     if not seeds or any(not isinstance(seed, int) for seed in seeds):
         raise ValueError("seeds must be a non-empty list of integers")
@@ -251,11 +266,14 @@ def evaluate(split, worlds, count, depths, practices, agents, seeds=(0,), *,
                     solved = total = decisions = nodes = observes = 0
                     act_ns = observe_ns = experiences = build_ns = 0
                     learned_solved = learned_total = 0
+                    memory_entries = None
                     groups = {"solved": [0, 0, 0], "unsolved": [0, 0, 0]}
                     planner = False
                     for w in range(worlds):
-                        env, agent = environments[w], AGENTS[name](seed)
+                        env, agent = environments[w], ALL_AGENTS[name](seed)
                         planner = planner or hasattr(agent, "nodes")
+                        if hasattr(agent, "budget"):
+                            agent.budget = budget
                         for item, op in pairs[size][w]:
                             started = time.process_time_ns()
                             agent.observe(item, op, env.apply(item, op))
@@ -270,13 +288,18 @@ def evaluate(split, worlds, count, depths, practices, agents, seeds=(0,), *,
                         total += len(tasks)
                         if frozen:
                             snapshot = copy.deepcopy(agent)
-                            learned = _run_tasks(env, agent, tasks, BUDGET * depth, learn=True)
+                            learned = _run_tasks(env, agent, tasks, BUDGET * depth,
+                                                 learn=True, order=order)
                             learned_solved += learned[0]
                             learned_total += len(tasks)
                             primary = _run_tasks(env, snapshot, tasks, BUDGET * depth,
-                                                learn=False)
+                                                 learn=False, order=order)
                         else:
-                            primary = _run_tasks(env, agent, tasks, BUDGET * depth, learn=True)
+                            primary = _run_tasks(env, agent, tasks, BUDGET * depth,
+                                                 learn=True, order=order)
+                        memory = getattr(snapshot if frozen else agent, "plan_memory", None)
+                        if memory is not None:
+                            memory_entries = (memory_entries or 0) + len(memory)
                         solved += primary[0]
                         decisions += primary[1]
                         nodes += primary[2]
@@ -312,6 +335,7 @@ def evaluate(split, worlds, count, depths, practices, agents, seeds=(0,), *,
                                                if planner and count_solved else None),
                         "plan_cpu_us_unsolved": (ns_unsolved / count_unsolved / 1000.0
                                                  if planner and count_unsolved else None),
+                        "plan_memory_entries": memory_entries,
                         "cpu_us_per_act": act_ns / decisions / 1000.0 if decisions else 0.0,
                         "cpu_us_per_observe": (observe_ns / observes / 1000.0
                                                if observes else 0.0)})
@@ -325,8 +349,9 @@ def evaluate(split, worlds, count, depths, practices, agents, seeds=(0,), *,
     checks = _task_checks(split, worlds, count, depths, variant)
     peak_rss_kib = _peak_rss_kib()  # after the task checks, the most expensive stage
     return {"split": split, "variant": variant, "frozen": frozen, "worlds": worlds,
-            "tasks": count, "depths": list(depths),
-            "practice": list(practices), "agents": names, "seeds": list(seeds),
+            "tasks": count, "depths": list(depths), "practice": list(practices),
+            "agents": names, "seeds": list(seeds),
+            "planner_budget": budget, "task_order": order,
             "manifest": {"commit": commit, "dirty": dirty, "image": image,
                          "python": platform.python_version()},
             "peak_rss_kib": peak_rss_kib,
@@ -355,8 +380,11 @@ def _parser():
     parser.add_argument("--tasks", type=int, default=1)
     parser.add_argument("--depths", default="2,4", help="comma separated, e.g. 2,4,8")
     parser.add_argument("--practice", default="0", help="comma separated, e.g. 0,32,128,512")
-    parser.add_argument("--agents", default=",".join(AGENTS))
+    parser.add_argument("--agents", default=",".join(AGENTS),
+                        help="comma separated; reuse and reuse_memory add the plan variants")
     parser.add_argument("--seeds", default="0", help="comma separated agent seeds, e.g. 0,1,2")
+    parser.add_argument("--budget", type=int, default=MAX_NODES)
+    parser.add_argument("--order", choices=("forward", "reverse"), default="forward")
     parser.add_argument("--commit", default=UNKNOWN)
     parser.add_argument("--dirty", choices=("yes", "no", UNKNOWN), default=UNKNOWN)
     parser.add_argument("--image", default=UNKNOWN)
@@ -375,7 +403,7 @@ def main(argv=None):
                           _ints(args.practice, "practice"),
                           [name.strip() for name in args.agents.split(",") if name.strip()],
                           _ints(args.seeds, "seeds"), variant=args.variant,
-                          frozen=args.frozen == "yes",
+                          frozen=args.frozen == "yes", budget=args.budget, order=args.order,
                           commit=args.commit, dirty=args.dirty, image=args.image)
     except ValueError as error:
         print(f"lab.skill_eval: {error}", file=sys.stderr)

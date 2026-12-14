@@ -4,7 +4,8 @@ import unittest
 
 from lab import skill_eval
 from lab.skill import BITS, OPS, composition_ops, composition_roles, composition_world, items
-from lab.skill_agents import ModelAgent, OneStepAgent
+from lab.skill_agent import MAX_NODES
+from lab.skill_agents import ModelAgent, OneStepAgent, ReuseAgent, ReuseMemoryAgent
 from lab.skill_tasks import (COMPOSITION_DEPTHS, COMPOSITION_OPEN_DEPTHS,
                              all_shortest_paths_detour, composition_open_tasks,
                              composition_practice, composition_practice_items, composition_tasks,
@@ -153,6 +154,89 @@ class CompositionEvaluatorTest(unittest.TestCase):
         self.assertEqual(set(report["task_checks"]), {"4", "8"})
         with self.assertRaises(ValueError):
             skill_eval.evaluate("val", 1, 1, [2], [0], ["random"], variant="composition")
+
+
+def _exact(agent, env):
+    """Give ``agent`` every ``(item, op) -> result`` pair, so its model is exact."""
+    for item in items():
+        for op in range(OPS):
+            agent.observe(item, op, env.apply(item, op))
+    return agent
+
+
+def _play(agent, env, task):
+    """Frozen play up to twice the depth; return actions, expanded nodes and solved."""
+    item, actions, nodes = task.start, [], 0
+    for _ in range(2 * task.depth):
+        if item == task.goal:
+            break
+        op = agent.act(item, task.goal)
+        actions.append(op)
+        nodes += agent.nodes
+        item = env.apply(item, op)
+    return actions, nodes, item == task.goal
+
+
+def _first_task(depth):
+    index = next(i for i in range(10) if composition_tasks("val", i, depth, 1))
+    return composition_world("val", index), composition_tasks("val", index, depth, 1)[0]
+
+
+class PlanReuseTest(unittest.TestCase):
+    def test_reuse_repeats_correct_actions_with_fewer_nodes(self):
+        env, task = _first_task(4)
+        actions, nodes, hit = _play(_exact(ModelAgent(0), env), env, task)
+        reused, reused_nodes, reused_hit = _play(_exact(ReuseAgent(0), env), env, task)
+        self.assertTrue(hit and reused_hit)
+        self.assertEqual(reused, actions)
+        self.assertGreater(nodes, 0)
+        self.assertLess(reused_nodes, nodes)
+
+    def test_a_wrong_prediction_replans(self):
+        class Spy(ReuseAgent):
+            def __init__(self):
+                super().__init__(0)
+                self.plans = 0
+
+            def plan(self, item, goal):
+                self.plans += 1
+                return super().plan(item, goal)
+
+        env, task = _first_task(4)
+        agent = _exact(Spy(), env)
+        agent.act(task.start, task.goal)
+        self.assertEqual(agent.plans, 1)
+        expected, stale_next = agent._expected, agent._plan[0]
+        self.assertEqual(agent.act(expected, task.goal), stale_next)
+        self.assertEqual(agent.plans, 1)
+        wrong = next(expected[:bit] + (1 - expected[bit],) + expected[bit + 1:]
+                     for bit in range(BITS)
+                     if expected[:bit] + (1 - expected[bit],) + expected[bit + 1:] != task.goal)
+        agent.act(wrong, task.goal)
+        self.assertEqual(agent.plans, 2)
+
+    def test_plan_memory_caches_suffixes_and_clears_on_observe(self):
+        env, task = _first_task(4)
+        agent = _exact(ReuseMemoryAgent(0), env)
+        actions, _, hit = _play(agent, env, task)
+        self.assertTrue(hit)
+        state = task.start
+        for op in actions[:-1]:
+            state = env.apply(state, op)
+            self.assertIn((state, task.goal), agent.plan_memory)
+        agent.reset_plan()
+        agent.nodes = 0
+        suffix = list(agent.plan_memory[(state, task.goal)])
+        self.assertEqual((agent.plan(state, task.goal), agent.nodes), (suffix, 0))
+        agent.observe(items()[0], 0, items()[0])
+        self.assertEqual(agent.plan_memory, {})
+
+    def test_defaults_are_unchanged(self):
+        default = ModelAgent(0)
+        self.assertEqual((default.budget, default.reuse, default.plan_memory),
+                         (MAX_NODES, False, None))
+        self.assertTrue(ReuseAgent(0).reuse)
+        self.assertEqual(ReuseMemoryAgent(0).plan_memory, {})
 
 
 if __name__ == "__main__":
