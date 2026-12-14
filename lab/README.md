@@ -211,9 +211,6 @@ reports false contexts/switches, recovery, retention, fresh-probe accuracy, CPU 
 held state, refuses `test`, and exposes the same CLI flags as `lab.skill_noise` plus `--evidence`
 and `--changed` (`python -m lab.skill_evidence --help`).
 
-## E5a material information (step 1)
-`lab.e5a.E5a` builds an occluded grid with objects whose shared hidden material property is revealed by local manipulation; delivered history probes each appearance before the need (`delivered=False` changes only the history source). `e5a_agents` holds observation-only controls, feature memory, map planner, causal baseline and marked privileged oracle; `e5a_eval.evaluate`/`run` reports success, ticks, out-of-view use, CPU per tick, memory entries and per-seed rows. See [screening-e5a.md](../docs/experiments/screening-e5a.md).
-
 `lab.skill_prior` screens a generic pre-life prior over rule structure (U3 mechanics screen).
 `family_world` gives hidden regularity families `regular`, `uniform` and `shifted` (train KEEP=6,
 val held-out KEEP=4); `learn_prior` reads only `train` worlds and stores generic ordered
