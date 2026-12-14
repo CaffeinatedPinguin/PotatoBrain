@@ -15,12 +15,20 @@ python -m lab.run --agent scripted_memory --delay 5 --split val --episodes 100 -
 (`>= 0`); `--split` is `train`, `val` or `test`; `--episodes` is `>= 1`. Optional flags are
 `--agent-seed`, `--experiment EXP-NNN`, `--commit`, `--dirty yes|no` and `--image`.
 
-`--env` selects `e1` (default cue recall), `e2` (a visible symbol, only the tick-0 action counts)
-or `e2b` (a fresh symbol every tick and a hidden credited tick). E2 and E2b allow only `random`
-and `reactive`; their `config.env` is `e2` or `e2b`, while E1 keeps `cue_recall`. `--decisions N`
-(E2b only, `1..delay+1`) limits the hidden credited tick to `N` ticks that can be rewarded, and
-`--first F` (E2b only, `0..delay`) moves that window to start at tick `F`; neither changes the
-symbols or observations. They are recorded in `config.decisions` and `config.first` when given.
+`--env` selects `e1` (default cue recall), `e2` (a visible symbol, only the tick-0 action counts),
+`e2b` (a fresh symbol every tick and a hidden credited tick) or `e4` (a hidden rule that changes
+without a signal). E2 and E2b allow only `random` and `reactive`; their `config.env` is `e2` or
+`e2b`, while E1 keeps `cue_recall`. `--decisions N` (E2b only, `1..delay+1`) limits the hidden
+credited tick to `N` ticks that can be rewarded, and `--first F` (E2b only, `0..delay`) moves that
+window to start at tick `F`; neither changes the symbols or observations. They are recorded in
+`config.decisions` and `config.first` when given.
+
+E4 (`lab.e4.E4(change_rate, k=8)`) has 2500 ticks and constant observation `(0,)`; after tick 0
+a hidden rule among 8 actions changes with probability `change_rate` to a different rule (it can
+return). Every tick pays 1 for the current rule. `--change-rate` is required for E4 and `--delay`
+is refused; `config.env` is `e4` and `config.k` is 8. E4 allows `random`, `adaptive` (win-stay,
+lose-shift) and `frozen` (latches the first rewarded action); those two are refused elsewhere.
+Accuracy is the fraction of rewarded ticks rather than episodes.
 
 A `test` run is accepted only with `--experiment EXP-NNN` (exactly this form), a matching
 `docs/experiments/EXP-NNN-*.md` entry, known `--commit` and `--image`, and `--dirty no`. A refused
@@ -174,6 +182,19 @@ per task) then describe the frozen check, while `solved_learning` and `solved_le
 from a separate pass that observes during the test. The default `no` keeps the old behaviour: S0/S1
 learned during the test, and their published numbers include that.
 
+## Needs screening (N1)
+
+`lab.skill_needs` puts two decaying needs on the S0 world: each is a bit condition, refilled by
+leaving and re-reaching it. `--practice` builds one frozen feature model shared by all policies;
+`fixed` (A/B rotation, switches only after the selected refill), `greedy` (lower level), `plan`
+(smallest level minus plan length, level fallback when no plan) and `random` differ only in the chosen
+need; `oracle` plans with the true rules. The report is JSON; `test` is refused. See
+[screening-n1-needs.md](../docs/experiments/screening-n1-needs.md).
+
+`lab.skill_analogy` screens transfer to a renamed B. U2a adds `--sources`, `--replaced`, `certain`
+and `find_partial_renaming`/`PartialTransferAgent` (the rest is learned from B): results in
+`docs/experiments/screening-u2a-analogy.md`.
+
 ## Few-shot pilot (fs1)
 
 `fewshot.FewShotTask(mode, objects, repetitions=1, update=False, shuffled=False, distractors=2, gap=4)`
@@ -198,6 +219,7 @@ Notes on the numbers and the boundaries:
   control agents it is mostly timer overhead, not agent work.
 - `peak_rss_kib` is the high-water mark of the whole process, so it is meaningful only for one run
   per process; two in-process runs report the same peak.
+- E4 `config` replaces `delay` with `change_rate`; its accuracy is the mean reward over all ticks.
 - Episodes of different delays share the cue and the distractor prefix by design: the delay only
   adds distractor ticks, it does not re-seed the episode.
 - The observation-only boundary is a convention for in-process code, not a sandbox. Nothing stops

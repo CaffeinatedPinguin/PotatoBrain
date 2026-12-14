@@ -1,0 +1,131 @@
+"""N1 needs: same stream and model, state-dependent costs, plan versus greedy."""
+
+import json
+import tempfile
+import unittest
+from pathlib import Path
+
+from lab import skill_needs
+from lab.skill import OPS, items, world
+from lab.skill_model import FeatureModelAgent
+
+
+class TaskTest(unittest.TestCase):
+    def test_bits_are_refillable_and_the_cost_depends_on_the_state(self):
+        for index in range(4):
+            env, task = world("val", index), skill_needs.needs_task("val", index)
+            self.assertEqual(len(set(task.bits)), 2)
+            component = [task.start]
+            seen = {task.start}
+            for node in component:
+                for op in range(OPS):
+                    nxt = env.apply(node, op)
+                    if nxt not in seen:
+                        seen.add(nxt)
+                        component.append(nxt)
+            lengths = []
+            for state in component:
+                for bit in task.bits:
+                    path, _ = skill_needs.refill_plan(env.apply, state, bit)
+                    self.assertIsNotNone(path)
+                    lengths.append(len(path))
+            self.assertGreater(len(set(lengths)), 1)
+        for call in (lambda: skill_needs.needs_task("nope", 0),
+                     lambda: skill_needs.needs_task("test", 0),
+                     lambda: skill_needs.needs_task("val", -1)):
+            with self.assertRaises(ValueError):
+                call()
+
+    def test_a_refill_path_returns_the_bit_and_can_refill_the_other_incidentally(self):
+        found = False
+        for index in range(12):
+            env, task = world("val", index), skill_needs.needs_task("val", index)
+            cache = skill_needs.PlanCache(env.apply, task.bits)
+            for state in [task.start, *[env.apply(task.start, op) for op in range(OPS)]]:
+                for target in (0, 1):
+                    path = cache.path(state, target)
+                    trace = [state]
+                    for op in path:
+                        trace.append(env.apply(trace[-1], op))
+                    self.assertEqual(trace[-1][task.bits[target]], 1)
+                    if state[task.bits[target]] == 1:
+                        self.assertIn(0, [node[task.bits[target]] for node in trace])
+                    other = 1 - target
+                    mini = skill_needs.NeedsTask(state, (task.bits[target], task.bits[other]))
+                    mini_cache = skill_needs.PlanCache(env.apply, mini.bits)
+                    if state[task.bits[other]] == 0 and trace[1][task.bits[other]] == 1:
+                        self.assertEqual(skill_needs.run(env, mini, mini_cache, "fixed", 0, 1)["turn"], 0)
+                        found = True
+                    if state[task.bits[target]] == 0 and trace[1][task.bits[target]] == 1:
+                        self.assertEqual(skill_needs.run(env, mini, mini_cache, "fixed", 0, 1)["turn"], 1)
+        self.assertTrue(found)
+
+
+class SelectionTest(unittest.TestCase):
+    def test_plan_choice_differs_from_greedy_and_falls_back_to_the_level(self):
+        levels, lengths = [1, 3], [2, 6]
+        self.assertEqual(skill_needs.select_need("greedy", levels, lengths, None), 0)
+        self.assertEqual(skill_needs.select_need("plan", levels, lengths, None), 1)
+        self.assertEqual(skill_needs.select_need("plan", [1, 3], [None, 2], None), 0)
+        self.assertEqual(skill_needs.select_need("plan", [3, 1], [2, None], None), 1)
+
+    def test_a_wrong_model_changes_the_plan_choice(self):
+        found = False
+        for index in range(12):
+            env, task = world("val", index), skill_needs.needs_task("val", index)
+            true, wrong = (skill_needs.PlanCache(env.apply, task.bits),
+                           skill_needs.PlanCache(lambda item, op: item, task.bits))
+            for state in [task.start, *[env.apply(task.start, op) for op in range(OPS)]]:
+                def lengths(cache):
+                    return [None if cache.path(state, i) is None else len(cache.path(state, i))
+                            for i in range(2)]
+                if (skill_needs.select_need("plan", [4, 4], lengths(true), None)
+                        != skill_needs.select_need("plan", [4, 4], lengths(wrong), None)):
+                    found = True
+        self.assertTrue(found)
+
+    def test_the_policy_sees_neither_rules_nor_world(self):
+        import inspect
+        self.assertEqual(list(inspect.signature(skill_needs.select_need).parameters),
+                         ["strategy", "levels", "lengths", "rng", "turn"])
+        self.assertEqual(list(inspect.signature(skill_needs.PlanCache.__init__).parameters),
+                         ["self", "predict", "bits"])
+        model, item = FeatureModelAgent(0), items()[3]
+        self.assertIsNone(model.predict(item, 0))
+        fake = tuple(1 - value for value in item)
+        model.observe(item, 0, fake)
+        self.assertEqual(model.predict(item, 0), fake)
+
+
+class EvaluateTest(unittest.TestCase):
+    def test_stream_model_and_plan_oracle_match(self):
+        report = skill_needs.evaluate("val", 2, seeds=(0, 1), practice_pairs=96, ticks=8)
+        for world in range(2):
+            rows = [row for row in report["results"] if row["world"] == world]
+            self.assertEqual(len({row["stream_sha"] for row in rows}), 1)
+            self.assertEqual(len({row["model_sha"] for row in rows
+                                  if row["strategy"] != "oracle"}), 1)
+            by_name = {row["strategy"]: row for row in rows}
+            self.assertEqual([by_name["plan"][key] for key in ("alive", "failures", "refills")],
+                             [by_name["oracle"][key] for key in ("alive", "failures", "refills")])
+        self.assertTrue({"oracle", "best_learned", "random", "best_minus_random",
+                         "oracle_below_one", "all_learned_above_random",
+                         "inconclusive"} <= set(report["calibration"]))
+        gap = report["calibration"]
+        self.assertAlmostEqual(gap["best_minus_random"],
+                               gap["best_learned"] - gap["random"])
+        with self.assertRaises(ValueError):
+            skill_needs.evaluate("test", 1, seeds=(0,), ticks=4)
+
+    def test_cli_writes_the_report_and_refuses_test(self):
+        with tempfile.TemporaryDirectory() as directory:
+            output, refused = Path(directory) / "run.json", Path(directory) / "no.json"
+            self.assertEqual(skill_needs.main(["--worlds", "1", "--seeds", "0", "--practice", "16",
+                                               "--ticks", "6", "--out", str(output)]), 0)
+            self.assertEqual(json.loads(output.read_text(encoding="utf-8"))["ticks"], 6)
+            self.assertEqual(skill_needs.main(["--split", "test", "--out", str(refused)]), 2)
+            self.assertFalse(refused.exists())
+
+
+if __name__ == "__main__":
+    unittest.main()

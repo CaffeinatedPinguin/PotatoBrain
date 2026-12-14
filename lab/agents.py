@@ -62,15 +62,62 @@ class ScriptedMemoryAgent:
         pass
 
 
-AGENTS = ("random", "reactive", "scripted_memory")
+class AdaptiveAgent:
+    """Win-stay, lose-shift scripted agent: keeps a rewarded action, cycles after a miss."""
+
+    def __init__(self, k: int = 4) -> None:
+        self.k = k
+        self._action = 0
+
+    def reset(self) -> None:
+        self._action = 0
+
+    def act(self, observation: Observation) -> int:
+        return self._action
+
+    def observe(self, reward: int, done: bool) -> None:
+        if not reward:
+            self._action = (self._action + 1) % self.k
+
+
+class FrozenAgent:
+    """Finds the first rewarded rule from rewards, then keeps it forever (no adaptation)."""
+
+    def __init__(self, k: int = 4) -> None:
+        self.k = k
+        self._action = 0
+        self._latched = False
+
+    def reset(self) -> None:
+        self._action = 0
+        self._latched = False
+
+    def act(self, observation: Observation) -> int:
+        return self._action
+
+    def observe(self, reward: int, done: bool) -> None:
+        if self._latched:
+            return
+        if reward:
+            self._latched = True
+        else:
+            self._action = (self._action + 1) % self.k
+
+
+AGENTS = ("random", "reactive", "scripted_memory")  # controls evaluated on E1-E3
+E4_AGENTS = ("adaptive", "frozen")
 
 
 def make_agent(name: str, seed: int = 0, k: int = 4) -> Any:
-    """Build one of the three control agents."""
+    """Build one of the control or scripted agents."""
     if name == "random":
         return RandomAgent(seed=seed, k=k)
     if name == "reactive":
         return ReactiveAgent()
     if name == "scripted_memory":
         return ScriptedMemoryAgent()
+    if name == "adaptive":
+        return AdaptiveAgent(k=k)
+    if name == "frozen":
+        return FrozenAgent(k=k)
     raise ValueError(f"unknown agent: {name}")

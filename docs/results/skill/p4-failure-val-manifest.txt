@@ -1,0 +1,9 @@
+# P4 failure val screening (not citable)
+run: 2026-12-14, commit local (uncommitted), dirty yes, image python:3.13.18-slim, python 3.13.18
+split: val; worlds: 30; depth: 4; tasks: 4 per world; practice: 0,8,16,32; seeds: 0,1,2
+agents: replan,general,ideal; planner_limit_nodes: 256; learn during the test (no frozen copy)
+base model: a second ModelAgent fed the same observations; errors and repeats are its predictions
+error/repeat: base prediction at an executed step differs from the result; repeat: same (operation, predicted flips, actual flips) at a different state in the same world
+suppressed/suppressed_correct: general withholds a base prediction / how many were correct; memory: distinct (operation, predicted flip pattern) entries in general, 0 for replan/ideal
+command: docker run --rm --network none -v "$PWD:/w" -w /w python:3.13.18-slim python -m lab.skill_failure --out lab/runs/p4-failure-val.json --commit local --dirty yes --image python:3.13.18-slim
+output: lab/runs/p4-failure-val.json (git-ignored, not archived; 3 agents × 4 practices × 3 seeds)
