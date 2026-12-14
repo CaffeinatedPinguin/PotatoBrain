@@ -219,6 +219,23 @@ class IdealOneStepAgent:
         return _one_step(self, item, goal)
 
 
+class ReuseAgent(ModelAgent):
+    """The model planner that executes a remembered plan; replans after a wrong prediction."""
+
+    def __init__(self, seed=0):
+        super().__init__(seed)
+        self.reuse = True
+
+
+class ReuseMemoryAgent(ReuseAgent):
+    """``ReuseAgent`` plus predicted suffixes shared across tasks while the model is unchanged."""
+
+    def __init__(self, seed=0):
+        super().__init__(seed)
+        self.plan_memory = {}
+
+
 AGENTS = {"random": RandomAgent, "greedy": GreedyAgent, "table": TableAgent,
           "history": HistoryAgent, "model": ModelAgent, "oneshot": OneStepAgent}
+REUSE_AGENTS = {"reuse": ReuseAgent, "reuse_memory": ReuseMemoryAgent}
 ORACLE_AGENTS = {"ideal": IdealAgent, "ideal_oneshot": IdealOneStepAgent}
