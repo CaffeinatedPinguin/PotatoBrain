@@ -174,6 +174,10 @@ per task) then describe the frozen check, while `solved_learning` and `solved_le
 from a separate pass that observes during the test. The default `no` keeps the old behaviour: S0/S1
 learned during the test, and their published numbers include that.
 
+`lab.skill_analogy` screens transfer to a renamed B. U2a adds `--sources`, `--replaced`, `certain`
+and `find_partial_renaming`/`PartialTransferAgent` (the rest is learned from B): results in
+`docs/experiments/screening-u2a-analogy.md`.
+
 ## Few-shot pilot (fs1)
 
 `fewshot.FewShotTask(mode, objects, repetitions=1, update=False, shuffled=False, distractors=2, gap=4)`
