@@ -196,6 +196,15 @@ need; `oracle` plans with the true rules. The report is JSON; `test` is refused.
 `i0_context`, `i0_overwrite`, `random`, `ceiling` (true rules, evaluation only). See
 [screening-i0.md](../docs/experiments/screening-i0.md).
 
+## Save/resume and sensor schema (SAVE-1)
+`lab.skill_save` wraps an `I0Agent` from outside (`Resident(agent, env, needs, task)`): `save`
+writes a checksummed, versioned JSON state (models, exact memory, contexts, suspended
+search/plan, plan caches, needs, RNGs, counters, environment rules) atomically and keeps `.prev`;
+`load` falls back to the previous complete save on a corrupt/truncated latest file. `skill_model`
+adds schema 2 (legacy 8 bits + `sensor` with `UNAVAILABLE=-1` distinct from `0`);
+`migrate_sensor`/observing a schema-2 item keeps old results, change examples and trees. See
+[screening-save1.md](../docs/experiments/screening-save1.md).
+
 `lab.skill_analogy` screens transfer to a renamed B. U2a adds `--sources`, `--replaced`, `certain`
 and `find_partial_renaming`/`PartialTransferAgent` (the rest is learned from B): results in
 `docs/experiments/screening-u2a-analogy.md`.
