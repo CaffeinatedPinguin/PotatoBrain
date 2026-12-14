@@ -33,6 +33,8 @@
 | [results/skill/s4-planning-val-manifest.txt](results/skill/s4-planning-val-manifest.txt) | S4 planning `val` runs: commit, image, commands, seeds (no archive) |
 | [experiments/screening-p1-thinking.md](experiments/screening-p1-thinking.md) | p1 screening: resumable thinking vs per-decision limits in a changing world (not citable) |
 | [results/skill/p1-thinking-val-manifest.txt](results/skill/p1-thinking-val-manifest.txt) | p1 thinking `val` run: commit, image, command, seeds (no archive) |
+| [experiments/screening-s7-reuse.md](experiments/screening-s7-reuse.md) | S7 screening: reused plans and a node budget (not citable) |
+| [results/skill/s7-reuse-val-manifest.txt](results/skill/s7-reuse-val-manifest.txt) | S7 reused-plan `val` runs: commit, image, commands, seeds (no archive) |
 | [experiments/screening-s8-analogy.md](experiments/screening-s8-analogy.md) | S8 screening: analogy across a renamed world, four agents and a damage world (not citable) |
 | [results/skill/s8-analogy-val-manifest.txt](results/skill/s8-analogy-val-manifest.txt) | S8 analogy `val` run: commit, image, command, seeds (no archive) |
 | [experiments/screening-s6-transfer.md](experiments/screening-s6-transfer.md) | S6 screening on transfer between partially shared worlds (not citable) |
