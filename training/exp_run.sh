@@ -2,7 +2,7 @@
 # LAB-004c: run one official EXP-001/EXP-002 evaluation matrix into training/runs/<NAME>.
 # Environment: METHOD=supervised|rl, SPLIT=val|test, SEEDS="0 1 2", EXPERIMENT (test only),
 # DELAYS="5 20 60", UNSEEN="10 40 90", UPDATES=2000, EPISODES=2000, JOBS=8, NAME,
-# LEDGER (test-block record; overridden only by tests).
+# LEDGER (test-block record; overridden only by tests), TEST_BLOCK_KIND=test|parity|paired.
 set -euo pipefail
 
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
@@ -19,6 +19,8 @@ EPISODES=${EPISODES:-2000}
 JOBS=${JOBS:-8}
 
 die() { echo "training/exp_run.sh: $*" >&2; exit 1; }
+[ -f "$ROOT/scripts/test_ledger.sh" ] || die "scripts/test_ledger.sh is missing"
+. "$ROOT/scripts/test_ledger.sh"
 
 case "$METHOD" in supervised|rl) ;; *) die "METHOD must be supervised or rl" ;; esac
 case "$SPLIT" in val|test) ;; *) die "SPLIT must be val or test" ;; esac
@@ -34,7 +36,7 @@ STAMP=$(date -u +%Y%m%dT%H%M%SZ)
 NAME=${NAME:-"$METHOD-$SPLIT-$STAMP"}
 OUT_REL="training/runs/$NAME"
 LEDGER=${LEDGER:-"$ROOT/docs/experiments/test-ledger.tsv"}
-LEDGER_HEADER=$'utc\texperiment\tdelays\tunseen\tepisodes\tseeds\tcommit'
+KIND=${TEST_BLOCK_KIND:-test}
 shared=""
 
 # A result directory that already holds results is never reused, for either split.
@@ -62,19 +64,11 @@ if [ "$SPLIT" = test ]; then
   [ "$DELAYS" = "5 20 60" ] || die 'SPLIT=test requires DELAYS="5 20 60"'
   [ "$UNSEEN" = "10 40 90" ] || die 'SPLIT=test requires UNSEEN="10 40 90"'
   [ -n "$EXPERIMENT" ] || die "SPLIT=test requires EXPERIMENT=EXP-NNN"
-  # The ledger refuses a reused block before anything is created; a shared block only warns.
-  shared=""
-  if [ -f "$LEDGER" ]; then
-    while IFS=$'\t' read -r _ led_experiment led_delays _ led_episodes _ _; do
-      if [ "$led_experiment" = "$EXPERIMENT" ]; then
-        die "$EXPERIMENT is already recorded in $LEDGER; a test block is used once"
-      fi
-      if [ -n "$led_experiment" ] && [ "$led_delays" = "$DELAYS" ] \
-         && [ "$led_episodes" = "$EPISODES" ]; then
-        shared="$led_experiment"
-      fi
-    done < "$LEDGER"
-  fi
+  case "$KIND" in test|parity|paired) ;; *) die "TEST_BLOCK_KIND must be test, parity or paired" ;; esac
+  # The ledger refuses a reused or overlapping block before anything is created; a shared block warns.
+  test_ledger_check "$LEDGER" "$EXPERIMENT" "$DELAYS" "$UNSEEN" "$EPISODES" "$KIND" \
+    || die "$TEST_LEDGER_ERROR"
+  shared=$TEST_LEDGER_SHARED
   [ -z "$shared" ] || echo "training/exp_run.sh: WARNING $shared already used the test block" \
     "(delays $DELAYS, $EPISODES episodes)" >&2
   git -C "$ROOT" rev-parse --git-dir >/dev/null 2>&1 \
@@ -90,10 +84,9 @@ if [ -n "$(git -C "$ROOT" status --porcelain 2>/dev/null)" ]; then DIRTY=yes; el
 if [ "$SPLIT" = test ]; then
   # The row is written after every check and before the first container, so an interrupted run
   # still consumes its block.
-  [ -f "$LEDGER" ] || printf '%s\n' "$LEDGER_HEADER" > "$LEDGER"
-  LEDGER_UTC=$(date -u +%Y-%m-%dT%H:%M:%SZ)
-  printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\n' "$LEDGER_UTC" "$EXPERIMENT" \
-    "$DELAYS" "$UNSEEN" "$EPISODES" "$SEEDS" "$COMMIT" >> "$LEDGER"
+  test_ledger_record "$LEDGER" "$EXPERIMENT" "$DELAYS" "$UNSEEN" "$EPISODES" "$SEEDS" \
+    "$COMMIT" "$KIND" "$shared"
+  LEDGER_UTC=$TEST_LEDGER_UTC
 fi
 RUNTIME_ID=$(docker image inspect --format '{{.Id}}' ala-bench:runtime)
 TRAIN_ID=$(docker image inspect --format '{{.Id}}' ala-bench:train)
@@ -109,9 +102,9 @@ if [ -n "$EXPERIMENT" ]; then
 fi
 TEST_BLOCK_ARG=()
 if [ "$SPLIT" = test ]; then
-  # The token proves to training.decisions that this block was recorded by the ledger above.
-  printf '{"experiment": "%s", "commit": "%s", "utc": "%s"}\n' \
-    "$EXPERIMENT" "$COMMIT" "$LEDGER_UTC" > "$ROOT/$OUT_REL/test-block.json"
+  # The token proves that this block was recorded by the ledger above.
+  test_ledger_token "$ROOT/$OUT_REL/test-block.json" "$EXPERIMENT" "$COMMIT" \
+    "$LEDGER_UTC" "$DELAYS" "$UNSEEN" "$EPISODES" 0 "$KIND"
   TEST_BLOCK_ARG=(--test-block "$OUT_REL/test-block.json")
 fi
 
@@ -139,13 +132,14 @@ run_one() {  # run_one METHOD DELAY SEED
   fi
   run_container ala-bench:runtime python -m training.e1_eval "$rel/checkpoint.npz" \
     --delay "$delay" --split "$SPLIT" --episodes "$EPISODES" "${EXPERIMENT_ARG[@]}" \
-    --commit "$COMMIT" --dirty "$DIRTY" --image "$RUNTIME_ID" --out "$rel/eval-d$delay.json"
+    "${TEST_BLOCK_ARG[@]}" --commit "$COMMIT" --dirty "$DIRTY" --image "$RUNTIME_ID" \
+    --out "$rel/eval-d$delay.json"
   if [ "$delay" = 20 ]; then
     local unseen
     for unseen in $UNSEEN; do
       run_container ala-bench:runtime python -m training.e1_eval "$rel/checkpoint.npz" \
         --delay "$unseen" --split "$SPLIT" --episodes "$EPISODES" "${EXPERIMENT_ARG[@]}" \
-        --commit "$COMMIT" --dirty "$DIRTY" --image "$RUNTIME_ID" \
+        "${TEST_BLOCK_ARG[@]}" --commit "$COMMIT" --dirty "$DIRTY" --image "$RUNTIME_ID" \
         --out "$rel/eval-d$unseen.json"
       run_container ala-bench:train python -m training.decisions "$rel/checkpoint.npz" \
         --delay "$unseen" --split "$SPLIT" --episodes "$EPISODES" "${EXPERIMENT_ARG[@]}" \
@@ -156,7 +150,8 @@ run_one() {  # run_one METHOD DELAY SEED
   if [ "$method" = supervised ]; then
     run_container ala-bench:train python -m training.probe "$rel/checkpoint.npz" \
       --delay "$delay" --split "$SPLIT" --episodes "$EPISODES" "${EXPERIMENT_ARG[@]}" \
-      --commit "$COMMIT" --dirty "$DIRTY" --image "$TRAIN_ID" --out "$rel/probe.json"
+      "${TEST_BLOCK_ARG[@]}" --commit "$COMMIT" --dirty "$DIRTY" --image "$TRAIN_ID" \
+      --out "$rel/probe.json"
   fi
   run_container ala-bench:train python -m training.decisions "$rel/checkpoint.npz" \
     --delay "$delay" --split "$SPLIT" --episodes "$EPISODES" "${EXPERIMENT_ARG[@]}" \
