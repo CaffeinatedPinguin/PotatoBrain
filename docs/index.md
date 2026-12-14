@@ -19,6 +19,8 @@
 | [decisions/README.md](decisions/README.md) | decision records |
 | [experiments/README.md](experiments/README.md) | experiment registry |
 | [experiments/research-validity.md](experiments/research-validity.md) | mandatory methodology review of experiments |
+| [experiments/screening-w1-context.md](experiments/screening-w1-context.md) | W1 screening: context after a change, A -> B -> A (not citable) |
+| [results/skill/w1-context-val-manifest.txt](results/skill/w1-context-val-manifest.txt) | W1 context `val` run: commit, image, command, seeds (no archive) |
 | [runbooks/lab-002-gru-benchmark.md](runbooks/lab-002-gru-benchmark.md) | how to run the GRU inference benchmark |
 | [results/lab-002-ryzen.md](results/lab-002-ryzen.md) | measured GRU inference on the development machine |
 | [runbooks/lab-003-training.md](runbooks/lab-003-training.md) | how to run the training measurements |
@@ -38,12 +40,29 @@
 | [experiments/screening-p2-backward.md](experiments/screening-p2-backward.md) | P2b screening: backward planning goal size against forward planning (not citable) |
 | [results/skill/p2-backward-val-manifest.txt](results/skill/p2-backward-val-manifest.txt) | P2 backward planning `val` run, superseded by the P2b manifest (old cells not comparable) |
 | [results/skill/p2b-backward-val-manifest.txt](results/skill/p2b-backward-val-manifest.txt) | P2b backward planning `val` run: goal size, generator invariance, commands, seeds (no archive) |
+| [experiments/screening-p2-backward.md](experiments/screening-p2-backward.md) | P2b screening: backward planning goal size against forward planning (not citable) |
+| [results/skill/p2-backward-val-manifest.txt](results/skill/p2-backward-val-manifest.txt) | P2 backward planning `val` run, superseded by the P2b manifest (old cells not comparable) |
+| [results/skill/p2b-backward-val-manifest.txt](results/skill/p2b-backward-val-manifest.txt) | P2b backward planning `val` run: goal size, generator invariance, commands, seeds (no archive) |
+| [experiments/screening-p1-thinking.md](experiments/screening-p1-thinking.md) | p1 screening: resumable thinking vs per-decision limits in a changing world (not citable) |
+| [results/skill/p1-thinking-val-manifest.txt](results/skill/p1-thinking-val-manifest.txt) | p1 thinking `val` run: commit, image, command, seeds (no archive) |
+| [experiments/screening-s7-reuse.md](experiments/screening-s7-reuse.md) | S7 screening: reused plans and a node budget (not citable) |
+| [results/skill/s7-reuse-val-manifest.txt](results/skill/s7-reuse-val-manifest.txt) | S7 reused-plan `val` runs: commit, image, commands, seeds (no archive) |
 | [experiments/screening-s8-analogy.md](experiments/screening-s8-analogy.md) | S8 screening: analogy across a renamed world, four agents and a damage world (not citable) |
 | [results/skill/s8-analogy-val-manifest.txt](results/skill/s8-analogy-val-manifest.txt) | S8 analogy `val` run: commit, image, command, seeds (no archive) |
+| [experiments/screening-u2a-analogy.md](experiments/screening-u2a-analogy.md) | U2a screening: A practice size and partial analogy across a renamed world (not citable) |
+| [results/skill/u2a-analogy-val-manifest.txt](results/skill/u2a-analogy-val-manifest.txt) | U2a analogy `val` run: commit, image, command, seeds (no archive) |
 | [experiments/screening-s6-transfer.md](experiments/screening-s6-transfer.md) | S6 screening on transfer between partially shared worlds (not citable) |
 | [results/skill/s6-transfer-val-manifest.txt](results/skill/s6-transfer-val-manifest.txt) | S6 transfer `val` run: commit, image, command, seeds (no archive) |
 | [experiments/screening-s5-dependencies.md](experiments/screening-s5-dependencies.md) | S5 screening: a shared resource, skill order and planning (not citable) |
 | [results/skill/s5-dependencies-val-manifest.txt](results/skill/s5-dependencies-val-manifest.txt) | S5 dependency `val` runs: commit, image, commands, seeds (no archive) |
+| [experiments/screening-n1-needs.md](experiments/screening-n1-needs.md) | N1 screening: two decaying needs, goal choice and plan length (not citable) |
+| [results/skill/n1-needs-val-manifest.txt](results/skill/n1-needs-val-manifest.txt) | N1 needs `val` run: commit, image, command, seeds (no archive) |
+| [experiments/screening-p5-uncertainty.md](experiments/screening-p5-uncertainty.md) | P5 screening: a hidden rule variant, prior vs probe under two error costs (not citable) |
+| [results/skill/p5-uncertainty-val-manifest.txt](results/skill/p5-uncertainty-val-manifest.txt) | P5 uncertainty `val` runs: commit, image, commands, seeds (no archive) |
+| [experiments/screening-p4-failure.md](experiments/screening-p4-failure.md) | P4 screening: a memory of failed plans against observe-and-replan (not citable) |
+| [results/skill/p4-failure-val-manifest.txt](results/skill/p4-failure-val-manifest.txt) | P4 failure `val` run: commit, image, command, seeds (no archive) |
+| [results/skill/p1b-thinking-val-manifest.txt](results/skill/p1b-thinking-val-manifest.txt) | p1b thinking `val` grid: commit, image, command, seeds (no archive) |
+| [results/skill/p1c-thinking-val-manifest.txt](results/skill/p1c-thinking-val-manifest.txt) | p1c thinking `val` reuse vs restart: commit, image, commands, seeds (no archive) |
 | [results/lab-007-grid-controls.md](results/lab-007-grid-controls.md) | grid environments, controls, EXP-004 and EXP-005 |
 | [results/lab-005-rl-pilot.md](results/lab-005-rl-pilot.md) | RL training cost pilot |
 | [results/lab-005-rl-exp002.md](results/lab-005-rl-exp002.md) | EXP-002: RL from random weights on E1 |

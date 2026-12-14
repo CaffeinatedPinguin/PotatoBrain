@@ -174,6 +174,19 @@ per task) then describe the frozen check, while `solved_learning` and `solved_le
 from a separate pass that observes during the test. The default `no` keeps the old behaviour: S0/S1
 learned during the test, and their published numbers include that.
 
+## Needs screening (N1)
+
+`lab.skill_needs` puts two decaying needs on the S0 world: each is a bit condition, refilled by
+leaving and re-reaching it. `--practice` builds one frozen feature model shared by all policies;
+`fixed` (A/B rotation, switches only after the selected refill), `greedy` (lower level), `plan`
+(smallest level minus plan length, level fallback when no plan) and `random` differ only in the chosen
+need; `oracle` plans with the true rules. The report is JSON; `test` is refused. See
+[screening-n1-needs.md](../docs/experiments/screening-n1-needs.md).
+
+`lab.skill_analogy` screens transfer to a renamed B. U2a adds `--sources`, `--replaced`, `certain`
+and `find_partial_renaming`/`PartialTransferAgent` (the rest is learned from B): results in
+`docs/experiments/screening-u2a-analogy.md`.
+
 ## Few-shot pilot (fs1)
 
 `fewshot.FewShotTask(mode, objects, repetitions=1, update=False, shuffled=False, distractors=2, gap=4)`

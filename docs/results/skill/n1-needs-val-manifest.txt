@@ -1,0 +1,18 @@
+# N1 needs val screening (not citable)
+status: run 2026-12-14
+commit: local
+dirty: yes
+image: python:3.13.18-slim
+python: 3.13.18
+split: val
+worlds: 30
+seeds: 0,1,2
+practice: 96
+ticks: 120
+max_level: 4
+plan_nodes: 512
+strategies: fixed,greedy,plan,oracle,random
+model: FeatureModelAgent frozen after practice; oracle IdealAgent
+cpu: 0.86 s process time (measured under the full-suite load); plan nodes 1,570 learned / 1,112 oracle; no-plan decisions 0.0
+command: docker run --rm --network none -v "$PWD:/w" -w /w python:3.13.18-slim python -m lab.skill_needs --split val --worlds 30 --seeds 0,1,2 --practice 96 --ticks 120 --max-level 4 --out lab/runs/n1-needs-val.json
+output: lab/runs/n1-needs-val.json (git-ignored, not archived)
