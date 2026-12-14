@@ -1,0 +1,7 @@
+# S8 analogy val screening (not citable)
+run: 2026-12-14, commit local (uncommitted), dirty yes, image python:3.13.18-slim, python 3.13.18, one gate run of 376 s
+split: val; worlds: 30; depth: 4; tasks: 4 per world verified in each world; seeds: 0,1,2; A 128 pairs; B 8,16,32,48 pairs
+agents: scratch,b_only,analogy,raw,oracle,history,random; oracle only on the permuted world (the damage world has no true renaming)
+frozen: skill_eval._run_tasks(learn=False), deep copy per task, no observations, at most 8 applications
+command: docker run --rm --network none -v "$PWD:/w" -w /w python:3.13.18-slim python -m lab.skill_analogy --out lab/runs/s8-analogy-val.json
+output: lab/runs/s8-analogy-val.json with 4,680 per-seed rows and a 52-cell summary (git-ignored, not archived)
