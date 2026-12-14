@@ -33,6 +33,13 @@
 | [experiments/screening-s3-composition.md](experiments/screening-s3-composition.md) | S3 screening on two-chain composition (not citable) |
 | [experiments/screening-s4-planning.md](experiments/screening-s4-planning.md) | S4 screening: planning against one-step selection on the same model (not citable) |
 | [results/skill/s4-planning-val-manifest.txt](results/skill/s4-planning-val-manifest.txt) | S4 planning `val` runs: commit, image, commands, seeds (no archive) |
+| [experiments/screening-p2-backward.md](experiments/screening-p2-backward.md) | P2 screening: backward planning from a partial goal against forward planning (not citable) |
+| [results/skill/p2-backward-val-manifest.txt](results/skill/p2-backward-val-manifest.txt) | P2 backward planning `val` run: commit, image, command, seeds (no archive) |
+| [experiments/screening-p3-hierarchy.md](experiments/screening-p3-hierarchy.md) | P3 screening: subgoals discovered from simpler tasks on a long horizon (not citable) |
+| [results/skill/p3-hierarchy-val-manifest.txt](results/skill/p3-hierarchy-val-manifest.txt) | P3 hierarchy `val` run: commit, image, command, seeds (no archive) |
+| [experiments/screening-p2-backward.md](experiments/screening-p2-backward.md) | P2b screening: backward planning goal size against forward planning (not citable) |
+| [results/skill/p2-backward-val-manifest.txt](results/skill/p2-backward-val-manifest.txt) | P2 backward planning `val` run, superseded by the P2b manifest (old cells not comparable) |
+| [results/skill/p2b-backward-val-manifest.txt](results/skill/p2b-backward-val-manifest.txt) | P2b backward planning `val` run: goal size, generator invariance, commands, seeds (no archive) |
 | [experiments/screening-p2-backward.md](experiments/screening-p2-backward.md) | P2b screening: backward planning goal size against forward planning (not citable) |
 | [results/skill/p2-backward-val-manifest.txt](results/skill/p2-backward-val-manifest.txt) | P2 backward planning `val` run, superseded by the P2b manifest (old cells not comparable) |
 | [results/skill/p2b-backward-val-manifest.txt](results/skill/p2b-backward-val-manifest.txt) | P2b backward planning `val` run: goal size, generator invariance, commands, seeds (no archive) |
