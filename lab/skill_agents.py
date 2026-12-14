@@ -166,6 +166,19 @@ class ModelAgent(FeatureModelAgent, _CountingPlanner):
         return super().predict(item, op)
 
 
+def _one_step(actor, item: Item, goal: Item) -> int:
+    """Predict every operation and take the closest predicted result; seeded tie break."""
+    if item == goal:
+        return 0
+    distances = []
+    for op in range(OPS):
+        predicted = actor.predict(item, op)
+        distances.append(_hamming(item if predicted is None else predicted, goal))
+    closest = min(distances)
+    return actor.rng.choice([op for op, distance in enumerate(distances)
+                             if distance == closest])
+
+
 class OneStepAgent(FeatureModelAgent):
     """The same feature model, but the action comes from one-step predictions only.
 
@@ -175,16 +188,37 @@ class OneStepAgent(FeatureModelAgent):
     """
 
     def act(self, item: Item, goal: Item) -> int:
-        if item == goal:
-            return 0
-        distances = []
-        for op in range(OPS):
-            predicted = self.predict(item, op)
-            distances.append(_hamming(item if predicted is None else predicted, goal))
-        closest = min(distances)
-        return self.rng.choice([op for op, distance in enumerate(distances)
-                                if distance == closest])
+        return _one_step(self, item, goal)
+
+
+class IdealAgent(_CountingPlanner):
+    """Control, not a learner: ``predict`` is the true world, so no model error remains."""
+
+    def __init__(self, env, seed=0):
+        super().__init__(seed)
+        self.env = env
+
+    def predict(self, item: Item, op: int) -> Item:
+        self._expand(item)
+        return self.env.apply(item, op)
+
+
+class IdealOneStepAgent:
+    """The ideal predictions without search; the no-planning half of the oracle control."""
+
+    def __init__(self, env, seed=0):
+        self.env, self.rng = env, random.Random(seed)
+
+    def predict(self, item: Item, op: int) -> Item:
+        return self.env.apply(item, op)
+
+    def observe(self, item: Item, op: int, result: Item) -> None:
+        pass
+
+    def act(self, item: Item, goal: Item) -> int:
+        return _one_step(self, item, goal)
 
 
 AGENTS = {"random": RandomAgent, "greedy": GreedyAgent, "table": TableAgent,
           "history": HistoryAgent, "model": ModelAgent, "oneshot": OneStepAgent}
+ORACLE_AGENTS = {"ideal": IdealAgent, "ideal_oneshot": IdealOneStepAgent}
