@@ -97,7 +97,7 @@ def consumer_first_depth(env, start, goal, consumer_step, spend_op, other_step):
 
 
 def dependency_tasks(split, index, depth, count, control=False):
-    """Up to ``count`` verified depth-3 tasks; the control keeps the starts and goals.
+    """Up to ``count`` verified depth-3 tasks; the control draws its own starts.
 
     Every shortest path sets both goals and only then spends; the consumer-first order costs two
     extra steps and its prefix is not the goal. The control reaches the goal in either order in

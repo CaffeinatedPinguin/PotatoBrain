@@ -26,7 +26,7 @@ self-flip (`resource 0 -> resource`). A task starts with the resource on, goals 
 free; the goal sets both goals and spends, so the shortest path is 3 and every shortest path sets
 both goals before the spend. Completing the consumer first (step, spend) blocks the other step;
 recovery (charge, other step, spend) costs two extra steps, so consumer-first depth is 5.
-`dependency_free` keeps starts and goals but reads an always-1 sensor in the goal steps and the
+`dependency_free` draws its own tasks and practice from the same worlds and reads an always-1 sensor in the goal steps and the
 spend: no shared resource, either order reaches the goal in 3. Practice is random experience filtered
 so no item matches a start on the read bits; starts are outside practice and new in read bits, not
 only spare bits (the S3 flaw). The agent sees only `(state, operation, result)` and the goal.
@@ -36,7 +36,9 @@ only spare bits (the S3 flaw). The agent sees only `(state, operation, result)` 
 `greedy_true`, `fixed_ops` and a random walk are task checks. `history` is added by the evaluator but
 its `condition != target` prior fails (the charge self-flip), so `normalized` is not a ranking. The
 planner limit is `MAX_NODES = 256`. Frozen deep-copies per task and never observes; a separate
-learning pass observes during the test. All agents see the same worlds, starts and pairs.
+learning pass observes during the test. All agents of one family see the same
+worlds, starts and pairs. The two families do not: task draws and the practice filter differ, and only
+58 of the 120 start states are shared.
 
 ## Research validity (before)
 
@@ -47,7 +49,7 @@ learning pass observes during the test. All agents see the same worlds, starts a
 | 2 | Starts differ from practice in read bits and lie outside it; roles and operations are seeded; no task start is solved in practice; `ideal` is an oracle, not a learner. |
 | 3 | Controls: ideal with and without planning (perfect rules, so any gap is action selection), table, random, `greedy_true`, `fixed_ops`, a random walk; `dependency_free` removes the coupling. |
 | 4 | Practice 16-96, depth 3; the pilot showed the learned model below 1.0 at 16/32, so it discriminates; the ideal ceiling is expected and not used for ranking. |
-| 5 | Same worlds, starts, pairs, action set, seeds and protocol; only action selection and the oracle's `predict` differ; observe, build and act are timed apart. |
+| 5 | Within a family: same worlds, starts, pairs, action set, seeds and protocol; only action selection and the oracle's `predict` differ; observe, build and act are timed apart. |
 | 6 | Held out: 30 worlds and starts outside practice; one crafted family, one depth, `val` only, no `test`. |
 | 7 | Per-seed rows and totals in the JSON; tables report medians over 3 seeds with actions and unsolved shares; no timeouts. |
 | 8 | Not applicable: no residents or episode resets; cost is practice plus in-task actions and CPU, not summed with other components. |
@@ -88,7 +90,7 @@ Task checks: dependent `consumer_first_longer = 1.000`, consumer-first extra exa
   planner's own model error. At 16 practice the learned planner (0.067) is below the learned one-step
   (0.117): searching a wrong model can be worse than following it greedily.
 - **The control removes the gap:** the learned one-step reaches 1.000 at 96 and the ideal one-step is
-  1.000 everywhere on the same starts and goals.
+  1.000 everywhere on the control's own starts and goals, so family differences are not paired per task.
 - **Cost:** the dependent model needs 1049 all experiences at 16 practice and 3241 at 96, while
   in-task actions (`exp` minus 30 x practice) fall from 569 to 361; one-step needs 451-615 against
   361-569. On the control they converge only at 64-96 (360-370; at 16 the model uses 530 actions
@@ -99,7 +101,8 @@ Task checks: dependent `consumer_first_longer = 1.000`, consumer-first extra exa
 - **Not shown:** one crafted family, one depth, three seeds, `val` only. The ideal one-step is a
   specific myopic selector with seeded ties, not "no planning" in general. The charge self-flip is
   outside the S0 convention, so conclusions do not transfer unchanged to the original world. The
-  control changes three rule reads: it isolates the resource coupling as a family, not one variable.
+  control changes three rule reads and uses different task draws and practice pairs: it compares two
+  families, not one variable on paired tasks.
 
 ## Hierarchical planning
 
