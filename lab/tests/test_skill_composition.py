@@ -192,6 +192,14 @@ class PlanReuseTest(unittest.TestCase):
         self.assertGreater(nodes, 0)
         self.assertLess(reused_nodes, nodes)
 
+    def test_a_model_update_drops_the_active_plan(self):
+        env, task = _first_task(4)
+        agent = _exact(ReuseAgent(0), env)
+        op = agent.act(task.start, task.goal)
+        self.assertTrue(agent._plan)
+        agent.observe(task.start, op, env.apply(task.start, op))
+        self.assertEqual(agent._plan, [])
+
     def test_a_wrong_prediction_replans(self):
         class Spy(ReuseAgent):
             def __init__(self):

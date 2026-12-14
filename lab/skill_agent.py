@@ -34,6 +34,7 @@ class PlanningAgent:
 
     def observe(self, item: Item, op: int, result: Item) -> None:
         self.tried.add((item, op))
+        self.reset_plan()  # the model may have changed under the plan being executed
         if self.plan_memory is not None:
             self.plan_memory.clear()
 

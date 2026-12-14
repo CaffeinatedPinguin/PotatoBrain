@@ -8,7 +8,8 @@
 Same `ModelAgent` and practice everywhere; only action selection differs. **(a) `model`** plans a BFS
 before every action. **(b) `reuse`** runs the remaining plan and replans only when the state differs
 from the prediction, the goal changes or the plan ends; seeing the state is not learning and
-`--frozen yes` adds no `observe`. **(c) `reuse_memory`** caches `(state, goal) -> predicted suffix`
+`--frozen yes` adds no `observe`.
+An `observe` drops the plan being executed, so while learning `reuse` replans after every observation. **(c) `reuse_memory`** caches `(state, goal) -> predicted suffix`
 for every state of a found plan, cleared on `observe`; it carries only predicted operations for the
 same goal. **(d)** repeats (a) and (b) with `--budget 16, 32, 64, 128` expanded states per action.
 
