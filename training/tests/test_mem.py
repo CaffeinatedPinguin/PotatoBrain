@@ -115,6 +115,36 @@ class PipelineTest(unittest.TestCase):
                 self.assertEqual(report["parity"]["tolerance"], 1e-4)
                 self.assertIs(report["passed"], True)
 
+    def test_pre_export_flag_saves_torch_weights_before_export(self) -> None:
+        names = {"weight_ih": "gru.weight_ih_l0", "weight_hh": "gru.weight_hh_l0",
+                 "bias_ih": "gru.bias_ih_l0", "bias_hh": "gru.bias_hh_l0",
+                 "weight_out": "linear.weight", "bias_out": "linear.bias"}
+        for variant in ("5a", "5b"):
+            with self.subTest(variant=variant), tempfile.TemporaryDirectory() as name:
+                root = pathlib.Path(name)
+                raw = root / "raw" / "pre-export.pt"
+                code = mem_run.main([
+                    "--variant", variant, "--delay", "3", "--seed", "1", "--updates", "1",
+                    "--batch", "8", "--val-episodes", "16", "--pre-export", str(raw),
+                    "--out", str(root / "run")])
+                self.assertEqual(code, 0)
+                state = torch.load(raw, map_location="cpu", weights_only=True)
+                loaded = memory.load(root / "run" / "checkpoint.npz")
+                mapping = dict(names)
+                if variant == "5b":
+                    mapping.update({key: key for key in ("gate_weight_x", "gate_weight_h",
+                                                         "gate_bias")})
+                self.assertEqual(set(state), set(mapping.values()))
+                self.assertEqual(set(loaded), set(mapping))
+                for key, attribute in mapping.items():
+                    tensor = state[attribute]
+                    self.assertEqual(tensor.dtype, torch.float32)
+                    self.assertEqual(tuple(tensor.shape), loaded[key].shape)
+                    np.testing.assert_array_equal(loaded[key], tensor.numpy())
+        default = mem_run._parser().parse_args(["--variant", "5a", "--delay", "3",
+                                                 "--out", "out"])
+        self.assertIsNone(default.pre_export)
+
     def test_parity_matches_and_the_5b_gate_gets_gradient(self) -> None:
         for variant in ("5a", "5b"):
             with self.subTest(variant=variant):
