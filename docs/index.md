@@ -66,6 +66,8 @@
 | [results/skill/p4-failure-val-manifest.txt](results/skill/p4-failure-val-manifest.txt) | P4 failure `val` run: commit, image, command, seeds (no archive) |
 | [results/skill/p1b-thinking-val-manifest.txt](results/skill/p1b-thinking-val-manifest.txt) | p1b thinking `val` grid: commit, image, command, seeds (no archive) |
 | [results/skill/p1c-thinking-val-manifest.txt](results/skill/p1c-thinking-val-manifest.txt) | p1c thinking `val` reuse vs restart: commit, image, commands, seeds (no archive) |
+| [experiments/screening-n1-optimum.md](experiments/screening-n1-optimum.md) | N1 optimum: exact need-choice ceiling, order/model decomposition (not citable) |
+| [results/skill/n1-optimum-val-manifest.txt](results/skill/n1-optimum-val-manifest.txt) | N1 optimum `val` run: commit, image, command, seeds (no archive) |
 | [results/lab-007-grid-controls.md](results/lab-007-grid-controls.md) | grid environments, controls, EXP-004 and EXP-005 |
 | [experiments/e4-environment.md](experiments/e4-environment.md) | E4 environment and `val` controls (not citable) |
 | [results/lab-005-rl-pilot.md](results/lab-005-rl-pilot.md) | RL training cost pilot |
