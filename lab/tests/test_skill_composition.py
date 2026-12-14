@@ -200,6 +200,29 @@ class PlanReuseTest(unittest.TestCase):
         agent.observe(task.start, op, env.apply(task.start, op))
         self.assertEqual(agent._plan, [])
 
+    def test_changed_knowledge_about_the_next_step_replans(self):
+        class Tabled(ReuseAgent):
+            def __init__(self):
+                super().__init__(0)
+                self.rules = {}
+
+            def predict(self, item, op):
+                return self.rules.get((item, op))
+
+            def observe(self, item, op, result):
+                self.rules[item, op] = result
+                super().observe(item, op, result)
+
+        start = (0,) * BITS
+        middle, goal = (1,) + start[1:], (1, 1) + start[2:]
+        agent = Tabled()
+        agent.observe(start, 0, middle)
+        agent.observe(middle, 1, goal)
+        self.assertEqual(agent.act(start, goal), 0)
+        agent.observe(middle, 1, start)  # the planned second step no longer works
+        agent.observe(middle, 2, goal)
+        self.assertEqual(agent.act(middle, goal), 2)
+
     def test_a_wrong_prediction_replans(self):
         class Spy(ReuseAgent):
             def __init__(self):
