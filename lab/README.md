@@ -183,6 +183,10 @@ leaving and re-reaching it. `--practice` builds one frozen feature model shared 
 need; `oracle` plans with the true rules. The report is JSON; `test` is refused. See
 [screening-n1-needs.md](../docs/experiments/screening-n1-needs.md).
 
+`lab.skill_analogy` screens transfer to a renamed B. U2a adds `--sources`, `--replaced`, `certain`
+and `find_partial_renaming`/`PartialTransferAgent` (the rest is learned from B): results in
+`docs/experiments/screening-u2a-analogy.md`.
+
 ## Few-shot pilot (fs1)
 
 `fewshot.FewShotTask(mode, objects, repetitions=1, update=False, shuffled=False, distractors=2, gap=4)`

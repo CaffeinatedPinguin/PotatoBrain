@@ -1,0 +1,16 @@
+# P5 uncertainty val screening (not citable)
+commit: local
+dirty: yes
+image: python:3.13.18-slim
+python: 3.13.18
+split: val
+worlds: 30
+tasks: 4
+seeds: 0,1
+prior: 0.8
+costs: cheap (limit 5), expensive (limit 3); same rules, starts, goals and draws, only the limit differs
+agents: most_likely, informative, knows, random
+cpu: about 0.16 s each (0.158-0.185 cheap, 0.158-0.165 expensive across gate runs; under parallel load)
+command: docker run --rm --network none -v "$PWD:/w" -w /w python:3.13.18-slim python -m lab.skill_uncertainty --split val --cost cheap --worlds 30 --tasks 4 --seeds 0,1 --commit local --dirty yes --image python:3.13.18-slim --out lab/runs/p5-uncertainty-cheap.json
+command: docker run --rm --network none -v "$PWD:/w" -w /w python:3.13.18-slim python -m lab.skill_uncertainty --split val --cost expensive --worlds 30 --tasks 4 --seeds 0,1 --commit local --dirty yes --image python:3.13.18-slim --out lab/runs/p5-uncertainty-expensive.json
+output: lab/runs/p5-uncertainty-cheap.json, lab/runs/p5-uncertainty-expensive.json (git-ignored, not archived)

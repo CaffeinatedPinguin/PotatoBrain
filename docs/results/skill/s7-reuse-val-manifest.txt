@@ -1,0 +1,9 @@
+# S7 reused-plan val screening (not citable)
+commit/dirty/image/cpu: local / yes / python:3.13.18-slim / about 112 s timed act+observe+prepare CPU for all six runs; peak RSS 34,508 KiB; Python 3.13.18
+split/worlds/tasks/depths/practice/seeds/frozen: val / 30 / 4 / 4,8 / 48,64,96 / 0,1,2 / yes
+agents: model,reuse,reuse_memory (random and history are added by the evaluator)
+runs: budget 256 forward; model,reuse at budget 16, 32, 64, 128; reuse_memory at 256 reverse
+command: docker run --rm --network none -v "$PWD:/w" -w /w python:3.13.18-slim python -m lab.skill_eval --split val --variant composition --frozen yes --worlds 30 --tasks 4 --depths 4,8 --practice 48,64,96 --agents model,reuse,reuse_memory --seeds 0,1,2 --budget 256 --order forward --commit local --dirty yes --image python:3.13.18-slim --out lab/runs/s7-reuse-main.json
+command: the same with --agents model,reuse and one --budget of 16, 32, 64, 128 (output lab/runs/s7-reuse-b<budget>.json)
+command: the same with --agents reuse_memory --order reverse (output lab/runs/s7-reuse-reverse.json)
+output: lab/runs/s7-reuse-*.json (git-ignored, not archived)
