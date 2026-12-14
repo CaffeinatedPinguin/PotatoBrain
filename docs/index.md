@@ -21,6 +21,8 @@
 | [experiments/research-validity.md](experiments/research-validity.md) | mandatory methodology review of experiments |
 | [experiments/screening-w1-context.md](experiments/screening-w1-context.md) | W1 screening: context after a change, A -> B -> A (not citable) |
 | [results/skill/w1-context-val-manifest.txt](results/skill/w1-context-val-manifest.txt) | W1 context `val` run: commit, image, command, seeds (no archive) |
+| [experiments/screening-w2-noise.md](experiments/screening-w2-noise.md) | W2 screening: noisy observations and rule change, belief update rules (not citable) |
+| [results/skill/w2-noise-val-manifest.txt](results/skill/w2-noise-val-manifest.txt) | W2 noise `val` run: commit, image, command, seeds (no archive) |
 | [runbooks/lab-002-gru-benchmark.md](runbooks/lab-002-gru-benchmark.md) | how to run the GRU inference benchmark |
 | [results/lab-002-ryzen.md](results/lab-002-ryzen.md) | measured GRU inference on the development machine |
 | [runbooks/lab-003-training.md](runbooks/lab-003-training.md) | how to run the training measurements |
