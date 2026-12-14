@@ -73,3 +73,5 @@
 | [results/lab-005-e2b-pilot.md](results/lab-005-e2b-pilot.md) | E2b pilot: many decisions against one delayed decision |
 | [experiments/screening-e5a.md](experiments/screening-e5a.md) | E5a screening: hidden material property, delivered history and later use (not citable) |
 | [results/e5a-val-manifest.txt](results/e5a-val-manifest.txt) | E5a `val` run: commit, image, command, seeds, variants (no archive) |
+| [experiments/screening-e5a2.md](experiments/screening-e5a2.md) | E5a2 screening: free acquisition across episodes, learning rule, causal control and transfer (not citable) |
+| [results/e5a2-val-manifest.txt](results/e5a2-val-manifest.txt) | E5a2 `val` run: commit, image, command, seeds, variants, lives check (no archive) |

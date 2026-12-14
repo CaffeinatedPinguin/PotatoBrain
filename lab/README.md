@@ -198,6 +198,9 @@ and `find_partial_renaming`/`PartialTransferAgent` (the rest is learned from B):
 ## E5a material information (step 1)
 `lab.e5a.E5a` builds an occluded grid with objects whose shared hidden material property is revealed by local manipulation; delivered history probes each appearance before the need (`delivered=False` changes only the history source). `e5a_agents` holds observation-only controls, feature memory, map planner, causal baseline and marked privileged oracle; `e5a_eval.evaluate`/`run` reports success, ticks, out-of-view use, CPU per tick, memory entries and per-seed rows. See [screening-e5a.md](../docs/experiments/screening-e5a.md).
 
+## E5a2 free acquisition (step 2)
+`lab.e5a_learn` evaluates `E5a(delivered=False)` with identical worlds, need schedule and cost. `LearnedProbeAgent` uses one Bernoulli pre-need probe policy with a single effective REINFORCE scalar update per episode (2 persistent scalars, no exploration bonus); its update CPU is timed only inside the update branch; `reset_each=True` is the reset-each-episode control (0 effective updates). `ScriptedProbeAgent` (marked `scripted`) probes unknown appearances before the need; `FreePrivilegedAgent` is the marked oracle ceiling. `evaluate_free`/`run` report success, ticks, trial-free out-of-view use, probes before/after need, updates, learning-curve blocks, CPU/memory and per-world rows; rows include `worlds`, `weight`, `baseline` and `curve`; `lives` repeats the same worlds, `block` groups episodes, and helpers `spread`, `curve_medians` and `paired_ci` reproduce per-world spread, block medians and paired bootstrap CIs. See [screening-e5a2.md](../docs/experiments/screening-e5a2.md).
+
 ## Few-shot pilot (fs1)
 
 `fewshot.FewShotTask(mode, objects, repetitions=1, update=False, shuffled=False, distractors=2, gap=4)`
