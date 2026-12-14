@@ -121,32 +121,39 @@ pierwszej fali mierzymy w W1 i W3 tam, gdzie to ten sam pomiar.
 | 4 | P5, U1, U2b | wyniki P3 i I0 |
 | 5 | W3, U3 | W3 po W1 i W2; zasila LAB-008, więc nie czeka na M1 |
 | 6 | LAB-010 | LAB-006, LAB-008 (z retencją z W3) i LAB-009 zakończone; to ono kończy M1 |
-| 7 | przegląd M2 | M1 kompletne |
+| 7 | przegląd M2-0 | M1 kompletne |
 
 Przesiew kończy się decyzją. Jeśli wszystkie warianty są w suficie albo na podłodze, trudność zmieniamy raz, potem
 zapisujemy „nie rozstrzyga” i idziemy dalej.
 
-## Kryteria przejścia do M2 (propozycja do decyzji właściciela)
+## Kryteria wejścia do M2-0 (propozycja do akceptacji właściciela)
 
-M2 to pierwszy minimalny świat; teraz go nie budujemy. Liczby dla doświadczeń i transferu to **cele praktyczne**:
-raportujemy je i uzasadniamy odstępstwa, nie blokują same przejścia. Przejście, gdy:
+M2-0 to pierwszy świat badawczy, który może być resetowany; teraz go nie budujemy. Wejście, gdy:
 
 1. **M1 zakończone** wg [kryteriów akceptacji](acceptance.md): A1–A10, R1–R3, agenci 1–6 z zarejestrowanymi wynikami
    na E1–E4 (z jawnym „nie dotyczy”), koszt na Ryzenie, ADR LAB-010; eksport LAB-006 rozstrzygnięty.
-2. **Jeden zintegrowany agent** w zarejestrowanym teście bez resetu, ≥ 10 seedów, na trzech odłożonych rodzinach
-   światów (przemianowane reguły, cele częściowe nieobecne w praktyce, nowa struktura zależności):
+2. **Przegląd architektury przez właściciela:** ADR architektury pierwszego mieszkańca — co zostaje, co odpada,
+   co odkładamy i dlaczego.
 
-| Kryterium | Proponowany próg |
-|---|---|
-| nowe zadania (cel praktyczny) | mediana znormalizowanego wyniku ≥ 0,8 przy doświadczeniach z [celów](practical-limits.md); „powyżej celu” raportujemy z liczbą |
-| retencja | po A → B → A i 10 000 tickach utrata wiedzy nadal aktualnej ≤ 0,1 |
-| dalsze uczenie | po 10 000 tickach nowe zadanie ≤ 1,25× doświadczeń świeżego agenta |
-| transfer (cel praktyczny) | przy wspólnej strukturze ≥ 20 % mniej doświadczeń niż od zera (95 % przedział różnicy powyżej 0); przy niepowiązanej ≤ 1,25× |
-| potrzeby | wynik wystarczający względem osiągalnego optimum (próg po N1); prosta strategia, która go spełnia, wystarcza — złożony mechanizm nie musi jej pokonać |
-| koszt | średnio ≤ 0,4 ms CPU na tick i mieszkańca, symulacja nie czeka; limit pamięci ustalony z pomiaru I0 |
-| stan | zapis i odtworzenie dają identyczny dalszy przebieg |
-| uczciwość | testy przecieku: bez ukrytego stanu, makr i receptur |
+AI Scientist, Gateway i mechanizmy społeczne **nie blokują** wejścia do M2-0. Nie wymaga się doskonałej inteligencji
+ani spełnienia kryteriów trwałej linii poniżej.
 
-3. **ADR architektury pierwszego mieszkańca:** co zostaje, co odpada, co odkładamy i dlaczego.
+## Kryteria trwałej linii mieszkańców (propozycja do akceptacji właściciela)
+
+Trwała linia mieszkańców (bez resetów) ma osobne kryteria: tożsamość, wiedza i ciągłość. Wymagany jest jeden
+zintegrowany agent w zarejestrowanym teście bez resetu, ≥ 10 seedów, na trzech odłożonych rodzinach światów
+(przemianowane reguły, cele częściowe nieobecne w praktyce, nowa struktura zależności). Liczby dla doświadczeń
+i transferu to **cele praktyczne**: raportujemy je i uzasadniamy odstępstwa.
+
+| Obszar | Kryterium | Proponowany próg |
+|---|---|---|
+| wiedza | nowe zadania (cel praktyczny) | mediana znormalizowanego wyniku ≥ 0,8 przy doświadczeniach z [celów](practical-limits.md); „powyżej celu” raportujemy z liczbą |
+| wiedza | retencja | po A → B → A i 10 000 tickach utrata wiedzy nadal aktualnej ≤ 0,1 |
+| wiedza | transfer (cel praktyczny) | przy wspólnej strukturze ≥ 20 % mniej doświadczeń niż od zera (95 % przedział różnicy powyżej 0); przy niepowiązanej ≤ 1,25× |
+| ciągłość | dalsze uczenie | po 10 000 tickach nowe zadanie ≤ 1,25× doświadczeń świeżego agenta |
+| ciągłość | potrzeby | wynik wystarczający względem osiągalnego optimum (próg po N1); prosta strategia, która go spełnia, wystarcza — złożony mechanizm nie musi jej pokonać |
+| ciągłość | koszt | średnio ≤ 0,4 ms CPU na tick i mieszkańca, symulacja nie czeka; limit pamięci ustalony z pomiaru I0 |
+| tożsamość | stan | zapis i odtworzenie dają identyczny dalszy przebieg |
+| tożsamość | uczciwość | testy przecieku: bez ukrytego stanu, makr i receptur |
 
 Progi zamrażamy we wpisie eksperymentu przed uruchomieniem na `test`.
