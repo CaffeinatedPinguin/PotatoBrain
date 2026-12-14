@@ -19,7 +19,7 @@ import argparse, hashlib, json, pathlib, sys
 import numpy as np
 import torch
 
-from runtime import checkpoint, policy
+from runtime import checkpoint, memory, policy
 from runtime.agent import GruAgent
 from training import data, guard, model
 
@@ -31,9 +31,10 @@ def _max_abs(lhs, rhs) -> float:
         difference = np.abs(np.asarray(lhs, np.float64) - np.asarray(rhs, np.float64))
     return float("inf") if not np.isfinite(difference).all() else float(difference.max())
 
-def single_decisions(weights: dict, x: np.ndarray, agent_factory=GruAgent) -> np.ndarray:
+def single_decisions(weights: dict, x: np.ndarray, agent_factory=GruAgent,
+                     policy_factory=policy.Policy) -> np.ndarray:
     """Batch-invariance check: one agent per episode, reset first, one observation at a time."""
-    agent = agent_factory(policy.Policy(weights))
+    agent = agent_factory(policy_factory(weights))
     actions = np.empty(x.shape[1], dtype=np.int64)
     for episode in range(x.shape[1]):
         agent.reset()
@@ -42,12 +43,38 @@ def single_decisions(weights: dict, x: np.ndarray, agent_factory=GruAgent) -> np
         actions[episode] = int(action)
     return actions
 
-def compare(weights: dict, x: np.ndarray, agent_factory=GruAgent) -> dict:
+def _is_memory(weights: dict) -> bool:
+    """Whether ``weights`` is an ``ala-grumem`` checkpoint rather than a plain GRU."""
+    if set(weights) not in (set(memory.BASE_KEYS), set(memory.BASE_KEYS + memory.GATE_KEYS)):
+        return False
+    return (weights["weight_ih"].shape == (3 * memory.HIDDEN, memory.INPUTS)
+            and weights["weight_hh"].shape == (3 * memory.HIDDEN, memory.HIDDEN)
+            and weights["weight_out"].shape == (memory.OUTPUTS, memory.HIDDEN))
+
+
+def compare_memory(weights: dict, x: np.ndarray, agent_factory=None) -> dict:
+    """Decision parity for an explicit-memory checkpoint (batch and single-agent paths)."""
+    from training import mem_e1_eval
+    agent_factory = agent_factory or memory.MemoryAgent
+    x = np.asarray(x, dtype=np.float32)
+    if x.ndim != 3 or x.shape[0] < 1 or x.shape[1] < 1:
+        raise ValueError("x must have shape (ticks>=1, episodes>=1, inputs)")
+    fields, batch_actions = mem_e1_eval._parity_batch(weights, x)
+    single = single_decisions(weights, x, agent_factory, memory.Policy)
+    return {"variant": memory.weights_variant(weights), "episodes": int(x.shape[1]),
+            **fields,
+            "single_disagreements": int((single != batch_actions).sum())}
+
+
+def compare(weights: dict, x: np.ndarray, agent_factory=None) -> dict:
     """Compare outputs, states and query decisions; ``min_margin`` is PyTorch's top-two gap.
 
     The float64 fields measure the NumPy path and the float32 PyTorch mirror against the same
     PyTorch double reference, so a tolerance warning can be attributed to float32 rounding.
     """
+    if _is_memory(weights):
+        return compare_memory(weights, x, agent_factory)
+    agent_factory = agent_factory or GruAgent
     x = np.asarray(x, dtype=np.float32)
     if x.ndim != 3 or x.shape[0] < 1 or x.shape[1] < 1:
         raise ValueError("x must have shape (ticks>=1, episodes>=1, inputs)")
@@ -115,17 +142,9 @@ def _parser() -> argparse.ArgumentParser:
     return parser
 
 def _test_block_problem(args) -> str | None:
-    """A test run must carry the token that ``training/exp_run.sh`` wrote for its block."""
-    if not args.test_block:
-        return "a test run must be started by training/exp_run.sh (--test-block)"
-    try:
-        token = json.loads(pathlib.Path(args.test_block).read_text(encoding="utf-8"))
-    except (OSError, ValueError) as error:
-        return f"invalid test block {args.test_block}: {error}"
-    if not isinstance(token, dict) or token.get("experiment") != args.experiment \
-            or token.get("commit") != args.commit:
-        return f"test block {args.test_block} does not match this experiment and commit"
-    return None
+    """A test run must carry the token that the runner wrote for its block."""
+    return guard.check_test_block(args.split, args.test_block, args.experiment, args.commit,
+                                  args.delay, args.episodes, args.start)
 
 def _problem(args, directory) -> str | None:
     if args.delay < 0 or args.start < 0:
@@ -153,18 +172,26 @@ def main(argv: list[str] | None = None, experiments_dir=None) -> int:
         print(f"training.decisions: {problem}", file=sys.stderr)
         return 2
     try:
-        weights = checkpoint.load(args.checkpoint)
+        try:
+            weights = checkpoint.load(args.checkpoint)
+        except checkpoint.CheckpointError as gru_error:
+            try:
+                weights = memory.load(args.checkpoint)
+            except memory.CheckpointError:
+                raise gru_error from None
         x, _ = data.batch(args.split, args.start, args.episodes, args.delay,
                           allow_test=args.split == "test")
         result = compare(weights, x)
-        finite = all(np.isfinite(result[field]) for field in (
-            "output_max_abs", "hidden_max_abs", "numpy_float64_hidden_max_abs",
-            "torch_float64_hidden_max_abs"))
+        finite_fields = [field for field in (
+            "output_max_abs", "hidden_max_abs", "memory_max_abs",
+            "numpy_float64_hidden_max_abs", "torch_float64_hidden_max_abs")
+            if field in result]
+        finite = all(np.isfinite(result[field]) for field in finite_fields)
         if not finite:
             print(f"training.decisions: non-finite difference {result!r}", file=sys.stderr)
             return 1
-        tolerance_exceeded = bool(result["output_max_abs"] > TOLERANCE
-                                  or result["hidden_max_abs"] > TOLERANCE)
+        tolerance_exceeded = bool(any(result[field] > TOLERANCE for field in (
+            "output_max_abs", "hidden_max_abs", "memory_max_abs") if field in result))
         report = {**result, "commit": args.commit, "image": args.image, "dirty": args.dirty,
                   "experiment": args.experiment, "delay": args.delay, "split": args.split,
                   "start": args.start, "tolerance": TOLERANCE,

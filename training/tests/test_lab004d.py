@@ -15,6 +15,9 @@ class ExpRunTest(unittest.TestCase):
             (folder / "training").mkdir()
             script = folder / "training" / "exp_run.sh"
             shutil.copy(SCRIPT, script)
+            (folder / "scripts").mkdir()
+            shutil.copy(SCRIPT.parents[1] / "scripts" / "test_ledger.sh",
+                        folder / "scripts" / "test_ledger.sh")
             used = folder / "training" / "runs" / "used"
             used.mkdir(parents=True)
             (used / "old.json").write_text("{}", encoding="utf-8")
