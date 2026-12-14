@@ -194,6 +194,13 @@ need; `oracle` plans with the true rules. The report is JSON; `test` is refused.
 `lab.skill_analogy` screens transfer to a renamed B. U2a adds `--sources`, `--replaced`, `certain`
 and `find_partial_renaming`/`PartialTransferAgent` (the rest is learned from B): results in
 `docs/experiments/screening-u2a-analogy.md`.
+## Plan fragments (P3/U1)
+
+`lab.skill_fragments` trains the feature model on practice pairs, solves seeded tasks over practice
+items, keeps frequent contiguous sub-plans (lengths 2/3, min support 2) and uses each as one BFS
+macro step under the same node budget. Controls: scratch, random fragments of the same count and
+lengths, true-rules oracle (evaluation only); `test` is refused. See
+`docs/experiments/screening-u1-fragments.md` and `lab/skill_fragments.py --help`.
 
 ## Few-shot pilot (fs1)
 
