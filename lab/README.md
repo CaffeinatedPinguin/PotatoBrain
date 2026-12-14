@@ -220,6 +220,16 @@ n=worlds), depth 2/4/8 tasks with learning during the test and normalized task s
 second `shifted` family; `test` is refused. See
 [screening-u3-metalearning.md](../docs/experiments/screening-u3-metalearning.md).
 
+## LAB-008 protocols
+`lab.e4_protocol` runs hidden A -> B -> A E4 blocks with `TARGET=0.8` and `WINDOW=25`: `learning`, `frozen`,
+`reference`, `from_scratch`; `feedback=False` never calls `observe`; `continue_state` keeps one agent across
+episodes. `lab.protocols` is the new-skill protocol (experienced A practice vs fresh with matched B budget,
+old-task retention before/after; `Tally` counts lived experiences, replays and updates apart; `test` refused).
+`lab.skill_retention` is W3: time (runner sanity only, inert idle), new experiences and interference one at a
+time; no replay vs at most 32 replays; B checked before/after replay; frozen checks; loss uses median >= 0.2;
+scratch below 0.8 makes failure to learn inconclusive. See
+[screening-lab008.md](../docs/experiments/screening-lab008.md). E4 recovery is N/A where the pre-event action
+already matches the new rule; new-skill reports threshold brackets/fractions and never drops unreached runs.
 ## Few-shot pilot (fs1)
 
 `fewshot.FewShotTask(mode, objects, repetitions=1, update=False, shuffled=False, distractors=2, gap=4)`
