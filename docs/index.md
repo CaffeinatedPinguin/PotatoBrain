@@ -38,6 +38,7 @@
 | [experiments/screening-s5-dependencies.md](experiments/screening-s5-dependencies.md) | S5 screening: a shared resource, skill order and planning (not citable) |
 | [results/skill/s5-dependencies-val-manifest.txt](results/skill/s5-dependencies-val-manifest.txt) | S5 dependency `val` runs: commit, image, commands, seeds (no archive) |
 | [results/lab-007-grid-controls.md](results/lab-007-grid-controls.md) | grid environments, controls, EXP-004 and EXP-005 |
+| [experiments/e4-environment.md](experiments/e4-environment.md) | E4 environment and `val` controls (not citable) |
 | [results/lab-005-rl-pilot.md](results/lab-005-rl-pilot.md) | RL training cost pilot |
 | [results/lab-005-rl-exp002.md](results/lab-005-rl-exp002.md) | EXP-002: RL from random weights on E1 |
 | [results/lab-005-e2b-pilot.md](results/lab-005-e2b-pilot.md) | E2b pilot: many decisions against one delayed decision |

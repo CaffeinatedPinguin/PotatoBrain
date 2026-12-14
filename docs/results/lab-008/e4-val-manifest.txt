@@ -1,0 +1,24 @@
+# LAB-008 E4 val controls (not citable; no experiment registered)
+commit: local
+dirty: yes
+image: python:3.13.18-slim
+python: 3.13.18
+split: val
+episodes: 1000
+change_rate: 0.007
+k: 8
+ticks: 2500
+agents: random,adaptive,frozen
+random: accuracy=0.1247708 trace_sha256=7b1e778cb30cd51d29a8303f87391281ba51bf7c295c0bb92279119447a472e6 cpu_us_per_act=1.126 peak_rss_kib=31204
+adaptive: accuracy=0.9715488 trace_sha256=24468c31a065b30e3d6fc5c902e35f467d83436e127935603f804c8afa32965f cpu_us_per_act=0.760 peak_rss_kib=31204
+frozen: accuracy=0.1690784 trace_sha256=e11478cfdbc8b8a7d2eed2a10881c578ef3e30a0952783d4e52154d0b7788ac0 cpu_us_per_act=0.746 peak_rss_kib=31204
+window_episodes: 500
+window_condition: adaptive >= 0.95 and frozen <= 0.2; measured window 0.004..0.012; CLI accepts 0..1
+window_rates: 0,0.001,0.002,0.003,0.004,0.005,0.006,0.007,0.01,0.012,0.013,0.015,0.02
+window_adaptive: 0.998626,0.994494,0.990598,0.986836,0.983118,0.979153,0.975402,0.971655,0.960118,0.952569,0.948765,0.941090,0.922810
+window_frozen: 0.998626,0.405163,0.280858,0.233269,0.195837,0.188109,0.181830,0.169183,0.155486,0.149427,0.150952,0.148122,0.140697
+window_command: docker run --rm --network none -v "$PWD:/w" -w /w python:3.13.18-slim python -m lab.run --env e4 --agent adaptive|frozen --change-rate RATE --split val --episodes 500 --out lab/runs/e4/window-RATE-AGENT.json
+command: docker run --rm --network none -v "$PWD:/w" -w /w python:3.13.18-slim python -m lab.run --env e4 --agent random --change-rate 0.007 --split val --episodes 1000 --out lab/runs/e4/random.json
+command: docker run --rm --network none -v "$PWD:/w" -w /w python:3.13.18-slim python -m lab.run --env e4 --agent adaptive --change-rate 0.007 --split val --episodes 1000 --out lab/runs/e4/adaptive.json
+command: docker run --rm --network none -v "$PWD:/w" -w /w python:3.13.18-slim python -m lab.run --env e4 --agent frozen --change-rate 0.007 --split val --episodes 1000 --out lab/runs/e4/frozen.json
+output: lab/runs/e4/*.json (git-ignored, not archived)
