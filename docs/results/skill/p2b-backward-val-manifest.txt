@@ -1,0 +1,23 @@
+# P2b backward planning val screening (not citable)
+status: run 2026-12-14
+branch: task/p2b
+commit: local
+dirty: yes
+image: python:3.13.18-slim
+python: 3.13.18
+split: val
+worlds: 30
+tasks: 2
+depths: 8
+distractors: 0,8,16
+families: 1,2,4,all (last 1/2/4 chain bits or the whole chain)
+modes: ideal (main grid); learned at k=8 only
+limits: 64,256,1024
+practice: 10 samples per operation on average
+seeds: 0,1,2
+notes: chain rules, bit roles, chain operation numbers and tasks are identical for every k; chain numbers are sampled from the depth+16 pool, distractors take the remaining numbers and unused slots are never-firing padding; goals are chain suffixes with bit-sorted pairs; all old p2 cells are replaced
+cpu: about 18 s (ideal) and 5 s (learned) in the gate container (wall time of the CLI subprocess)
+harness: manual CLI run of python -m lab.skill_backward in the python:3.13.18-slim container
+command ideal: docker run --rm --network none -v "$PWD:/w" -w /w python:3.13.18-slim python -m lab.skill_backward --split val --worlds 30 --tasks 2 --depths 8 --distractors 0,8,16 --families 1,2,4,all --modes ideal --limits 64,256,1024 --practice 10 --seeds 0,1,2 --commit local --dirty yes --image python:3.13.18-slim --out lab/runs/p2b-backward-val.json
+command learned: docker run --rm --network none -v "$PWD:/w" -w /w python:3.13.18-slim python -m lab.skill_backward --split val --worlds 30 --tasks 2 --depths 8 --distractors 8 --families 1,2,4,all --modes learned --limits 64,256,1024 --practice 10 --seeds 0,1,2 --commit local --dirty yes --image python:3.13.18-slim --out lab/runs/p2b-learned-val.json
+output: lab/runs/p2b-backward-val.json and lab/runs/p2b-learned-val.json (git-ignored, not archived)
