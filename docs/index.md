@@ -33,6 +33,10 @@
 | [results/skill/s4-planning-val-manifest.txt](results/skill/s4-planning-val-manifest.txt) | S4 planning `val` runs: commit, image, commands, seeds (no archive) |
 | [experiments/screening-s8-analogy.md](experiments/screening-s8-analogy.md) | S8 screening: analogy across a renamed world, four agents and a damage world (not citable) |
 | [results/skill/s8-analogy-val-manifest.txt](results/skill/s8-analogy-val-manifest.txt) | S8 analogy `val` run: commit, image, command, seeds (no archive) |
+| [experiments/screening-s6-transfer.md](experiments/screening-s6-transfer.md) | S6 screening on transfer between partially shared worlds (not citable) |
+| [results/skill/s6-transfer-val-manifest.txt](results/skill/s6-transfer-val-manifest.txt) | S6 transfer `val` run: commit, image, command, seeds (no archive) |
+| [experiments/screening-s5-dependencies.md](experiments/screening-s5-dependencies.md) | S5 screening: a shared resource, skill order and planning (not citable) |
+| [results/skill/s5-dependencies-val-manifest.txt](results/skill/s5-dependencies-val-manifest.txt) | S5 dependency `val` runs: commit, image, commands, seeds (no archive) |
 | [results/lab-007-grid-controls.md](results/lab-007-grid-controls.md) | grid environments, controls, EXP-004 and EXP-005 |
 | [results/lab-005-rl-pilot.md](results/lab-005-rl-pilot.md) | RL training cost pilot |
 | [results/lab-005-rl-exp002.md](results/lab-005-rl-exp002.md) | EXP-002: RL from random weights on E1 |

@@ -1,0 +1,6 @@
+# S6 transfer val screening (not citable), run 2026-12-14
+commit: local (not published); dirty: yes; image: python:3.13.18-slim (Python 3.13.18)
+split: val; worlds: 30; tasks: 4; depth: 4; changed: 0,2,4,8; source_practice: 128; starts outside A and B practice
+experiences_b: 8,16,32,48,64; agents: scratch,transfer; seeds: 0,1,2; frozen: yes (deep copy per task, no test observations); no archive; screening ~125 s
+command: docker run --rm --network none -v "$PWD:/w" -w /w python:3.13.18-slim python -m lab.skill_transfer --split val --worlds 30 --tasks 4 --seeds 0,1,2 --commit local --dirty yes --image python:3.13.18-slim --out lab/runs/s6-transfer-val.json
+output: lab/runs/s6-transfer-val.json (git-ignored, not archived); run by a temporary harness calling skill_transfer.main with these arguments; the harness was deleted.
