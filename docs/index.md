@@ -71,3 +71,5 @@
 | [results/lab-005-rl-pilot.md](results/lab-005-rl-pilot.md) | RL training cost pilot |
 | [results/lab-005-rl-exp002.md](results/lab-005-rl-exp002.md) | EXP-002: RL from random weights on E1 |
 | [results/lab-005-e2b-pilot.md](results/lab-005-e2b-pilot.md) | E2b pilot: many decisions against one delayed decision |
+| [experiments/screening-e5a.md](experiments/screening-e5a.md) | E5a screening: hidden material property, delivered history and later use (not citable) |
+| [results/e5a-val-manifest.txt](results/e5a-val-manifest.txt) | E5a `val` run: commit, image, command, seeds, variants (no archive) |
