@@ -28,6 +28,7 @@
 | [results/lab-004-supervised-memory.md](results/lab-004-supervised-memory.md) | EXP-001: supervised GRU 64 on E1 |
 | [experiments/screening-s0-s1.md](experiments/screening-s0-s1.md) | S0/S1 screening on composed skills (not citable) |
 | [results/lab-006-diagnosis.md](results/lab-006-diagnosis.md) | exploratory diagnosis of the 5b seed 100 export difference; when memory is read |
+| [results/lab-006-export-check.md](results/lab-006-export-check.md) | seed 100 pre-export flag, export-check status and limits |
 | [experiments/screening-s2-detour.md](experiments/screening-s2-detour.md) | S2 screening on forced detour chains (not citable) |
 | [results/skill/s2-detour-val-manifest.txt](results/skill/s2-detour-val-manifest.txt) | S2 detour `val` run: commit, image, command, seeds (no archive) |
 | [experiments/screening-s3-composition.md](experiments/screening-s3-composition.md) | S3 screening on two-chain composition (not citable) |
