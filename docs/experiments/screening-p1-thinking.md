@@ -252,3 +252,78 @@ nodes/task. At B=64 every grid cell is 1.000 (22.8 nodes/task at p=0, 43.4 at p=
 Match the realized search budget at p=0 (`limit` B=2 against `resume` B=4) to separate resumability
 from the larger effective search, then test P1c-search (re-rooting) before P1c-learn (observations
 during the test).
+
+## p1c: imposed routine while thinking (reuse vs restart)
+
+`val` extension of p1/p1b, not citable: `detour_world(split, index, 8)`, 15 verified tasks, 96
+practice pairs, seeds 0,1,2, 96-tick limit; [p1c manifest](../results/skill/p1c-thinking-val-manifest.txt);
+raw JSON `lab/runs/p1c-ideal.json`, `lab/runs/p1c-learned.json`.
+
+Each tick, after the agent's action, the world applies with probability `q` one fixed routine
+operation (not chosen; shared draw): a seeded active operation (all eight at depth 8), a no-op
+while its condition is off; `q = 1/16, 1/4`. At the same cap `B = 4, 16, 64`: `resume_wait` (a)
+waits and discards tree and plan on a mismatch; `reuse` (b) does the same but, if the new item is
+already a node of the retained tree, re-roots there, keeps the predicted subtree and the plan
+suffix when the goal is inside, else restarts; `full` (c) runs one 256-node BFS per decision.
+The transfer is the predicted edges below the new state (valid: `predict(item, op)` depends only
+on the item and the model is frozen) plus the plan suffix; dropped nodes can be found again, and
+an empty re-rooted subtree falls back once (a restart). Changes/task = routine fires that changed
+the item; reuse share = re-rooted / all tree invalidations (goal-reaching or tree-less changes
+are not invalidations).
+
+### Research validity (before)
+
+| # | Answer |
+|---|---|
+| 0 | Value: does re-rooting after an imposed state-changing routine beat restart at the same cap, and when is it valid? One event flag and two q, seconds of CPU. Known: with ideal rules and a world-operation routine a change from an expanded node lands in the tree; open: realized cost, failed re-roots, learned CPU. |
+| 1 | Supports "detour depth 8, this model, q, B: variant X solves Y in T ticks, N nodes, R restarts, share S"; not a mechanism, general intelligence, `test` or ranking. |
+| 2 | The routine is a predictable world operation (the point of reuse), not leakage: not chosen, shared draw, only active-target ops (the fixed bit never changes, the goal stays reachable). It is often inert, so changes << q*ticks. Starts outside practice; ideal separates search from model error. |
+| 3 | Controls: ideal rules, `full`, and `resume_wait` with the same cap, tasks, draws, ticks, actions and (learned) the p1 96-pair model. |
+| 4 | Ceiling risk: a mid-chain restart costs ~6 ticks at B=4 and routines fire rarely, so all cells may solve 1.000; then only cost compares and success is inconclusive. B=4 discriminates, B=64 nears one-tick search; q=1/16 is near baseline, q=1/4 the main pressure. |
+| 5 | Same cap, tasks, routine, draws, ticks, actions and model for a/b; `full` is a no-limit reference. Realized nodes/tick and nodes/task are reported; re-root filtering is CPU-only in think time. Ideal differs in knowledge. Seeds 0,1,2 change only the exploratory rng/tie-break; resume/reuse/full never explore, so the three seeds are identical copies (45 runs = 15 tasks x 3); per-seed rows are in the JSON. |
+| 6 | Held out: 15 worlds, starts outside practice; one family, one depth, one routine per task; `val` only, no `test`. |
+| 7 | Per-seed rows in the JSON; 45 task-runs per cell; failures explicit at 96 ticks; no timeouts. Nothing fails at q<=1/4; per-task rows are not recorded. |
+| 8 | No resident, no episode resets: think CPU/tick for ideal and learned queues, re-root cost; nothing on retention or other skills. |
+| 9 | Next if success saturates: raise imposed changes/task (higher q, a routine that fires on most states, or a shorter tick limit) until restart fails tasks reuse keeps, then repeat with learned; the p1 bit flip is the untested negative boundary. |
+
+### Results on `val` (ideal; 45 task-runs per cell; ticks are solved tasks only)
+
+Every cell solved 1.000 (ideal and learned): success is inconclusive, the table is cost. `full`:
+8.07/8.20 ticks mean (9/10 max), 134.3/134.7 nodes/task, 28/35 max/tick (cap `B` never exceeded).
+
+| q | B | variant | solved | ticks mean/max | nodes/task | max/tick | restarts/task | changes/task | reuse share | CPU/task µs |
+|---|---|---|---|---|---|---|---|---|---|---|
+| 1/16 | 4 | resume_wait | 1.000 | 13.20 / 14 | 23.1 | 4 | 0.07 | 0.13 | – | 84.7 |
+| 1/16 | 4 | reuse | 1.000 | 13.20 / 14 | 23.1 | 4 | 0.00 | 0.13 | 1.000 | 86.8 |
+| 1/16 | 16 | resume_wait | 1.000 | 9.33 / 12 | 27.1 | 16 | 0.13 | 0.13 | – | 92.0 |
+| 1/16 | 16 | reuse | 1.000 | 9.27 / 12 | 25.7 | 16 | 0.07 | 0.13 | 1.000 | 99.7 |
+| 1/16 | 64 | resume_wait | 1.000 | 8.07 / 9 | 26.1 | 28 | 0.20 | 0.20 | – | 86.3 |
+| 1/16 | 64 | reuse | 1.000 | 8.20 / 11 | 25.2 | 32 | 0.00 | 0.20 | 1.000 | 138.2 |
+| 1/4 | 4 | resume_wait | 1.000 | 14.93 / 23 | 29.7 | 4 | 0.53 | 0.80 | – | 153.5 |
+| 1/4 | 4 | reuse | 1.000 | 13.47 / 15 | 23.5 | 4 | 0.00 | 0.67 | 1.000 | 91.7 |
+| 1/4 | 16 | resume_wait | 1.000 | 9.80 / 12 | 34.5 | 16 | 0.80 | 1.00 | – | 182.8 |
+| 1/4 | 16 | reuse | 1.000 | 10.13 / 14 | 27.7 | 16 | 0.07 | 0.93 | 1.000 | 107.5 |
+| 1/4 | 64 | resume_wait | 1.000 | 8.20 / 10 | 39.0 | 35 | 0.80 | 1.00 | – | 128.2 |
+| 1/4 | 64 | reuse | 1.000 | 8.60 / 17 | 30.0 | 35 | 0.13 | 1.13 | 0.929 | 113.5 |
+
+Learned (96 pairs) reproduces every ideal value; CPU 612-1100 µs/task for `resume_wait`/`reuse`,
+3306-3335 for `full` (7-9x ideal, noisy); q=1/4, B=4: 900 vs 645 µs/task.
+
+### What p1c shows and what it does not
+
+- **Re-rooting is valid and available.** Every invalidation at B=4 was re-rooted (share 1.000);
+  the 0-0.07 failed re-roots/task at B=16/64 (share 0.929 at q=1/4, B=64; restarts 0-0.13 with the
+  remaining-budget fallback) are new states missing from the retained subtree: a re-root drops nodes
+  reached through other parents, and expansion stops as soon as the goal is found.
+- **The gain is cost, not success.** At q=1/4, B=4 `reuse` removes 0.53 restarts/task and cuts
+  nodes 21 % (23.5 vs 29.7), ticks 10 % (13.5 vs 14.9) and learned CPU 645 vs 900 µs/task; at
+  q=1/4, B=16/64 nodes fall 20-23 % but mean ticks are slightly worse (10.1 vs 9.8; 8.6 vs 8.2,
+  max 17 vs 10). At q=1/16 the gain is only a few percent: nodes equal at B=4, 25.7 vs 27.1 and
+  25.2 vs 26.1 at B=16/64, ticks equal or worse at B=64 (8.20 vs 8.07), 0.13-0.20 changes/task. All
+  solve 1.000 and learned equals ideal (7-9x CPU).
+- **Decision and limits.** No failed task, no success separation; one family/depth, `val` only,
+  seeds not independent, ideal not a competitor. Re-rooting is the right default for an imposed
+  action the model predicts, but the retained subtree can lack the new state even after the current
+  node was expanded: share 1.000 at B=4, 0.929 at q=1/4, B=64. It does not show a resident must think through a modelled routine (restart
+  still solves everything). Next: raise the imposed change rate (higher q, a routine firing on
+  most states, a shorter tick limit) until `resume_wait` loses tasks `reuse` keeps, then learned.

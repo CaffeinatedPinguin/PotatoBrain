@@ -10,7 +10,7 @@ from lab.skill_tasks import (COMPOSITION_DEPTHS, COMPOSITION_OPEN_DEPTHS,
                              all_shortest_paths_detour, composition_open_tasks,
                              composition_practice, composition_practice_items, composition_tasks,
                              detour_tasks, shortest_paths)
-from lab.skill_thinking import Rules, Thinker, UNLIMITED
+from lab.skill_thinking import Rules, Thinker, UNLIMITED, _play, evaluate
 
 
 def _composed(roles):
@@ -224,6 +224,73 @@ class ThinkingGridTest(unittest.TestCase):
             self.assertEqual(thinker.restarts, 1)
             reference = actions if reference is None else reference
             self.assertEqual(actions, reference)
+
+
+class P1cReuseTest(unittest.TestCase):
+    """p1c: a routine changes the item; reuse keeps the predicted subtree when it contains it."""
+
+    def test_reuse_keeps_the_plan_at_tree_nodes(self):
+        env, task = ThinkingGridTest._detour()
+        thinker = Thinker(Rules(env), UNLIMITED, "reuse")
+        first = thinker.decide(task.start, task.goal)
+        again = thinker.decide(task.start, task.goal)  # the routine undid the first step
+        self.assertEqual((again, thinker.reused, thinker.restarts, thinker.mismatches),
+                         (first, 1, 0, 1))
+        item = env.apply(task.start, first)
+        item = env.apply(item, thinker.decide(item, task.goal))
+        plan = thinker.plan
+        moved = env.apply(item, plan[0])  # the routine moved it one plan step forward
+        self.assertEqual((thinker.decide(moved, task.goal), thinker.reused, thinker.restarts),
+                         (plan[1], 2, 0))
+
+    def test_no_variant_exceeds_the_per_tick_budget(self):
+        env, task = ThinkingGridTest._detour()
+        thinker = Thinker(Rules(env), 4, "reuse")
+        thinker.decide(task.start, task.goal)
+        thinker.search.queue.clear()
+        thinker.search.queue.append(task.start)  # one expanded node: the step spends 1
+        thinker.search.rerooted = True
+        thinker.decide(task.start, task.goal)
+        self.assertEqual((thinker.last_nodes, thinker.restarts), (4, 1))
+        routine = next(op for op in range(OPS) if env.apply(task.start, op) != task.start)
+        draws = [(0.0,)] * 32  # the routine fires every tick
+        for mode in ("limit", "resume", "resume_wait", "resume_explore", "oneshot_wait",
+                     "oneshot_explore", "reuse"):
+            nodes = _play(env, task, Thinker(Rules(env), 4, mode), 1.0, draws, 32, routine)[2]
+            self.assertLessEqual(max(nodes), 4, mode)
+        full = _play(env, task, Thinker(Rules(env), UNLIMITED, "full"), 1.0, draws, 32, routine)
+        self.assertLessEqual(max(full[2]), UNLIMITED)
+
+    def test_a_foreign_state_restarts(self):
+        env, task = ThinkingGridTest._detour()
+        thinker = Thinker(Rules(env), UNLIMITED, "reuse")
+        item = env.apply(task.start, thinker.decide(task.start, task.goal))
+        foreign = next(bit for bit in range(BITS) if bit not in {r.target for r in env.rules})
+        changed = _flip(item, foreign)
+        self.assertIsNone(thinker.decide(changed, task.goal))
+        self.assertEqual((thinker.reused, thinker.restarts, thinker.mismatches), (0, 1, 1))
+        self.assertEqual(thinker.search.root, changed)
+
+    def test_an_imposed_routine_costs_the_restart_reference_more(self):
+        env, task = ThinkingGridTest._detour()
+        routine = next(op for op in range(OPS) if env.apply(task.start, op) != task.start)
+        draws = [(0.0,)] + [(1.0,)] * 15  # one imposed routine operation, then quiet ticks
+        restart, reuse = (_play(env, task, Thinker(Rules(env), 4, mode), 1.0, draws, 16, routine)
+                          for mode in ("resume_wait", "reuse"))
+        self.assertEqual((restart[0], reuse[0], restart[5], reuse[5]), (True, True, 1, 1))
+        self.assertGreater(restart[4], 0)
+        self.assertEqual(reuse[4], 0)
+        self.assertLessEqual(reuse[1], restart[1])
+        self.assertLess(sum(reuse[2]), sum(restart[2]))
+
+    def test_routine_event_is_reported_per_variant(self):
+        worlds = next(w for w in range(30) if detour_tasks("val", w, 8, 1)) + 1
+        report = evaluate("val", worlds, 1, (0,), 12, (0.75,), knowledge=("ideal",),
+                          event="routine", variants=("resume_wait", "reuse"), budgets=(4,))
+        self.assertEqual((report["event"], report["knowledge"]), ("routine", ["ideal"]))
+        rows = {row["variant"]: row for row in report["summary"]}
+        self.assertTrue(0.0 <= rows["reuse"]["reuse_share"] <= 1.0)
+        self.assertEqual(rows["resume_wait"]["reuse_share"], 0.0)
 
 
 if __name__ == "__main__":
