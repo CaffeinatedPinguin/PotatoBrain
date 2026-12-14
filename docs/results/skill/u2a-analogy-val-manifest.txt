@@ -1,0 +1,10 @@
+# U2a analogy val screening (not citable)
+run: 2026-12-14, commit local (uncommitted), dirty yes, image python:3.13.18-slim, python 3.13.18
+gate: one fast gate run of 255 s (tests and screening; the screening is about 190 s, under 20 min CPU)
+split: val; worlds: 10; depth: 4; tasks: 4 per world verified in each world; seeds: 0,1,2
+A: 32,64,128 practice pairs; B: 32,48 pairs; replaced: 0,2,4; oracle only on the permuted world
+agents: scratch,b_only,analogy,raw,oracle,history,random,partial
+frozen: skill_eval._run_tasks(learn=False), deep copy per task, no observations, at most 8 applications
+command: python -m lab.skill_analogy --worlds 10 --sources 32,64,128 --experiences 32,48 --replaced 0,2,4 --seeds 0,1,2 --out lab/runs/u2a-analogy-val.json
+         (the recorded run called the same evaluate(...) from the gate; the CLI flags are the reproduction)
+output: lab/runs/u2a-analogy-val.json with 2,340 per-seed rows and 78 summary cells (git-ignored)
