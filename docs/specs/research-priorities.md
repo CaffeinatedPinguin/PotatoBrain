@@ -60,13 +60,26 @@ P6 (cele z terminami) zostaje dopiero dla świata, który je ma.
 U1 korzysta z podcelów z P3, ale jest osobnym pytaniem. W P3 i U1–U3 nie dostarczamy makr, receptur ani podziału
 zadania: mieszkaniec dostaje obserwacje, operacje i cel.
 
+## Priorytety po przesiewach (decyzja właściciela, 2026-12-14)
+
+1. W1/W2: pamięć kontekstowa z oceną wiarygodności obserwacji — akumulowanie dowodów przed zmianą kontekstu wobec
+   większości, nadpisywania i W1; A → B → A przy zawodnych działaniach, potem nowe pary. Miary: fałszywe konteksty,
+   odzyskanie wiedzy, koszt, retencja wiedzy nadal aktualnej.
+2. N1: najpierw osiągalne optimum wyboru potrzeb, osobno błędy kolejności celów i błędy modelu; dopiero potem trudność.
+3. P3/U1: czy samodzielnie odkryte fragmenty planów można utrwalić i użyć na innych zadaniach; bez gotowego podziału.
+4. LAB-006: prześledzić obie implementacje na dwóch rozbieżnych epizodach `val`; bez treningu i zmiany werdyktu.
+5. LAB-008: E4 to kontrola; porównania tam, gdzie różni się adaptacja i retencja.
+6. Minimalne I0 teraz, z najprostszych dostępnych mechanizmów.
+
+Odłożone, do konkretnego problemu: pamięć porażek (P4), dalsza częściowa analogia (U2a). Przesiewy nie zamykają LAB-ów.
+
 ## Zintegrowane laboratorium ([#32](https://github.com/CaffeinatedPinguin/PotatoBrain/issues/32), [#34](https://github.com/CaffeinatedPinguin/PotatoBrain/issues/34))
 
 Cel: sprawdzić, czy połączenie ogólnych mechanizmów pozwala rozwiązywać coraz trudniejsze, wcześniej nieznane problemy.
 
 **I0**: jeden agent, jeden strumień bez resetu: poznany model skutków, pamięć jawna, wznawialne planowanie, wybór
-potrzeby. Fazy: nauka → nowe zadania → zmiana reguł (A → B → A) → problem innego rodzaju. Rusza po W1 i N1, bez czekania
-na P3–P5 i pozostałe pomysły M1.5; kolejne mechanizmy dochodzą pojedynczo i zostają tylko, gdy I0 bez nich wypada gorzej.
+potrzeby. Fazy: nauka → nowe zadania → zmiana reguł (A → B → A) → problem innego rodzaju. Rusza teraz, z tego, co jest, bez czekania
+na W1, N1, P3–P5 i pozostałe pomysły M1.5; kolejne mechanizmy dochodzą pojedynczo i zostają tylko, gdy I0 bez nich wypada gorzej.
 
 ## Miary (wszystkie przy każdym przesiewie, którego dotyczą)
 
@@ -82,7 +95,7 @@ na P3–P5 i pozostałe pomysły M1.5; kolejne mechanizmy dochodzą pojedynczo i
 
 | Zadanie | Zakres |
 |---|---|
-| LAB-006 [#9](https://github.com/CaffeinatedPinguin/PotatoBrain/issues/9): eksport | 2 z 2000 decyzji NumPy i PyTorch różne (seed 100, 5b). Krok: powtórzyć trening tego seeda z zapisem wag sprzed eksportu; jeśli skrót checkpointu się zgadza, porównać tablice i decyzje. Potem decyzja właściciela: błąd do naprawy albo udokumentowany wyjątek od ADR 0008. Progi i werdykt H3 bez zmian. |
+| LAB-006 [#9](https://github.com/CaffeinatedPinguin/PotatoBrain/issues/9): eksport | 2 z 2000 decyzji NumPy i PyTorch różne (seed 100, 5b). Eksport wag jest zgodny ([#74](https://github.com/CaffeinatedPinguin/PotatoBrain/pull/74)). Krok: prześledzić obie implementacje na dwóch rozbieżnych epizodach `val`. Progi i werdykt H3 bez zmian. |
 | LAB-008 [#11](https://github.com/CaffeinatedPinguin/PotatoBrain/issues/11): E4 | jak w krokach W1/E4; po jednym czynniku |
 | LAB-009 [#12](https://github.com/CaffeinatedPinguin/PotatoBrain/issues/12): E3 / A10 | szczebel 6 (pamięć i planer) na E3; koszt dla rosnącej długości i liczby planów. Agenci deterministyczni: bez macierzy seedów |
 | LAB-010 [#13](https://github.com/CaffeinatedPinguin/PotatoBrain/issues/13) | ADR; komórki w suficie „nie dotyczy”, bez powtórek EXP-001–003 |
@@ -104,16 +117,19 @@ pierwszej fali mierzymy w W1 i W3 tam, gdzie to ten sam pomiar.
 |---|---|---|
 | 1 | W1, P3, P1b, P2b | [#65](https://github.com/CaffeinatedPinguin/PotatoBrain/pull/65) i [#66](https://github.com/CaffeinatedPinguin/PotatoBrain/pull/66) jako podstawa P1b, P2b i świata dla P3 |
 | 2 | N1, eksport LAB-006, U2a, E4 | — |
-| 3 | I0, W2, P1c, P4, E3/A10 | I0 po W1 i N1 |
+| 3 | I0, W2, P1c, P4, E3/A10 | I0 od razu |
 | 4 | P5, U1, U2b | wyniki P3 i I0 |
-| 5 | W3, U3, LAB-010, przegląd M2 | M1 kompletne |
+| 5 | W3, U3 | W3 po W1 i W2; zasila LAB-008, więc nie czeka na M1 |
+| 6 | LAB-010 | LAB-006, LAB-008 (z retencją z W3) i LAB-009 zakończone; to ono kończy M1 |
+| 7 | przegląd M2 | M1 kompletne |
 
 Przesiew kończy się decyzją. Jeśli wszystkie warianty są w suficie albo na podłodze, trudność zmieniamy raz, potem
 zapisujemy „nie rozstrzyga” i idziemy dalej.
 
 ## Kryteria przejścia do M2 (propozycja do decyzji właściciela)
 
-M2 to pierwszy minimalny świat; teraz go nie budujemy. Przejście, gdy:
+M2 to pierwszy minimalny świat; teraz go nie budujemy. Liczby dla doświadczeń i transferu to **cele praktyczne**:
+raportujemy je i uzasadniamy odstępstwa, nie blokują same przejścia. Przejście, gdy:
 
 1. **M1 zakończone** wg [kryteriów akceptacji](acceptance.md): A1–A10, R1–R3, agenci 1–6 z zarejestrowanymi wynikami
    na E1–E4 (z jawnym „nie dotyczy”), koszt na Ryzenie, ADR LAB-010; eksport LAB-006 rozstrzygnięty.
@@ -122,11 +138,11 @@ M2 to pierwszy minimalny świat; teraz go nie budujemy. Przejście, gdy:
 
 | Kryterium | Proponowany próg |
 |---|---|
-| nowe zadania | mediana znormalizowanego wyniku ≥ 0,8 przy doświadczeniach z [celów](practical-limits.md); „powyżej celu” raportujemy z liczbą |
+| nowe zadania (cel praktyczny) | mediana znormalizowanego wyniku ≥ 0,8 przy doświadczeniach z [celów](practical-limits.md); „powyżej celu” raportujemy z liczbą |
 | retencja | po A → B → A i 10 000 tickach utrata wiedzy nadal aktualnej ≤ 0,1 |
 | dalsze uczenie | po 10 000 tickach nowe zadanie ≤ 1,25× doświadczeń świeżego agenta |
-| transfer | przy wspólnej strukturze ≥ 20 % mniej doświadczeń niż od zera (95 % przedział różnicy powyżej 0); przy niepowiązanej ≤ 1,25× |
-| potrzeby | ≥ 0,1 znormalizowanego wyniku ponad lepszą z kontroli: stały priorytet, zachłanna |
+| transfer (cel praktyczny) | przy wspólnej strukturze ≥ 20 % mniej doświadczeń niż od zera (95 % przedział różnicy powyżej 0); przy niepowiązanej ≤ 1,25× |
+| potrzeby | wynik wystarczający względem osiągalnego optimum (próg po N1); prosta strategia, która go spełnia, wystarcza — złożony mechanizm nie musi jej pokonać |
 | koszt | średnio ≤ 0,4 ms CPU na tick i mieszkańca, symulacja nie czeka; limit pamięci ustalony z pomiaru I0 |
 | stan | zapis i odtworzenie dają identyczny dalszy przebieg |
 | uczciwość | testy przecieku: bez ukrytego stanu, makr i receptur |
