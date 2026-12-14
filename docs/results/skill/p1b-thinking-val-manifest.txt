@@ -1,0 +1,22 @@
+# p1b thinking val screening (not citable)
+status: run 2026-12-14
+commit: local
+dirty: yes
+image: python:3.13.18-slim
+python: 3.13.18
+split: val
+family: detour, depth 8
+worlds: 30 (15 have one task)
+tasks: 1 per world
+practice: 96 (S0 practice order for the learned model)
+control: ideal hidden rules
+seeds: 0,1,2
+ticks: 96 per task
+variants: oneshot_wait, oneshot_explore, resume_wait, resume_explore, limit, full
+budgets: 4,16,64 (limit and the grid); 256 = no per-decision limit (full)
+probabilities: 0, 0.25
+event: one targeted bit flipped per tick, same draw for every variant
+metrics: solved, ticks, nodes/tick, nodes/task, CPU/tick, CPU/task, restarts/task
+revision: p1b grid; all four cells execute a found plan through the resume path; restarts counted
+command: docker run --rm --network none -v "$PWD:/w" -w /w python:3.13.18-slim python -m lab.skill_thinking --split val --family detour --worlds 30 --tasks 1 --seeds 0,1,2 --ticks 96 --variants oneshot_wait,oneshot_explore,resume_wait,resume_explore,limit,full --budgets 4,16,64 --probabilities 0.0,0.25 --out lab/runs/p1b-thinking-val.json
+output: lab/runs/p1b-thinking-val.json (git-ignored, not archived)
