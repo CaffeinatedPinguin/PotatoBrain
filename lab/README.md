@@ -191,6 +191,11 @@ leaving and re-reaching it. `--practice` builds one frozen feature model shared 
 need; `oracle` plans with the true rules. The report is JSON; `test` is refused. See
 [screening-n1-needs.md](../docs/experiments/screening-n1-needs.md).
 
+## I0 screening (one stream)
+`lab.skill_i0` runs one stream (learning, tasks, A -> B -> A, fixed needs); variants
+`i0_context`, `i0_overwrite`, `random`, `ceiling` (true rules, evaluation only). See
+[screening-i0.md](../docs/experiments/screening-i0.md).
+
 `lab.skill_analogy` screens transfer to a renamed B. U2a adds `--sources`, `--replaced`, `certain`
 and `find_partial_renaming`/`PartialTransferAgent` (the rest is learned from B): results in
 `docs/experiments/screening-u2a-analogy.md`.
