@@ -195,6 +195,18 @@ need; `oracle` plans with the true rules. The report is JSON; `test` is refused.
 and `find_partial_renaming`/`PartialTransferAgent` (the rest is learned from B): results in
 `docs/experiments/screening-u2a-analogy.md`.
 
+`lab.skill_prior` screens a generic pre-life prior over rule structure (U3 mechanics screen).
+`family_world` gives hidden regularity families `regular`, `uniform` and `shifted` (train KEEP=6,
+val held-out KEEP=4); `learn_prior` reads only `train` worlds and stores generic ordered
+`(condition, target)` pair and value counts (no offset feature, rules or items); `PriorAgent`
+orders candidates by the prior (`None` is the flat control), stops learning at the MAP rule, and
+`history`/`random`/`oracle` (`IdealAgent`) are controls with the oracle marked as ceiling.
+`evaluate`/the CLI report held-out accuracy curves, experiences to 0.9, updates-to-threshold and
+candidate changes, pre-life vs life CPU/bytes/break-even, paired per-world spreads (seeds averaged,
+n=worlds), depth 2/4/8 tasks with learning during the test and normalized task score, and the
+second `shifted` family; `test` is refused. See
+[screening-u3-metalearning.md](../docs/experiments/screening-u3-metalearning.md).
+
 ## Few-shot pilot (fs1)
 
 `fewshot.FewShotTask(mode, objects, repetitions=1, update=False, shuffled=False, distractors=2, gap=4)`
