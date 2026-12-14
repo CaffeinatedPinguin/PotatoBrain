@@ -1,0 +1,8 @@
+# I0-R val screening (not citable), run 2026-12-14
+status: run 2026-12-14; commit: local (not published); dirty: yes; image: python:3.13.18-slim (Python 3.13.18)
+split: val; worlds: 10; seeds: 0,1,2; variants: i0_context,i0_overwrite
+settings: depth 4; learn 32; tasks 2; check_tasks 4; task_actions 8; task_ticks 16; life_b_change 2 (target_world); new_learn 96; new_tasks 2; cross_tasks 4; curves 0,8,32,48,64,80,96; cells same/detour x overlap/disjoint; needs MAX_LEVEL 4, ticks 120, strategy fixed
+cpu: 71.9 s process time for I0-R val (10 worlds x 3 seeds x 2 variants, life+control+curves, 4 tasks/check); I0 accounting run 10.1 s
+command: python -m lab.skill_i0r --split val --worlds 10 --seeds 0,1,2 --variants i0_context,i0_overwrite --commit local --dirty yes --image python:3.13.18-slim --out lab/runs/i0r-val.json
+output: lab/runs/i0r-val.json (git-ignored, not archived)
+run metadata: life_changed 2; cross_dynamics detour; cross_tasks 4; curves 0,8,32,48,64,80,96; cells same_overlap,same_disjoint,detour_overlap,detour_disjoint; privileged old_context_read,stale_cleanup_oracle,recovery_intervention

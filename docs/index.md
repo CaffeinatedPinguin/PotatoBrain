@@ -62,6 +62,8 @@
 | [results/skill/n1-needs-val-manifest.txt](results/skill/n1-needs-val-manifest.txt) | N1 needs `val` run: commit, image, command, seeds (no archive) |
 | [experiments/screening-i0.md](experiments/screening-i0.md) | I0 screening: one resident stream, minimal mechanisms, first bottleneck (not citable) |
 | [results/skill/i0-val-manifest.txt](results/skill/i0-val-manifest.txt) | I0 `val` run: commit, image, command, seeds (no archive) |
+| [experiments/screening-i0r.md](experiments/screening-i0r.md) | I0-R screening: what exactly is lost in I0, confounds, cross, paired copies (not citable) |
+| [results/skill/i0r-val-manifest.txt](results/skill/i0r-val-manifest.txt) | I0-R `val` run: commit, image, command, seeds (no archive) |
 | [experiments/screening-p5-uncertainty.md](experiments/screening-p5-uncertainty.md) | P5 screening: a hidden rule variant, prior vs probe under two error costs (not citable) |
 | [results/skill/p5-uncertainty-val-manifest.txt](results/skill/p5-uncertainty-val-manifest.txt) | P5 uncertainty `val` runs: commit, image, commands, seeds (no archive) |
 | [experiments/screening-p4-failure.md](experiments/screening-p4-failure.md) | P4 screening: a memory of failed plans against observe-and-replan (not citable) |

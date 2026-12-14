@@ -48,10 +48,24 @@ class I0Test(unittest.TestCase):
                               "A_after_return", "A_after_needs"})
             self.assertIn("alive", row["needs"])
             self.assertIn("contexts", row["memory"])
+            self.assertEqual(set(row["accounting"]),
+                             {"learn_A", "A1", "learn_B", "B", "learn_A2", "A2", "needs"})
+            for phase in row["accounting"].values():
+                self.assertEqual(set(phase),
+                                 {"lived", "delivered", "updates", "predictions", "cpu_us"})
+                self.assertGreaterEqual(phase["lived"], phase["delivered"])
+                self.assertGreaterEqual(phase["delivered"], phase["updates"])
+                self.assertGreaterEqual(phase["updates"], 0)
+            self.assertEqual(row["accounting"]["needs"]["delivered"], 0)
+            self.assertEqual(row["accounting"]["needs"]["updates"], 0)
+            self.assertGreater(row["accounting"]["needs"]["lived"], 0)
             for phase in ("A1", "B", "A2"):
                 self.assertIn("exp_per_task", row["phases"][phase])
                 self.assertIn("first_drop_mean", row["phases"][phase])
                 self.assertIn("solve_ticks_mean", row["phases"][phase])
+            if row["variant"] in ("i0_context", "i0_overwrite"):
+                self.assertGreater(row["accounting"]["A1"]["predictions"], 0)
+                self.assertGreater(row["accounting"]["needs"]["predictions"], 0)
         ceiling = by_variant["ceiling"]
         for phase in ("A1", "B", "A2"):
             self.assertEqual(ceiling["phases"][phase]["solved"],

@@ -69,6 +69,18 @@ A after return (recovery); A after needs.
 - **Not shown:** one depth (4), one held-out family, 10 worlds, 3 model seeds, `val` only, no
   `test`; per-seed rows are in the JSON. The needs phase is frozen.
 
+## Accounting counters (I0-R)
+`skill_i0` now reports per phase `lived` (environment transitions lived), `delivered` (observe
+calls), `updates` (observed result added or changed in the active model), `predictions` (one work
+counter: `model.predict` calls covering search nodes and needs plan cache) and `cpu_us`. Behaviour
+is unchanged: a 10-world `val` rerun reproduces the table above (solved .500/.500/1.000, checks
+.25/.75/.375/.25/.75/.75 context and .25/.75/.5/.5/.75/.75 overwrite, further 1.000/1.000 and
+1.000/0.000). Median per run over 30 rows, phase learn_A/A1/learn_B/B/learn_A2/A2/needs:
+context lived 32/12/32/12/32/10.5/120, delivered same except needs 0, updates 32/12/30/12/1.5/10.5/0,
+predictions 0/833/0/1119.5/0/939/330.5, cpu_us 174/5881/188/7125/337/6684/2435; overwrite updates
+32/12/4/8/4/8/0, predictions 0/833/0/1614/0/741/270, needs lived 120 delivered 0 updates 0.
+See [screening-i0r.md](screening-i0r.md).
+
 ## Research validity (after)
 0-2 hold: no phase/change signal, phase key or rule reaches an agent; the only oracle is the
 marked ceiling and evaluator-only distance. 3-5: overwrite, random and ceiling bound the

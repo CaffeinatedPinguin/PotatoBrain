@@ -27,13 +27,24 @@ class TrueRules(Rules):
     def observe(self, item, op, result):
         pass
 
+class _Counted:
+    """Count every model prediction made by the planner without changing behaviour."""
+    def __init__(self, model, stats):
+        self.model, self.stats = model, stats
+        self.tried = getattr(model, "tried", ())
+    def predict(self, item, op):
+        self.stats["predictions"] += 1
+        return self.model.predict(item, op)
+
 class I0Agent:
     """Memory model plus resumable planning with a fixed node budget per tick."""
     def __init__(self, model, seed=0, budget=BUDGET):
         self.model, self.seed, self.budget = model, seed, budget
         self.rng, self.thinker = random.Random(seed), None
+        self.stats = {"lived": 0, "delivered": 0, "updates": 0, "predictions": 0}
     def start_task(self):
-        self.thinker = Thinker(self.model, self.budget, "resume", self.seed)
+        self.thinker = Thinker(_Counted(self.model, self.stats), self.budget, "resume",
+                               self.seed)
         self.thinker.rng = self.rng  # persistent, no phase-dependent seed
     def decide(self, item, goal):
         op = self.thinker.decide(item, goal)
@@ -44,12 +55,14 @@ class I0Agent:
     def observe(self, item, op, result):
         self.model.observe(item, op, result)
     def predict(self, item, op):
+        self.stats["predictions"] += 1
         return self.model.predict(item, op)
 
 class RandomI0:
     """Uniform random operations, no model, no planning."""
     def __init__(self, seed=0):
         self.agent = RandomAgent(seed)
+        self.stats = {"lived": 0, "delivered": 0, "updates": 0, "predictions": 0}
     def start_task(self):
         pass
     def decide(self, item, goal):
@@ -57,7 +70,40 @@ class RandomI0:
     def observe(self, item, op, result):
         pass
     def predict(self, item, op):
+        self.stats["predictions"] += 1
         return None
+
+STAT_KEYS = ("lived", "delivered", "updates", "predictions")
+
+def _active(model):
+    while hasattr(model, "models"):
+        model = model.models[model.current]
+    return model
+
+def _exact(model, item, op):
+    return getattr(_active(model), "_results", {}).get(op, {}).get(item)
+
+def _observe(agent, item, op, result):
+    model = getattr(agent, "model", None)
+    before, context = _exact(model, item, op), getattr(model, "current", None)
+    agent.observe(item, op, result)
+    stats = getattr(agent, "stats", None)
+    if stats is not None:
+        stats["delivered"] += 1
+        after = _exact(model, item, op)
+        if after != before or (context is not None
+                               and getattr(model, "current", None) != context):
+            stats["updates"] += 1
+
+def _phase_start(agent, meter):
+    return len(meter), {key: getattr(agent, "stats", {}).get(key, 0) for key in STAT_KEYS}
+
+def _phase_done(agent, meter, mark):
+    index, before = mark
+    now = getattr(agent, "stats", {})
+    out = {key: now.get(key, 0) - before[key] for key in STAT_KEYS}
+    out["cpu_us"] = sum(meter[index:]) / 1000.0
+    return out
 
 def _new_model(name, env, seed):
     if name in ("i0_context", "i0_overwrite"):
@@ -100,8 +146,11 @@ def _play_task(agent, env, task, reverse, learn, meter):
         op = agent.decide(item, task.goal)
         if op is not None:
             result = env.apply(item, op)
+            stats = getattr(agent, "stats", None)
+            if meter is not None and stats is not None:
+                stats["lived"] += 1
             if learn:
-                agent.observe(item, op, result)
+                _observe(agent, item, op, result)
                 experiences += 1
             if first_drop is None and dist.get(result, 99) < dist.get(item, 99):
                 first_drop = ticks + 1
@@ -134,7 +183,11 @@ def _play_tasks(agent, env, task_list, reverse, learn, meter):
 def _observe_stream(agent, env, stream, meter):
     for item, op in stream:
         started = time.process_time_ns()
-        agent.observe(item, op, env.apply(item, op))
+        result = env.apply(item, op)
+        stats = getattr(agent, "stats", None)
+        if stats is not None:
+            stats["lived"] += 1
+        _observe(agent, item, op, result)
         meter.append(time.process_time_ns() - started)
 
 def _checkpoint(agent, env, held, reverse):
@@ -159,6 +212,9 @@ def _needs_phase(agent, env, split, index, seed, meter):
                 if levels[i] == 0 and not failed[i]:
                     failures, failed[i] = failures + 1, True
         alive += int(levels[0] > 0 and levels[1] > 0)
+        stats = getattr(agent, "stats", None)
+        if stats is not None:
+            stats["lived"] += 1
         paths = [cache.path(item, i) for i in range(2)]
         target = select_need("fixed", levels, [None if p is None else len(p) for p in paths],
                              rng, turn)
@@ -223,26 +279,42 @@ def evaluate(split, worlds, seeds=(0, 1, 2), variants=VARIANTS,
             for name in variants:
                 agent, meter = _new_model(name, env_a, seed), []
                 _set_env(agent, env_a)
+                accounting = {}
+                mark = _phase_start(agent, meter)
                 _observe_stream(agent, env_a, streams[index][0], meter)
+                accounting["learn_A"] = _phase_done(agent, meter, mark)
                 checks = {"A_after_learn": _checkpoint(agent, env_a, held_a, rev_a)}
+                mark = _phase_start(agent, meter)
                 phases = {"A1": _play_tasks(agent, env_a, a_tasks, rev_a, True, meter)}
+                accounting["A1"] = _phase_done(agent, meter, mark)
                 checks["before_B"] = _checkpoint(agent, env_a, held_a, rev_a)
                 _set_env(agent, env_b)
+                mark = _phase_start(agent, meter)
                 _observe_stream(agent, env_b, streams[index][1], meter)
+                accounting["learn_B"] = _phase_done(agent, meter, mark)
+                mark = _phase_start(agent, meter)
                 phases["B"] = _play_tasks(agent, env_b, b_tasks, rev_b, True, meter)
+                accounting["B"] = _phase_done(agent, meter, mark)
                 checks["after_B"] = _checkpoint(agent, env_b, held_b, rev_b)
                 checks["A_after_B"] = _checkpoint(agent, env_a, held_a, rev_a)
                 _set_env(agent, env_a)
+                mark = _phase_start(agent, meter)
                 _observe_stream(agent, env_a, streams[index][2], meter)
+                accounting["learn_A2"] = _phase_done(agent, meter, mark)
+                mark = _phase_start(agent, meter)
                 phases["A2"] = _play_tasks(agent, env_a, a2_tasks, rev_a, True, meter)
+                accounting["A2"] = _phase_done(agent, meter, mark)
                 checks["A_after_return"] = _checkpoint(agent, env_a, held_a, rev_a)
+                mark = _phase_start(agent, meter)
                 needs = _needs_phase(agent, env_a, split, index, seed, meter)
+                accounting["needs"] = _phase_done(agent, meter, mark)
                 checks["A_after_needs"] = _checkpoint(agent, env_a, held_a, rev_a)
                 further = _further(agent, name, seed, new_env, new_pairs, new_tasks, new_rev)
                 cpu = meter
                 rows.append({
                     "variant": name, "seed": seed, "world": index, "phases": phases,
                     "checkpoints": checks, "needs": needs, "further": further,
+                    "accounting": accounting,
                     "memory": _memory_stats(agent), "ticks": len(cpu),
                     "real_experiences": 3 * LEARN + sum(p["experiences"] for p in phases.values()),
                     "cpu_us_mean": sum(cpu) / len(cpu) / 1000.0 if cpu else 0.0,
@@ -276,7 +348,11 @@ def evaluate(split, worlds, seeds=(0, 1, 2), variants=VARIANTS,
             "further_fresh": field("further", "fresh"), "further_after": field("further", "after"),
             "cpu_us_mean": med(lambda r: r["cpu_us_mean"]), "cpu_us_max": med(lambda r: r["cpu_us_max"]),
             "memory_contexts": field("memory", "contexts"), "memory_observations": field("memory", "observations"),
-            "memory_log": field("memory", "log")})
+            "memory_log": field("memory", "log"),
+            "accounting": {phase: {key: med(lambda r, p=phase, k=key:
+                                            r["accounting"][p][k])
+                                   for key in (*STAT_KEYS, "cpu_us")}
+                           for phase in (data[0]["accounting"] if data else {})}})
     return {"split": split, "worlds": worlds, "seeds": list(seeds), "variants": list(variants),
             "depth": DEPTH, "budget": BUDGET, "learn": LEARN, "tasks": TASKS,
             "check_tasks": CHECK, "task_actions": TASK_ACTIONS, "task_ticks": TASK_TICKS,

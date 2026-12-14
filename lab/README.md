@@ -193,8 +193,15 @@ need; `oracle` plans with the true rules. The report is JSON; `test` is refused.
 
 ## I0 screening (one stream)
 `lab.skill_i0` runs one stream (learning, tasks, A -> B -> A, fixed needs); variants
-`i0_context`, `i0_overwrite`, `random`, `ceiling` (true rules, evaluation only). See
+`i0_context`, `i0_overwrite`, `random`, `ceiling` (true rules, evaluation only). It reports per
+phase lived/delivered/updated experiences, model predict calls and CPU. See
 [screening-i0.md](../docs/experiments/screening-i0.md).
+
+## I0-R screening (what is lost)
+`lab.skill_i0r` composes I0 to check the pair-replay/practice-prefix confounds, cross dynamics
+with disjoint/overlapping later pairs, trace learning curves for fresh vs after-life agents,
+measure retention before/after B with an A->A->A control, and clean stale exact entries on an
+isolated copy. See [screening-i0r.md](../docs/experiments/screening-i0r.md).
 
 `lab.skill_analogy` screens transfer to a renamed B. U2a adds `--sources`, `--replaced`, `certain`
 and `find_partial_renaming`/`PartialTransferAgent` (the rest is learned from B): results in
