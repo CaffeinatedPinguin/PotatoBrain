@@ -17,7 +17,9 @@ from pathlib import Path
 from lab.env import SPLITS
 from lab.skill import OPS, composition_world, detour_world, world
 from lab.skill_agent import MAX_NODES
-from lab.skill_agents import AGENTS, REUSE_AGENTS, RandomAgent
+from lab.skill_agents import AGENTS, ORACLE_AGENTS, REUSE_AGENTS, RandomAgent
+from lab.skill_dependency import (consumer_first_depth, dependency_ops, dependency_practice,
+                                  dependency_roles, dependency_tasks, dependency_world)
 from lab.skill_tasks import (all_shortest_paths_detour, chain_bounds, composition_open_tasks,
                              composition_practice, composition_tasks, detour_tasks, practice,
                              tasks as make_tasks)
@@ -26,7 +28,8 @@ BUDGET = 2  # applications per depth
 ALL_AGENTS = {**AGENTS, **REUSE_AGENTS}
 PRIOR = 0.2  # minimum usable (history - random) gap
 UNKNOWN = "unknown"
-VARIANTS = ("s0", "detour", "composition", "open")
+VARIANTS = ("s0", "detour", "composition", "open", "dependency", "dependency_free")
+DEPENDENCY_VARIANTS = ("dependency", "dependency_free")
 
 
 def normalized(agent, random, history):
@@ -117,12 +120,17 @@ def _task_checks(split, worlds, count, depths, variant="s0"):
     checks = {}
     for depth in depths:
         no_tasks = total = random_hits = greedy_hits = fixed_hits = hamming = pinned = detours = 0
-        minimums, maximums = {}, {}
+        ordered = 0
+        minimums, maximums, order_extra = {}, {}, {}
         for w in range(worlds):
             if variant == "s0":
                 env, generated = world(split, w), make_tasks(split, w, depth, count)
             elif variant == "detour":
                 env, generated = detour_world(split, w, depth), detour_tasks(split, w, depth, count)
+            elif variant in DEPENDENCY_VARIANTS:
+                control = variant == "dependency_free"
+                env = dependency_world(split, w, control)
+                generated = dependency_tasks(split, w, depth, count, control)
             else:
                 env = composition_world(split, w)
                 make = composition_tasks if variant == "composition" else composition_open_tasks
@@ -139,6 +147,14 @@ def _task_checks(split, worlds, count, depths, variant="s0"):
                 pinned += minimum == depth
                 hamming += _hamming(task.start, task.goal) == depth
                 detours += all_shortest_paths_detour(env, task.start, task.goal) is True
+                if variant in DEPENDENCY_VARIANTS:
+                    roles, ops = dependency_roles(split, w), dependency_ops(split, w)
+                    order = consumer_first_depth(env, task.start, task.goal,
+                                                 ops[roles.consumer], ops[2],
+                                                 ops[1 - roles.consumer])
+                    extra = "none" if order is None else str(order - task.depth)
+                    order_extra[extra] = order_extra.get(extra, 0) + 1
+                    ordered += order is not None and order > task.depth
                 solver, limit = RandomAgent(f"{split}-{w}-{position}"), BUDGET * depth
                 random_hits += _play(env, task, lambda i, g, s: solver.act(i, g), limit)
                 greedy_hits += _play(env, task, lambda i, g, s: _greedy_true(env, i, g), limit)
@@ -154,6 +170,8 @@ def _task_checks(split, worlds, count, depths, variant="s0"):
                           "fixed_ops": _share(fixed_hits, total)},
             "hamming_equals_depth": _share(hamming, total),
             "every_path_detours": _share(detours, total),
+            "consumer_first_extra": {key: order_extra[key] for key in sorted(order_extra)},
+            "consumer_first_longer": _share(ordered, total),
         }
     return checks
 
@@ -217,8 +235,10 @@ def evaluate(split, worlds, count, depths, practices, agents, seeds=(0,), *,
     ``summary`` holds the per-seed medians. ``commit``, ``dirty`` and ``image`` are recorded in
     ``manifest`` with the Python version. ``variant`` selects the world and task family: ``s0``
     (the original world), ``detour`` (the S2 variant), ``composition`` (the S3 variant with two
-    independent chains; depth 4 is one chain and depth 8 is both) or ``open`` (the same chains
-    with the detour step already taken; depth 3 is one chain and depth 6 is both). With ``frozen``
+    independent chains; depth 4 is one chain and depth 8 is both), ``open`` (the same chains
+    with the detour step already taken; depth 3 is one chain and depth 6 is both), ``dependency``
+    (the S5 shared-resource world; depth 3 for both goal steps and the spend) or
+    ``dependency_free`` (the same starts and goals without the shared resource). With ``frozen``
     the agent is deep-copied after practice and sees one task per copy without ``observe``; the old
     in-test learning pass is reported as ``solved_learning``. ``budget`` bounds planning nodes per
     action for every planner, and ``order`` reverses the tasks of a world for the reuse control.
@@ -234,8 +254,9 @@ def evaluate(split, worlds, count, depths, practices, agents, seeds=(0,), *,
         raise ValueError("worlds must be positive, tasks non-negative, depths positive")
     if not practices or min(practices) < 0:
         raise ValueError("practice must be non-negative integers")
-    if not agents or any(name not in ALL_AGENTS for name in agents):
-        raise ValueError(f"unknown agents; available: {', '.join(ALL_AGENTS)}")
+    known = set(ALL_AGENTS) | set(ORACLE_AGENTS)
+    if not agents or any(name not in known for name in agents):
+        raise ValueError(f"unknown agents; available: {', '.join(sorted(known))}")
     if not isinstance(budget, int) or budget < 1:
         raise ValueError("budget must be a positive integer")
     if order not in ("forward", "reverse"):
@@ -244,8 +265,13 @@ def evaluate(split, worlds, count, depths, practices, agents, seeds=(0,), *,
     if not seeds or any(not isinstance(seed, int) for seed in seeds):
         raise ValueError("seeds must be a non-empty list of integers")
     names = list(dict.fromkeys([*agents, "random", "history"]))
-    practice_pairs = (composition_practice if variant in ("composition", "open")
-                      else practice)
+    if variant in ("composition", "open"):
+        practice_pairs = composition_practice
+    elif variant in DEPENDENCY_VARIANTS:
+        practice_pairs = (lambda s, w, n: dependency_practice(s, w, n,
+                                                              variant == "dependency_free"))
+    else:
+        practice_pairs = practice
     pairs = {size: {w: practice_pairs(split, w, size) for w in range(worlds)}
              for size in practices}
     rows = []
@@ -256,6 +282,11 @@ def evaluate(split, worlds, count, depths, practices, agents, seeds=(0,), *,
         elif variant == "detour":
             environments = {w: detour_world(split, w, depth) for w in range(worlds)}
             generated = {w: detour_tasks(split, w, depth, count) for w in range(worlds)}
+        elif variant in DEPENDENCY_VARIANTS:
+            control = variant == "dependency_free"
+            environments = {w: dependency_world(split, w, control) for w in range(worlds)}
+            generated = {w: dependency_tasks(split, w, depth, count, control)
+                         for w in range(worlds)}
         else:
             environments = {w: composition_world(split, w) for w in range(worlds)}
             make = composition_tasks if variant == "composition" else composition_open_tasks
@@ -265,12 +296,14 @@ def evaluate(split, worlds, count, depths, practices, agents, seeds=(0,), *,
                 for name in names:
                     solved = total = decisions = nodes = observes = 0
                     act_ns = observe_ns = experiences = build_ns = 0
-                    learned_solved = learned_total = 0
+                    learned_solved = learned_total = learned_actions = 0
                     memory_entries = None
                     groups = {"solved": [0, 0, 0], "unsolved": [0, 0, 0]}
                     planner = False
                     for w in range(worlds):
-                        env, agent = environments[w], ALL_AGENTS[name](seed)
+                        env = environments[w]
+                        oracle = ORACLE_AGENTS.get(name)
+                        agent = oracle(env, seed) if oracle else ALL_AGENTS[name](seed)
                         planner = planner or hasattr(agent, "nodes")
                         if hasattr(agent, "budget"):
                             agent.budget = budget
@@ -292,6 +325,7 @@ def evaluate(split, worlds, count, depths, practices, agents, seeds=(0,), *,
                                                  learn=True, order=order)
                             learned_solved += learned[0]
                             learned_total += len(tasks)
+                            learned_actions += learned[1]
                             primary = _run_tasks(env, snapshot, tasks, BUDGET * depth,
                                                  learn=False, order=order)
                         else:
@@ -313,13 +347,16 @@ def evaluate(split, worlds, count, depths, practices, agents, seeds=(0,), *,
                             groups[key][2] += group[2]
                     count_solved, nodes_solved, ns_solved = groups["solved"]
                     count_unsolved, nodes_unsolved, ns_unsolved = groups["unsolved"]
+                    practice_total = sum(len(v) for v in pairs[size].values())
                     rows.append({
                         "agent": name, "depth": depth, "practice": size, "seed": seed,
                         "tasks": total, "solved": solved / total if total else None,
                         "solved_learning": (learned_solved / learned_total
                                             if frozen and learned_total else None),
-                        "real_experiences": {"test": experiences,
-                                             "practice": sum(len(v) for v in pairs[size].values())},
+                        "learning_actions": learned_actions if frozen else None,
+                        "learning_experiences": (practice_total + learned_actions
+                                                 if frozen else None),
+                        "real_experiences": {"test": experiences, "practice": practice_total},
                         "build_cpu_us": build_ns / 1000.0,
                         "observe_cpu_us": observe_ns / 1000.0,
                         "act_cpu_us": act_ns / 1000.0,
