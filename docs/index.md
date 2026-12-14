@@ -23,6 +23,8 @@
 | [results/skill/w1-context-val-manifest.txt](results/skill/w1-context-val-manifest.txt) | W1 context `val` run: commit, image, command, seeds (no archive) |
 | [experiments/screening-w2-noise.md](experiments/screening-w2-noise.md) | W2 screening: noisy observations and rule change, belief update rules (not citable) |
 | [results/skill/w2-noise-val-manifest.txt](results/skill/w2-noise-val-manifest.txt) | W2 noise `val` run: commit, image, command, seeds (no archive) |
+| [experiments/screening-w12-evidence.md](experiments/screening-w12-evidence.md) | W12 screening: evidence accumulation for context memory under noise, A -> B -> A and new pairs (not citable) |
+| [results/skill/w12-evidence-val-manifest.txt](results/skill/w12-evidence-val-manifest.txt) | W12 evidence `val` run: commit, image, command, seeds (no archive) |
 | [runbooks/lab-002-gru-benchmark.md](runbooks/lab-002-gru-benchmark.md) | how to run the GRU inference benchmark |
 | [results/lab-002-ryzen.md](results/lab-002-ryzen.md) | measured GRU inference on the development machine |
 | [runbooks/lab-003-training.md](runbooks/lab-003-training.md) | how to run the training measurements |
@@ -31,6 +33,7 @@
 | [experiments/screening-s0-s1.md](experiments/screening-s0-s1.md) | S0/S1 screening on composed skills (not citable) |
 | [results/lab-006-diagnosis.md](results/lab-006-diagnosis.md) | exploratory diagnosis of the 5b seed 100 export difference; when memory is read |
 | [results/lab-006-export-check.md](results/lab-006-export-check.md) | seed 100 pre-export flag, export-check status and limits |
+| [results/lab-006-trace.md](results/lab-006-trace.md) | NumPy vs PyTorch per-tick trace and one-ulp sensitivity on `val` |
 | [experiments/screening-s2-detour.md](experiments/screening-s2-detour.md) | S2 screening on forced detour chains (not citable) |
 | [results/skill/s2-detour-val-manifest.txt](results/skill/s2-detour-val-manifest.txt) | S2 detour `val` run: commit, image, command, seeds (no archive) |
 | [experiments/screening-s3-composition.md](experiments/screening-s3-composition.md) | S3 screening on two-chain composition (not citable) |
@@ -66,6 +69,8 @@
 | [results/skill/p4-failure-val-manifest.txt](results/skill/p4-failure-val-manifest.txt) | P4 failure `val` run: commit, image, command, seeds (no archive) |
 | [results/skill/p1b-thinking-val-manifest.txt](results/skill/p1b-thinking-val-manifest.txt) | p1b thinking `val` grid: commit, image, command, seeds (no archive) |
 | [results/skill/p1c-thinking-val-manifest.txt](results/skill/p1c-thinking-val-manifest.txt) | p1c thinking `val` reuse vs restart: commit, image, commands, seeds (no archive) |
+| [experiments/screening-n1-optimum.md](experiments/screening-n1-optimum.md) | N1 optimum: exact need-choice ceiling, order/model decomposition (not citable) |
+| [results/skill/n1-optimum-val-manifest.txt](results/skill/n1-optimum-val-manifest.txt) | N1 optimum `val` run: commit, image, command, seeds (no archive) |
 | [results/lab-007-grid-controls.md](results/lab-007-grid-controls.md) | grid environments, controls, EXP-004 and EXP-005 |
 | [experiments/e4-environment.md](experiments/e4-environment.md) | E4 environment and `val` controls (not citable) |
 | [results/lab-005-rl-pilot.md](results/lab-005-rl-pilot.md) | RL training cost pilot |
@@ -73,3 +78,5 @@
 | [results/lab-005-e2b-pilot.md](results/lab-005-e2b-pilot.md) | E2b pilot: many decisions against one delayed decision |
 | [experiments/screening-e5a.md](experiments/screening-e5a.md) | E5a screening: hidden material property, delivered history and later use (not citable) |
 | [results/e5a-val-manifest.txt](results/e5a-val-manifest.txt) | E5a `val` run: commit, image, command, seeds, variants (no archive) |
+| [research/observatory-methods.md](research/observatory-methods.md) | OBS-004: behavior discovery methods, synthetic/real trace protocol and OBS-005 decision |
+| [research/ai-scientist-methods.md](research/ai-scientist-methods.md) | AI-scientist methods review, analyst baseline, offline benchmark and read-only OBS-007 protocol (#85) |

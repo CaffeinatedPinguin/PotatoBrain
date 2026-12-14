@@ -194,6 +194,16 @@ need; `oracle` plans with the true rules. The report is JSON; `test` is refused.
 `lab.skill_analogy` screens transfer to a renamed B. U2a adds `--sources`, `--replaced`, `certain`
 and `find_partial_renaming`/`PartialTransferAgent` (the rest is learned from B): results in
 `docs/experiments/screening-u2a-analogy.md`.
+## Context and evidence screening (W1/W2/W12)
+
+`lab.skill_context` runs A -> B -> A without a change label; `lab.skill_noise` compares last,
+majority, window, W1 context and ideal under noisy no-op actions. `lab.skill_evidence` adds
+`EvidenceAgent` (a W1 `ContextAgent` needing `--evidence` contradictions of one pair before a
+switch or new context) and compares evidence, majority, overwrite, unchanged W1 context and the
+true-rules ideal on one shared A -> B -> A stream plus a new-pairs phase on unseen items; it
+reports false contexts/switches, recovery, retention, fresh-probe accuracy, CPU mean/max and
+held state, refuses `test`, and exposes the same CLI flags as `lab.skill_noise` plus `--evidence`
+and `--changed` (`python -m lab.skill_evidence --help`).
 
 ## E5a material information (step 1)
 `lab.e5a.E5a` builds an occluded grid with objects whose shared hidden material property is revealed by local manipulation; delivered history probes each appearance before the need (`delivered=False` changes only the history source). `e5a_agents` holds observation-only controls, feature memory, map planner, causal baseline and marked privileged oracle; `e5a_eval.evaluate`/`run` reports success, ticks, out-of-view use, CPU per tick, memory entries and per-seed rows. See [screening-e5a.md](../docs/experiments/screening-e5a.md).
