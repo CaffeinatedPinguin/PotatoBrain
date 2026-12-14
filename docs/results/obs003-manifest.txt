@@ -1,0 +1,13 @@
+OBS-003 Live Viewer measurement manifest
+date: 2026-12-14
+image: python:3.13.18-slim (Python 3.13.18)
+commit: local
+dirty: yes
+split: none (instrumentation; fixtures and synthetic contract-valid sparse E3a traces)
+command: /w:ro python -m unittest discover -s lab/tests -t . (via .task/test.sh fast)
+test: lab/tests/test_viewer.py (8 tests), whole lab suite 266 tests OK (1 skipped)
+scenarios: 4-record sparse E3a traces, walls 8/128/1024 at sizes 5/129/1025 (nearest odd to 128/1024)
+measured payload_bytes page_bytes build_us encode_us parse_us:
+  small_5 3360 15831 380.7 108.3 73.8; sparse_129 4422 16893 444.7 163.9 131.7; sparse_1025 13455 25926 1110.7 504.5 412.6
+limits: Python build/encode/parse proxy only (no browser paint in Docker); sparse maps only; frame payload O(events*state); live poll re-reads whole trace; one run/identity per file
+raw JSON: {"viewer":{"small_5":{"build_us":380.7,"encode_us":108.3,"episodes":1,"frames":4,"page_bytes":15831,"parse_us":73.8,"parsed_frames":4,"payload_bytes":3360,"records":4},"sparse_1025":{"build_us":1110.7,"encode_us":504.5,"episodes":1,"frames":4,"page_bytes":25926,"parse_us":412.6,"parsed_frames":4,"payload_bytes":13455,"records":4},"sparse_129":{"build_us":444.7,"encode_us":163.9,"episodes":1,"frames":4,"page_bytes":16893,"parse_us":131.7,"parsed_frames":4,"payload_bytes":4422,"records":4}}}
