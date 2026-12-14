@@ -65,6 +65,7 @@
 | [results/skill/p1b-thinking-val-manifest.txt](results/skill/p1b-thinking-val-manifest.txt) | p1b thinking `val` grid: commit, image, command, seeds (no archive) |
 | [results/skill/p1c-thinking-val-manifest.txt](results/skill/p1c-thinking-val-manifest.txt) | p1c thinking `val` reuse vs restart: commit, image, commands, seeds (no archive) |
 | [results/lab-007-grid-controls.md](results/lab-007-grid-controls.md) | grid environments, controls, EXP-004 and EXP-005 |
+| [experiments/e4-environment.md](experiments/e4-environment.md) | E4 environment and `val` controls (not citable) |
 | [results/lab-005-rl-pilot.md](results/lab-005-rl-pilot.md) | RL training cost pilot |
 | [results/lab-005-rl-exp002.md](results/lab-005-rl-exp002.md) | EXP-002: RL from random weights on E1 |
 | [results/lab-005-e2b-pilot.md](results/lab-005-e2b-pilot.md) | E2b pilot: many decisions against one delayed decision |
