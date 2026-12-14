@@ -1,0 +1,6 @@
+# W1 context val screening (not citable), run 2026-12-14
+commit: local (not published); dirty: yes; image: python:3.13.18-slim (Python 3.13.18)
+split: val; worlds: 30; seeds: 0,1,2; changed: 2,4; phase: 64; chunks: 8,16,32,48,64; tasks: 4; depth: 4; per-phase shuffle: yes
+agents: overwrite,history,context,reset (ideal is the true-rules ceiling); frozen check on a deep copy, no learning
+command: python -m lab.skill_context --split val --worlds 30 --seeds 0,1,2 --changed 2,4 --phase 64 --chunks 8,16,32,48,64 --tasks 4 --depth 4 --commit local --dirty yes --image python:3.13.18-slim --out lab/runs/w1-context-val.json
+output: lab/runs/w1-context-val.json (git-ignored, not archived); 329 s in the gate container, run by a temporary unittest launcher calling the same evaluate() arguments, launcher deleted
