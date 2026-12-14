@@ -57,6 +57,8 @@
 | [results/skill/s8-analogy-val-manifest.txt](results/skill/s8-analogy-val-manifest.txt) | S8 analogy `val` run: commit, image, command, seeds (no archive) |
 | [experiments/screening-u2a-analogy.md](experiments/screening-u2a-analogy.md) | U2a screening: A practice size and partial analogy across a renamed world (not citable) |
 | [results/skill/u2a-analogy-val-manifest.txt](results/skill/u2a-analogy-val-manifest.txt) | U2a analogy `val` run: commit, image, command, seeds (no archive) |
+| [experiments/screening-u3-metalearning.md](experiments/screening-u3-metalearning.md) | U3 mechanics screen: generic pre-life prior, controls, frozen tasks and spread (not citable) |
+| [results/skill/u3-val-manifest.txt](results/skill/u3-val-manifest.txt) | U3 mechanics screen `val` run: commit, image, command, seed (no archive) |
 | [experiments/screening-s6-transfer.md](experiments/screening-s6-transfer.md) | S6 screening on transfer between partially shared worlds (not citable) |
 | [results/skill/s6-transfer-val-manifest.txt](results/skill/s6-transfer-val-manifest.txt) | S6 transfer `val` run: commit, image, command, seeds (no archive) |
 | [experiments/screening-s5-dependencies.md](experiments/screening-s5-dependencies.md) | S5 screening: a shared resource, skill order and planning (not citable) |
