@@ -1,0 +1,20 @@
+# P3 hierarchy val screening (not citable)
+status: run 2026-12-14
+commit: local
+dirty: yes
+image: python:3.13.18-slim
+python: 3.13.18
+split: val
+worlds: 10
+tasks: 8 per seed
+seeds: 0,1,2
+horizon: 8 (16-bit chain, 8 distractor rules)
+generator: P2b (operation pool depth+16, chain seed excludes distractors, Goal sorted)
+budget: 128 nodes per task, shared across the hierarchy legs
+discovery: prefix depths 2,3,4,5; random-task 32 per world; 8 tasks per depth; min support 2
+precondition: B=128 is still the flat floor (forward 4/240, backward 0/240); no budget or horizon change
+outcome: prefix 85/240, goal-split 77/240, random-task 5/240, oracle 240/240; prefix vs goal-split 3.3 points and random vs flat 0.4 points are below 0.2, so inconclusive
+notes: ideal rules; prefix discovery uses crafted prefix tasks; goal-split is no-discovery random order; random-task discovery uses random starts/goals; the oracle uses true states (ceiling only)
+cpu: about 2 s for the table, both discovery sources and the controls
+command: docker run --rm --network none -v "$PWD:/w" -w /w python:3.13.18-slim python -m lab.skill_hierarchy --split val --worlds 10 --tasks 8 --seeds 0,1,2 --budget 128 --discovery-depths 2,3,4,5 --discovery-tasks 8 --min-support 2 --commit local --dirty yes --image python:3.13.18-slim --out lab/runs/p3-hierarchy-val.json
+output: lab/runs/p3-hierarchy-val.json (git-ignored, not archived)
