@@ -1,0 +1,141 @@
+"""Thin read-only trace adapters around existing I0 and E3a/grid lab code.
+
+Proxies forward every call and write to an external ``TraceWriter``; environments and agents are
+never edited. Evaluator truth is only a ``view='evaluator'`` snapshot.
+"""
+from __future__ import annotations
+from . import grid
+
+def _record_prediction(trace, item, op, prediction):
+    data = {"item": list(item), "op": op}
+    if prediction is None:
+        trace.writer.event("unavailable", trace.tick, dict(data, what="prediction"))
+    else:
+        trace.writer.event("prediction", trace.tick, dict(data, prediction=list(prediction)))
+
+class TracedModel:
+    """Read-only model proxy; records predictions made inside I0 planning."""
+    def __init__(self, model, trace): self.model, self._trace = model, trace
+    def predict(self, item, op):
+        prediction = self.model.predict(item, op)
+        _record_prediction(self._trace, item, op, prediction)
+        return prediction
+    def __getattr__(self, name): return getattr(self.model, name)
+
+class I0Trace:
+    """Shared writer/tick for wrapping an I0 model and agent without editing skill_i0."""
+    def __init__(self, writer): self.writer, self.tick = writer, 0
+    def wrap_model(self, model): return TracedModel(model, self)
+    def wrap_agent(self, agent): return TracedI0(agent, self)
+
+class TracedI0:
+    """Read-only proxy for an I0 agent (``skill_i0.I0Agent`` or ``RandomI0``)."""
+    def __init__(self, agent, trace):
+        self.agent, self._trace = agent, trace
+        self._decided, self._awaiting = False, None
+    def start_task(self): return self.agent.start_task()
+    def decide(self, item, goal):
+        if self._decided: self._trace.tick += 1
+        self._decided = True
+        op = self.agent.decide(item, goal)
+        data, tick = {"item": list(item), "goal": list(goal)}, self._trace.tick
+        if op is None:
+            self._awaiting = None
+            self._trace.writer.event("unavailable", tick, dict(data, what="action"))
+        else:
+            self._awaiting = (item, op)
+            self._trace.writer.event("action", tick,
+                dict(data, action=int(op), proposed=int(op), forced=False))
+        return op
+    def observe(self, item, op, result):
+        kind = "outcome" if self._awaiting == (item, op) else "observed"
+        self._trace.writer.event(kind, self._trace.tick,
+                                 {"item": list(item), "op": op, "result": list(result)})
+        self._awaiting, self._decided = None, False
+        self._trace.tick += 1
+        return self.agent.observe(item, op, result)
+    def predict(self, item, op):
+        prediction = self.agent.predict(item, op)
+        if not isinstance(getattr(self.agent, "model", None), TracedModel):
+            _record_prediction(self._trace, item, op, prediction)
+        return prediction
+    def __getattr__(self, name): return getattr(self.agent, name)
+
+class GridTrace:
+    """Shared writer/tick for wrapping an E3 environment, agent and session."""
+    def __init__(self, writer): self.writer, self.tick, self.observation_ref = writer, 0, None
+    def wrap_environment(self, environment): return TracedEnvironment(environment, self)
+    def wrap_agent(self, agent): return TracedGridAgent(agent, self)
+
+class TracedEnvironment:
+    def __init__(self, environment, trace): self.environment, self._trace = environment, trace
+    def episode(self, split, index):
+        episode = self.environment.episode(split, index)
+        trace_e3_episode(episode, self._trace.writer, index, tick=self._trace.tick)
+        return TracedEpisode(episode, self._trace)
+    def __getattr__(self, name): return getattr(self.environment, name)
+
+class TracedEpisode:
+    def __init__(self, episode, trace): self.episode, self._trace = episode, trace
+    def begin(self): return TracedSession(self.episode.begin(), self.episode, self._trace)
+    def __getattr__(self, name): return getattr(self.episode, name)
+
+class TracedSession:
+    """Records the action actually executed by the session (forced tour included)."""
+    def __init__(self, session, episode, trace):
+        self.session, self.episode, self._trace = session, episode, trace
+    def observation(self): return self.session.observation()
+    @property
+    def forced(self): return self.session.forced
+    def step(self, action):
+        trace, forced = self._trace, self.session.forced
+        executed = self.episode.tour[self.session._index] if forced else action
+        seq = trace.writer.event("action", trace.tick,
+            {"action": int(executed), "proposed": int(action), "forced": bool(forced)},
+            ref=trace.observation_ref)
+        reward, done = self.session.step(action)
+        trace.writer.event("outcome", trace.tick, {"reward": int(reward), "done": bool(done)}, ref=seq)
+        trace.tick += 1
+        return reward, done
+    def __getattr__(self, name): return getattr(self.session, name)
+
+class TracedGridAgent:
+    """Read-only proxy for an E3 agent implementing reset/act/observe."""
+    def __init__(self, agent, trace): self.agent, self._trace = agent, trace
+    def reset(self): return self.agent.reset()
+    def act(self, observation):
+        trace, writer = self._trace, self._trace.writer
+        seq = writer.event("observed", trace.tick, {"observation": list(observation)})
+        trace.observation_ref = seq
+        shaped = len(observation) == grid.VIEW_SIZE + 3
+        bumped = shaped and observation[grid.BUMPED]
+        before = [] if bumped else list(getattr(self.agent, "_plan", None) or [])
+        action = self.agent.act(observation)
+        after = list(getattr(self.agent, "_plan", None) or [])
+        query = shaped and observation[grid.QUERY]
+        if before: plan = before
+        elif after: plan = [action] + after
+        elif query and getattr(self.agent, "_target", None) is not None: plan = [action]
+        else: plan = ()
+        if plan: writer.event("hypothesis", trace.tick, {"plan": [int(x) for x in plan]}, ref=seq)
+        return action
+    def observe(self, reward, done): return self.agent.observe(reward, done)
+    def __getattr__(self, name): return getattr(self.agent, name)
+
+def wrap_grid(environment, agent, writer):
+    trace = GridTrace(writer)
+    return trace.wrap_environment(environment), trace.wrap_agent(agent)
+
+def trace_i0_world(env, writer, tick=0):
+    """Evaluator-only snapshot of hidden skill rules (never fed to the resident)."""
+    rules = [{"condition": r.condition, "value": r.value, "target": r.target} for r in env.rules]
+    return writer.snapshot(tick, {"rules": rules}, view="evaluator")
+
+def trace_e3_episode(episode, writer, index, tick=0):
+    """Evaluator-only durable episode truth event (replayable per episode)."""
+    return writer.event("episode", tick, {
+        "index": index, "size": episode.size, "walls": [list(c) for c in sorted(episode.walls)],
+        "start": list(episode.start), "heading": episode.heading, "target": list(episode.target),
+        "query_pos": list(episode.query_pos), "query_heading": episode.query_heading,
+        "tour": list(episode.tour), "optimal": episode.optimal, "budget": episode.budget,
+        "seed": episode.seed}, view="evaluator")
