@@ -23,6 +23,8 @@
 | [results/skill/w1-context-val-manifest.txt](results/skill/w1-context-val-manifest.txt) | W1 context `val` run: commit, image, command, seeds (no archive) |
 | [experiments/screening-w2-noise.md](experiments/screening-w2-noise.md) | W2 screening: noisy observations and rule change, belief update rules (not citable) |
 | [results/skill/w2-noise-val-manifest.txt](results/skill/w2-noise-val-manifest.txt) | W2 noise `val` run: commit, image, command, seeds (no archive) |
+| [experiments/screening-w12-evidence.md](experiments/screening-w12-evidence.md) | W12 screening: evidence accumulation for context memory under noise, A -> B -> A and new pairs (not citable) |
+| [results/skill/w12-evidence-val-manifest.txt](results/skill/w12-evidence-val-manifest.txt) | W12 evidence `val` run: commit, image, command, seeds (no archive) |
 | [runbooks/lab-002-gru-benchmark.md](runbooks/lab-002-gru-benchmark.md) | how to run the GRU inference benchmark |
 | [results/lab-002-ryzen.md](results/lab-002-ryzen.md) | measured GRU inference on the development machine |
 | [runbooks/lab-003-training.md](runbooks/lab-003-training.md) | how to run the training measurements |
