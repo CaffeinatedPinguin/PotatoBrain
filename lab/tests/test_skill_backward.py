@@ -58,6 +58,47 @@ class ChainWorldTest(unittest.TestCase):
             self.assertTrue(all(result[bit] == item[bit] for bit in chain | {trigger}))
 
 
+class GeneratorInvarianceTest(unittest.TestCase):
+    def test_distractors_are_only_added(self):
+        for depth in (4, 8):
+            snapshots, distractor_rules = [], []
+            pool = set(range(depth + backward.POOL))
+            zero = tuple(0 for _ in range(16))
+            for count in (0, 8, 16):
+                env, bits, ops, values = backward.backward_world("val", 3, depth, count)
+                tasks = backward.backward_tasks("val", 3, depth, count, 2, 0, goal_size=depth)
+                chain = ops[:depth]
+                snapshots.append((bits, values, chain,
+                                  tuple(env.rules[op] for op in chain), tuple(tasks)))
+                self.assertEqual(len(set(chain)), depth)
+                self.assertTrue(set(chain) <= pool)
+                for op in pool - set(ops):
+                    self.assertEqual(env.apply(zero, op), zero)
+                for op in ops[depth:]:
+                    self.assertIn(env.rules[op].condition, bits[depth + 1:])
+                    self.assertIn(env.rules[op].target, bits[depth + 1:])
+                distractor_rules.append(tuple(env.rules[op] for op in ops[depth:]))
+            self.assertEqual(snapshots[0], snapshots[1])
+            self.assertEqual(snapshots[0], snapshots[2])
+            self.assertEqual(distractor_rules[1], distractor_rules[2][:8])
+
+    def test_goal_is_a_chain_suffix_and_bits_are_sorted(self):
+        for depth in (4, 8):
+            _, bits, _, _ = backward.backward_world("val", 2, depth, 8)
+            whole = backward.backward_tasks("val", 2, depth, 8, 2, 0, goal_size=depth)
+            for size in (1, 2, 4):
+                tasks = backward.backward_tasks("val", 2, depth, 8, 2, 0, goal_size=size)
+                for full, task in zip(whole, tasks):
+                    self.assertEqual(task.goal_bits, bits[:depth][-size:])
+                    self.assertEqual((task.start, task.goal), (full.start, full.goal))
+                    goal = backward.Goal(task.goal_bits,
+                                         tuple(task.goal[bit] for bit in task.goal_bits))
+                    self.assertEqual(goal.bits, tuple(sorted(goal.bits)))
+                    self.assertEqual(set(goal.bits), set(task.goal_bits))
+        with self.assertRaises(ValueError):
+            backward.backward_tasks("val", 0, 4, 0, 1, 0, goal_size=5)
+
+
 class PlannerTest(unittest.TestCase):
     def test_both_planners_find_the_same_shortest_plan(self):
         env, _, _, _ = backward.backward_world("val", 1, 4, 0)
@@ -129,15 +170,17 @@ class RuleModelTest(unittest.TestCase):
 
 class EvaluatorTest(unittest.TestCase):
     def test_small_grid_reports_solved_and_unsolved_costs(self):
-        report = backward.evaluate("val", 2, 1, (4,), (0,), (64,), 8, (0,), ("chain", "full"))
+        report = backward.evaluate("val", 2, 1, (4,), (0,), (64,), 8, (0,), ("1", "all"))
         self.assertEqual(len(report["results"]), 8)
         ideal = [row for row in report["results"] if row["mode"] == "ideal"
-                 and row["planner"] == "backward" and row["family"] == "chain"]
+                 and row["planner"] == "backward" and row["family"] == "1"]
         self.assertTrue(all(row["solved"] == 1.0 for row in ideal))
         self.assertTrue(all(row["nodes_solved"] is not None for row in ideal))
         self.assertTrue(all(0.0 <= row["rule_accuracy"] <= 1.0 for row in report["results"]))
         with self.assertRaises(ValueError):
-            backward.evaluate("test", 1, 1, (4,), (0,), (64,), 8, (0,), ("chain",))
+            backward.evaluate("val", 1, 1, (4,), (0,), (64,), 8, (0,), ("chain",))
+        with self.assertRaises(ValueError):
+            backward.evaluate("test", 1, 1, (4,), (0,), (64,), 8, (0,), ("1",))
 
 
 if __name__ == "__main__":

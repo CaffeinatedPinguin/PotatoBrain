@@ -17,3 +17,4 @@ notes: round 2 rerun; planners receive only the start and goal constraints; unif
 cpu: about 30 s for the grid
 command: docker run --rm --network none -v "$PWD:/w" -w /w python:3.13.18-slim python -m lab.skill_backward --split val --worlds 30 --tasks 2 --depths 4,8 --distractors 0,8,16 --families chain,full --limits 64,256,1024 --practice 10 --seeds 0,1,2 --commit local --dirty yes --image python:3.13.18-slim --out lab/runs/p2-backward-val.json
 output: lab/runs/p2-backward-val.json (git-ignored, not archived)
+note: historical run; the chain/full family aliases were removed, so this command no longer runs.

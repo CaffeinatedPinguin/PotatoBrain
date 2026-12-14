@@ -1,11 +1,16 @@
 """P2: backward planning from a partial goal against forward planning (16-bit worlds).
 
 A world is a seeded chain of single-condition flip rules plus distractor rules that act on spare
-bits. The chain sets ``depth`` goal bits in a forced order, so the shortest plan is the chain. The
-partial goal fixes the last two chain bits; the ``full`` family fixes every bit. Both planners get
-the same rules, start, goal constraints and node limit (a backward node is a set of conditions);
-forward BFS tests the goal, backward regression flips a constrained target, adds the rule's
-condition and rejects contradictions. Plans are verified in the real world.
+bits. The chain sets ``depth`` goal bits in a forced order, so the shortest plan is the chain. A
+goal fixes the last ``goal_size`` chain bits (one, two, four or the whole chain), so the goal size
+is the only goal variable and no bit outside the chain is added; the goal bits are sorted so their
+order never reveals the chain. The operation pool has ``depth + 16`` slots: the chain numbers are
+sampled from it with a seed that excludes the distractor count, and the distractors take the
+remaining numbers in a seeded order, with the unused slots padded by never-firing rules. The chain,
+its bit roles, its operation numbers and the tasks are therefore identical for every count. Both
+planners get the same rules, start, goal constraints and node limit (a backward node is a set of
+conditions); forward BFS tests the goal, backward regression flips a constrained target, adds the
+rule's condition and rejects contradictions. Plans are verified in the real world.
 """
 
 from __future__ import annotations
@@ -24,8 +29,10 @@ from lab.env import SPLITS, derive_seed
 from lab.skill import Rule, World
 
 BITS, LIMITS = 16, (64, 256, 1024)
-DEPTHS, DISTRACTORS, FAMILIES = (4, 8), (0, 8, 16), ("chain", "full")
-GOAL_BITS = 2  # the partial goal fixes the end of the chain; earlier conditions are regressed
+DEPTHS, DISTRACTORS = (4, 8), (0, 8, 16)
+POOL = max(DISTRACTORS)  # fixed extra operation slots, so k never reveals a distractor
+FAMILIES = ("1", "2", "4", "all")  # goal size: last n chain bits, or the whole chain
+GOAL_BITS = 2  # the default partial goal fixes the end of the chain
 Item = tuple[int, ...]
 
 
@@ -41,10 +48,15 @@ class Task:
 
 @dataclass(frozen=True)
 class Goal:
-    """A goal as constrained bits and values; planners never receive the full task or depth."""
+    """A goal as bit-sorted constrained bits and values; planners never receive the task or depth."""
 
     bits: tuple[int, ...]
     values: tuple[int, ...]
+
+    def __post_init__(self) -> None:
+        pairs = sorted(zip(self.bits, self.values))
+        object.__setattr__(self, "bits", tuple(bit for bit, _ in pairs))
+        object.__setattr__(self, "values", tuple(value for _, value in pairs))
 
     def matches(self, item: Item) -> bool:
         return all(item[bit] == value for bit, value in zip(self.bits, self.values))
@@ -62,37 +74,57 @@ def backward_world(split: str, index: int, depth: int = 4, distractors: int = 0
     """The world, the bit permutation, the operation order and the chain goal values.
 
     Chain operations are ``ops[:depth]``; rule ``i`` flips ``bits[i]`` when ``bits[i - 1]`` has its
-    goal value (rule 0 reads the trigger bit). Distractors read a spare bit and flip another spare
-    bit, so they act but never change a goal bit or a chain condition.
+    goal value (rule 0 reads the trigger bit). The chain seed excludes ``distractors``, so bits,
+    roles, operation numbers and values are the same for every count. The operation pool is
+    ``range(depth + 16)``: the chain samples ``depth`` numbers from it, the remaining numbers are
+    shuffled once and the first ``distractors`` become distractor rules; unused slots are padded
+    with a never-firing rule on a spare bit, so an operation number never reveals a distractor.
     """
     _check(split, index)
     if depth not in DEPTHS:
         raise ValueError("depth must be 4 or 8")
     if distractors not in DISTRACTORS:
         raise ValueError("distractors must be 0, 8 or 16")
-    rng = random.Random(derive_seed("skill-backward", split, index, depth, distractors))
+    runtime = depth + POOL
+    rng = random.Random(derive_seed("skill-backward", split, index, depth))
     bits = rng.sample(range(BITS), BITS)
-    ops = rng.sample(range(depth + distractors), depth + distractors)
+    chain_ops = rng.sample(range(runtime), depth)
     values = tuple(rng.randrange(2) for _ in range(depth))
+    trigger_value = rng.randrange(2)
     trigger, spare = bits[depth], bits[depth + 1:]
-    rules = {ops[0]: Rule(trigger, rng.randrange(2), bits[0])}
+    rules = {chain_ops[0]: Rule(trigger, trigger_value, bits[0])}
     for position in range(1, depth):
-        rules[ops[position]] = Rule(bits[position - 1], values[position - 1], bits[position])
-    for offset in range(distractors):
-        condition, target = spare[(2 * offset) % len(spare)], spare[(2 * offset + 1) % len(spare)]
-        rules[ops[depth + offset]] = Rule(condition, rng.randrange(2), target)
-    return World(tuple(rules[op] for op in range(depth + distractors))), bits, ops, values
+        rules[chain_ops[position]] = Rule(bits[position - 1], values[position - 1], bits[position])
+    remaining = [op for op in range(runtime) if op not in chain_ops]
+    random.Random(derive_seed("skill-backward-ops", split, index, depth)).shuffle(remaining)
+    distractor_rng = random.Random(derive_seed("skill-backward-distractors", split, index, depth))
+    for offset, op in enumerate(remaining):
+        if offset < distractors:
+            condition = spare[(2 * offset) % len(spare)]
+            target = spare[(2 * offset + 1) % len(spare)]
+            rules[op] = Rule(condition, distractor_rng.randrange(2), target)
+        else:
+            rules[op] = Rule(spare[0], 2, spare[0])  # never fires; target never regressed
+    ops = chain_ops + remaining[:distractors]
+    return World(tuple(rules[op] for op in range(runtime))), bits, tuple(ops), values
 
 
 def backward_tasks(split: str, index: int, depth: int, distractors: int, count: int,
-                   seed: int = 0) -> list[Task]:
-    """``count`` seeded tasks whose unique shortest plan is the chain of ``depth`` operations."""
+                   seed: int = 0, goal_size: int = GOAL_BITS) -> list[Task]:
+    """``count`` seeded tasks whose unique shortest plan is the chain of ``depth`` operations.
+
+    ``goal_size`` fixes the last ``goal_size`` chain bits (the whole chain when it equals depth),
+    so every goal is a suffix of the same chain and no bit outside the chain is added. The task
+    seed excludes ``distractors``, so the same tasks are used for every count.
+    """
     if not isinstance(count, int) or count < 0:
         raise ValueError("count must be a non-negative integer")
+    if not isinstance(goal_size, int) or not 1 <= goal_size <= depth:
+        raise ValueError("goal_size must be between 1 and the chain depth")
     env, bits, ops, values = backward_world(split, index, depth, distractors)
     chain, trigger = bits[:depth], bits[depth]
     trigger_value = env.rules[ops[0]].value
-    rng = random.Random(derive_seed("skill-backward-tasks", split, index, depth, distractors, seed))
+    rng = random.Random(derive_seed("skill-backward-tasks", split, index, depth, seed))
     found: list[Task] = []
     for _ in range(count):
         start = [rng.randrange(2) for _ in range(BITS)]
@@ -102,7 +134,7 @@ def backward_tasks(split: str, index: int, depth: int, distractors: int, count: 
         goal = list(start)
         for position, bit in enumerate(chain):
             goal[bit] = values[position]
-        found.append(Task(tuple(start), tuple(goal), depth, chain[-GOAL_BITS:]))
+        found.append(Task(tuple(start), tuple(goal), depth, chain[-goal_size:]))
     return found
 
 
@@ -234,10 +266,17 @@ def _key(row: dict) -> tuple:
             row["limit"])
 
 
+def _goal_size(family: str, depth: int) -> int:
+    """Goal bits for a family label: a count, or the whole chain for ``all``."""
+    if family not in FAMILIES:
+        raise ValueError(f"unknown family {family!r}")
+    return depth if family == "all" else int(family)
+
+
 def evaluate(split: str = "val", worlds: int = 1, tasks: int = 1, depths=DEPTHS,
              distractors=DISTRACTORS, limits=LIMITS, practice: int = 10, seeds=(0,),
-             families=FAMILIES, *, commit: str = "unknown", dirty: str = "unknown",
-             image: str = "unknown") -> dict:
+             families=FAMILIES, *, modes=("ideal", "learned"), commit: str = "unknown",
+             dirty: str = "unknown", image: str = "unknown") -> dict:
     """Run every cell of family, depth, distractor count, seed, mode, planner and node limit."""
     if split not in SPLITS:
         raise ValueError(f"unknown split {split!r}")
@@ -246,41 +285,44 @@ def evaluate(split: str = "val", worlds: int = 1, tasks: int = 1, depths=DEPTHS,
     if worlds < 1 or tasks < 1 or practice < 1 or not seeds:
         raise ValueError("worlds, tasks and practice must be positive and seeds non-empty")
     if (not depths or not distractors or not limits or not families
-            or any(family not in FAMILIES for family in families)):
-        raise ValueError("depths, distractors, limits and families must be non-empty and known")
+            or any(family not in FAMILIES for family in families)
+            or any(mode not in ("ideal", "learned") for mode in modes)):
+        raise ValueError("depths, distractors, limits, families and modes must be known")
     rows = []
     for depth in depths:
         for count in distractors:
             for seed in seeds:
                 models, accuracy = [], []
                 for index in range(worlds):
-                    env, _, _, _ = backward_world(split, index, depth, count)
+                    env, _, active_ops, _ = backward_world(split, index, depth, count)
                     learned = RuleModel(len(env.rules))
                     for item, op in practice_pairs(split, index, depth, count, practice, seed):
                         learned.observe(item, op, env.apply(item, op))
                     learned.learn()
                     generated = []
-                    for task in backward_tasks(split, index, depth, count, tasks, seed):
-                        generated.append((task, {
-                            "chain": Goal(task.goal_bits,
-                                          tuple(task.goal[bit] for bit in task.goal_bits)),
-                            "full": Goal(tuple(range(len(task.start))), task.goal)}))
+                    for task in backward_tasks(split, index, depth, count, tasks, seed,
+                                               goal_size=depth):
+                        goals = {}
+                        for family in families:
+                            bits = task.goal_bits[-_goal_size(family, depth):]
+                            goals[family] = Goal(bits, tuple(task.goal[bit] for bit in bits))
+                        generated.append((task, goals))
                     models.append((env, {"ideal": IdealModel(env), "learned": learned},
                                    generated))
-                    accuracy.append(sum(learned.rules.get(op) == rule
-                                        for op, rule in enumerate(env.rules)) / len(env.rules))
+                    accuracy.append(sum(learned.rules.get(op) == env.rules[op]
+                                        for op in active_ops) / len(active_ops))
                 for family in families:
-                    for mode in ("ideal", "learned"):
+                    for mode in modes:
                         for name, planner in (("forward", forward_plan),
                                               ("backward", backward_plan)):
                             for limit in limits:
                                 total = solved = 0
                                 nodes = {"solved": 0, "unsolved": 0}
                                 cpu = {"solved": 0, "unsolved": 0}
-                                for env, modes, generated in models:
+                                for env, built, generated in models:
                                     for task, goals in generated:
                                         started = time.process_time_ns()
-                                        path, expanded = planner(modes[mode], task.start,
+                                        path, expanded = planner(built[mode], task.start,
                                                                  goals[family], limit)
                                         elapsed = time.process_time_ns() - started
                                         group = ("solved" if path is not None
@@ -314,7 +356,7 @@ def evaluate(split: str = "val", worlds: int = 1, tasks: int = 1, depths=DEPTHS,
         summary.append(cell)
     return {"split": split, "worlds": worlds, "tasks": tasks, "practice": practice,
             "depths": list(depths), "distractors": list(distractors), "limits": list(limits),
-            "families": list(families), "seeds": list(seeds),
+            "families": list(families), "modes": list(modes), "seeds": list(seeds),
             "manifest": {"commit": commit, "dirty": dirty, "image": image,
                          "python": platform.python_version()},
             "results": rows, "summary": summary}
@@ -329,9 +371,10 @@ def _parser() -> argparse.ArgumentParser:
     parser.add_argument("--split", choices=SPLITS, default="val")
     for name in ("worlds", "tasks", "practice"):
         parser.add_argument(f"--{name}", type=int, default=1 if name != "practice" else 10)
-    for name, default in (("depths", "4,8"), ("distractors", "0,8,16"),
-                          ("families", "chain,full"), ("limits", "64,256,1024"),
-                          ("seeds", "0"), ("commit", "unknown"), ("image", "unknown")):
+    for name, default in (("depths", "8"), ("distractors", "0,8,16"),
+                          ("families", "1,2,4,all"), ("modes", "ideal,learned"),
+                          ("limits", "64,256,1024"), ("seeds", "0"),
+                          ("commit", "unknown"), ("image", "unknown")):
         parser.add_argument(f"--{name}", default=default)
     parser.add_argument("--dirty", choices=("yes", "no", "unknown"), default="unknown")
     parser.add_argument("--out", required=True)
@@ -345,6 +388,7 @@ def main(argv=None) -> int:
                           _ints(args.distractors), _ints(args.limits), args.practice,
                           _ints(args.seeds),
                           [part.strip() for part in args.families.split(",") if part.strip()],
+                          modes=[part.strip() for part in args.modes.split(",") if part.strip()],
                           commit=args.commit, dirty=args.dirty, image=args.image)
     except ValueError as error:
         print(f"lab.skill_backward: {error}", file=sys.stderr)
