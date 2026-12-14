@@ -1,6 +1,6 @@
 # LAB-009: rung 6 memory/planner on E3 and A10 planning cost
 
-2026-12-14, Ryzen 3700X WSL2 container `python:3.13.18-slim` only (no Wyse), `val` split. **NOISY PILOT**: shared container, not a quiet window; the orchestrator reruns the one-step clean-tree idle command (with git-status failure abort) in [a10-val-manifest.txt](lab-009/a10-val-manifest.txt), which writes the manifest into `docs/results/lab-009/` with full E3+A10 result tables and checksums. Pilot checksums `2dc9bddb...` (A10), `ea99d84d...` (E3). Deterministic agents, no seed matrix (`random0` fixed seed 0 is only a floor). Not citable until the clean rerun; raw JSON stays outside Git.
+2026-12-14, Ryzen 3700X WSL2 container `python:3.13.18-slim` only (no Wyse), `val` split. A clean-tree run on an otherwise idle machine is recorded in [the manifest](lab-009/a10-val-manifest.txt) (commit `d47c6d3`, kept in the pull request history): **cite CPU and memory figures from the manifest**. The timing columns in the tables below are from the earlier noisy pilot on a loaded machine and are kept only to show the shape.
 
 ## Rung 6 on E3 (50 val episodes per cell)
 
@@ -104,5 +104,5 @@ Planning overhead is only planner search/state plus private map (16/256 KiB, 1/1
 ## Research validity (after)
 
 - Supports only parity/cost and the measured node-budget scaling on `val`: A* reaches full success at lower budget than bounded BFS on 128-4096; budget exhaustion and real stale-plan invalidation/replan were executed on all sizes.
-- Limits: E3 is saturated and controls weak (no capability or architecture comparison; implication withdrawn); synthetic corridor maps share one template; timings are a noisy pilot and must be replaced by the clean idle rerun; full-world cost not measured.
+- Limits: E3 is saturated and controls weak (no capability or architecture comparison; implication withdrawn); synthetic corridor maps share one template; the table timings are a noisy pilot and the clean figures are in the manifest; full-world cost not measured.
 - Unresolved risks in #34: stronger limited-memory control, hierarchical planner, dynamic obstacles, process RSS separation; next discriminating test is the clean rerun plus those controls on `val`.
