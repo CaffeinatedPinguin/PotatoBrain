@@ -223,6 +223,14 @@ gaps. `lab.trace_adapters` wraps I0 and E3a/grid agents from outside without cha
 the small fixtures in `lab/tests/fixtures/trace/`. See
 [observation-contract.md](../docs/architecture/observation-contract.md).
 
+## Event Recorder pilot (OBS-002)
+
+`lab.recorder.EventRecorder` adds a bounded non-blocking queue and one writer to the v1 contract:
+append/chunk-flushed JSON Lines, live snapshots, explicit `unavailable` gap markers,
+`complete=false` after loss, duplicate `eid`, out-of-order rejection, partial-tail restart and
+strict `replay`. Rerun timings: `python -m lab.recorder_bench --pilot`; see
+[screening-obs002.md](../docs/experiments/screening-obs002.md).
+
 ## Manifest
 
 The output JSON has exactly these fields: `commit`, `dirty`, `image`, `experiment`, `python`,
