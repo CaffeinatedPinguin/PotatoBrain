@@ -39,6 +39,7 @@
 | [results/skill/s6-transfer-val-manifest.txt](results/skill/s6-transfer-val-manifest.txt) | S6 transfer `val` run: commit, image, command, seeds (no archive) |
 | [experiments/screening-s5-dependencies.md](experiments/screening-s5-dependencies.md) | S5 screening: a shared resource, skill order and planning (not citable) |
 | [results/skill/s5-dependencies-val-manifest.txt](results/skill/s5-dependencies-val-manifest.txt) | S5 dependency `val` runs: commit, image, commands, seeds (no archive) |
+| [results/skill/p1b-thinking-val-manifest.txt](results/skill/p1b-thinking-val-manifest.txt) | p1b thinking `val` grid: commit, image, command, seeds (no archive) |
 | [results/lab-007-grid-controls.md](results/lab-007-grid-controls.md) | grid environments, controls, EXP-004 and EXP-005 |
 | [results/lab-005-rl-pilot.md](results/lab-005-rl-pilot.md) | RL training cost pilot |
 | [results/lab-005-rl-exp002.md](results/lab-005-rl-exp002.md) | EXP-002: RL from random weights on E1 |

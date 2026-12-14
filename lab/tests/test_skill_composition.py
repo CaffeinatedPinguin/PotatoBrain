@@ -3,12 +3,14 @@
 import unittest
 
 from lab import skill_eval
-from lab.skill import BITS, OPS, composition_ops, composition_roles, composition_world, items
+from lab.skill import (BITS, OPS, composition_ops, composition_roles, composition_world,
+                       detour_world, items)
 from lab.skill_agents import ModelAgent, OneStepAgent
 from lab.skill_tasks import (COMPOSITION_DEPTHS, COMPOSITION_OPEN_DEPTHS,
                              all_shortest_paths_detour, composition_open_tasks,
                              composition_practice, composition_practice_items, composition_tasks,
-                             shortest_paths)
+                             detour_tasks, shortest_paths)
+from lab.skill_thinking import Rules, Thinker, UNLIMITED
 
 
 def _composed(roles):
@@ -153,6 +155,75 @@ class CompositionEvaluatorTest(unittest.TestCase):
         self.assertEqual(set(report["task_checks"]), {"4", "8"})
         with self.assertRaises(ValueError):
             skill_eval.evaluate("val", 1, 1, [2], [0], ["random"], variant="composition")
+
+
+def _flip(item, bit):
+    return item[:bit] + (1 - item[bit],) + item[bit + 1:]
+
+
+class ThinkingGridTest(unittest.TestCase):
+    """p1b: one-shot and resumable search share plan execution; wait cannot find with small B."""
+
+    @staticmethod
+    def _detour():
+        for index in range(30):
+            tasks = detour_tasks("val", index, 8, 1)
+            if tasks:
+                return detour_world("val", index, 8), tasks[0]
+        raise AssertionError("no detour task")
+
+    def test_oneshot_and_resumable_execute_the_plan_identically(self):
+        env, task = self._detour()
+        reference = None
+        for mode in ("oneshot_wait", "oneshot_explore", "resume_wait", "resume_explore"):
+            thinker, item, actions = Thinker(Rules(env), UNLIMITED, mode), task.start, []
+            for _ in range(32):
+                if item == task.goal:
+                    break
+                op = thinker.decide(item, task.goal)
+                self.assertIsNotNone(op)
+                actions.append(op)
+                item = env.apply(item, op)
+            self.assertEqual(item, task.goal)
+            self.assertEqual(len(actions), 8)
+            self.assertEqual(thinker.restarts, 0)
+            reference = actions if reference is None else reference
+            self.assertEqual(actions, reference)
+
+    def test_oneshot_wait_with_small_budget_never_finds(self):
+        env, task = self._detour()
+        thinker, item = Thinker(Rules(env), 4, "oneshot_wait"), task.start
+        for _ in range(24):
+            self.assertIsNone(thinker.decide(item, task.goal))
+            self.assertLessEqual(thinker.last_nodes, 4)
+            self.assertEqual(item, task.start)
+        self.assertEqual(thinker.plan, ())
+
+    def test_plan_invalidation_is_shared(self):
+        env, task = self._detour()
+        targets = sorted({rule.target for rule in env.rules})
+        reference = None
+        for mode in ("oneshot_wait", "oneshot_explore", "resume_wait", "resume_explore"):
+            thinker = Thinker(Rules(env), UNLIMITED, mode)
+            current = env.apply(task.start, thinker.decide(task.start, task.goal))
+            candidates = []
+            for bit in targets:
+                changed = _flip(current, bit)
+                if shortest_paths(env, changed, task.goal):
+                    candidates.append(changed)
+            self.assertTrue(candidates)
+            item, actions = candidates[0], []
+            for _ in range(32):
+                if item == task.goal:
+                    break
+                op = thinker.decide(item, task.goal)
+                self.assertIsNotNone(op)
+                actions.append(op)
+                item = env.apply(item, op)
+            self.assertEqual(item, task.goal)
+            self.assertEqual(thinker.restarts, 1)
+            reference = actions if reference is None else reference
+            self.assertEqual(actions, reference)
 
 
 if __name__ == "__main__":

@@ -5,6 +5,10 @@ expanded nodes and explores when no plan exists; ``resume`` keeps one BFS queue,
 per tick and waits until a plan is found, then executes it; ``full`` runs BFS without a
 per-decision limit (the 8-bit space caps it) and stops at the first plan. A world event flips one
 targeted bit per tick, with the same draw for every variant.
+
+p1b adds a 2×2 grid: ``oneshot_*`` restarts the BFS from zero every tick and ``resume_*`` keeps the
+queue; ``*_wait`` does nothing without a plan and ``*_explore`` takes the existing exploratory
+action. All four execute a found plan through the same code path as ``resume``.
 """
 
 from __future__ import annotations
@@ -24,7 +28,10 @@ from lab.skill_agents import ModelAgent
 from lab.skill_tasks import composition_practice, composition_tasks, detour_tasks, practice
 
 BUDGETS, PROBABILITIES = (4, 16, 64), (0.0, 1 / 16, 1 / 4)
-VARIANTS, FAMILIES = ("limit", "resume", "full"), ("composition", "detour")
+REFERENCES, GRID = ("limit", "resume", "full"), (
+    "oneshot_wait", "oneshot_explore", "resume_wait", "resume_explore")
+VARIANTS, FAMILIES = REFERENCES, ("composition", "detour")
+MODES = REFERENCES + GRID
 UNLIMITED, DEPTH, TICKS, PRACTICE = 256, 8, 96, 96  # 256 = no decision limit, not a per-tick scan
 
 
@@ -65,9 +72,11 @@ class Searcher:
 
 
 class Thinker:
-    """The three variants; ``limit`` and ``full`` act every tick, ``resume`` may wait."""
+    """The p1 references and the p1b grid; a found plan is always executed the same way."""
 
     def __init__(self, model, budget: int, mode: str, seed: int = 0):
+        if mode not in MODES:
+            raise ValueError(f"unknown mode {mode!r}")
         self.model, self.budget, self.mode = model, budget, mode
         self.rng, self.search, self.plan, self.expected = random.Random(seed), None, (), None
         self.last_nodes = self.restarts = 0
@@ -84,27 +93,31 @@ class Thinker:
             self.search = None
         return op
 
+    def _explore(self, item: Item) -> int:
+        untried = [op for op in range(OPS) if (item, op) not in getattr(self.model, "tried", ())]
+        return self.rng.choice(untried or list(range(OPS)))
+
     def decide(self, item: Item, goal: Item) -> int | None:
         self.last_nodes = 0
-        if self.mode != "resume":
-            self.search = Searcher(self.model, item, goal)
-            self.search.step(self.budget)
-            self.last_nodes = self.search.last_nodes
-            if self.search.plan:
-                return self.search.plan[0]
-            untried = [op for op in range(OPS) if (item, op) not in getattr(self.model, "tried", ())]
-            return self.rng.choice(untried or list(range(OPS)))
+        if self.mode in ("limit", "full"):
+            search = Searcher(self.model, item, goal)
+            search.step(UNLIMITED if self.mode == "full" else self.budget)
+            self.last_nodes = search.last_nodes
+            return search.plan[0] if search.plan else self._explore(item)
         if self.plan:
             if item != self.expected:
                 self._restart(item, goal)
             else:
                 return self._act(item)
-        if self.search is None or self.search.root != item:
-            self._restart(item, goal)
+        if self.mode.startswith("resume"):
+            if self.search is None or self.search.root != item:
+                self._restart(item, goal)
+        else:
+            self.search = Searcher(self.model, item, goal)  # one-shot: no tree to keep
         self.search.step(self.budget)
         self.last_nodes = self.search.last_nodes
         if self.search.plan is None:
-            return None
+            return self._explore(item) if self.mode.endswith("explore") else None
         self.plan, self.expected = self.search.plan, item
         return self._act(item)
 
@@ -132,7 +145,7 @@ def _play(env, task, thinker, probability: float, draws, ticks: int):
     item, nodes, cpu_ns = task.start, [], 0
     for tick in range(ticks):
         if item == task.goal:
-            return True, tick, nodes, cpu_ns
+            return True, tick, nodes, cpu_ns, thinker.restarts
         started = time.process_time_ns()
         op = thinker.decide(item, task.goal)
         cpu_ns += time.process_time_ns() - started
@@ -142,16 +155,21 @@ def _play(env, task, thinker, probability: float, draws, ticks: int):
         chance, bit = draws[tick]
         if chance < probability:
             item = item[:bit] + (1 - item[bit],) + item[bit + 1:]
-    return item == task.goal, ticks, nodes, cpu_ns
+    return item == task.goal, ticks, nodes, cpu_ns, thinker.restarts
 
 
 def evaluate(split: str = "val", worlds: int = 30, count: int = 1, seeds=(0, 1, 2),
              ticks: int = TICKS, probabilities=PROBABILITIES, family: str = "detour",
-             commit="local", dirty="yes", image="python:3.13.18-slim") -> dict:
+             commit="local", dirty="yes", image="python:3.13.18-slim",
+             variants=VARIANTS, budgets=BUDGETS) -> dict:
     if split != "val":
         raise ValueError("only val is allowed; the screening does not use train or test")
     if family not in FAMILIES:
         raise ValueError("family must be composition or detour")
+    if not variants or any(variant not in MODES for variant in variants):
+        raise ValueError("unknown variant")
+    if not budgets or any(budget < 1 for budget in budgets):
+        raise ValueError("budgets must be positive")
     make_tasks = composition_tasks if family == "composition" else detour_tasks
     envs = {w: (composition_world(split, w) if family == "composition"
                 else detour_world(split, w, DEPTH)) for w in range(worlds)}
@@ -167,15 +185,15 @@ def evaluate(split: str = "val", worlds: int = 30, count: int = 1, seeds=(0, 1, 
     rows = []
     for kind in ("ideal", "learned"):
         for probability in probabilities:
-            for variant in VARIANTS:
-                for budget in (BUDGETS if variant != "full" else (UNLIMITED,)):
+            for variant in variants:
+                for budget in ((UNLIMITED,) if variant == "full" else budgets):
                     for seed in seeds:
                         tasks = solved = ticks_solved = ticks_max = 0
-                        nodes = ticks_count = nodes_max = cpu_ns = 0
+                        nodes = ticks_count = nodes_max = cpu_ns = restarts = 0
                         for w, pos, task in jobs:
                             thinker = Thinker(models[(kind, seed, w)], budget, variant, seed)
-                            hit, used, node_list, cpu = _play(envs[w], task, thinker,
-                                                              probability, draws[(w, pos)], ticks)
+                            hit, used, node_list, cpu, restarts_task = _play(
+                                envs[w], task, thinker, probability, draws[(w, pos)], ticks)
                             tasks += 1
                             solved += hit
                             ticks_solved += used if hit else 0
@@ -184,19 +202,20 @@ def evaluate(split: str = "val", worlds: int = 30, count: int = 1, seeds=(0, 1, 
                             ticks_count += len(node_list)
                             nodes_max = max(nodes_max, max(node_list, default=0))
                             cpu_ns += cpu
+                            restarts += restarts_task
                         rows.append({
                             "knowledge": kind, "p": probability, "variant": variant,
                             "budget": budget, "seed": seed, "tasks": tasks, "solved": solved,
                             "ticks_solved": ticks_solved, "ticks_max": ticks_max,
                             "nodes": nodes, "ticks": ticks_count, "nodes_max": nodes_max,
-                            "cpu_ns": cpu_ns})
+                            "cpu_ns": cpu_ns, "restarts": restarts})
     summary = {}
     for row in rows:
         key = row["knowledge"], row["p"], row["variant"], row["budget"]
         cell = summary.setdefault(key, {name: 0 for name in
                                         ("tasks", "solved", "ticks_solved", "ticks_max",
-                                         "nodes", "ticks", "nodes_max", "cpu_ns")})
-        for name in ("tasks", "solved", "ticks_solved", "nodes", "ticks", "cpu_ns"):
+                                         "nodes", "ticks", "nodes_max", "cpu_ns", "restarts")})
+        for name in ("tasks", "solved", "ticks_solved", "nodes", "ticks", "cpu_ns", "restarts"):
             cell[name] += row[name]
         cell["ticks_max"] = max(cell["ticks_max"], row["ticks_max"])
         cell["nodes_max"] = max(cell["nodes_max"], row["nodes_max"])
@@ -212,10 +231,12 @@ def evaluate(split: str = "val", worlds: int = 30, count: int = 1, seeds=(0, 1, 
             "nodes_max_per_tick": cell["nodes_max"],
             "nodes_per_task": cell["nodes"] / cell["tasks"],
             "cpu_us_per_tick": cell["cpu_ns"] / cell["ticks"] / 1000.0,
-            "cpu_us_per_task": cell["cpu_ns"] / cell["tasks"] / 1000.0})
+            "cpu_us_per_task": cell["cpu_ns"] / cell["tasks"] / 1000.0,
+            "restarts_per_task": cell["restarts"] / cell["tasks"]})
     return {"split": split, "worlds": worlds, "tasks_per_world": count, "depth": DEPTH,
             "family": family, "ticks": ticks, "practice": PRACTICE, "seeds": list(seeds),
-            "budgets": list(BUDGETS), "probabilities": list(probabilities),
+            "budgets": list(budgets), "probabilities": list(probabilities),
+            "variants": list(variants),
             "worlds_without_tasks": sum(not generated[w] for w in generated),
             "manifest": {"commit": commit, "dirty": dirty, "image": image,
                          "python": platform.python_version()},
@@ -230,6 +251,9 @@ def _parser():
     parser.add_argument("--tasks", type=int, default=1)
     parser.add_argument("--seeds", default="0,1,2")
     parser.add_argument("--ticks", type=int, default=TICKS)
+    parser.add_argument("--variants", default=",".join(VARIANTS))
+    parser.add_argument("--budgets", default=",".join(str(budget) for budget in BUDGETS))
+    parser.add_argument("--probabilities", default=",".join(str(p) for p in PROBABILITIES))
     parser.add_argument("--commit", default="local")
     parser.add_argument("--dirty", default="yes")
     parser.add_argument("--image", default="python:3.13.18-slim")
@@ -241,9 +265,13 @@ def main(argv=None) -> int:
     args = _parser().parse_args(argv)
     try:
         seeds = [int(part) for part in args.seeds.split(",") if part.strip()]
+        variants = [part for part in args.variants.split(",") if part.strip()]
+        budgets = [int(part) for part in args.budgets.split(",") if part.strip()]
+        probabilities = [float(part) for part in args.probabilities.split(",") if part.strip()]
         report = evaluate(args.split, args.worlds, args.tasks, seeds, args.ticks,
-                          family=args.family, commit=args.commit, dirty=args.dirty,
-                          image=args.image)
+                          probabilities, family=args.family, commit=args.commit,
+                          dirty=args.dirty, image=args.image, variants=variants,
+                          budgets=budgets)
     except ValueError as error:
         print(f"lab.skill_thinking: {error}", file=sys.stderr)
         return 2

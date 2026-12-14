@@ -119,3 +119,136 @@ draws and tick limit, and compare at equal nodes per task: the realized averages
 matched through B alone, because `resume` expands nothing while it executes a plan. Count restarts, so
 a remaining difference is attributed to tree loss. Limitation today: `resume` has no fallback action;
 when its queue is exhausted without a plan it waits until the tick limit.
+
+## p1b: what resuming itself buys (one-shot vs resumable × wait vs explore)
+
+`val` extension of p1, not citable: same world (`detour_world(split, index, 8)`), 15 verified tasks,
+96 practice pairs, precomputed event draw, seeds, budgets and 96-tick limit. Two probabilities,
+p=0 and 1/4, the fixed and the changing endpoint; p=1/16 is not run (p1 reports it only for `limit`,
+`resume` and `full`). Raw JSON: `lab/runs/p1b-thinking-val.json`; command:
+[p1b manifest](../results/skill/p1b-thinking-val-manifest.txt). The question is what resuming adds
+when executing a remembered plan is identical. Two factors, one at a time:
+
+- search persistence: `oneshot_*` starts a fresh BFS every tick with `B` nodes and throws the tree
+  away; `resume_*` keeps one queue and spends `B` nodes per tick;
+- fallback: `*_wait` returns no action (the tick and the world event still happen); `*_explore`
+  takes the existing exploratory action of `limit` (a random untried operation).
+
+The cells are `oneshot_wait`, `oneshot_explore`, `resume_wait`, `resume_explore`; `resume_wait` is
+the p1 `resume`. A found plan is executed through the same path in every cell: take the first
+operation, compare the next item with the expected result, and on a mismatch discard and restart from
+the current item. `limit` (fresh search every tick, no plan held) and `full` (256-node BFS) are the
+p1 references. Restarts count a retained plan/tree discarded on a root/expected mismatch, not a
+one-shot's planned fresh search.
+
+Consequences written before the run:
+
+- `oneshot_wait` with `B` below the one-tick BFS cost re-expands the same prefix and, at p=0, never
+  finds a plan: B=4 is 0 by construction. A pilot left B=4/16 at 0 at p=0, so B=64 was added as the
+  smallest measured one-tick budget (~23 expansions); that is the crossover, not a repeat. At p=1/4
+  the event can move the item into range, so those cells are luck, not resumption.
+- `resume_explore` pays a restart whenever its exploration action changes the item; `resume_wait`
+  keeps the tree only while the item is unchanged, and a world event changes it too.
+- At `B=64` one tick reaches the first plan, so `oneshot_*` and `resume_*` should coincide; that is
+  a consistency check, not a ranking. B=16 repeats the B=4 pattern at a larger budget.
+
+P1c is not built here for scope, not because it is worthless. P1c-search would keep the retained
+tree while the agent takes actions the model predicts to be no-ops, re-rooting it on the new state if
+an action changes it; it needs no learning during the test. P1c-learn would also need `_play` to call
+`observe` and the model to update from those observations. This screening builds neither: the first
+is a new re-rooting variant, the second needs online learning in `_play`.
+
+### Research validity (before)
+
+| # | Answer |
+|---|---|
+| 0 | Information value: separate resumability from the fallback policy and from plan execution (which is shared by construction). If `oneshot_wait` and `resume_wait` differ at B=4 while `oneshot_*` and `resume_*` coincide at B=64, p1's advantage comes from keeping the tree across ticks. Four variants and the two references at two probabilities, three budgets, 30 worlds and three seeds stay within a 20 min CPU limit (p1 used 15 min). |
+| 1 | It would support "on detour depth 8, with this model and 96 practice pairs, variant X solves Y at cost C at p, and its restarts are R"; not a mechanism, general intelligence, `test` performance or an architecture ranking. |
+| 2 | Starts are outside practice, the chain is forced and starts one draw; a random fallback can still hit the goal (that is why `limit` is reported) and external events can carry `oneshot_wait` closer at p>0, so the p>0 floor is a lower bound, not pure resumption. The ideal control separates search from model error; the shared plan execution is asserted by a test, not assumed. |
+| 3 | Controls: ideal rules, `full` (256-node BFS), and `limit` (the p1 one-shot reference). The exploratory action is exactly the existing one, so the fallback factor changes nothing else. |
+| 4 | B=4 is the discriminating budget; B=16 repeats the pattern, and B=64 is the crossover where one tick reaches the first plan (~23 expansions), a consistency check. `oneshot_wait` B=4 at p=0 is a floor by construction, reported as such, not as evidence against one-shot search; p=1/4 shows the event can lift that floor. |
+| 5 | Same cap `B`, tasks, event draws, tick limit, action set and (for learned) the same model and practice for every variant; `resume_wait` is the unchanged p1 `resume`. Ideal differs in knowledge, so it is a control, not a fair competitor. CPU, nodes and ticks are reported separately. |
+| 6 | Held out: 15 world instances and starts outside practice; one family and one depth. Only `val`; no `test`, no new family. |
+| 7 | Per-seed rows are in the run JSON; the table aggregates 45 task-runs per cell. Failures are explicit at the fixed 96-tick limit; no learning curves and no timeouts. Restarts are reported per task. |
+| 8 | Not a resident and no episode resets. It shows the tick cost of waiting/acting and the act CPU per tick; it says nothing about retention, other skills or a lifelong budget. |
+| 9 | Next: if resuming wins only because it waits, the smallest follow-up is a matched realized search budget at p=0; if `resume_explore` loses to `resume_wait` at p=1/4, the cost is tree loss on acting, which a re-rooting or revalidation change would have to remove. If the grid is flat at B=64, further work on the search mode has no information value in this world. |
+
+### Results on `val` (learned; 45 task-runs per cell)
+
+The ideal control reproduces the solved-rate grid (`oneshot_wait` 0.000/0.000/1.000 and `resume_wait`
+1.000 at B=4/16/64, p=0); the learned model is shown because its cost is the one paid. Restarts count
+a retained tree lost on a root/expected mismatch and are shown for `resume_*` only:
+`oneshot_*` counts only a lost plan, not a tree rebuilt each tick, so its column is `–`.
+
+| p | B | one-shot wait | one-shot explore | resumable wait | resumable explore |
+|---|---|---|---|---|---|
+| 0 | 4 | 0.000 | 0.289 | 1.000 | 1.000 |
+| 0 | 16 | 0.000 | 0.556 | 1.000 | 1.000 |
+| 0 | 64 | 1.000 | 1.000 | 1.000 | 1.000 |
+| 1/4 | 4 | 0.600 | 0.911 | 1.000 | 1.000 |
+| 1/4 | 16 | 1.000 | 1.000 | 1.000 | 1.000 |
+| 1/4 | 64 | 1.000 | 1.000 | 1.000 | 1.000 |
+
+Costs at the discriminating budget B=4 (ticks are solved tasks only, waiting included; nodes are
+expanded states; CPU is think time per task):
+
+| p | variant | B | solved | ticks mean/max | nodes/task | CPU/task µs | restarts/task (resume) |
+|---|---|---|---|---|---|---|---|
+| 0 | oneshot_wait | 4 | 0.000 | - | 384.0 | 12238.6 | – |
+| 0 | oneshot_explore | 4 | 0.289 | 70.8 / 94 | 353.5 | 14423.1 | – |
+| 0 | resume_wait | 4 | 1.000 | 13.1 / 14 | 22.8 | 799.0 | 0.00 |
+| 0 | resume_explore | 4 | 1.000 | 17.7 / 51 | 43.2 | 1260.2 | 2.09 |
+| 0 | limit | 4 | 0.289 | 70.8 / 94 | 353.8 | 10782.0 | – |
+| 0 | full | 256 | 1.000 | 8.0 / 8 | 130.5 | 3591.0 | – |
+| 1/4 | oneshot_wait | 4 | 0.600 | 48.1 / 88 | 266.5 | 9004.9 | – |
+| 1/4 | oneshot_explore | 4 | 0.911 | 36.5 / 94 | 162.0 | 4633.9 | – |
+| 1/4 | resume_wait | 4 | 1.000 | 21.3 / 46 | 62.7 | 2177.6 | 4.47 |
+| 1/4 | resume_explore | 4 | 1.000 | 23.4 / 57 | 79.2 | 2959.4 | 10.16 |
+| 1/4 | limit | 4 | 0.911 | 36.5 / 94 | 162.6 | 5192.5 | – |
+| 1/4 | full | 256 | 1.000 | 8.7 / 11 | 135.9 | 3737.0 | – |
+
+At B=16 the split repeats: p=0 `oneshot_wait` stays 0.000 while `resume_wait` solves 1.000 in 9.0
+ticks and 22.8 nodes/task; p=1/4 `oneshot_wait` reaches 1.000 at 27.5 ticks mean (91 max) and 378.1
+nodes/task. At B=64 every grid cell is 1.000 (22.8 nodes/task at p=0, 43.4 at p=1/4), against
+130.5/135.9 nodes for `limit`/`full`.
+
+### What p1b shows and what it does not
+
+- **Resuming, not plan execution.** With the same fallback, a fresh B-node search from zero cannot
+  reach the depth-8 goal at B=4 or B=16: p=0 `oneshot_wait` is 0.000 against 1.000 for `resume_wait`,
+  and `oneshot_explore` is 0.289/0.556 against 1.000 for `resume_explore`. At B=64 both are 1.000.
+  The test asserts that all four take the same eight actions on a task and end at the goal, so the
+  p1 win at small B is the tree kept across ticks, not the execution of a remembered plan.
+- **Waiting vs exploring depends on the search.** With resuming, waiting is the cheaper fallback in
+  a fixed world: p=0 B=4 13.1 ticks, 22.8 nodes/task and 0 restarts against 17.7 ticks, 43.2 nodes
+  and 2.09 restarts for exploration; both solve 1.000. Under events it is not free (4.47 restarts at
+  p=1/4), and exploration doubles that to 10.16 and adds 26 % nodes (79.2 against 62.7), yet still
+  solves 1.000. With one-shot search the order reverses: waiting never finds at p=0 (0.000) while
+  exploration finds 0.289 at B=4 and 0.556 at B=16, because a fresh search has no tree to protect
+  and only an action can move the item into its range.
+- **The event can replace resuming by luck.** `oneshot_wait` B=4/16 is 0.000 at p=0 and 0.600/1.000
+  at p=1/4; at B=16 it pays 27.5 ticks mean (91 max) and 378.1 nodes/task. The p>0 floor is a lower
+  bound produced by the shared event draw, not evidence that one-shot search resumes anything.
+- **Holding a plan is a separate saving.** `limit` and `full` re-search every tick and cost 130.5 /
+  135.9 nodes/task, while the B=64 grid holds the plan after finding it (full is the 256-node
+  reference and has no B=64 cell) and costs 22.8 / 43.4. At B=4/16 `oneshot_explore` is almost
+  identical to `limit` (353.5 vs 353.8 nodes/task at B=4, p=0) because it seldom finds a plan to
+  hold; the saving appears only once the per-tick budget reaches the first plan.
+- **Cost.** The cheapest successful small-budget cell is `resume_wait`: 799 µs/task at p=0 and
+  2178 µs at p=1/4, against 3591/3737 for `full` and 14423/4634 for `oneshot_explore` B=4. CPU
+  roughly follows nodes/task; exact microseconds are noisy between runs.
+- **Not shown.** One family, one depth, 15 tasks, 96 practice pairs, `val` only, no `test`; not a
+  mechanism, general intelligence or ranking. The ideal control is not a fair competitor; the
+  aggregate hides the per-seed spread (rows are in the JSON). P1c-search and P1c-learn are both out
+  of this task's scope: the first needs a re-rooting variant, the second online learning in `_play`.
+- **Decision.** Keep resumable search for a small per-tick budget; one-shot search is viable only
+  when one tick covers the first plan (B=64 here) or when external change or exploration moves the
+  item. Waiting is the cheaper fallback for resumable search at both probabilities, but it loses its
+  tree to events; exploration only pays for one-shot search. P1c-search and P1c-learn remain open,
+  not rejected: the first needs a re-rooting variant, the second online learning during the test.
+
+### Next for p1b
+
+Match the realized search budget at p=0 (`limit` B=2 against `resume` B=4) to separate resumability
+from the larger effective search, then test P1c-search (re-rooting) before P1c-learn (observations
+during the test).
