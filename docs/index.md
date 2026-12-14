@@ -31,6 +31,8 @@
 | [experiments/screening-s3-composition.md](experiments/screening-s3-composition.md) | S3 screening on two-chain composition (not citable) |
 | [experiments/screening-s4-planning.md](experiments/screening-s4-planning.md) | S4 screening: planning against one-step selection on the same model (not citable) |
 | [results/skill/s4-planning-val-manifest.txt](results/skill/s4-planning-val-manifest.txt) | S4 planning `val` runs: commit, image, commands, seeds (no archive) |
+| [experiments/screening-s6-transfer.md](experiments/screening-s6-transfer.md) | S6 screening on transfer between partially shared worlds (not citable) |
+| [results/skill/s6-transfer-val-manifest.txt](results/skill/s6-transfer-val-manifest.txt) | S6 transfer `val` run: commit, image, command, seeds (no archive) |
 | [experiments/screening-s5-dependencies.md](experiments/screening-s5-dependencies.md) | S5 screening: a shared resource, skill order and planning (not citable) |
 | [results/skill/s5-dependencies-val-manifest.txt](results/skill/s5-dependencies-val-manifest.txt) | S5 dependency `val` runs: commit, image, commands, seeds (no archive) |
 | [results/lab-007-grid-controls.md](results/lab-007-grid-controls.md) | grid environments, controls, EXP-004 and EXP-005 |
