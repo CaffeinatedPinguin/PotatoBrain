@@ -161,6 +161,10 @@ class SFI0Agent(I0Agent):
         self.sf_policy, self.sf_weights = list(policy), weights
         return self.sf_policy
 
+    def decide(self, item, goal):
+        self.sf_last_tick_nodes = 0
+        return super().decide(item, goal)
+
     def _before_search(self, budget):
         if self.sf_job is None:
             self.sf_last_tick_nodes = 0

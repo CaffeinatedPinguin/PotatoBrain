@@ -180,3 +180,96 @@ tables, policies and actions.
 | 4-5 | Ceiling 0.9933 unsaturated but near strong controls 0.9800; fixed/need controls 0.485-0.531; no superiority claim on tied cells. Experiences/replays/model updates/table updates/revaluations/cells/bytes/prep/solve/revalue/act CPU and nodes/RSS separated; initial vs on-change revalue split; oracle pays 0 experiences. |
 | 6-7 | `val` worlds 0-9, seeds 0-2, hidden weight change and changed-rule update; per-world/per-seed data in JSON; all runs complete; timings not citable and RSS shared-process. |
 | 8-9 | Lifelong single-stream needs phase with no resets and explicit cost; limits: not a full I0 task stream, no latent feature discovery, needs PlanCache budget unenforced. Next smallest test is a harder unsaturated needs task where the simple weighted_plan deadline rule fails; otherwise stop SF-I0 score work and keep the resumable/update/save pieces. |
+
+## after merge (#134 + main/#114)
+
+Rerun of the same `val` command/settings (10 worlds, seeds 0-2, practice 96, 120 ticks,
+`MAX_LEVEL=3`, `BUDGET=16`, `change_jitter=20`, hidden priority change, `test` refused) after
+merging #134 with main (#114 shared budget/prediction verification), in the read-only fast-gate
+container on shared load (`--network none`, JSON produced and parsed in-container via a small
+script from `lab.skill_sf_i0.evaluate`; raw JSON not persisted; timings not citable). New
+deterministic-export hash: `08c9a04443c17a68a756dacb8831986223f6f3578a3e1737d724746d8dfa0592`
+(old `e021581fbe01732da485854765da9cd9ea6405ff82b41ae8e1989119aa92011d`). Budget assumption
+changed: `skill_i0._needs_phase` now caps source-arm needs planning to the same per-tick budget as
+the SF job (`path_nodes + sf_nodes <= BUDGET`), so both `nodes_max_per_tick` and
+`combined_nodes_max_per_tick` stay at or below 16 for every arm (old 17.0-17.9 over budget),
+and on I0 decision ticks `SFI0Agent._before_search` spends from the remaining `_tick_nodes`
+budget shared with #114 prediction verification.
+
+### Research validity (before)
+
+| # | Answer |
+|---|---|
+| 0-1 | Information value: verify the merge preserves both #114 and #134 semantics and measure any change from the new shared needs cap; cheap rerun of a registered `val` screen. Claim limited to these rates/costs on this N1 needs `val` toy task; no new capability, `test`, full I0 stream or superiority over `weighted_plan`. |
+| 2-3 | Same observation-only residents, no oracle in residents; marked privileged `oracle`; `test` refused; same strong controls (fixed, weighted_plan, need0, need1, replan, stale/refreshed update, feature-extension controls). |
+| 4-5 | Same worlds/seeds/task/practice/action set/ticks/change tick/budget; experiences, replays, updates, cells, bytes, prep/solve/revalue/act CPU and nodes reported separately; near-ceiling tied arms are inconclusive, differences >= 0.2 needed for a claim. |
+| 6-9 | Held out: 10 `val` worlds, seeds 0-2, hidden weight change and changed-rule update; no `test` or new family. Per-seed rows below; timings not citable; next test unchanged (harder unsaturated needs task if score work continues). |
+
+### Results on `val` after merge (medians over seeds 0-2 of per-seed means over 10 worlds)
+
+| arm | score | alive | exp | updates | shared_updates | revalue_cells | memory_cells | state_bytes | prep_cpu_us | solve_cpu_us | revalue_cpu_us | initial_revalue_us | act_cpu_us | nodes max/tick | combined nodes/tick |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| sf_i0 | 0.9792 | 0.0183 | 96 | 4096 | 49152 | 8192 | 53248 | 607871 | 181255.8 | 50617.9 | 10207.5 | 11084.3 | 3751.2 | 12.0 | 12.0 |
+| fixed | 0.5092 | 0.0675 | 96 | 0 | 0 | 0 | 0 | 0 | 0.0 | 0.0 | 0.0 | 0.0 | 3426.4 | 12.1 | 12.1 |
+| weighted_plan | 0.9792 | 0.0183 | 96 | 0 | 0 | 0 | 0 | 0 | 0.0 | 0.0 | 0.0 | 0.0 | 3890.8 | 12.0 | 12.0 |
+| need0 | 0.4842 | 0.0167 | 96 | 0 | 0 | 0 | 0 | 0 | 0.0 | 0.0 | 0.0 | 0.0 | 2932.0 | 11.5 | 11.5 |
+| need1 | 0.5308 | 0.0167 | 96 | 0 | 0 | 0 | 0 | 0 | 0.0 | 0.0 | 0.0 | 0.0 | 3184.4 | 11.2 | 11.2 |
+| replan | 0.9792 | 0.0192 | 96 | 0 | 0 | 251904 | 491520 | 0 | 181255.8 | 113133.5 | 58834.0 | 0.0 | 3870.0 | 12.0 | 12.0 |
+| oracle (ceiling) | 0.9925 | 0.0192 | 0 | 491520 | 0 | 0 | 491520 | 0 | 0.0 | 90380.2 | 0.0 | 0.0 | 2436.6 | 11.8 | 11.8 |
+
+`model_cpu_us` is 4639.5 non-oracle; `peak_rss_kib` 387000 shared-process (not per arm);
+`sf_i0` fallback ticks 0, weight changes 1, failures 2.2, refills 59.5, unknown 0.0; fixed
+failures 58.9, refills 59.6; need1 unknown 0.1. Calibration: `sf_i0` vs fixed +0.4700, need0
++0.4950, need1 +0.4483 (all clear 0.2); vs weighted_plan 0.0000, replan 0.0000, oracle -0.0133
+(all < 0.2, inconclusive; oracle 0.9925 < 1). Versus the stored pre-merge numbers every score
+difference is <= 0.00083 (sf_i0/weighted_plan/replan .9800 -> .9792; fixed .5092 unchanged to
+rounding; need0 .4850 -> .4842; need1 .5308 unchanged; oracle .9933 -> .9925) and therefore
+inconclusive; the qualitative ranking and all gaps > 0.2 are unchanged. The small shift,
+including the oracle arm, follows from the new shared-budget needs planning.
+
+Per-seed rows after merge (means over 10 worlds):
+
+| arm / seed | score | alive | updates | shared_updates | memory_cells | solve_cpu_us | revalue_cpu_us | initial_revalue_us | act_cpu_us | nodes max / combined |
+|---|---|---|---|---|---|---|---|---|---|---|
+| sf_i0 0 | 0.9792 | 0.0192 | 4096 | 49152 | 53248 | 50617.9 | 10305.7 | 10950.6 | 3711.4 | 12.0 / 12.0 |
+| sf_i0 1 | 0.9783 | 0.0183 | 4096 | 49152 | 53248 | 50617.9 | 10207.5 | 11116.4 | 3751.2 | 12.0 / 12.0 |
+| sf_i0 2 | 0.9792 | 0.0183 | 4096 | 49152 | 53248 | 50617.9 | 10083.8 | 11084.3 | 3766.7 | 11.9 / 11.9 |
+| weighted_plan 0 | 0.9792 | 0.0192 | 0 | 0 | 0 | 0.0 | 0.0 | 0.0 | 3890.8 | 12.0 / 12.0 |
+| weighted_plan 1 | 0.9783 | 0.0183 | 0 | 0 | 0 | 0.0 | 0.0 | 0.0 | 3911.4 | 12.0 / 12.0 |
+| weighted_plan 2 | 0.9792 | 0.0183 | 0 | 0 | 0 | 0.0 | 0.0 | 0.0 | 3889.9 | 11.9 / 11.9 |
+| replan 0 | 0.9792 | 0.0200 | 0 | 0 | 491520 | 112938.0 | 55582.1 | 0.0 | 3870.0 | 12.0 / 12.0 |
+| replan 1 | 0.9783 | 0.0192 | 0 | 0 | 491520 | 113133.5 | 59642.3 | 0.0 | 3872.2 | 12.0 / 12.0 |
+| replan 2 | 0.9792 | 0.0183 | 0 | 0 | 491520 | 114676.0 | 58834.0 | 0.0 | 3835.2 | 11.9 / 11.9 |
+
+Changed-rule update (medians over 10 worlds; 96 new observations, `replays=0`): model updates
+47.5, model fit 4717.3 us, transitions/preparation 161180.9 us, refresh solve 41471.9 us /
+71765 nodes, on-change revalue 10192.1 us, tables 53248 cells / 650636 bytes, 26465 changed cells,
+stale score 0.0167, refreshed 0.9792 (gain +0.9583, clears 0.2; unchanged qualitatively, old
+timings 4683.4/138670.3/42958.7/11521.5 not citable).
+
+Feature extension (medians over 10 worlds): computable `healthy` 0 new experiences, old columns
+and 5/5 policies exact, 49152 updates, extension CPU 53642.3 us, 102400 cells / 1103381 bytes,
+old-weight truth score/oracle 0.6682 / 0.6682 (gap 0.0). Changed B MDP new feature via
+`tables_b`: 96 new experiences, 0 extra, 47.5 model updates / 4717.3 us, prepare 161180.9 us,
+old re-solve 41471.9 us, extension CPU 53390.7 us, 102400 cells / 1080878.5 bytes, old-weight
+truth score/oracle 0.6665 / 0.6665 (gap 0.0), 5/5 old policies exact; old-data control 128/256
+code mismatches, learned 0/256.
+
+Resumable solve/budget (10 worlds, `budget=16`): `equal_unlimited` and `nodes_le_budget` true
+10/10, `max_nodes_per_tick=16`, steps 4266-4885 (median 4569), nodes 68244-78156 (median 73092).
+Save/resume: all six flags (`hash_match`, `step_match`, `tables_match`, `policy_match`,
+`needs_match`, `state_hash_after_match`) true 10/10. `test` still refused in both CLIs.
+
+### Research validity (after)
+
+0-1: supports only that merging #114 with #134 keeps the SF-I0 mechanisms intact under the new
+shared per-tick needs/SF budget, with matched `val` rates/costs and <= 16 combined nodes/tick;
+does not show a new capability, `test`, general feature discovery, the full I0 task stream, or SF
+superiority over `weighted_plan`/`replan` (tied, inconclusive). 2-3: no oracle in residents, only
+marked privileged `oracle` is 0.9925 < 1; **3-5**: strong controls remain matched/same stream,
+budget and change tick; all score shifts <= 0.00083 (< 0.2, inconclusive), near-ceiling ties are
+not ranked, costs separated per arm (experiences/replays/updates/cells/bytes/prep/solve/revalue/
+act CPU/nodes/RSS). 6-8: `val` worlds 0-9, seeds 0-2, per-seed rows above, no timeouts, timings
+not citable, RSS shared-process; save/resume exact. 9: next test unchanged: a harder unsaturated
+needs task where the simple `weighted_plan` deadline rule fails, keeping the same shared budget
+and accounting; otherwise stop SF-I0 score work and keep resumable/update/save pieces.

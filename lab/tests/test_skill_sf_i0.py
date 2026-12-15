@@ -78,6 +78,42 @@ class ResumableTest(unittest.TestCase):
                 item = env.apply(item, op)
         self.assertGreater(agent.sf_solve_nodes, 3)
 
+    def test_sf_hook_charges_shared_tick_budget_with_verification(self):
+        env, task, model = _model(pairs=24, max_level=2)
+        agent = sf_i0.SFI0Agent(model, seed=0, budget=6)
+        agent.prepare_sf(task, weights=sf_i0.W_BEFORE, max_level=2)
+        goal_task = tasks("val", 0, 2, 1)[0]
+        agent.start_task()
+        item, saw_sf = goal_task.start, False
+        for _ in range(20):
+            op = agent.decide(item, goal_task.goal)
+            self.assertLessEqual(agent._tick_nodes, agent.budget)
+            self.assertLessEqual(sum(agent.last_path_nodes.values()) +
+                                 agent.last_verify_nodes +
+                                 agent.sf_last_tick_nodes, agent.budget)
+            self.assertGreaterEqual(agent._tick_nodes, agent.sf_last_tick_nodes)
+            saw_sf = saw_sf or agent.sf_last_tick_nodes > 0
+            if op is not None:
+                item = env.apply(item, op)
+        self.assertTrue(saw_sf)
+
+    def test_needs_source_respects_shared_budget_and_counts_deferred(self):
+        env, task, model = _model(pairs=24, max_level=2)
+        bundle = sf_i0._model_bundle(model.predict, task, 2)
+        solve = sf_i0._solve_full(bundle)
+        agent = sf_i0.SFI0Agent(model, seed=0, budget=4)
+        agent.attach_sf(bundle, solve, weights=sf_i0.W_BEFORE)
+        source = sf_i0.NeedsArmSource("sf_i0", 12, 6, 2)
+        source.bind(agent)
+        meter, path_meter = [], skill_i0._PathMeter()
+        needs = skill_i0._needs_phase(agent, env, "val", 0, 0, meter, path_meter,
+                                      source=source, ticks=12, max_level=2)
+        fields = path_meter.fields()
+        self.assertIn("deferred", needs)
+        self.assertLessEqual(fields["nodes_needs_max"], agent.budget)
+        self.assertLessEqual(fields["nodes_max_per_tick"], agent.budget)
+        self.assertLessEqual(source.combined_nodes_max_per_tick, agent.budget)
+
     def test_partial_sf_resident_saves_and_resumes_identically(self):
         env, task, model = _model(pairs=24, max_level=2)
         bundle = sf_i0._model_bundle(model.predict, task, 2)

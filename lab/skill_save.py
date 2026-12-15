@@ -45,6 +45,7 @@ class NeedsState:
     unknown: int = 0
     ticks: int = 0
     cache: PlanCache | None = None
+    deferred: int = 0
 
 
 @dataclass
@@ -121,7 +122,8 @@ def _pack(obj, seen: dict, nodes: list):
     seen[key] = index
     nodes.append(None)
     fields = {k: _pack(v, seen, nodes) for k, v in sorted(vars(obj).items())
-              if not (name == "PlanCache" and k == "predict")}
+              if not ((name == "PlanCache" and k in ("predict", "last_verify_ns"))
+                      or (name == "I0Agent" and k == "last_verify_ns"))}
     nodes[index] = {"$": "obj", "cls": name, "f": fields}
     return {"$": "ref", "id": index}
 
@@ -172,9 +174,24 @@ def _unpack(payload: dict) -> Resident:
     for obj in memo.values():
         if isinstance(obj, PlanCache):
             obj.predict = root.agent.predict
+            for name, value in (("verify_nodes", 0), ("last_verify_nodes", 0),
+                                ("last_verify_ns", 0)):
+                if not hasattr(obj, name):
+                    setattr(obj, name, value)
         elif isinstance(obj, _Counted) and isinstance(root.agent, I0Agent):
             obj.stats = root.agent.stats
             obj.tried = getattr(obj.model, "tried", obj.tried)
+        elif isinstance(obj, I0Agent):
+            for name, value in (("last_verify_nodes", 0), ("last_verify_ns", 0),
+                                ("_tick_nodes", 0)):
+                if not hasattr(obj, name):
+                    setattr(obj, name, value)
+        elif isinstance(obj, Thinker) and not hasattr(obj, "pending_verify"):
+            obj.pending_verify = ()
+        elif isinstance(obj, Searcher):
+            for name, value in (("verify_cursor", 0), ("verify_phase", False)):
+                if not hasattr(obj, name):
+                    setattr(obj, name, value)
     return root
 
 
