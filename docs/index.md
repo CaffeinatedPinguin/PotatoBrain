@@ -56,6 +56,8 @@
 | [results/skill/s8-analogy-val-manifest.txt](results/skill/s8-analogy-val-manifest.txt) | S8 analogy `val` run: commit, image, command, seeds (no archive) |
 | [experiments/screening-u2a-analogy.md](experiments/screening-u2a-analogy.md) | U2a screening: A practice size and partial analogy across a renamed world (not citable) |
 | [results/skill/u2a-analogy-val-manifest.txt](results/skill/u2a-analogy-val-manifest.txt) | U2a analogy `val` run: commit, image, command, seeds (no archive) |
+| [experiments/screening-abstraction.md](experiments/screening-abstraction.md) | ab1 screening: behaviour-prototype discovery, need grounding and transfer to unseen objects with appearance traps (not citable) |
+| [results/skill/abstraction-val-manifest.txt](results/skill/abstraction-val-manifest.txt) | ab1 abstraction `val` run: commit, image, command, seeds, results summary (no archive) |
 | [experiments/screening-u3-metalearning.md](experiments/screening-u3-metalearning.md) | U3 mechanics screen: generic pre-life prior, controls, frozen tasks and spread (not citable) |
 | [results/skill/u3-val-manifest.txt](results/skill/u3-val-manifest.txt) | U3 mechanics screen `val` run: commit, image, command, seed (no archive) |
 | [experiments/screening-meta.md](experiments/screening-meta.md) | M1.5 meta-strategy pilot: strategy prior vs fresh/reset/random/memory/knowledge/marked oracle on held-out families, pre/post validity (not citable) |
@@ -66,13 +68,15 @@
 | [results/skill/s5-dependencies-val-manifest.txt](results/skill/s5-dependencies-val-manifest.txt) | S5 dependency `val` runs: commit, image, commands, seeds (no archive) |
 | [experiments/screening-n1-needs.md](experiments/screening-n1-needs.md) | N1 screening: two decaying needs, goal choice and plan length (not citable) |
 | [results/skill/n1-needs-val-manifest.txt](results/skill/n1-needs-val-manifest.txt) | N1 needs `val` run: commit, image, command, seeds (no archive) |
-| [experiments/screening-i0.md](experiments/screening-i0.md) | I0 screening: one resident stream, minimal mechanisms, first bottleneck (not citable) |
+| [experiments/screening-i0.md](experiments/screening-i0.md) | I0 screening: one resident stream, plan invalidation with causes, shared tick budget incl. needs deferral and bounded prediction verification (Thinker/needs/I0), unfinished item-search restart, first bottleneck (not citable) |
 | [experiments/screening-obs002.md](experiments/screening-obs002.md) | OBS-002 Event Recorder pilot: bounded buffer, storage/replay, loss policy and cadence (not citable) |
 | [results/obs002-manifest.txt](results/obs002-manifest.txt) | OBS-002 Event Recorder pilot command and settings (no archive) |
 | [results/obs002-gaps-manifest.txt](results/obs002-gaps-manifest.txt) | OBS-002 gap structures and resume pilot one-run values and limits (no archive) |
 | [experiments/screening-save1.md](experiments/screening-save1.md) | SAVE-1 screening: mid-plan save/resume, atomic fallback and sensor schema migration (not citable) |
 | [results/skill/i0-val-manifest.txt](results/skill/i0-val-manifest.txt) | I0 `val` run: commit, image, command, seeds (no archive) |
 | [experiments/screening-i0r.md](experiments/screening-i0r.md) | I0-R screening: what exactly is lost in I0, confounds, cross, paired copies (not citable) |
+| [experiments/i1-protocol.md](experiments/i1-protocol.md) | I1 integrated-life protocol: stages 1-6 registered, one-resident stages 1-3 `val` pilot with strong VOI controls, balanced C conjunction and before/after validity (not citable) |
+| [results/i1-val-manifest.txt](results/i1-val-manifest.txt) | I1 stages 1-3 `val` pilot run: commit, image, command, seeds, variants, measures (no archive) |
 | [results/skill/i0r-val-manifest.txt](results/skill/i0r-val-manifest.txt) | I0-R `val` run: commit, image, command, seeds (no archive) |
 | [experiments/screening-belief-currency.md](experiments/screening-belief-currency.md) | Belief-currency screening: confidence update and selective decay of stale beliefs vs overwrite/context/evidence/window; p20b ablation, unseen items, rare/noisy change and A -> B -> A return (not citable) |
 | [results/skill/belief-currency-val-manifest.txt](results/skill/belief-currency-val-manifest.txt) | Belief-currency `val` run: commit, image, command, seed (no archive) |
@@ -124,8 +128,9 @@
 | [results/e5a2-val-manifest.txt](results/e5a2-val-manifest.txt) | E5a2 `val` run: commit, image, command, seeds, variants, lives check (no archive) |
 | [experiments/screening-e5a3.md](experiments/screening-e5a3.md) | E5a3 screening: uncertainty-driven information actions and persistent life memory with existing controls; `val` results and after-review (not citable) |
 | [results/e5a3-val-manifest.txt](results/e5a3-val-manifest.txt) | E5a3 `val` run: commit, image, commands, seeds, variants, results status (no archive) |
-| [experiments/screening-e5a4.md](experiments/screening-e5a4.md) | E5a4 screening: value-of-information choice, differing utility/cost, learned vs controls and new properties; `val` results and before/after review (not citable) |
+| [experiments/screening-e5a4.md](experiments/screening-e5a4.md) | E5a4 screening: value-of-information choice, differing utility/cost, learned vs controls and new properties; E5a5 follow-up (retention reset, mid-life change, strong simple control, VOI cooperation ablations); `val` results and before/after review (not citable) |
 | [results/e5a4-val-manifest.txt](results/e5a4-val-manifest.txt) | E5a4 `val` run: commit, image, commands, seeds, variants, measures (no archive) |
+| [results/e5a5-val-manifest.txt](results/e5a5-val-manifest.txt) | E5a5 follow-up `val` run: reset/change/simple-rule/cooperation arms, commands, seeds, extraction note (no archive) |
 | [research/observatory-methods.md](research/observatory-methods.md) | OBS-004: behavior discovery methods, synthetic/real trace protocol and OBS-005 decision |
 | [research/ai-scientist-methods.md](research/ai-scientist-methods.md) | AI-scientist methods review, analyst baseline, offline benchmark and read-only OBS-007 protocol (#85) |
 | [architecture/observation-contract.md](architecture/observation-contract.md) | versioned read-only observation trace contract (OBS-001) |
@@ -150,5 +155,5 @@
 | [results/obs005-long-manifest.txt](results/obs005-long-manifest.txt) | OBS-005 long real `val` traces, pairing and score calibration run: results, command, seeds (no archive) |
 | [experiments/obs-export.md](experiments/obs-export.md) | OBS export package (#89): deterministic trace/alerts/results export for human or external AI (not citable) |
 | [results/obs-export-manifest.txt](results/obs-export-manifest.txt) | OBS export pilot `val`/synthetic run: command, limits, per-seed results (no archive) |
-| [experiments/obs-package.md](experiments/obs-package.md) | OBS long real-trace package (p89b): real I0 `val` trace, owner ChatGPT instructions, limits/index, validity before/after and results (not citable) |
-| [results/obs-package-manifest.txt](results/obs-package-manifest.txt) | OBS package `val` run: command, trace/package hashes, limits, per-seed rows and short sample (no archive) |
+| [experiments/obs-package.md](experiments/obs-package.md) | OBS long real-trace package (p89b, p128b): real I0 `val` trace, independent per-run analysis with table/summary, owner ChatGPT instructions, limits/index, validity before/after and results (not citable) |
+| [results/obs-package-manifest.txt](results/obs-package-manifest.txt) | OBS package `val` runs (p89b, p128b): command, trace/package hashes, limits, per-seed rows and short samples (no archive) |

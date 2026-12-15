@@ -48,13 +48,93 @@ class Rules:
 
 
 class Searcher:
-    """BFS over predicted results; ``step`` expands at most ``budget`` nodes."""
+    """Resumable BFS over predicted results; ``step`` expands at most ``budget`` nodes.
 
-    def __init__(self, model, root: Item, goal: Item):
-        self.model, self.root, self.goal = model, root, goal
+    With ``bit=None`` states are items and the goal is ``goal``. With ``bit`` set the state is
+    ``(item, left)`` and the goal is a state that returned to the bit 1 after leaving it at 0,
+    so the one loop serves both thinking and needs refill planning.
+    """
+
+    def __init__(self, model, root: Item, goal: Item, bit: int | None = None):
+        self.model, self.root, self.goal, self.bit = model, root, goal, bit
         self.paths, self.queue, self.plan = {root: ()}, deque([root]), None
         self.expanded = self.last_nodes = 0
         self.rerooted = False
+        self.predictions = {}
+        self.verify_cursor = 0
+        self.verify_phase = False
+
+    def _call(self, item: Item, op: int):
+        predict = getattr(self.model, "predict", self.model)
+        return predict(item, op)
+
+    def _predict(self, node, op: int):
+        item = node if self.bit is None else node[0]
+        result = self._call(item, op)
+        self.predictions[(item, op)] = result
+        return result
+
+    def _state(self, node, result):
+        return result if self.bit is None else (result, node[1] or result[self.bit] == 0)
+
+    def _is_goal(self, state) -> bool:
+        if self.bit is None:
+            return state == self.goal
+        return bool(state[1] and state[0][self.bit] == 1)
+
+    def verify_slice(self, budget: int) -> int:
+        """Verification predictions to check from ``budget`` leaving room for search."""
+        if budget <= 0 or not self.predictions:
+            return 0
+        self.verify_phase = not self.verify_phase
+        return 1 if self.verify_phase else 0
+
+    def verify(self, limit: int | None = None) -> tuple[bool, int, bool]:
+        """Check recorded predictions against the current model.
+
+        Without ``limit`` every prediction is checked. With ``limit`` the check advances a
+        cursor over at most ``limit`` predictions (wrapping) and reports
+        ``(changed, checked, incomplete)`` with ``incomplete`` when not all were checked.
+        """
+        items = list(self.predictions.items())
+        total = len(items)
+        if total == 0:
+            self.verify_cursor = 0
+            return False, 0, False
+        if limit is None:
+            checked = 0
+            for (item, op), result in items:
+                checked += 1
+                if self._call(item, op) != result:
+                    self.verify_cursor = 0
+                    return True, checked, False
+            self.verify_cursor = 0
+            return False, checked, False
+        limit = max(0, min(int(limit), total))
+        if limit == 0:
+            return False, 0, True
+        start = self.verify_cursor % total
+        checked = 0
+        for offset in range(limit):
+            (item, op), result = items[(start + offset) % total]
+            checked += 1
+            if self._call(item, op) != result:
+                self.verify_cursor = 0
+                return True, checked, False
+        self.verify_cursor = (start + checked) % total
+        return False, checked, limit < total
+
+    def changed(self) -> bool:
+        """Whether predictions recorded by the search differ from the current model."""
+        return self.verify()[0]
+
+    def __eq__(self, other):
+        if not isinstance(other, Searcher):
+            return NotImplemented
+        fields = ("root", "goal", "bit", "paths", "queue", "plan", "expanded",
+                  "last_nodes", "rerooted", "predictions", "verify_cursor", "verify_phase")
+        return all(getattr(self, name, None) == getattr(other, name, None)
+                   for name in fields)
 
     def step(self, budget: int) -> bool:
         start = self.expanded
@@ -62,14 +142,17 @@ class Searcher:
             node = self.queue.popleft()
             self.expanded += 1
             for op in range(OPS):
-                result = self.model.predict(node, op)
-                if result is None or result in self.paths:
+                result = self._predict(node, op)
+                if result is None:
                     continue
-                self.paths[result] = self.paths[node] + (op,)
-                if result == self.goal:
-                    self.plan, self.last_nodes = self.paths[result], self.expanded - start
+                state = self._state(node, result)
+                if state in self.paths:
+                    continue
+                self.paths[state] = self.paths[node] + (op,)
+                if self._is_goal(state):
+                    self.plan, self.last_nodes = self.paths[state], self.expanded - start
                     return True
-                self.queue.append(result)
+                self.queue.append(state)
         self.last_nodes = self.expanded - start
         return False
 
@@ -94,12 +177,32 @@ class Thinker:
             raise ValueError(f"unknown mode {mode!r}")
         self.model, self.budget, self.mode = model, budget, mode
         self.rng, self.search, self.plan, self.expected = random.Random(seed), None, (), None
+        self.plan_predictions = ()
+        self.pending_verify = ()
         self.last_nodes = self.restarts = self.reused = self.mismatches = 0
 
     def _restart(self, item: Item, goal: Item) -> None:
         if self.search is not None:
             self.restarts += 1
         self.search, self.plan, self.expected = Searcher(self.model, item, goal), (), None
+        self.plan_predictions = ()
+        self.pending_verify = ()
+
+    def _set_plan(self, item: Item, plan) -> None:
+        """Start ``plan`` and record the predicted transitions it is built on."""
+        self.plan, self.expected = tuple(plan), item
+        paths = (self.search.paths if self.search is not None
+                 and self.search.root == item else {})
+        by_path = {tuple(path): node for node, path in paths.items()}
+        state, prefix, steps = item, (), []
+        for op in self.plan:
+            prefix += (op,)
+            nxt = by_path.get(prefix)
+            if nxt is None:
+                break
+            steps.append((state, op, nxt))
+            state = nxt
+        self.plan_predictions = tuple(steps)
 
     def _reuse(self, item: Item) -> bool:
         if self.search is None or not self.search.reroot(item):
@@ -110,6 +213,8 @@ class Thinker:
     def _act(self, item: Item) -> int:
         op, self.plan = self.plan[0], self.plan[1:]
         self.expected = self.model.predict(item, op)
+        if self.plan_predictions:
+            self.plan_predictions = self.plan_predictions[1:]
         if not self.plan:
             self.search = None
         return op
@@ -131,10 +236,10 @@ class Thinker:
                 if self.mode != "reuse" or not self._reuse(item):
                     self._restart(item, goal)
                 elif self.search.plan is not None:
-                    self.plan, self.expected = self.search.plan, item
+                    self._set_plan(item, self.search.plan)
                     return self._act(item)
                 else:
-                    self.plan, self.expected = (), None
+                    self.plan, self.expected, self.plan_predictions = (), None, ()
             else:
                 return self._act(item)
         if self.mode.startswith("resume") or self.mode == "reuse":
@@ -144,11 +249,20 @@ class Thinker:
                 self.mismatches += 1
                 if self.mode != "reuse" or not self._reuse(item):
                     self._restart(item, goal)
+            elif self.search.plan is None:
+                limit = self.search.verify_slice(self.budget - self.last_nodes)
+                if limit:
+                    changed, checked, _ = self.search.verify(limit)
+                    self.last_nodes += checked
+                    if changed:
+                        self._restart(item, goal)
         else:
             self.search = Searcher(self.model, item, goal)  # one-shot: no tree to keep
         if self.search.plan is None:
-            self.search.step(self.budget)
-            self.last_nodes = self.search.last_nodes
+            remaining = max(0, self.budget - self.last_nodes)
+            if remaining:
+                self.search.step(remaining)
+                self.last_nodes += self.search.last_nodes
         if (self.search.plan is None and self.mode == "reuse" and self.search.rerooted
                 and not self.search.queue):
             # a re-rooted subtree can miss edges that came from the old root: fall back once
@@ -157,7 +271,7 @@ class Thinker:
             self.last_nodes += self.search.last_nodes
         if self.search.plan is None:
             return self._explore(item) if self.mode.endswith("explore") else None
-        self.plan, self.expected = self.search.plan, item
+        self._set_plan(item, self.search.plan)
         return self._act(item)
 
 

@@ -82,13 +82,21 @@ def _public_record(record, evaluator=False):
 
 
 def _fragment(records, alert, alert_id, gaps, limits):
-    by_seq = {record["seq"]: record for record in records}
+    if alert.get("run") is not None:
+        identity = (alert.get("run"), alert.get("world"), alert.get("resident"))
+        scope = [record for record in records
+                 if (record["run"], record["world"], record["resident"]) == identity]
+        scoped_gaps = [(lo, hi) for key, lo, hi in gaps if key == identity]
+    else:
+        scope = records
+        scoped_gaps = [(lo, hi) for _, lo, hi in gaps]
+    by_seq = {record["seq"]: record for record in scope}
     evidence_seqs = [seq for seq in (alert.get("evidence_seqs") or []) if seq in by_seq]
     baseline_seqs = [seq for seq in (alert.get("baseline_seqs") or []) if seq in by_seq]
     tick_range = alert.get("tick_range") or [0, 0]
     lo_tick, hi_tick = tick_range[0] - limits["padding_ticks"], tick_range[-1] + limits["padding_ticks"]
     selected = set(evidence_seqs) | set(baseline_seqs)
-    for record in records:
+    for record in scope:
         if record["view"] == "resident" and record["kind"] == "snapshot":
             continue
         if lo_tick <= record["tick"] <= hi_tick:
@@ -121,7 +129,7 @@ def _fragment(records, alert, alert_id, gaps, limits):
     chosen_set = set(chosen)
     fragment_gaps = [{"seq_range": [lo, hi], "status": "unavailable",
                       "reason": f"sequence gap {lo}-{hi}"}
-                     for lo, hi in gaps if lo <= max(chosen_set, default=-1)
+                     for lo, hi in scoped_gaps if lo <= max(chosen_set, default=-1)
                      and hi >= min(chosen_set, default=0)]
     unavailable_seqs = [seq for seq in chosen if by_seq[seq]["type"] == "unavailable"]
     return {
@@ -165,8 +173,9 @@ def _unavailable_markers(records, gaps):
     return {
         "resident": _sanitize(markers["resident"]),
         "evaluator": _sanitize(markers["evaluator"]),
-        "gaps": [{"seq_range": [lo, hi], "status": "unavailable",
-                  "reason": f"sequence gap {lo}-{hi}"} for lo, hi in gaps],
+        "gaps": [{"run": key[0], "world": key[1], "resident": key[2],
+                  "seq_range": [lo, hi], "status": "unavailable",
+                  "reason": f"sequence gap {lo}-{hi}"} for key, lo, hi in gaps],
         "truncated": False,
         "omitted": {"resident": 0, "evaluator": 0, "gaps": 0},
     }
@@ -189,6 +198,8 @@ def _report(metrics, evidence_summary, limits):
         f"({counts['events']} events, {counts['snapshots']} snapshots).",
         "- Resident records and evaluator-only truth are kept in separate marked sections; "
         "evaluator records are never resident evidence.",
+        "- Independent runs are grouped by (run, world, resident) and analysed separately; "
+        "windows, baselines and detector state never cross runs.",
     ]
     if supplied:
         lines.append(
@@ -245,6 +256,25 @@ def _report(metrics, evidence_summary, limits):
     elif metrics.get("experiment_results"):
         lines.append(f"- Experiment result JSON inputs included: "
                      f"{len(metrics['experiment_results'])} (see metrics.json and manifest.json).")
+    runs = analyst.get("runs", [])
+    run_summary = analyst.get("runs_summary", {})
+    if runs:
+        lines += [
+            "", "## Runs",
+            f"- {len(runs)} independent run(s) analysed separately (run/world/resident); "
+            "aggregate built from finished per-run results only.",
+            f"- Aggregate: {run_summary.get('alerts', 0)} alert(s), "
+            f"{run_summary.get('unavailable', 0)} unavailable entry(ies), "
+            f"{run_summary.get('records', 0)} records.",
+            "", "| run | world | resident | resident records | alerts | unavailable |",
+            "|---|---|---|---|---|---|",
+        ]
+        for run in runs:
+            cells = [str(run["run"]).replace("|", "\\|"),
+                     str(run["world"]).replace("|", "\\|"),
+                     str(run["resident"]).replace("|", "\\|"),
+                     run["records"], run["alerts"], run["unavailable"]]
+            lines.append("| " + " | ".join(str(cell) for cell in cells) + " |")
     lines += [
         "", "## Limitations",
         "- Alerts are window-statistic correlation evidence; they do not establish cause, "
@@ -276,6 +306,8 @@ def _questions(alerts, evidence_summary, has_experiment_results):
         "Generalization beyond the supplied trace/split is untested; no `test` split is used.",
         "This export is read-only instrumentation: it measures no resident learning, replay, "
         "memory update or general intelligence.",
+        "Independent runs are analysed separately by (run, world, resident); do the per-run "
+        "table and summary support the conclusion, and does any alert depend on run order?",
     ]
     if not alerts:
         items.insert(0, "No alerts were produced; is the window/baseline/sample size "
@@ -309,7 +341,9 @@ def build_package(records, *, raw_bytes, alerts=None, results=None, seed=None,
     """Build deterministic package contents (dict of file name -> text)."""
     if any("test" in str(record.get("world", "")).split(":") for record in records):
         raise ValueError("test split is refused; use val or synthetic traces")
-    gaps = trace.validate(records)
+    gap_map = obs_analyst.validate_runs(records)
+    gaps = [(key, lo, hi) for key, ranges in sorted(gap_map.items())
+            for lo, hi in ranges]
     limits = _limits(limits)
     analyst_report = obs_analyst.detect_changes(records)
     review = obs_analyst.evidence_review(records)
@@ -418,7 +452,8 @@ def build_package(records, *, raw_bytes, alerts=None, results=None, seed=None,
         "resident_snapshots_omitted": sum(
             1 for record in records
             if record["view"] == "resident" and record["kind"] == "snapshot"),
-        "by_view_type": by_view_type, "gaps": [list(gap) for gap in gaps],
+        "by_view_type": by_view_type,
+        "gaps": [[lo, hi] for _, lo, hi in gaps],
     }
     result_list = [] if results is None else (results if isinstance(results, list) else [results])
     result_bytes = len(json.dumps(_sanitize(result_list), sort_keys=True,
@@ -440,6 +475,8 @@ def build_package(records, *, raw_bytes, alerts=None, results=None, seed=None,
             "unavailable": analyst_unavailable,
             "unavailable_total": unavailable_total,
             "unavailable_truncated": unavailable_total > len(analyst_unavailable),
+            "runs": analyst_report.get("runs", []),
+            "runs_summary": analyst_report.get("summary", {}),
             "review": review, "evaluator_ignored": review["evaluator_ignored"],
         },
         "evidence": {
