@@ -1,0 +1,36 @@
+# E5a5 VOI follow-up val screening (not citable), run 2026-12-15
+commit: local (not published); dirty: yes; branch: task/p25c; image: python:3.13.18-slim; python: 3.13.18; run: 2026-12-15 in the read-only Docker gate container on a shared host (timings not citable)
+split: val; worlds: 100 per seed; seeds: 0,1,2 (300 episode evaluations per agent; learned model seed breaks gain ties; deterministic arms repeat identical rows across seeds); lives: 1; variants: standard, transfer, noise, change
+agents: never, always, threshold, cheapest_once (simple fixed), learned, learned_reset (same agent, counts cleared before every episode), simple_rule (strong simple: recency window 8, fixed q-0.5 >= cost/PAYOFF rule, best (q-0.5)/cost, stop at 0.85), model_voi (explicit learned consequence model predicting each probe bit under both hidden objects, per-action counts), sf_voi (small one-step SF need-feature ablation with weights (PAYOFF, 1) and choice base policies), scripted (marked, given true reliabilities), ceiling (oracle, marked); same worlds/actions/costs/prior
+world: E5aVoi two candidate objects, hidden good object with public prior P(object 0 good)=0.70, four property channels with public integer costs and hidden reliabilities q_p (q=0.5 noise); probe payoff cost; CHOOSE object payoff 20; max 8 probes + choice
+variants: standard costs=(1,1,4,1) q=(0.50,0.90,0.95,0.50); transfer costs=(1,4,1,1) q=(0.50,0.50,0.90,0.80); noise (all q=0.50) costs=(2,1,1,2); change phase A=standard for episode indices 0..49 and phase B=transfer for 50..99, both schedules recorded in report["change_phases"], no change flag (costs are public in the observation; reliabilities are not signalled); adaptation = 1-based post-change episode containing any probe of a phase-B-informative channel (p2/p3), None if never; post-new-informative-first-share = first probe p2/p3, post-p1-first-share = first probe p1 (note p2 is informative in both phases; p1-first is not an old-informative share)
+built-in: binary schema, public prior, observation (last_action, last_result, public costs), Bayes update and expected-VOI formula; learned/learned_reset/sf_voi use per-property reliability counts from own probe outcomes inferred from own choice and terminal net reward only (no oracle, no given q, no set_episode/set_reliabilities), q=0.85 until 2 trials then clamped Beta(1,1) mean in [0.5,0.99] plus 0.50/sqrt(n) UCB bonus; model_voi learns per-action correctness counts and predicts P(result|hidden,action); learned_reset clears counts before each episode; simple_rule uses last-8-outcome averages with no UCB/full VOI; sf_voi evaluates two need consequences (task success, resource cost) with linear weights/GPI; scripted and ceiling marked; no curiosity/exploration reward; test refused including change variant
+measures: success, net payoff (20*success - info_cost), information cost, probes, unnecessary probes (true expected net VOI <= 0 at time of probe), probe histogram and continuation counts, ticks=experiences, replays (0), updates/episode, update-branch CPU/episode, action CPU/tick, peak memory entries counting live stored count cells (2 per observed property/action with total > 0) plus in-episode records/probes and 2, 20-episode block curves, per-world spread, paired per-world bootstrap 95% CIs, per-seed rows, and for change pre/post means, any-probe adaptation episode, post new-informative/p1 first-probe shares; differences < 0.2 inconclusive; timings on shared host not citable
+command standard: docker run --rm --network none -e PYTHONDONTWRITEBYTECODE=1 -v "$PWD:/w" -w /w python:3.13.18-slim python -m lab.e5a_voi --split val --episodes 100 --seeds 0,1,2 --lives 1 --agents never,always,threshold,cheapest_once,learned,learned_reset,simple_rule,model_voi,sf_voi,scripted,ceiling --variant standard --commit unknown --dirty yes --image python:3.13.18-slim --out lab/runs/e5a5-standard.json
+command transfer: docker run --rm --network none -e PYTHONDONTWRITEBYTECODE=1 -v "$PWD:/w" -w /w python:3.13.18-slim python -m lab.e5a_voi --split val --episodes 100 --seeds 0,1,2 --lives 1 --agents never,always,threshold,cheapest_once,learned,learned_reset,simple_rule,model_voi,sf_voi,scripted,ceiling --variant transfer --commit unknown --dirty yes --image python:3.13.18-slim --out lab/runs/e5a5-transfer.json
+command noise: docker run --rm --network none -e PYTHONDONTWRITEBYTECODE=1 -v "$PWD:/w" -w /w python:3.13.18-slim python -m lab.e5a_voi --split val --episodes 100 --seeds 0,1,2 --lives 1 --agents never,always,threshold,cheapest_once,learned,learned_reset,simple_rule,model_voi,sf_voi,scripted,ceiling --variant noise --commit unknown --dirty yes --image python:3.13.18-slim --out lab/runs/e5a5-noise.json
+command change: docker run --rm --network none -e PYTHONDONTWRITEBYTECODE=1 -v "$PWD:/w" -w /w python:3.13.18-slim python -m lab.e5a_voi --split val --episodes 100 --seeds 0,1,2 --lives 1 --agents never,always,threshold,cheapest_once,learned,learned_reset,simple_rule,model_voi,sf_voi,scripted,ceiling --variant change --commit unknown --dirty yes --image python:3.13.18-slim --out lab/runs/e5a5-change.json
+output: the same evaluate() reports (CLI-equivalent arguments, same seeds/variants/agents) were run inside the read-only Docker gate container; lab/runs/e5a5-*.json is git-ignored and not committed (the read-only test mount could not write it, so the doc tables/rows were extracted from the JSON-serialized report objects with the script below); E5a4 registered results/manifests above/elsewhere were not changed
+extraction command (run from repo root with the four report JSON files saved to lab/runs/e5a5-<variant>.json, e.g. after running the commands above in a writable mount):
+python - <<'PY'
+import json
+from pathlib import Path
+for variant in ("standard", "transfer", "noise", "change"):
+    r = json.loads(Path(f"lab/runs/e5a5-{variant}.json").read_text(encoding="utf-8"))
+    print(variant, "change_phases", r.get("change_phases"))
+    print(variant, "medians")
+    for m in r["medians"]:
+        print("| {} | {:.3f} | {:.2f} | {:.2f} | {:.2f} | {:.2f} | {:.2f} | {:.0f} | {:.2f} | {:.1f} | {:.2f} | {:.2f} |".format(
+            m["agent"], m["success"], m["net"], m["info_cost"], m["probes"],
+            m["unnecessary_probes"], m["ticks"], m["replays"], m["updates"],
+            m["memory_size"], m["cpu_us_per_tick"], m["train_cpu_us"]))
+    for pair, values in r["paired"].items():
+        print("paired", pair, {k: (round(v["mean"], 3), round(v["lo"], 3), round(v["hi"], 3)) for k, v in values.items()})
+    for row in r["rows"]:
+        print("row", row["agent"], row["seed"], round(row["success"], 3), round(row["net"], 2),
+              round(row["info_cost"], 2), round(row["probes"], 2),
+              round(row["unnecessary_probes"], 2), round(row["updates"], 2),
+              round(row["memory_size"], 1), row["estimates"])
+        if row.get("change"):
+            print("change", row["agent"], row["seed"], row["change"])
+PY
