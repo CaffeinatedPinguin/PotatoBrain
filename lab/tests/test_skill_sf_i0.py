@@ -1,0 +1,210 @@
+"""SF-I0 integration: resumable solve, shared budget, changing weights, costs, features, save, refusal."""
+import copy
+import json
+import subprocess
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+from unittest import mock
+
+from lab import skill_i0, skill_sf, skill_sf_i0 as sf_i0
+from lab.skill import world
+from lab.skill_model import FeatureModelAgent
+from lab.skill_needs import needs_task
+from lab.skill_tasks import practice, tasks
+
+
+def _model(index=0, pairs=96, max_level=3):
+    env, task = world("val", index), needs_task("val", index)
+    model = FeatureModelAgent(0)
+    for item, op in practice("val", index, pairs):
+        model.observe(item, op, env.apply(item, op))
+    model.prepare()
+    return env, task, model
+
+
+class ResumableTest(unittest.TestCase):
+    def test_fresh_import_has_no_circular_dependency(self):
+        proc = subprocess.run(
+            [sys.executable, "-c", "from lab import skill_sf_i0"],
+            cwd=str(Path(__file__).resolve().parents[2]),
+            capture_output=True, text=True, timeout=60)
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+
+    def test_needs_phase_excludes_revalue_time_from_tick_meter(self):
+        class FakeSource:
+            last_revalue_ns = 0
+
+            def choose(self, agent, task, item, levels, pre_levels, lengths, paths,
+                       rng, turn, tick, path_nodes=0):
+                self.last_revalue_ns = 50_000
+                return 0
+
+        env, task, model = _model(pairs=8, max_level=2)
+        agent = skill_i0.I0Agent(model, seed=0, budget=6)
+        source, meter, path_meter = FakeSource(), [], skill_i0._PathMeter()
+        with mock.patch.object(skill_i0.time, "process_time_ns",
+                               side_effect=[0, 10_000, 100_000, 120_000]):
+            skill_i0._needs_phase(agent, env, "val", 0, 0, meter, path_meter,
+                                  source=source, ticks=1, max_level=2)
+        self.assertEqual(meter, [70_000])
+        self.assertAlmostEqual(path_meter.fields()["cpu_needs_us_mean"], 40.0)
+
+    def test_deferred_solve_equals_unlimited_and_respects_budget(self):
+        env, task, model = _model(pairs=24, max_level=2)
+        bundle = sf_i0._model_bundle(model.predict, task, 2)
+        check = sf_i0._deferred_check(bundle, budget=5)
+        self.assertTrue(check["equal_unlimited"])
+        self.assertTrue(check["nodes_le_budget"])
+        self.assertLessEqual(check["nodes_max_per_tick"], 5)
+        self.assertGreater(check["steps"], 1)
+        self.assertGreater(check["nodes"], 0)
+
+    def test_shared_budget_with_i0_thinker_never_exceeds_limit(self):
+        env, task, model = _model(pairs=24, max_level=2)
+        agent = sf_i0.SFI0Agent(model, seed=0, budget=6)
+        agent.prepare_sf(task, weights=sf_i0.W_BEFORE, max_level=2)
+        agent.step_sf(3)
+        self.assertIsNotNone(agent.sf_job)
+        goal_task = tasks("val", 0, 2, 1)[0]
+        agent.start_task()
+        item = goal_task.start
+        for _ in range(40):
+            op = agent.decide(item, goal_task.goal)
+            thinker_nodes = sum(agent.last_path_nodes.values())
+            self.assertLessEqual(thinker_nodes + agent.sf_last_tick_nodes, agent.budget)
+            if op is not None:
+                item = env.apply(item, op)
+        self.assertGreater(agent.sf_solve_nodes, 3)
+
+    def test_partial_sf_resident_saves_and_resumes_identically(self):
+        env, task, model = _model(pairs=24, max_level=2)
+        bundle = sf_i0._model_bundle(model.predict, task, 2)
+        check = sf_i0._save_resume_check(env, task, model, bundle, "val", 0, 2)
+        for key in ("hash_match", "step_match", "tables_match", "policy_match",
+                    "needs_match", "state_hash_after_match"):
+            self.assertTrue(check[key], key)
+
+
+class IntegrationTest(unittest.TestCase):
+    def test_report_mechanism_controls_costs_features_and_refusal(self):
+        report = sf_i0.evaluate("val", 1, seeds=(0,), practice_pairs=24, ticks=16,
+                                max_level=2, change_jitter=4)
+        self.assertEqual(report["arms"], list(sf_i0.ARMS))
+        self.assertEqual({row["arm"] for row in report["rows"]}, set(sf_i0.ARMS))
+        self.assertEqual({row["seed"] for row in report["rows"]}, {0})
+        by_arm = {row["arm"]: row for row in report["rows"]}
+        for row in report["rows"]:
+            self.assertEqual(row["privileged"], row["arm"] == "oracle")
+            self.assertEqual(row["replays"], 0)
+            self.assertGreaterEqual(row["score"], 0.0)
+            self.assertGreaterEqual(row["act_cpu_us"], 0.0)
+            self.assertIn("nodes_max_per_tick", row)
+            for key in sf_i0.METRICS:
+                self.assertIn(key, row)
+        self.assertEqual(by_arm["oracle"]["experiences"], 0)
+        self.assertGreater(by_arm["sf_i0"]["shared_updates"], 0)
+        self.assertGreater(by_arm["sf_i0"]["memory_cells"], 0)
+        self.assertGreater(by_arm["sf_i0"]["state_bytes"], 0)
+        self.assertGreater(by_arm["sf_i0"]["solve_cpu_us"], 0.0)
+        self.assertGreater(by_arm["sf_i0"]["prep_cpu_us"], 0.0)
+        self.assertGreater(by_arm["sf_i0"]["initial_revalue_cpu_us"], 0.0)
+        self.assertGreater(by_arm["fixed"]["plan_nodes"], 0)
+        for row in report["rows"]:
+            self.assertGreaterEqual(row["combined_nodes_max_per_tick"],
+                                    row["nodes_max_per_tick"])
+            self.assertLessEqual(row["score"], by_arm["oracle"]["score"] + 1e-9)
+        self.assertLessEqual(by_arm["sf_i0"]["sf_nodes_max_per_tick"], sf_i0.BUDGET)
+        self.assertIn("oracle_below_one", report["calibration"])
+        self.assertIn("sf_i0_minus_oracle", report["calibration"])
+        self.assertTrue(all(row["equal_unlimited"] and row["nodes_le_budget"]
+                            for row in report["deferred_rows"]))
+        self.assertTrue(all(check["hash_match"] and check["needs_match"]
+                            for check in report["save_resume"]))
+        update = report["update_rows"][0]
+        self.assertEqual(update["update_experiences"], 24)
+        self.assertGreater(update["model_updates"], 0)
+        self.assertGreaterEqual(update["changed_cells"], 0)
+        feature = report["feature_rows"][0]
+        self.assertEqual(feature["computable_experiences"], 0)
+        self.assertEqual(feature["new_experiences"], 24)
+        self.assertTrue(feature["old_columns_identical"])
+        self.assertEqual(feature["old_policies_identical"], feature["old_policies_total"])
+        self.assertTrue(feature["new_old_columns_identical"])
+        self.assertEqual(feature["new_old_policies_identical"],
+                         feature["new_old_policies_total"])
+        self.assertGreater(feature["new_model_updates"], 0)
+        self.assertGreater(feature["computable_old_score"], 0.0)
+        self.assertGreater(feature["new_old_score"], 0.0)
+        self.assertGreater(feature["computable_oracle_score"], 0.0)
+        self.assertGreater(feature["new_old_oracle_score"], 0.0)
+        summary = {row["arm"]: row for row in report["summary"]}
+        self.assertIn("per_seed", summary["sf_i0"])
+        self.assertIn("0", summary["sf_i0"]["per_seed"])
+
+    def test_changed_feature_needs_new_experience(self):
+        env, task, model_a = _model(pairs=96, max_level=2)
+        env_b = skill_sf.changed_world(env, task)
+        model_b = copy.deepcopy(model_a)
+        stream = practice("val", 0, 96)
+        for item, op in stream:
+            model_b.observe(item, op, env_b.apply(item, op))
+        model_b.prepare()
+        _, old_codes, _ = sf_i0._new_feature_vectors(model_a, 2)
+        _, new_codes, _ = sf_i0._new_feature_vectors(model_b, 2)
+        truth = [float(skill_sf._code(env_b.apply(skill_sf._item(code), 0)))
+                 for code in range(256)]
+        old_wrong = sum(a != b for a, b in zip(old_codes, truth))
+        new_wrong = sum(a != b for a, b in zip(new_codes, truth))
+        self.assertGreater(old_wrong, 0)
+        self.assertLess(new_wrong, old_wrong)
+        bundle_a = sf_i0._model_bundle(model_a.predict, task, 2)
+        bundle_b = sf_i0._model_bundle(model_b.predict, task, 2)
+        solve_a, solve_b = sf_i0._solve_full(bundle_a), sf_i0._solve_full(bundle_b)
+        self.assertNotEqual(solve_a["tables"], solve_b["tables"])
+        true_a, true_cache_a = skill_sf.model_transitions(env.apply, task)
+        true_nexts_a, _ = skill_sf.state_tables(true_a, task, 2)
+        true_b, true_cache_b = skill_sf.model_transitions(env_b.apply, task)
+        true_nexts_b, _ = skill_sf.state_tables(true_b, task, 2)
+        features = sf_i0._feature_checks(
+            bundle_a, solve_a["tables"], bundle_b, solve_b["tables"], model_a,
+            model_b, env, env_b, 96, 96, 1.0, 2, task, 8,
+            true_nexts_a, true_cache_a, true_nexts_b, true_cache_b,
+            solve_b["solve_cpu_us"])
+        self.assertEqual(features["computable_experiences"], 0)
+        self.assertEqual(features["new_experiences"], 96)
+        self.assertEqual(features["new_extra_experiences"], 0)
+        self.assertTrue(features["old_columns_identical"])
+        self.assertEqual(features["old_policies_identical"],
+                         features["old_policies_total"])
+        self.assertTrue(features["new_old_columns_identical"])
+        self.assertEqual(features["new_old_policies_identical"],
+                         features["new_old_policies_total"])
+        self.assertGreater(features["new_bytes"], 0)
+        self.assertGreater(features["computable_oracle_score"], 0.0)
+        self.assertGreater(features["new_old_oracle_score"], 0.0)
+        self.assertGreater(features["new_old_score"], 0.0)
+        self.assertLessEqual(features["new_old_score"],
+                             features["new_old_oracle_score"] + 1e-9)
+
+    def test_cli_writes_report_and_refuses_test(self):
+        with tempfile.TemporaryDirectory() as directory:
+            output, refused = Path(directory) / "run.json", Path(directory) / "no.json"
+            code = sf_i0.main([
+                "--split", "val", "--worlds", "1", "--seeds", "0", "--practice", "8",
+                "--ticks", "6", "--max-level", "2", "--change-jitter", "2",
+                "--out", str(output)])
+            self.assertEqual(code, 0)
+            report = json.loads(output.read_text(encoding="utf-8"))
+            self.assertEqual(report["split"], "val")
+            self.assertEqual(report["ticks"], 6)
+            self.assertEqual(sf_i0.main(["--split", "test", "--out", str(refused)]), 2)
+            self.assertFalse(refused.exists())
+            with self.assertRaises(ValueError):
+                sf_i0.evaluate("test", 1, seeds=(0,), practice_pairs=4, ticks=4,
+                               max_level=2)
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -94,6 +94,8 @@
 | [results/skill/sf-transfer-val-manifest.txt](results/skill/sf-transfer-val-manifest.txt) | SF transfer `val` run 2026-12-15: image, command, goals, strategies, cost fields, RSS note (no archive) |
 | [experiments/screening-sf-integration.md](experiments/screening-sf-integration.md) | SF integration ablations on N1 needs: model truth vs SF, memory, belief confidence/age, shared planning budget (not citable) |
 | [results/skill/sf-integration-val-manifest.txt](results/skill/sf-integration-val-manifest.txt) | SF integration ablations `val` run 2026-12-15: arms, commands, extraction script, JSON hash, seeds, settings (no archive) |
+| [experiments/screening-sf-i0.md](experiments/screening-sf-i0.md) | SF integrated into I0 needs: changing weights, controls, prep/update/storage/CPU costs, resumable solve, computable vs new-experience features, save/resume (not citable) |
+| [results/skill/sf-i0-val-manifest.txt](results/skill/sf-i0-val-manifest.txt) | SF-I0 `val` run 2026-12-15: image, command, extraction script, hash, settings (no archive) |
 | [experiments/screening-sf-dynamic.md](experiments/screening-sf-dynamic.md) | SF dynamic priorities: hidden mid-episode need-priority change, revaluation without retraining, controls and cost (not citable) |
 | [results/skill/sf-dynamic-val-manifest.txt](results/skill/sf-dynamic-val-manifest.txt) | SF dynamic priorities `val` run 2026-12-15: image, command, rollout seeds, change window, arms (no archive) |
 | [experiments/screening-sf-features.md](experiments/screening-sf-features.md) | Learned-feature SF pilot on N1 needs: literature review, predictive feature learner, provided/random/learned/table/current/oracle controls, costs and negative `val` result (not citable) |

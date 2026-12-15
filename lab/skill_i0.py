@@ -106,12 +106,16 @@ class I0Agent:
         if live:
             self.invalidations += 1
         thinker.plan, thinker.expected, thinker.search = (), None, None
+    def _before_search(self, budget):
+        """Hook: optionally spend part of the shared per-tick budget before Thinker search."""
+        return budget
     def decide(self, item, goal):
         if self.thinker is None:
             self.start_task()
         thinker = self.thinker
         thinker.last_nodes = 0
         self.last_path_nodes = {path: 0 for path in PATHS}
+        remaining = self._before_search(self.budget)
         if thinker.plan and item == thinker.expected:
             self.last_path, self.last_nodes = "direct", 0
             return thinker._act(item)
@@ -128,7 +132,6 @@ class I0Agent:
             path = "new"
         else:
             path = "resumed"
-        remaining = self.budget
         if thinker.search.plan is None and remaining > 0:
             thinker.search.step(remaining)  # every path spends from the same tick budget
             used = thinker.search.last_nodes
@@ -303,18 +306,20 @@ def _checkpoint(agent, env, held, reverse):
                  for task in held)
     return solved / len(held) if held else None
 
-def _needs_phase(agent, env, split, index, seed, meter, path_meter=None):
+def _needs_phase(agent, env, split, index, seed, meter, path_meter=None,
+                 source=None, ticks=NEEDS_TICKS, max_level=MAX_LEVEL):
     task = needs_task(split, index)
     # Frozen N1 refill planner (PlanCache/PLAN_NODES): measured in the needs path bucket, but
     # PlanCache.path/refill_plan expose no node limit, so the shared per-tick cap is not
     # enforceable inside p81's allowed files without changing frozen N1 behaviour.
     cache = PlanCache(agent.predict, task.bits)
     item, turn, rng = task.start, 0, random.Random(seed)
-    levels, failed, satisfied = [MAX_LEVEL] * 2, [False] * 2, [
+    levels, failed, satisfied = [max_level] * 2, [False] * 2, [
         item[bit] == 1 for bit in task.bits]
     alive = failures = refills = unknown = 0
-    for _ in range(NEEDS_TICKS):
+    for tick in range(ticks):
         started = time.process_time_ns()
+        pre_levels = list(levels)
         for i in range(2):
             if levels[i] > 0:
                 levels[i] -= 1
@@ -327,23 +332,32 @@ def _needs_phase(agent, env, split, index, seed, meter, path_meter=None):
         nodes_before = cache.nodes
         planning = time.process_time_ns()
         paths = [cache.path(item, i) for i in range(2)]
-        planning = time.process_time_ns() - planning
-        target = select_need("fixed", levels, [None if p is None else len(p) for p in paths],
-                             rng, turn)
+        used_path_nodes = cache.nodes - nodes_before
+        lengths = [None if p is None else len(p) for p in paths]
+        if source is not None:
+            target = source.choose(agent, task, item, levels, pre_levels, lengths, paths,
+                                   rng, turn, tick, path_nodes=used_path_nodes)
+        overhead = getattr(source, "last_revalue_ns", 0) if source is not None else 0
+        planning = max(0, time.process_time_ns() - planning - overhead)
+        if source is None:
+            target = select_need("fixed", levels, lengths, rng, turn)
         unknown += int(paths[target] is None)
         item = env.apply(item, paths[target][0] if paths[target] else rng.randrange(OPS))
         refilled = [False, False]
         for i, bit in enumerate(task.bits):
             on = item[bit] == 1
             if on and not satisfied[i]:
-                levels[i], failed[i], refilled[i] = MAX_LEVEL, False, True
+                levels[i], failed[i], refilled[i] = max_level, False, True
             satisfied[i] = on
         refills, turn = refills + sum(refilled), _turn(turn, target, refilled)
-        meter.append(time.process_time_ns() - started)
+        elapsed = time.process_time_ns() - started
+        if source is not None:
+            elapsed = max(0, elapsed - overhead)
+        meter.append(elapsed)
         if path_meter is not None:
             path_meter.add("needs", planning, {"needs": cache.nodes - nodes_before})
-    return {"alive": alive / NEEDS_TICKS, "failures": failures, "refills": refills,
-            "unknown": unknown}
+    return {"alive": alive / ticks if ticks else 0.0, "failures": failures,
+            "refills": refills, "unknown": unknown}
 
 def _further(agent, name, seed, new_env, new_pairs, new_tasks, reverse):
     """After life vs fresh on another family (detour depth 4) after equal new experiences."""
