@@ -258,6 +258,19 @@ reward 1; `reward` shows the agent's own action and reward; `shuffled` randomise
 `SlotStore` and `LastConsequence`; `fewshot_eval.evaluate` returns the nine effectiveness keys and runs
 every question on `copy.deepcopy(agent)`; `test` needs an `EXP-NNN` entry.
 
+## LAB-009 rung 6 and A10
+
+`lab/rung6.py` adds observation-only `Rung6Agent` (private map plus resumable bounded A*
+`BoundedPlanner` with `step`/`cancel`/`resume`) and planner-free controls `WallFollowerAgent`
+and `SmallAutomatonAgent`; `run_e3(episodes=50, split="val")` compares them on E3a/E3b (val only).
+`lab/a10.py` benchmarks planning CPU/memory and private map memory on deterministic val maps; see
+[lab-009-planning.md](../docs/results/lab-009-planning.md) and its manifest. Render the report tables
+and text from the recorded manifest with:
+
+```sh
+python -m lab.a10 --render-tables docs/results/lab-009/a10-val-manifest.txt
+```
+
 ## Manifest
 
 The output JSON has exactly these fields: `commit`, `dirty`, `image`, `experiment`, `python`,
