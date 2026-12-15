@@ -198,19 +198,27 @@ is invalidated when an observation contradicts stored knowledge or switches cont
 (`invalidations`, only for live plan/search; new pairs do not count); one shared node budget per
 tick covers the Thinker direct, resumed and new planning paths, and rows/summary report per-path
 CPU mean/max and node counts (`cpu_{direct,resumed,new,needs}_us_*`, `nodes_*`,
-`nodes_max_per_tick`; unplanned `random` has zeros). The needs `PlanCache` is measured in the
-`needs` bucket and in `nodes_max_per_tick`, but its shared cap is not enforced because the frozen
+`nodes_max_per_tick`; unplanned `random` has zeros on the Thinker paths, while `needs` planning is
+still measured). It also reports per-phase lived/delivered/
+updates/predictions and CPU (`accounting`). The needs `PlanCache` is measured in the `needs`
+bucket and in `nodes_max_per_tick`, but its shared cap is not enforced because the frozen
 `lab/skill_needs.py` lacks a limit/deferral argument (needed: `refill_plan(predict, item, bit,
 limit=PLAN_NODES)` and `PlanCache.path(self, item, position, limit=None)`).
 See [screening-i0.md](../docs/experiments/screening-i0.md).
 
+## I0-R screening (what is lost)
+`lab.skill_i0r` composes I0 to check the pair-replay/practice-prefix confounds, cross dynamics
+with disjoint/overlapping later pairs, trace learning curves for fresh vs after-life agents,
+measure retention before/after B with an A->A->A control, and clean stale exact entries on an
+isolated copy. See [screening-i0r.md](../docs/experiments/screening-i0r.md).
+
 ## Save/resume and sensor schema (SAVE-1)
 `lab.skill_save` wraps an `I0Agent` from outside (`Resident(agent, env, needs, task)`): `save`
 writes a checksummed, versioned JSON state (models, exact memory, contexts, suspended
-search/plan, plan caches, needs, RNGs, counters, environment rules) atomically and keeps `.prev`;
-`load` falls back to the previous complete save on a corrupt/truncated latest file. `skill_model`
-adds schema 2 (legacy 8 bits + `sensor` with `UNAVAILABLE=-1` distinct from `0`);
-`migrate_sensor`/observing a schema-2 item keeps old results, change examples and trees. See
+search/plan, plan caches, needs, RNGs, counters, `_Counted` wrapper, environment rules) atomically
+and keeps `.prev`; `load` falls back to the previous complete save on a corrupt/truncated latest
+file. `skill_model` adds schema 2 (legacy 8 bits + `sensor` with `UNAVAILABLE=-1` distinct from
+`0`); `migrate_sensor`/observing a schema-2 item keeps old results, change examples and trees. See
 [screening-save1.md](../docs/experiments/screening-save1.md).
 
 `lab.skill_analogy` screens transfer to a renamed B. U2a adds `--sources`, `--replaced`, `certain`
@@ -269,6 +277,7 @@ time; no replay vs at most 32 replays; B checked before/after replay; frozen che
 scratch below 0.8 makes failure to learn inconclusive. See
 [screening-lab008.md](../docs/experiments/screening-lab008.md). E4 recovery is N/A where the pre-event action
 already matches the new rule; new-skill reports threshold brackets/fractions and never drops unreached runs.
+
 ## Few-shot pilot (fs1)
 
 `fewshot.FewShotTask(mode, objects, repetitions=1, update=False, shuffled=False, distractors=2, gap=4)`

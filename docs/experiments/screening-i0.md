@@ -1,7 +1,9 @@
 # I0 screening: one stream, minimal mechanisms, first bottleneck
 
 `val` screening, not citable. Run 2026-12-15, commit `local`, `dirty: yes`, image
-`python:3.13.18-slim` (Python 3.13.18), 13.7 s wall time on an idle machine. Command and seeds:
+`python:3.13.18-slim` (Python 3.13.18), 13.7 s wall time on an idle machine. The 2026-12-14 run
+reported 8.7 s process CPU under full-suite load; the measure and load differ, so the times are not
+directly comparable. Command and seeds:
 [manifest](../results/skill/i0-val-manifest.txt); raw JSON stays in git-ignored `lab/runs/`.
 
 p81 rerun (2026-12-15): a live plan/search is invalidated when an observation contradicts stored
@@ -49,7 +51,7 @@ charged `TASK_TICKS=16`; `solve ticks` is ticks to solution, unsolved also charg
 
 | # | Answer |
 |---|---|
-| 0-1 | Value: do the simplest mechanisms compose in one stream, and what fails first? 120 runs, 13.7 s wall time on an idle machine; supports only "in this 10-world val stream variant X has these rates/costs", not a mechanism decision, ranking or `test`. |
+| 0-1 | Value: do the simplest mechanisms compose in one stream, and what fails first? 120 runs, 13.7 s wall time on an idle machine (prior run 8.7 s process CPU under full-suite load; different measure/load, not directly comparable); supports only "in this 10-world val stream variant X has these rates/costs", not a mechanism decision, ranking or `test`. |
 | 2-3 | Agents see items, goals and `(item, op, result)` only; no phase, changed list or rule. Starts are outside practice; true distance is never an agent input. Controls: overwrite (same model/planner), random floor, marked ceiling, same fixed rotation. |
 | 4-5 | Ceiling solves 1.0, random 0 on tasks and 0.025 needs alive, so the range is below ceiling. Same stream, tasks, seeds, action/tick limits and node budget; only memory policy differs between I0 variants; ceiling is not a competitor. |
 | 6-9 | Held out: 10 `val` worlds, starts outside practice, held checkpoints, detour depth-4 family. Per-seed rows in JSON; fixed limits make failures explicit; no timeouts or resets. |
@@ -107,6 +109,20 @@ enforcement still needs the `lab/skill_needs.py` limit/deferral signature above.
 - **Not shown:** one depth (4), one held-out family, 10 worlds, 3 model seeds, `val` only, no
   `test`; per-seed rows are in the JSON. The needs phase is frozen, and its shared cap remains
   unenforced until `lab/skill_needs.py` exposes the limit/deferral argument.
+
+## Accounting counters (I0-R)
+`skill_i0` now reports per phase `lived` (environment transitions lived), `delivered` (observe
+calls), `updates` (observed result added or changed in the active model), `predictions` (one work
+counter: `model.predict` calls covering search nodes and needs plan cache) and `cpu_us`. Behaviour
+is unchanged: the 2026-12-15 I0-R rerun reproduces the behaviour cells (solved .500/.500/1.000,
+checks .25/.75/.375/.25/.75/.75 context and .25/.75/.5/.5/.75/.75 overwrite, further 1.000/1.000 and
+1.000/0.000). The 2026-12-15 rerun JSON (`lab/runs/i0r-val.json`) has no `accounting` field, so the
+per-phase counter medians below remain from the 2026-12-14 I0 accounting run and need a separate I0
+`val` run to refresh. Median per run over 30 rows, phase learn_A/A1/learn_B/B/learn_A2/A2/needs:
+context lived 32/12/32/12/32/10.5/120, delivered same except needs 0, updates 32/12/30/12/1.5/10.5/0,
+predictions 0/833/0/1119.5/0/939/330.5, cpu_us 174/5881/188/7125/337/6684/2435; overwrite updates
+32/12/4/8/4/8/0, predictions 0/833/0/1614/0/741/270, needs lived 120 delivered 0 updates 0.
+See [screening-i0r.md](screening-i0r.md).
 
 ## Research validity (after)
 0-2 hold: no phase/change signal, phase key or rule reaches an agent; the only oracle is the

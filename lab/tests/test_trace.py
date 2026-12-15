@@ -205,6 +205,29 @@ class AdapterTest(unittest.TestCase):
         self.assertEqual(trace.validate(random_records), [])
         self.assertTrue({"observed", "action", "outcome"} <=
                         {r["type"] for r in random_records if r["kind"] == "event"})
+    def test_i0_trace_counted_wrapper_still_works_after_99(self):
+        env = world("val", 0)
+        buffer = io.StringIO()
+        writer = trace.TraceWriter(buffer, "i0-counted", "val:0", "i0", clock=None,
+                                   model="i0-context")
+        tracer = trace_adapters.I0Trace(writer)
+        raw = skill_i0.I0Agent(tracer.wrap_model(ContextAgent(0)), seed=0, budget=skill_i0.BUDGET)
+        agent = tracer.wrap_agent(raw)
+        for item, op in practice("val", 0, skill_i0.LEARN):
+            agent.observe(item, op, env.apply(item, op))
+        task = tasks("val", 0, 2, 1)[0]
+        agent.start_task()
+        op = agent.decide(task.start, task.goal)
+        self.assertIsInstance(raw.thinker.model, skill_i0._Counted)
+        self.assertIs(raw.thinker.model.stats, raw.stats)
+        self.assertGreater(raw.stats["predictions"], 0)
+        if op is not None:
+            agent.observe(task.start, op, env.apply(task.start, op))
+        records = trace.read_jsonl(buffer.getvalue().splitlines())
+        self.assertEqual(trace.validate(records), [])
+        types = [r["type"] for r in records if r["kind"] == "event"]
+        self.assertIn("prediction", types)
+        self.assertTrue({"action", "unavailable"} & set(types))
     def test_e3a_parity_actions_plans_real_walls_and_cost(self):
         for name, factory in (("memory", grid_agents.MapMemoryAgent),
                               ("random", lambda: grid_agents.RandomGridAgent(0))):

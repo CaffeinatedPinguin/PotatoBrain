@@ -14,7 +14,7 @@ from pathlib import Path
 from lab.skill import Rule, World
 from lab.skill_agents import ModelAgent, RandomAgent
 from lab.skill_context import ContextAgent
-from lab.skill_i0 import I0Agent, RandomI0, TrueRules
+from lab.skill_i0 import I0Agent, RandomI0, TrueRules, _Counted
 from lab.skill_model import FeatureModelAgent
 from lab.skill_needs import PlanCache
 from lab.skill_thinking import Searcher, Thinker
@@ -66,7 +66,8 @@ _CLASSES = {"Resident": Resident, "NeedsState": NeedsState, "TaskState": TaskSta
             "I0Agent": I0Agent, "RandomI0": RandomI0, "RandomAgent": RandomAgent,
             "ContextAgent": ContextAgent, "ModelAgent": ModelAgent,
             "FeatureModelAgent": FeatureModelAgent, "TrueRules": TrueRules, "World": World,
-            "Rule": Rule, "Thinker": Thinker, "Searcher": Searcher, "PlanCache": PlanCache}
+            "Rule": Rule, "Thinker": Thinker, "Searcher": Searcher, "PlanCache": PlanCache,
+            "_Counted": _Counted}
 
 
 def _canonical(obj) -> bytes:
@@ -168,6 +169,9 @@ def _unpack(payload: dict) -> Resident:
     for obj in memo.values():
         if isinstance(obj, PlanCache):
             obj.predict = root.agent.predict
+        elif isinstance(obj, _Counted) and isinstance(root.agent, I0Agent):
+            obj.stats = root.agent.stats
+            obj.tried = getattr(obj.model, "tried", obj.tried)
     return root
 
 

@@ -56,6 +56,28 @@ class I0Test(unittest.TestCase):
         self.assertIsNone(agent.thinker.expected)
         agent.decide(task.start, task.goal)
         self.assertEqual(agent.last_path, "new")
+    def test_counted_predictions_survive_plan_invalidation(self):
+        env, pairs = world("val", 0), practice("val", 0, skill_i0.LEARN)
+        agent = skill_i0.I0Agent(ContextAgent(0), seed=0, budget=skill_i0.BUDGET)
+        for item, op in pairs:
+            skill_i0._observe(agent, item, op, env.apply(item, op))
+        task = tasks("val", 0, 2, 1)[0]
+        agent.start_task()
+        agent.decide(task.start, task.goal)
+        self.assertIsInstance(agent.thinker.model, skill_i0._Counted)
+        self.assertGreater(agent.stats["predictions"], 0)
+        item, op = pairs[0]
+        old, delivered = env.apply(item, op), agent.stats["delivered"]
+        updates, predictions = agent.stats["updates"], agent.stats["predictions"]
+        skill_i0._observe(agent, item, op, tuple(1 - bit for bit in old))
+        self.assertEqual(agent.invalidations, 1)
+        self.assertEqual(agent.stats["delivered"], delivered + 1)
+        self.assertEqual(agent.stats["updates"], updates + 1)
+        self.assertEqual(agent.stats["predictions"], predictions)
+        self.assertIs(agent.thinker.model.stats, agent.stats)
+        self.assertIs(agent.thinker.model.model, agent.model)
+        agent.decide(task.start, task.goal)
+        self.assertGreater(agent.stats["predictions"], predictions)
     def test_new_observation_does_not_invalidate_old_plan(self):
         env, pairs = world("val", 0), practice("val", 0, skill_i0.LEARN)
         agent = skill_i0.I0Agent(ContextAgent(0), seed=0, budget=skill_i0.BUDGET)
@@ -168,10 +190,24 @@ class I0Test(unittest.TestCase):
                               "A_after_return", "A_after_needs"})
             self.assertIn("alive", row["needs"])
             self.assertIn("contexts", row["memory"])
+            self.assertEqual(set(row["accounting"]),
+                             {"learn_A", "A1", "learn_B", "B", "learn_A2", "A2", "needs"})
+            for phase in row["accounting"].values():
+                self.assertEqual(set(phase),
+                                 {"lived", "delivered", "updates", "predictions", "cpu_us"})
+                self.assertGreaterEqual(phase["lived"], phase["delivered"])
+                self.assertGreaterEqual(phase["delivered"], phase["updates"])
+                self.assertGreaterEqual(phase["updates"], 0)
+            self.assertEqual(row["accounting"]["needs"]["delivered"], 0)
+            self.assertEqual(row["accounting"]["needs"]["updates"], 0)
+            self.assertGreater(row["accounting"]["needs"]["lived"], 0)
             for phase in ("A1", "B", "A2"):
                 self.assertIn("exp_per_task", row["phases"][phase])
                 self.assertIn("first_drop_mean", row["phases"][phase])
                 self.assertIn("solve_ticks_mean", row["phases"][phase])
+            if row["variant"] in ("i0_context", "i0_overwrite"):
+                self.assertGreater(row["accounting"]["A1"]["predictions"], 0)
+                self.assertGreater(row["accounting"]["needs"]["predictions"], 0)
         ceiling = by_variant["ceiling"]
         for phase in ("A1", "B", "A2"):
             self.assertEqual(ceiling["phases"][phase]["solved"],

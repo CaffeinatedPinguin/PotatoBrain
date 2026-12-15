@@ -122,7 +122,9 @@ class SaveResumeTest(unittest.TestCase):
             self.assertEqual(loaded.env.rules, resident.env.rules)
             self.assertEqual(loaded.agent.rng.getstate(), resident.agent.rng.getstate())
             self.assertIs(loaded.agent.thinker.rng, loaded.agent.rng)
-            self.assertIs(loaded.agent.thinker.model, loaded.agent.model)
+            self.assertIsInstance(loaded.agent.thinker.model, skill_i0._Counted)
+            self.assertIs(loaded.agent.thinker.model.model, loaded.agent.model)
+            self.assertIs(loaded.agent.thinker.model.stats, loaded.agent.stats)
             if loaded.agent.thinker.search is not None:
                 self.assertIs(loaded.agent.thinker.search.model, loaded.agent.thinker.model)
             copied = loaded.agent.model
@@ -138,6 +140,38 @@ class SaveResumeTest(unittest.TestCase):
             self.assertEqual(loaded.needs.cache.nodes, resident.needs.cache.nodes)
             self.assertEqual(loaded.needs.levels, resident.needs.levels)
             self.assertEqual(loaded.needs.cache.predict.__self__, loaded.agent)
+    def test_counted_wrapper_and_accounting_counters_survive_resume(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            env, model = world("val", 0), ContextAgent(0)
+            for item, op in practice("val", 0, 32):
+                model.observe(item, op, env.apply(item, op))
+            agent = I0Agent(model, seed=2, budget=16)
+            resident = Resident(agent, env)
+            for item, op in practice("val", 0, 4):
+                skill_i0._observe(agent, item, op, env.apply(item, op))
+            task = POOL[0]
+            agent.start_task()
+            agent.decide(task.start, task.goal)
+            self.assertIsInstance(agent.thinker.model, skill_i0._Counted)
+            self.assertIs(agent.thinker.model.stats, agent.stats)
+            self.assertGreater(agent.stats["predictions"], 0)
+            self.assertGreater(agent.stats["delivered"], 0)
+            before = dict(agent.stats)
+            path = Path(tmp) / "counted.json"
+            save(path, resident)
+            loaded = load_exact(path)
+            self.assertEqual(loaded.agent.stats, before)
+            self.assertIsInstance(loaded.agent.thinker.model, skill_i0._Counted)
+            self.assertIs(loaded.agent.thinker.model.stats, loaded.agent.stats)
+            self.assertIs(loaded.agent.thinker.model.model, loaded.agent.model)
+            self.assertEqual(loaded.agent.thinker.model.tried, agent.thinker.model.tried)
+            self.assertEqual(state_hash(loaded), state_hash(resident))
+            for tick in range(40):
+                self.assertEqual(_tick(resident, tick), _tick(loaded, tick))
+                self.assertEqual(state_hash(loaded), state_hash(resident))
+            self.assertEqual(loaded.agent.stats, resident.agent.stats)
+            self.assertGreater(loaded.agent.stats["predictions"], before["predictions"])
+            self.assertIs(loaded.agent.thinker.model.stats, loaded.agent.stats)
     def test_atomic_write_and_corrupt_or_truncated_latest_fallback(self):
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp) / "save.json"
