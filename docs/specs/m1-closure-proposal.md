@@ -16,7 +16,9 @@ rozpoczęcia: następnym etapem jest M1.5 — rozwój zintegrowanej inteligencji
 mieszkańca, którego obserwowanie ma rzeczywistą wartość badawczą, bez powtarzania nasyconych
 eksperymentów i bez budowania jeszcze właściwego świata. Samo formalne zakończenie M1 nie wystarcza
 do wejścia do M2: bramką jest ukończenie M1.5 według mierzalnych kryteriów poniżej i osobna
-akceptacja właściciela; M2-0 pozostaje niezaakceptowane do startu.
+akceptacja właściciela; M2-0 pozostaje niezaakceptowane do startu. Wartość badawcza wymaga
+doprecyzowanego w `docs/specs/research-priorities.md` dowodu samodzielnego zdobywania i komponowania
+wiedzy, nie samego uczenia na dostarczonych parach.
 
 M1 domykamy bez powtarzania nasyconych komórek. Z 25 komórek uczonych drabiny (5 poziomów × 5 zadań:
 E1, E2, E3a, E3b, E4) cztery komórki E1 są już zrobione (EXP-001–003), a spośród pozostałych
@@ -67,6 +69,10 @@ samodzielnego zbierania doświadczenia. LAB-009 (koszt A10, nasycenie E3) jest w
 (PR #99); piloty #107–#112 są w `docs/experiments/screening-successor-features.md`,
 `screening-consolidation.md`, `screening-belief-currency.md`, `screening-e5a3.md`,
 `screening-stream-x.md` i `screening-obs005.md`. To przesiewy `val` na main, nie dowody `test`.
+Zmergowane piloty #22 SF (`docs/experiments/screening-successor-features.md`,
+`docs/results/skill/sf-val-manifest.txt`) i #25 E5a (`docs/experiments/screening-e5a3.md`,
+`docs/results/e5a3-val-manifest.txt`) są poza komórkami drabiny E1–E4, więc tabela komórek pozostaje
+bez zmian.
 
 ## Co to znaczy dla domknięcia M1
 
@@ -134,7 +140,8 @@ Mierzalne kryteria ukończenia M1.5 (co mierzymy, próg lub sposób oceny, źró
 zintegrowana inteligencja w laboratorium” i „Kryteria trwałej linii mieszkańców”; nie powtarzamy ich
 tutaj ani nie zmieniamy. Obejmują zintegrowanego mieszkańca w laboratorium, nowe zadania, retencję
 wiedzy nadal aktualnej, transfer i zmianę struktury konsekwencji, dalsze uczenie i plastyczność,
-wybór potrzeb, koszt i pamięć oraz tożsamość i uczciwość; tam, gdzie próg nie jest jeszcze ustalony,
+wybór potrzeb, koszt i pamięć, tożsamość i uczciwość oraz doprecyzowany dowód samodzielnego
+zdobywania i komponowania wiedzy z `research-priorities.md`; tam, gdzie próg nie jest jeszcze ustalony,
 obowiązuje `próg do zarejestrowania przed uruchomieniem` (proponuje autor wpisu eksperymentu,
 zatwierdza właściciel). Każde kryterium wymaga zarejestrowanego wyniku z dowodem w repo albo
 jawnego `do uzyskania`; przesiew `val` nie zamyka kryterium, a `test` bez rejestracji jest

@@ -22,6 +22,7 @@
   [Stream-X screening](../experiments/screening-stream-x.md),
   [OBS-005 screening](../experiments/screening-obs005.md),
   [trace contract](../architecture/observation-contract.md),
+  [research priorities](../specs/research-priorities.md),
   [research validity](../experiments/research-validity.md),
   [practical limits](../specs/practical-limits.md).
 
@@ -78,7 +79,9 @@ build the proper world yet. Formal closure of M1 alone does not admit M2: M1.5 e
 measurable completion criteria in `research-priorities.md` (M1.5 and lasting-resident sections) are
 met with registered results and repo evidence or explicit "to obtain", and the resident observation
 meets the value conditions in the proposal (observable behaviors/traces, pre-registered evidence,
-strong simple baselines; no value from saturated toys). M2-0 remains a later minimal persistent-world
+strong simple baselines; no value from saturated toys). Research value requires the clarified proof
+of self-acquiring and composing knowledge in `research-priorities.md`, not only learning on
+delivered pairs. M2-0 remains a later minimal persistent-world
 trial requiring its own acceptance after M1.5; it is not a requirement for perfect intelligence, and
 AI Scientist, Gateway, social mechanisms, culture and large models do not block it.
 
@@ -202,7 +205,8 @@ same simple probing policy, and #21 plasticity-preservation mechanisms only if m
 them. Adapted literature methods use original publications and reference code without implementing
 whole frameworks, and are compared with current solutions. Line definitions, ordering, measurable
 completion criteria and thresholds are solely in `research-priorities.md` (M1.5 and
-lasting-resident sections); observation-value conditions are in
+lasting-resident sections, including the clarified proof of self-acquiring and composing
+knowledge); observation-value conditions are in
 `docs/specs/m1-closure-proposal.md`. Formal M1 closure does not admit M2; M2-0 stays not approved
 until M1.5 completion and separate owner acceptance. Observation: continue #88 (merged #108 pilot
 `screening-obs005.md`; longer real traces and calibration to obtain); in #89 export
