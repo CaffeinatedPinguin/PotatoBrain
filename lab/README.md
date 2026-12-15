@@ -280,6 +280,17 @@ reward 1; `reward` shows the agent's own action and reward; `shuffled` randomise
 `SlotStore` and `LastConsequence`; `fewshot_eval.evaluate` returns the nine effectiveness keys and runs
 every question on `copy.deepcopy(agent)`; `test` needs an `EXP-NNN` entry.
 
+## Observation traces (OBS-001)
+
+`lab.trace` defines the versioned JSON Lines envelope (`v`, `kind`, `run`, `world`, `resident`,
+`tick`, `seq`, `type`, `view`, optional `wall_ms`/`ref`/`model`). `kind` separates durable
+`event` records (observed, prediction, hypothesis, action, outcome, unavailable, durable
+evaluator `episode` truth) from live `snapshot` records; `view` separates resident observations
+from evaluator-only truth; readers ignore unknown fields and report ordering errors and sequence
+gaps. `lab.trace_adapters` wraps I0 and E3a/grid agents from outside without changing them;
+`lab/tests/test_trace.py` checks off/on decision parity and measures overhead on `val`, using
+the small fixtures in `lab/tests/fixtures/trace/`. See
+[observation-contract.md](../docs/architecture/observation-contract.md).
 ## LAB-009 rung 6 and A10
 
 `lab/rung6.py` adds observation-only `Rung6Agent` (private map plus resumable bounded A*
