@@ -1,0 +1,21 @@
+# Belief-currency val screening (not citable)
+status: run 2026-12-15; results recorded in docs/experiments/screening-belief-currency.md
+commit: local (not published); dirty: yes
+cpu: 2.8 s wall time on a machine running other jobs (not citable timing)
+execution: the command below was run as written in python:3.13.18-slim; its summary matches the tables
+split: val
+worlds: 30
+seeds: 0 (one model seed; observe/predict deterministic, extra seeds duplicate rows)
+scenarios: steady,change
+noise: 0.2
+pairs: 32
+phase_a: 128
+phase_b: 128
+changed: 2
+agents: overwrite,context,evidence,window,belief,ceiling
+mechanism: per-pair confidence capacity 4, start 2, stale_age 64; contradiction penalty 1 or 2 when age > stale_age; replace at confidence <= 0; each phase's full order is shuffled
+detection_lag: 0-based B experiences elapsed; all affected checked at B start (0 if correct) and after every B experience; never charged phase_b; ceiling 0
+note: lab/skill_evidence.py named in the spec is absent in this tree; evidence control is W2 MajorityAgent, window control is W2 WindowAgent
+image: python:3.13.18-slim (Python 3.13.18)
+command: docker run --rm --network none -v "$PWD:/w" -w /w python:3.13.18-slim python -m lab.skill_belief --split val --worlds 30 --seeds 0 --scenarios steady,change --noise 0.2 --pairs 32 --phase-a 128 --phase-b 128 --changed 2 --agents overwrite,context,evidence,window,belief,ceiling --commit local --dirty yes --image python:3.13.18-slim --out lab/runs/belief-currency-val.json
+output: lab/runs/belief-currency-val.json (git-ignored, not archived)
