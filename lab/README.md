@@ -236,6 +236,7 @@ solve/act CPU, plan nodes/tick, max nodes/tick, fresh per-arm process peak RSS a
 oracle ceiling; results are in
 [screening-sf-integration.md](../docs/experiments/screening-sf-integration.md).
 `lab.skill_sf_dynamic` extends that SF pilot with a hidden mid-episode change of need priorities (`need0` to `need1`) at a seeded random tick near the middle (`--change-jitter`, default 20 ticks) and records the hidden `change_tick` per row. Resident arms see only the observable need features and scalar per-tick reward, never a change tick or flag: `PriorityTracker` keeps the provided initial weight and infers a new weight only from reward on single-need-alive ticks. Arms: `sf_dynamic` (one frozen successor solve, GPI revaluation on detected change, 0 new experiences/learning updates), `replan` (from-scratch scalar DP on change), `ignore` (constant old GPI policy), `plan` (current weight-independent N1 strategy from `skill_needs`), `value_scratch` (Q-learning from scratch per weight, initial and post-change transitions counted) and marked privileged `oracle` (true-rule constrained DP with the known schedule). It reports `reaction_steps`/`reacted`, `preferred_share_after`, `success_after`/`score`, separate practice/initial/new experiences, `replays`, learning updates (including `post_change_learning_updates`), successor/revalue/replan cells, memory cells, CPU fields, per-arm process peak RSS (separate worker process per arm by default; `--no-isolate-rss` for in-process tests), sensitivity by change phase and calibration gaps (`test` is refused). Results: [screening-sf-dynamic.md](../docs/experiments/screening-sf-dynamic.md).
+`lab.skill_sf_features` is the learned-feature SF pilot on the same N1 needs world (`val` only, `test` refused): the same SF/GPI base policies and weights as `lab.skill_sf` but the 3 features are `provided` (hand-made alive indicators, marked feature ceiling), `random_features` (seeded Gaussian projection of raw observation), or `learned_features` (centered linear predictive autoencoder of one-step reward-free observed consequences at feature budgets 32/128/512), with controls `table_value` (tabular Q-learning from scratch per weight), current `needs_plan`/`needs_fixed` strategies and marked privileged true-rule `oracle`. Raw observation is 8 item bits plus one-hot joint need levels; non-provided arms fit task readout weights by least squares with intercept over all 4096 states, marked as provided-knowledge supervision (`provided_knowledge`, `supervision_states`, separate CPU, no environment interactions); `reward_r2`/`feature_r2` are centered/intercept R^2; the report separates practice/feature/TD experiences, replays, updates/shared updates, memory cells/encoder params, feature learn/prepare/readout/SF/act CPU, per-arm peak RSS (`arm_peak_rss_kib` from fork child processes) and per-seed rows. The 2026-12-15 `val` pilot is negative/weak for the centered linear learner and recorded in [screening-sf-features.md](../docs/experiments/screening-sf-features.md).
 
 `lab.skill_analogy` screens transfer to a renamed B. U2a adds `--sources`, `--replaced`, `certain`
 and `find_partial_renaming`/`PartialTransferAgent` (the rest is learned from B): results in
@@ -264,6 +265,9 @@ of the same count and lengths, true-rules oracle (evaluation only); `test` is re
 
 ## E5a3 uncertainty-driven acquisition (step 3)
 `lab.e5a_acquire` evaluates `E5a(delivered=False)` with `AcquireAgent`: no delivered probe schedule or global probe mode; before the need it chooses the information action (`MANIPULATE`) per still-unprobed appearance from a Bernoulli policy indexed by its property-uncertainty bucket (eligible unprobed appearances 1, 2, >=3 -> buckets 0, 1, 2), with per-appearance declined/pending/probed status. Built-in parts are the E3a view, map/planner, feature memory, binary property schema, status filtering and bucket definition; learned in life are one policy logit per bucket, baseline and counters from the terminal task reward, persisted across episodes without reset of the whole state (only the episodic map/features/status clear). `acquire_reset` clears logits/baseline per episode (0 effective updates); existing E5a2 controls (`learner`, `learner_reset`, `retry_planner`, `cheap_automaton`, `random`, marked scripted `probe_reference`, marked oracle `privileged`) run on the same worlds. `run`/`evaluate`/`medians` and the CLI (`python -m lab.e5a_acquire --split val --out ...`) report success, ticks, out-of-view use, probes before/after need, real experiences, replays (0), policy updates, decisions/probes per bucket, learning-curve blocks, paired per-world CIs, CPU, memory, `lives` and per-seed rows; `test` is refused. Val results recorded in [screening-e5a3.md](../docs/experiments/screening-e5a3.md) (acquire ties acquire_reset and shows no >= 0.2 gain over the current learner; marked scripted/oracle ceilings reported).
+
+## E5a4 value-of-information choice (step 4)
+`lab.e5a_voi` replaces further simple-policy variants with a general information-choice task: two candidate objects with public prior `P(object 0 good)=0.70`, four property channels with public costs and hidden reliabilities (some informative, some `q=0.5` noise), probe payoff costs and knowledge-dependent Bayesian VOI with multi-probe stop/continue. `LearnedVoiAgent` (`learned`) estimates per-property reliabilities from its own probe outcomes inferred from its own choice and terminal net reward (no oracle, no given utility; clamped `[0.5,0.99]` estimates with UCB bonus; persistent counts, episodic belief resets; model seed breaks exact gain ties) and chooses probes by expected net VOI; controls are `never`, `always`, `threshold` (fixed order, assumed `q=0.75`, ignores cost/utility), simple `cheapest_once` (lowest-index cheapest property once), marked scripted true-VOI `scripted` and marked oracle `ceiling`. Variants are `standard` (lowest-index cheap channel is noise; informative channel priced away from it), held-out `transfer` (new informative index/costs/values) and all-noise `noise`; `evaluate`/`run`/`evaluate_agent`/CLI refuse `test`. Reports success, net payoff, information cost, probes, unnecessary probes (true expected net VOI <= 0), probe histogram, first-probe support/oppose continuation counts, experiences/ticks, replays (0), updates, CPU/memory, curves, spread, paired CIs and per-seed rows. Val results in [screening-e5a4.md](../docs/experiments/screening-e5a4.md) (learned learns useful channels, exercises multi-probe VOI, stops probing under noise; scripted true-VOI remains slightly better; cost/cheapest controls reported).
 
 `lab.skill_context` runs A -> B -> A without a change label; `lab.skill_noise` compares last,
 majority, window, W1 context and ideal under noisy no-op actions. `lab.skill_evidence` adds
@@ -323,7 +327,11 @@ belief has not been supported for more than `stale_age = 64` ticks), and the old
 replaced only at confidence zero. The default run uses one model seed (0) because observe/predict are
 deterministic; rows report `experiences`, updates, context replays, false decays, 0-based detection lag
 (checked at B start and after each B experience), retention/adoption/prediction, window resets, CPU and
-memory; `test` is refused. See [screening-belief-currency.md](../docs/experiments/screening-belief-currency.md).
+memory; `test` is refused. `--suite currency2` adds the p20b ablations (`belief_both`, `belief_conf`,
+`belief_age`, `belief_none`) and scenarios `steady_hard`, `rare`, `rare_noisy` and `return` (A -> B ->
+A), reporting unseen-item probes and return lag versus a fresh same-kind scratch reference; see the
+same document and the `belief-currency2` manifest. See
+[screening-belief-currency.md](../docs/experiments/screening-belief-currency.md).
 
 ## Few-shot pilot (fs1)
 
@@ -424,6 +432,20 @@ per-signal false-alarm counts and missed signals. `write_i0_long_trace` and
 without evaluator truth; `test` splits are refused. Results and per-seed rows are in
 [screening-obs005.md](../docs/experiments/screening-obs005.md) and
 [obs005-long-manifest.txt](../docs/results/obs005-long-manifest.txt).
+## Observation export (#89)
+
+`lab.obs_export` writes a deterministic read-only package for human or external-AI analysis:
+`report.md` (goal, method, results, limitations), `metrics.json`, `evidence.json` (bounded
+fragments around analyst alerts with event ids/refs, top-level marked bounded evaluator truth
+section, separated resident/evaluator views and explicit `unavailable`/gaps), `manifest.json`
+(versions, command, seed, input hashes) and `questions.md`. Command:
+`python -m lab.obs_export --trace TRACE.jsonl --out DIR`; optional `--alerts FILE` (labelled as
+caller-provided/unverified), `--results FILE` and `--seed N` (`--pilot` prints pilot JSON). It
+runs the OBS-005 analyst over resident-only events, omits resident snapshots, redacts path/e-mail
+strings and keys, bounds the whole evidence file plus metrics/report/results lists and refuses
+`test` splits before creating output. See
+[obs-export.md](../docs/experiments/obs-export.md) and
+[obs-export-manifest.txt](../docs/results/obs-export-manifest.txt).
 
 ## Manifest
 

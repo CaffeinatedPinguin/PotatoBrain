@@ -45,11 +45,6 @@
 | [results/skill/p2-backward-val-manifest.txt](results/skill/p2-backward-val-manifest.txt) | P2 backward planning `val` run: commit, image, command, seeds (no archive) |
 | [experiments/screening-p3-hierarchy.md](experiments/screening-p3-hierarchy.md) | P3 screening: subgoals discovered from simpler tasks on a long horizon (not citable) |
 | [results/skill/p3-hierarchy-val-manifest.txt](results/skill/p3-hierarchy-val-manifest.txt) | P3 hierarchy `val` run: commit, image, command, seeds (no archive) |
-| [experiments/screening-p2-backward.md](experiments/screening-p2-backward.md) | P2b screening: backward planning goal size against forward planning (not citable) |
-| [results/skill/p2-backward-val-manifest.txt](results/skill/p2-backward-val-manifest.txt) | P2 backward planning `val` run, superseded by the P2b manifest (old cells not comparable) |
-| [results/skill/p2b-backward-val-manifest.txt](results/skill/p2b-backward-val-manifest.txt) | P2b backward planning `val` run: goal size, generator invariance, commands, seeds (no archive) |
-| [experiments/screening-p2-backward.md](experiments/screening-p2-backward.md) | P2b screening: backward planning goal size against forward planning (not citable) |
-| [results/skill/p2-backward-val-manifest.txt](results/skill/p2-backward-val-manifest.txt) | P2 backward planning `val` run, superseded by the P2b manifest (old cells not comparable) |
 | [results/skill/p2b-backward-val-manifest.txt](results/skill/p2b-backward-val-manifest.txt) | P2b backward planning `val` run: goal size, generator invariance, commands, seeds (no archive) |
 | [experiments/screening-p1-thinking.md](experiments/screening-p1-thinking.md) | p1 screening: resumable thinking vs per-decision limits in a changing world (not citable) |
 | [results/skill/p1-thinking-val-manifest.txt](results/skill/p1-thinking-val-manifest.txt) | p1 thinking `val` run: commit, image, command, seeds (no archive) |
@@ -72,12 +67,12 @@
 | [results/obs002-manifest.txt](results/obs002-manifest.txt) | OBS-002 Event Recorder pilot command and settings (no archive) |
 | [results/obs002-gaps-manifest.txt](results/obs002-gaps-manifest.txt) | OBS-002 gap structures and resume pilot one-run values and limits (no archive) |
 | [experiments/screening-save1.md](experiments/screening-save1.md) | SAVE-1 screening: mid-plan save/resume, atomic fallback and sensor schema migration (not citable) |
-| [experiments/screening-i0.md](experiments/screening-i0.md) | I0 screening: one resident stream, plan invalidation, shared Thinker budget, per-path CPU incl. needs, first bottleneck (not citable) |
 | [results/skill/i0-val-manifest.txt](results/skill/i0-val-manifest.txt) | I0 `val` run: commit, image, command, seeds (no archive) |
 | [experiments/screening-i0r.md](experiments/screening-i0r.md) | I0-R screening: what exactly is lost in I0, confounds, cross, paired copies (not citable) |
 | [results/skill/i0r-val-manifest.txt](results/skill/i0r-val-manifest.txt) | I0-R `val` run: commit, image, command, seeds (no archive) |
-| [experiments/screening-belief-currency.md](experiments/screening-belief-currency.md) | Belief-currency screening: confidence update and selective decay of stale beliefs vs overwrite/context/evidence/window (not citable) |
+| [experiments/screening-belief-currency.md](experiments/screening-belief-currency.md) | Belief-currency screening: confidence update and selective decay of stale beliefs vs overwrite/context/evidence/window; p20b ablation, unseen items, rare/noisy change and A -> B -> A return (not citable) |
 | [results/skill/belief-currency-val-manifest.txt](results/skill/belief-currency-val-manifest.txt) | Belief-currency `val` run: commit, image, command, seed (no archive) |
+| [results/skill/belief-currency2-val-manifest.txt](results/skill/belief-currency2-val-manifest.txt) | Belief-currency 2 (p20b) `val` run: ablations, rare/noisy change, unseen probes, return: commit, image, command, seed (no archive) |
 | [experiments/screening-p5-uncertainty.md](experiments/screening-p5-uncertainty.md) | P5 screening: a hidden rule variant, prior vs probe under two error costs (not citable) |
 | [results/skill/p5-uncertainty-val-manifest.txt](results/skill/p5-uncertainty-val-manifest.txt) | P5 uncertainty `val` runs: commit, image, commands, seeds (no archive) |
 | [experiments/screening-p4-failure.md](experiments/screening-p4-failure.md) | P4 screening: a memory of failed plans against observe-and-replan (not citable) |
@@ -99,6 +94,8 @@
 | [results/skill/sf-integration-val-manifest.txt](results/skill/sf-integration-val-manifest.txt) | SF integration ablations `val` run 2026-12-15: arms, commands, extraction script, JSON hash, seeds, settings (no archive) |
 | [experiments/screening-sf-dynamic.md](experiments/screening-sf-dynamic.md) | SF dynamic priorities: hidden mid-episode need-priority change, revaluation without retraining, controls and cost (not citable) |
 | [results/skill/sf-dynamic-val-manifest.txt](results/skill/sf-dynamic-val-manifest.txt) | SF dynamic priorities `val` run 2026-12-15: image, command, rollout seeds, change window, arms (no archive) |
+| [experiments/screening-sf-features.md](experiments/screening-sf-features.md) | Learned-feature SF pilot on N1 needs: literature review, predictive feature learner, provided/random/learned/table/current/oracle controls, costs and negative `val` result (not citable) |
+| [results/skill/sf-features-val-manifest.txt](results/skill/sf-features-val-manifest.txt) | Learned-feature SF pilot `val` run 2026-12-15: image, command, feature budgets, arms, readout and results summary (no archive) |
 | [results/lab-007-grid-controls.md](results/lab-007-grid-controls.md) | grid environments, controls, EXP-004 and EXP-005 |
 | [experiments/e4-environment.md](experiments/e4-environment.md) | E4 environment and `val` controls (not citable) |
 | [experiments/screening-lab008.md](experiments/screening-lab008.md) | LAB-008 protocol screening on val: E4 adaptation, new skill, W3 retention (not citable) |
@@ -119,6 +116,8 @@
 | [results/e5a2-val-manifest.txt](results/e5a2-val-manifest.txt) | E5a2 `val` run: commit, image, command, seeds, variants, lives check (no archive) |
 | [experiments/screening-e5a3.md](experiments/screening-e5a3.md) | E5a3 screening: uncertainty-driven information actions and persistent life memory with existing controls; `val` results and after-review (not citable) |
 | [results/e5a3-val-manifest.txt](results/e5a3-val-manifest.txt) | E5a3 `val` run: commit, image, commands, seeds, variants, results status (no archive) |
+| [experiments/screening-e5a4.md](experiments/screening-e5a4.md) | E5a4 screening: value-of-information choice, differing utility/cost, learned vs controls and new properties; `val` results and before/after review (not citable) |
+| [results/e5a4-val-manifest.txt](results/e5a4-val-manifest.txt) | E5a4 `val` run: commit, image, commands, seeds, variants, measures (no archive) |
 | [research/observatory-methods.md](research/observatory-methods.md) | OBS-004: behavior discovery methods, synthetic/real trace protocol and OBS-005 decision |
 | [research/ai-scientist-methods.md](research/ai-scientist-methods.md) | AI-scientist methods review, analyst baseline, offline benchmark and read-only OBS-007 protocol (#85) |
 | [experiments/screening-stream-x.md](experiments/screening-stream-x.md) | Stream-X screening: per-transition online RL vs batch RL on held-out E2 delay 15 (not citable) |
@@ -128,3 +127,5 @@
 | [experiments/screening-obs005.md](experiments/screening-obs005.md) | OBS-005 screening: simple non-AI behavior-change analyst and alerts; long real traces, pairing and score calibration (not citable) |
 | [results/obs005-manifest.txt](results/obs005-manifest.txt) | OBS-005 pilot `val`/synthetic run: results, commit, image, command, seeds (no archive) |
 | [results/obs005-long-manifest.txt](results/obs005-long-manifest.txt) | OBS-005 long real `val` traces, pairing and score calibration run: results, command, seeds (no archive) |
+| [experiments/obs-export.md](experiments/obs-export.md) | OBS export package (#89): deterministic trace/alerts/results export for human or external AI (not citable) |
+| [results/obs-export-manifest.txt](results/obs-export-manifest.txt) | OBS export pilot `val`/synthetic run: command, limits, per-seed results (no archive) |
