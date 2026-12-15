@@ -182,6 +182,9 @@ per task) then describe the frozen check, while `solved_learning` and `solved_le
 from a separate pass that observes during the test. The default `no` keeps the old behaviour: S0/S1
 learned during the test, and their published numbers include that.
 
+## Behavioural material abstraction (ab1/ab2)
+`lab.skill_abstraction` learns hidden material classes from 2-bit probe reactions and a need -> signature map, with controls `prototypes`, `no_prototypes`, `appearance_memory`, `no_transfer`, `random_grouping` and a marked provided `ceiling`; `test` is refused. ab2 adds per-probe missing (`-1`) and flipped reactions (`--noise`, `--dropout`), fresh unknown appearances in a new 1-target/3-complement-decoy application, and new experiences to a 3-success threshold versus `fresh` and no-abstraction controls (`--protocol ab2`). See [screening-abstraction.md](../docs/experiments/screening-abstraction.md) (ab1 and ab2 sections) and the ab2 manifest [abstraction2-val-manifest.txt](../docs/results/skill/abstraction2-val-manifest.txt).
+
 ## Needs screening (N1)
 
 `lab.skill_needs` puts two decaying needs on the S0 world: each is a bit condition, refilled by
