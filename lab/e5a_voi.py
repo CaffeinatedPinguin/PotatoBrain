@@ -36,6 +36,14 @@ VARIANTS = {
     "noise": ((2, 1, 1, 2), (0.50, 0.50, 0.50, 0.50)),
 }
 WORLD_KEYS = ("success", "info_cost", "unnecessary_probes", "probes", "net")
+CHANGE_AT = 50
+CHANGE_NEW = (2, 3)
+CHANGE_PHASES = ("standard", "transfer")
+ALL_VARIANTS = tuple(VARIANTS) + ("change",)
+SIMPLE_WINDOW = 8
+CONFIDENCE = 0.85
+NEED_WEIGHTS = (float(PAYOFF), 1.0)
+BASE_POLICIES = ("choose0", "choose1")
 
 
 def _check_split(split):
@@ -51,6 +59,7 @@ class Episode:
     costs: tuple[int, ...]
     reliabilities: tuple[float, ...]
     signals: tuple[int, ...]
+    phase: int = 0
 
     def begin(self):
         return Session(self)
@@ -59,9 +68,11 @@ class Episode:
 class E5aVoi:
     """Deterministic value-of-information world for one named property variant."""
     def __init__(self, variant="standard", costs=None, reliabilities=None):
-        if variant not in VARIANTS:
+        if variant not in ALL_VARIANTS:
             raise ValueError(f"unknown variant: {variant!r}")
-        vc, vq = VARIANTS[variant]
+        if variant == "change" and (costs is not None or reliabilities is not None):
+            raise ValueError("change variant cannot override costs or reliabilities")
+        vc, vq = VARIANTS[CHANGE_PHASES[0] if variant == "change" else variant]
         self.variant = variant
         self.costs = tuple(costs) if costs is not None else vc
         self.reliabilities = tuple(reliabilities) if reliabilities is not None else vq
@@ -78,12 +89,17 @@ class E5aVoi:
         if not isinstance(index, int) or index < 0:
             raise ValueError("episode index must be a non-negative integer")
         seed = derive_seed("e5a_voi", self.variant, split, index)
+        phase, costs, reliabilities = 0, self.costs, self.reliabilities
+        if self.variant == "change":
+            phase = int(index >= CHANGE_AT)
+            vc, vq = VARIANTS[CHANGE_PHASES[phase]]
+            costs, reliabilities = tuple(vc), tuple(vq)
         rng = random.Random(seed)
         hidden = 0 if rng.random() < PRIOR else 1
         stream = random.Random(derive_seed(seed, "signals"))
         signals = tuple(int(stream.random() < (q if obj == hidden else 1.0 - q))
-                        for obj in range(OBJECTS) for q in self.reliabilities)
-        return Episode(seed, hidden, self.costs, self.reliabilities, signals)
+                        for obj in range(OBJECTS) for q in reliabilities)
+        return Episode(seed, hidden, costs, reliabilities, signals, phase)
 
 
 class Session:
@@ -194,6 +210,9 @@ class _GreedyBase(_Agent):
         self._updated = False
     def _q(self, prop): raise NotImplementedError
     def _choose(self, candidates): return candidates[0]
+    def _voi(self, belief, action, cost):
+        obj, prop = divmod(action, P)
+        return _voi_gain(belief, obj, self._q(prop), cost)
     def _sync(self, observation):
         if self._pending is not None and observation[0] == self._pending:
             obj, prop = divmod(self._pending, P)
@@ -207,8 +226,8 @@ class _GreedyBase(_Agent):
         for action in range(PROBES):
             if action in self._probed:
                 continue
-            obj, prop = divmod(action, P)
-            gain = _voi_gain(self._belief, obj, self._q(prop), costs[prop])
+            prop = action % P
+            gain = self._voi(self._belief, action, costs[prop])
             if gain <= 1e-9:
                 continue
             if best_gain is None or gain > best_gain + 1e-9:
@@ -292,7 +311,182 @@ class LearnedVoiAgent(_GreedyBase):
         self._updated = True
         self.train_ns += time.process_time_ns() - started
     def memory_size(self):
-        return 2 * P + len(self._records) + len(self._probed) + 2
+        live = sum(2 for _, total in self.counts if total > 0)
+        return live + len(self._records) + len(self._probed) + 2
+
+
+class LearnedResetVoiAgent(LearnedVoiAgent):
+    """Same learned VOI agent, but reliability counts clear before every episode."""
+    persists = False
+    def reset(self):
+        self.counts = [[0, 0] for _ in range(P)]
+        super().reset()
+
+
+class SimpleRuleAgent(_GreedyBase):
+    """Strong simple control: recency-window averages, fixed cost/benefit rule, stop at 0.85."""
+    simple = True
+    def __init__(self, seed=0):
+        self._history = [[] for _ in range(P)]
+        self.updates, self.train_ns = 0, 0
+        self.reset()
+    def _choose(self, candidates):
+        return candidates[0]
+    def _q(self, prop):
+        hist = self._history[prop][-SIMPLE_WINDOW:]
+        if len(hist) < 2:
+            return 0.85
+        mean = max(0.5, (sum(hist) + 1.0) / (len(hist) + 2.0))
+        return min(0.99, mean)
+    def _best_probe(self, costs):
+        if len(self._probed) >= PROBES:
+            return None
+        if max(self._belief, 1.0 - self._belief) >= CONFIDENCE:
+            return None
+        best, candidates = None, []
+        for action in range(PROBES):
+            if action in self._probed:
+                continue
+            prop = action % P
+            q = self._q(prop)
+            cost = costs[prop]
+            if q - 0.5 < cost / PAYOFF:
+                continue
+            score = (q - 0.5) / cost
+            if best is None or score > best + 1e-9:
+                best, candidates = score, [action]
+            elif abs(score - best) <= 1e-9:
+                candidates.append(action)
+        return self._choose(candidates) if candidates else None
+    @property
+    def estimates(self):
+        return tuple(round(self._q(prop), 4) for prop in range(P))
+    def observe(self, reward, done):
+        if not (done and not self._updated and self._chosen is not None):
+            return
+        started = time.process_time_ns()
+        success = int(reward == PAYOFF - self._spent)
+        hidden = self._chosen if success else 1 - self._chosen
+        for action, result in self._records:
+            obj, prop = divmod(action, P)
+            self._history[prop].append(int(bool(result) == (obj == hidden)))
+            del self._history[prop][:-SIMPLE_WINDOW]
+            self.updates += 1
+        self._updated = True
+        self.train_ns += time.process_time_ns() - started
+    def memory_size(self):
+        return sum(len(h) for h in self._history) + len(self._records) + len(self._probed) + 2
+
+
+class ConsequenceModel:
+    """Learned observation model predicting each probe's bit under either hidden object."""
+    def __init__(self):
+        self.counts = [[0, 0] for _ in range(PROBES)]
+    def _q(self, action):
+        correct, total = self.counts[action]
+        if total < 2:
+            return 0.85
+        mean = max(0.5, (correct + 1.0) / (total + 2.0))
+        return min(0.99, mean + BONUS / math.sqrt(total))
+    def likelihoods(self, action):
+        obj, _ = divmod(action, P)
+        q = self._q(action)
+        return (q, 1.0 - q) if obj == 0 else (1.0 - q, q)
+    def predict(self, action, belief):
+        p10, p11 = self.likelihoods(action)
+        p1 = belief * p10 + (1.0 - belief) * p11
+        b1 = belief * p10 / p1 if p1 > 0 else belief
+        q0, q1 = 1.0 - p10, 1.0 - p11
+        p0 = belief * q0 + (1.0 - belief) * q1
+        b0 = belief * q0 / p0 if p0 > 0 else belief
+        return p1, b1, b0
+    def update_belief(self, belief, action, result):
+        p10, p11 = self.likelihoods(action)
+        if result == 1:
+            num, den = belief * p10, belief * p10 + (1.0 - belief) * p11
+        else:
+            num = belief * (1.0 - p10)
+            den = num + (1.0 - belief) * (1.0 - p11)
+        return belief if den <= 0 else num / den
+    def observe(self, action, hidden, result):
+        obj, _ = divmod(action, P)
+        self.counts[action][0] += int(bool(result) == (obj == hidden))
+        self.counts[action][1] += 1
+    def memory_size(self):
+        return 2 * sum(1 for _, total in self.counts if total > 0)
+
+
+class ModelVoiAgent(_GreedyBase):
+    """VOI driven by an explicit learned consequence model of probe observations."""
+    model = True
+    def __init__(self, seed=0):
+        self._random = random.Random(seed)
+        self.model = ConsequenceModel()
+        self.updates, self.train_ns = 0, 0
+        self.reset()
+    def _choose(self, candidates):
+        return self._random.choice(candidates)
+    def _q(self, prop):
+        correct = sum(self.model.counts[a][0] for a in (prop, prop + P))
+        total = sum(self.model.counts[a][1] for a in (prop, prop + P))
+        if total < 2:
+            return 0.85
+        mean = max(0.5, (correct + 1.0) / (total + 2.0))
+        return min(0.99, mean + BONUS / math.sqrt(total))
+    def _sync(self, observation):
+        if self._pending is not None and observation[0] == self._pending:
+            action = self._pending
+            self._belief = self.model.update_belief(self._belief, action, observation[1])
+            self._records.append((action, observation[1]))
+            self._pending = None
+    def _voi(self, belief, action, cost):
+        p1, b1, b0 = self.model.predict(action, belief)
+        current = max(belief, 1.0 - belief)
+        after = p1 * max(b1, 1.0 - b1) + (1.0 - p1) * max(b0, 1.0 - b0)
+        return PAYOFF * (after - current) - cost
+    @property
+    def estimates(self):
+        out = []
+        for prop in range(P):
+            correct = sum(self.model.counts[a][0] for a in (prop, prop + P))
+            total = sum(self.model.counts[a][1] for a in (prop, prop + P))
+            out.append(round(min(0.99, max(0.5, (correct + 1.0) / (total + 2.0))), 4))
+        return tuple(out)
+    def observe(self, reward, done):
+        if not (done and not self._updated and self._chosen is not None):
+            return
+        started = time.process_time_ns()
+        success = int(reward == PAYOFF - self._spent)
+        hidden = self._chosen if success else 1 - self._chosen
+        for action, result in self._records:
+            self.model.observe(action, hidden, result)
+            self.updates += 1
+        self._updated = True
+        self.train_ns += time.process_time_ns() - started
+    def memory_size(self):
+        return self.model.memory_size() + len(self._records) + len(self._probed) + 2
+
+
+class SfVoiAgent(LearnedVoiAgent):
+    """Small SF need-consequence ablation: two features valued by linear weights/GPI."""
+    sf = True
+    def _sf_table(self, belief):
+        return {"choose0": (belief, 0.0), "choose1": (1.0 - belief, 0.0)}
+    def _gpi_value(self, belief):
+        w0, w1 = NEED_WEIGHTS
+        return max(w0 * features[0] + w1 * features[1]
+                   for features in self._sf_table(belief).values())
+    def _voi(self, belief, action, cost):
+        obj, prop = divmod(action, P)
+        q = self._q(prop)
+        good = belief if obj == 0 else 1.0 - belief
+        p1 = good * q + (1.0 - good) * (1.0 - q)
+        b1 = _update_belief(belief, obj, q, 1)
+        b0 = _update_belief(belief, obj, q, 0)
+        after = p1 * self._gpi_value(b1) + (1.0 - p1) * self._gpi_value(b0)
+        probe_feature = (0.0, -float(cost))
+        probe_value = NEED_WEIGHTS[0] * probe_feature[0] + NEED_WEIGHTS[1] * probe_feature[1]
+        return after + probe_value - self._gpi_value(belief)
 
 
 class ScriptedVoiAgent(_GreedyBase):
@@ -330,12 +524,19 @@ AGENT_FACTORIES = {
     "threshold": lambda seed: ThresholdAgent(),
     "cheapest_once": lambda seed: CheapestOnceAgent(),
     "learned": lambda seed: LearnedVoiAgent(seed),
+    "learned_reset": lambda seed: LearnedResetVoiAgent(seed),
+    "simple_rule": lambda seed: SimpleRuleAgent(seed),
+    "model_voi": lambda seed: ModelVoiAgent(seed),
+    "sf_voi": lambda seed: SfVoiAgent(seed),
     "scripted": lambda seed: ScriptedVoiAgent(),
     "ceiling": lambda seed: PrivilegedVoiAgent(),
 }
 AGENT_NAMES = tuple(AGENT_FACTORIES)
 PAIRS = (("learned", "never"), ("learned", "always"),
-         ("learned", "threshold"), ("learned", "scripted"))
+         ("learned", "threshold"), ("learned", "scripted"),
+         ("learned", "learned_reset"), ("learned", "simple_rule"),
+         ("simple_rule", "learned_reset"), ("model_voi", "learned"),
+         ("sf_voi", "learned"))
 PAIR_KEYS = ("success", "info_cost", "unnecessary_probes", "net")
 
 
@@ -356,6 +557,8 @@ class VoiResult:
     probe_histogram: tuple[int, ...]
     continuation: tuple[int, int, int, int]
     worlds: tuple[tuple[int, int, int, int, int], ...]
+    first_props: tuple[int, ...] = ()
+    probed_masks: tuple[int, ...] = ()
 
 
 def evaluate_agent(environment, agent, split, episodes, lives=1):
@@ -366,7 +569,7 @@ def evaluate_agent(environment, agent, split, episodes, lives=1):
     wins = net_sum = cost_sum = probes_sum = unnec_sum = ticks_sum = updates_sum = 0
     cpu_ns = train_ns = memory = timeouts = 0
     histogram, continuation = [0] * (PROBES + 1), [0, 0, 0, 0]
-    worlds, total = [], lives * episodes
+    worlds, first_props, probed_masks, total = [], [], [], lives * episodes
     for life in range(lives):
         for index in range(episodes):
             episode = environment.episode(split, index)
@@ -380,7 +583,7 @@ def evaluate_agent(environment, agent, split, episodes, lives=1):
             start_train = getattr(agent, "train_ns", 0)
             trace.update(b"life" + struct.pack("<Q", life) + b"episode"
                          + struct.pack("<Q", index))
-            belief, probes, first_support = PRIOR, 0, None
+            belief, probes, first_support, first_prop, probed_mask = PRIOR, 0, None, -1, 0
             cost_spent = unnecessary = success_ep = tick = peak = 0
             reward, done, chosen = 0, False, None
             while not done:
@@ -390,6 +593,9 @@ def evaluate_agent(environment, agent, split, episodes, lives=1):
                 cpu_ns += time.process_time_ns() - started
                 if action < CHOOSE:
                     obj, prop = divmod(action, P)
+                    if probes == 0:
+                        first_prop = prop
+                    probed_mask |= 1 << prop
                     q = episode.reliabilities[prop]
                     gain = _voi_gain(belief, obj, q, episode.costs[prop])
                     if gain <= 1e-9:
@@ -427,13 +633,15 @@ def evaluate_agent(environment, agent, split, episodes, lives=1):
             updates_sum += getattr(agent, "updates", 0) - start_updates
             train_ns += getattr(agent, "train_ns", 0) - start_train
             memory += peak
+            first_props.append(first_prop)
+            probed_masks.append(probed_mask)
             worlds.append((success_ep, cost_spent, unnecessary, probes, int(reward)))
     return VoiResult(
         wins / total, net_sum / total, cost_sum / total, probes_sum / total,
         unnec_sum / total, ticks_sum / total, updates_sum / total,
         cpu_ns / max(ticks_sum, 1) / 1000.0, train_ns / total / 1000.0,
         memory / total, trace.hexdigest(), timeouts, tuple(histogram),
-        tuple(continuation), tuple(worlds))
+        tuple(continuation), tuple(worlds), tuple(first_props), tuple(probed_masks))
 
 
 def learning_curve(result, block=20):
@@ -445,6 +653,28 @@ def learning_curve(result, block=20):
             entry[key] = sum(w[offset] for w in chunk) / len(chunk)
         out.append(entry)
     return tuple(out)
+
+
+def change_summary(worlds, first_props, probed_masks, change_at=CHANGE_AT):
+    """Pre/post-change means and adaptation episode in one uninterrupted run."""
+    pre, post = worlds[:change_at], worlds[change_at:]
+    post_props = first_props[change_at:]
+    post_masks = probed_masks[change_at:]
+    def means(chunk):
+        return {key: (sum(w[offset] for w in chunk) / len(chunk) if chunk else 0.0)
+                for offset, key in enumerate(WORLD_KEYS)}
+    adapted = next((i for i, mask in enumerate(post_masks)
+                    if any(mask & (1 << prop) for prop in CHANGE_NEW)), None)
+    return {
+        "change_at": change_at,
+        "pre": means(pre),
+        "post": means(post),
+        "adaptation_episodes": None if adapted is None else adapted + 1,
+        "post_new_informative_first_share":
+            sum(prop in CHANGE_NEW for prop in post_props) / len(post_props) if post_props else 0.0,
+        "post_p1_first_share":
+            sum(prop == 1 for prop in post_props) / len(post_props) if post_props else 0.0,
+    }
 
 
 def run(environment, agents, split, episodes, seeds, block=None, lives=1):
@@ -473,6 +703,11 @@ def run(environment, agents, split, episodes, seeds, block=None, lives=1):
                              if isinstance(getattr(agent, "estimates", None), (list, tuple))
                              else None,
                 "worlds": result.worlds,
+                "first_props": list(result.first_props),
+                "probed_masks": list(result.probed_masks),
+                "change": (change_summary(result.worlds[:episodes], result.first_props[:episodes],
+                                          result.probed_masks[:episodes])
+                           if getattr(environment, "variant", None) == "change" else None),
                 "curve": learning_curve(result, episodes if block is None else block),
             })
     return rows
@@ -557,14 +792,14 @@ def paired(rows):
 def evaluate(split, episodes=100, seeds=(0, 1, 2), agents=AGENT_NAMES, lives=1,
              variant="standard", commit="unknown", dirty="unknown", image="unknown"):
     _check_split(split)
-    if variant not in VARIANTS:
+    if variant not in ALL_VARIANTS:
         raise ValueError(f"unknown variant: {variant!r}")
     agents, seeds = tuple(agents), tuple(seeds)
     if episodes < 1 or lives < 1 or not seeds or any(not isinstance(s, int) for s in seeds):
         raise ValueError("episodes, lives and seeds must be positive")
     environment = E5aVoi(variant)
     rows = run(environment, agents, split, episodes, seeds, block=20, lives=lives)
-    return {
+    report = {
         "split": split, "episodes": episodes, "seeds": list(seeds), "lives": lives,
         "variant": variant, "costs": list(environment.costs),
         "reliabilities": list(environment.reliabilities), "agents": list(agents),
@@ -573,6 +808,17 @@ def evaluate(split, episodes=100, seeds=(0, 1, 2), agents=AGENT_NAMES, lives=1,
         "medians": medians(rows), "spread": spread(rows),
         "curves": curve_medians(rows), "paired": paired(rows), "rows": rows,
     }
+    if variant == "change":
+        report["change_phases"] = {
+            "change_at": CHANGE_AT,
+            "phases": [
+                {"name": name, "from": start, "to": end,
+                 "costs": list(VARIANTS[name][0]), "reliabilities": list(VARIANTS[name][1])}
+                for name, start, end in ((CHANGE_PHASES[0], 0, CHANGE_AT - 1),
+                                         (CHANGE_PHASES[1], CHANGE_AT, None))
+            ],
+        }
+    return report
 
 
 def main(argv=None):
@@ -582,7 +828,7 @@ def main(argv=None):
     parser.add_argument("--seeds", default="0,1,2")
     parser.add_argument("--lives", type=int, default=1)
     parser.add_argument("--agents", default=",".join(AGENT_NAMES))
-    parser.add_argument("--variant", choices=tuple(VARIANTS), default="standard")
+    parser.add_argument("--variant", choices=ALL_VARIANTS, default="standard")
     parser.add_argument("--commit", default="unknown")
     parser.add_argument("--dirty", default="unknown")
     parser.add_argument("--image", default="unknown")

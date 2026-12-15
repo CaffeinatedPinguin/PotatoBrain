@@ -64,7 +64,7 @@
 | [results/skill/s5-dependencies-val-manifest.txt](results/skill/s5-dependencies-val-manifest.txt) | S5 dependency `val` runs: commit, image, commands, seeds (no archive) |
 | [experiments/screening-n1-needs.md](experiments/screening-n1-needs.md) | N1 screening: two decaying needs, goal choice and plan length (not citable) |
 | [results/skill/n1-needs-val-manifest.txt](results/skill/n1-needs-val-manifest.txt) | N1 needs `val` run: commit, image, command, seeds (no archive) |
-| [experiments/screening-i0.md](experiments/screening-i0.md) | I0 screening: one resident stream, minimal mechanisms, first bottleneck (not citable) |
+| [experiments/screening-i0.md](experiments/screening-i0.md) | I0 screening: one resident stream, plan invalidation with causes, shared tick budget incl. needs deferral and bounded prediction verification (Thinker/needs/I0), unfinished item-search restart, first bottleneck (not citable) |
 | [experiments/screening-obs002.md](experiments/screening-obs002.md) | OBS-002 Event Recorder pilot: bounded buffer, storage/replay, loss policy and cadence (not citable) |
 | [results/obs002-manifest.txt](results/obs002-manifest.txt) | OBS-002 Event Recorder pilot command and settings (no archive) |
 | [results/obs002-gaps-manifest.txt](results/obs002-gaps-manifest.txt) | OBS-002 gap structures and resume pilot one-run values and limits (no archive) |
@@ -149,7 +149,8 @@
 | [results/obs005-manifest.txt](results/obs005-manifest.txt) | OBS-005 pilot `val`/synthetic run: results, commit, image, command, seeds (no archive) |
 | [results/obs005-long-manifest.txt](results/obs005-long-manifest.txt) | OBS-005 long real `val` traces, pairing and score calibration run: results, command, seeds (no archive) |
 | [results/obs005-detectors-manifest.txt](results/obs005-detectors-manifest.txt) | OBS-005 detector comparison (p126b): CUSUM, G-test, aggregation, natural variability, change-free train/val thresholds and changed val rows (no archive) |
+| [results/obs-merge-manifest.txt](results/obs-merge-manifest.txt) | OBS #139 + #140 merge rerun (m140): package and detector `val` commands, per-seed rows, discrepancies vs old manifests (no archive) |
 | [experiments/obs-export.md](experiments/obs-export.md) | OBS export package (#89): deterministic trace/alerts/results export for human or external AI (not citable) |
 | [results/obs-export-manifest.txt](results/obs-export-manifest.txt) | OBS export pilot `val`/synthetic run: command, limits, per-seed results (no archive) |
-| [experiments/obs-package.md](experiments/obs-package.md) | OBS long real-trace package (p89b): real I0 `val` trace, owner ChatGPT instructions, limits/index, validity before/after and results (not citable) |
-| [results/obs-package-manifest.txt](results/obs-package-manifest.txt) | OBS package `val` run: command, trace/package hashes, limits, per-seed rows and short sample (no archive) |
+| [experiments/obs-package.md](experiments/obs-package.md) | OBS long real-trace package (p89b, p128b): real I0 `val` trace, independent per-run analysis with table/summary, owner ChatGPT instructions, limits/index, validity before/after and results (not citable) |
+| [results/obs-package-manifest.txt](results/obs-package-manifest.txt) | OBS package `val` runs (p89b, p128b): command, trace/package hashes, limits, per-seed rows and short samples (no archive) |

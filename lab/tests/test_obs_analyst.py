@@ -594,8 +594,47 @@ class AnalystTest(unittest.TestCase):
             path.write_text("\n".join(json.dumps(record, sort_keys=True)
                                       for record in test_records) + "\n",
                             encoding="utf-8")
-            with self.assertRaises(SystemExit):
-                obs_analyst.main(["--trace", str(path)])
+            for method in ("effect", "gtest", "cusum"):
+                out = Path(folder) / f"{method}.json"
+                with self.assertRaises(SystemExit):
+                    obs_analyst.main(["--trace", str(path), "--method", method,
+                                      "--out", str(out)])
+                self.assertFalse(out.exists())
+
+    def test_merged_detectors_keep_independent_runs_and_summary(self):
+        def labeled(kind, seed, run, world, resident):
+            return [dict(record, run=run, world=world, resident=resident)
+                    for record in obs_analyst.synthetic_trace(kind, changed=True, seed=seed)]
+        cases = ((obs_analyst.gtest_control, "action", 1, {"threshold": 8.0}),
+                 (obs_analyst.cusum_detect, "success", 3,
+                  {"threshold": 8.0, "all_alerts": True}))
+        for runner, kind, seed, options in cases:
+            run_a = labeled("environment", 0, "run-a", "val:0", "ra")
+            run_b = labeled(kind, seed, "run-b", "val:1", "rb")
+            alone_b = runner(run_b, **options)
+            self.assertTrue(alone_b["alerts"])
+            combined_ab = runner(run_a + run_b, **options)
+            combined_ba = runner(run_b + run_a, **options)
+            self.assertEqual(combined_ab, combined_ba)
+            self.assertEqual([a for a in combined_ab["alerts"] if a["run"] == "run-b"],
+                             alone_b["alerts"])
+            runs = {row["run"]: row for row in combined_ab["runs"]}
+            self.assertEqual(set(runs), {"run-a", "run-b"})
+            self.assertEqual(runs["run-b"]["alerts"], len(alone_b["alerts"]))
+            self.assertEqual(runs["run-b"]["signals"], alone_b["runs"][0]["signals"])
+            self.assertEqual(combined_ab["summary"]["runs"], 2)
+            self.assertEqual(combined_ab["summary"]["alerts"],
+                             len(combined_ab["alerts"]))
+            self.assertEqual(combined_ab["summary"]["alerts"],
+                             sum(row["alerts"] for row in combined_ab["runs"]))
+        first = {"signal": "skill_success", "method": "effect", "tick_range": [0, 9],
+                 "statistic": 0.5, "threshold": 0.2,
+                 "run": "run-a", "world": "val:0", "resident": "ra"}
+        second = dict(first, run="run-b", world="val:1", resident="rb",
+                      tick_range=[10, 19])
+        events = obs_analyst.aggregate_alerts([first, second], gap=20)
+        self.assertEqual(len(events), 2)
+        self.assertEqual({event["run"] for event in events}, {"run-a", "run-b"})
 
 
 if __name__ == "__main__":

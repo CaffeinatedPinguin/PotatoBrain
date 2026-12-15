@@ -487,3 +487,126 @@ general intelligence, or any `test` result. Process peak RSS is shared; timings 
 The smallest next test: widen the CUSUM threshold grid and add a stable post-practice baseline
 (or per-task normalization) with more independent worlds; if those still fail, compare an
 offline PELT cost/penalty segmentation on the same traces.
+
+## After merge with #139 (m140, 2026-12-15)
+
+New section; all p126b numbers above are unchanged. Re-ran the manifest command
+`python -m lab.obs_analyst --detectors --out lab/runs/obs005-detectors.json` on the merged tree
+(#140 detector comparison + #139 per-run analysis + main #114), in Docker
+`python:3.13.18-slim` (`--network none`, `PYTHONDONTWRITEBYTECODE=1`), `train`/`val` only,
+`test` refused; timings are under parallel suite load (not citable). Results below are read
+from the JSON output, not memory. The merge keeps one CUSUM and one G-test implementation and
+applies #139's `(run, world, resident)` separation to `effect`, `count`, `gtest` and `cusum`
+(including run-scoped alert aggregation); the regression tests compare a run alone with the
+same run combined with another in both orders.
+
+**Discrepancy with p126b:** main #114's shared planning budget changes the generated I0
+traces, so the rerun is not a numeric reproduction of the pre-merge pilot. Train change-free
+ticks are 8337 (was 8070); val unique ticks 6509 (was 6472). Selected thresholds changed for
+count 0.5 -> 0.6 and gtest 16.0 -> 20.0; effect stayed 0.8 and CUSUM stayed at its 30.0 grid
+cap. Train selection:
+
+| method | threshold | train events | rate/1000 | by signal |
+|---|---|---|---|---|
+| effect | 0.8 | 14 | 1.679 | action 2, environment 12 |
+| count | 0.6 | 9 | 1.080 | action 9 |
+| gtest | 20.0 | 12 | 1.439 | environment 12 |
+| cusum | 30.0 (cap) | 22 | 2.639 | action 9, skill 13 |
+
+Val change-free summary (12 rows, 10 unique trajectories, 6509 unique ticks; run-level
+bootstrap 95% over unique trajectories):
+
+| method | threshold | raw alerts | events | rate/1000 | CI95 | action / env / pred / skill events |
+|---|---|---|---|---|---|---|
+| count | 0.6 | 72 | 9 | 1.383 | [0.0, 2.781] | 9 / 0 / 0 / 0 |
+| effect | 0.8 | 47 | 27 | 4.148 | [2.432, 6.446] | 17 / 10 / 0 / 0 |
+| gtest | 20.0 | 19 | 19 | 2.919 | [1.983, 4.117] | 9 / 10 / 0 / 0 |
+| cusum | 30.0 | 339 | 16 | 2.458 | [1.975, 2.937] | 9 / 0 / 0 / 7 |
+
+The old p126b val rates were count 2.163/14 events, effect 3.554/23, gtest 3.708/24 and cusum
+2.627/17; the change is consistent with new traces rather than method changes, and no new
+method ranking is claimed (`effect` vs `gtest` now differ by 1.229 > 0.2, but on a different
+generated trace with small n=10 unique trajectories and overlapping intervals; differences
+<0.2 such as cusum 2.458 vs old 2.627 = 0.169 remain inconclusive). Per-row table (all rows:
+replays 0, model contexts 1, shared process peak RSS 381172 KiB, not isolated per row; CPU is
+analysis `extract_evidence + detector` us, not citable):
+
+| world/seed | duplicate_of | ticks | lived/delivered | updates | predictions | obs/log | trace bytes | events count/effect/gtest/cusum | CPU us count/effect/gtest/cusum |
+|---|---|---|---|---|---|---|---|---|---|
+| w1/s0 | - | 638 | 525/525 | 407 | 23861 | 407/525 | 6039734 | 2/5/4/2 | 267439.62/265055.76/270264.50/269558.63 |
+| w1/s1 | - | 671 | 533/533 | 409 | 26360 | 409/533 | 6654774 | 4/8/4/2 | 298078.27/293934.28/297756.92/293734.83 |
+| w1/s2 | - | 640 | 524/524 | 413 | 24058 | 413/524 | 6087865 | 3/3/2/2 | 269481.20/268352.03/267309.09/265952.66 |
+| w2/s0 | - | 653 | 520/520 | 397 | 26103 | 397/520 | 6585907 | 0/1/1/1 | 300320.84/288132.70/305683.59/288152.43 |
+| w2/s1 | - | 693 | 518/518 | 398 | 31570 | 398/518 | 7917899 | 0/1/1/1 | 350713.29/344707.65/345634.95/349568.06 |
+| w2/s2 | - | 644 | 520/520 | 403 | 25600 | 403/520 | 6462174 | 0/1/1/1 | 283492.48/284193.55/289702.45/283935.17 |
+| w3/s0 | - | 630 | 519/519 | 422 | 23212 | 422/519 | 5880768 | 0/1/1/2 | 256549.80/257187.64/259948.02/256808.38 |
+| w3/s1 | - | 650 | 525/525 | 425 | 25489 | 425/525 | 6436754 | 0/1/1/2 | 284190.92/283393.98/284465.55/283699.12 |
+| w3/s2 | - | 647 | 519/519 | 420 | 25331 | 420/519 | 6396413 | 0/3/2/2 | 279155.84/278543.81/282028.05/281507.03 |
+| w4/s0 | - | 643 | 522/522 | 400 | 25355 | 400/522 | 6402842 | 0/3/2/1 | 282532.44/279848.57/282979.64/280537.72 |
+| w4/s1 | [4,0] | 643 | 522/522 | 400 | 25355 | 400/522 | 6402842 | 0/3/2/1 | 287322.18/283340.03/284109.12/280492.03 |
+| w4/s2 | [4,0] | 643 | 522/522 | 400 | 25355 | 400/522 | 6402842 | 0/3/2/1 | 281929.52/280736.55/281315.74/280619.30 |
+
+Changed val rows (world 0 seeds 0/1/2; experiences/replays/updates/CPU/memory separate; peak
+RSS 381172 KiB is the shared process high-water mark):
+
+| seed | ticks | records | solved A/B/A2 | lived/delivered | replays | updates | predictions | ctx/log/obs | trace bytes | change ticks | gen CPU us | analysis CPU us effect/count/gtest/cusum |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| 0 | 2018 | 74463 | 119/119/160 | 1702/1702 | 0 | 1068 | 70836 | 2/1702/877 | 17547792 | 612/1220 | 5126222.15 | 795425.94/790673.17/804529.76/791199.15 |
+| 1 | 2046 | 76610 | 119/117/160 | 1713/1713 | 0 | 1076 | 72944 | 2/1713/887 | 18053299 | 616/1248 | 5163306.53 | 823384.95/811944.89/813837.12/809327.03 |
+| 2 | 2013 | 73771 | 119/120/160 | 1703/1703 | 0 | 1067 | 70148 | 2/1703/878 | 17384866 | 614/1215 | 5061923.76 | 788707.90/783471.00/787221.23/781247.95 |
+
+Changed detection results: `environment` remains an artefact/ceiling signal excluded from
+direct-change labels; `prediction_quality` is never detected. Effect/gtest each report 1
+environment false alarm per seed and miss both relevant signals on all seeds; count reports 0
+false alarms and misses on all seeds. CUSUM detects `skill_success` on seed 0 (delay 68, 1
+skill false alarm, 29 raw false alarms, 98 raw alerts total, 3 events) and seed 2 (delay 61,
+1 skill false alarm, 29 raw false alarms, 99 raw alerts total, 4 events), and misses on seed 1
+(1 action false alarm, 3 raw false alarms, 10 raw alerts total, 3 events); all boundary
+crossings are 0. Old p126b delays were 68/59; the seed-2 59 -> 61 change (2 ticks) is not
+interpreted beyond the trace change.
+
+### Research validity (before rerun)
+
+- 0 Information value: does merging #140 with #139 preserve both per-run analysis and the
+  detector comparison, and do the recorded pilot numbers still hold? Small compute on existing
+  `train`/`val` traces; worth it because a hidden change (main #114) would otherwise be
+  misreported as a detector regression.
+- 1 Claim/limits: supports detector behavior on these generated I0 `train`/`val` traces and
+  per-run isolation; does not show general intelligence, causality/intention, calibrated
+  probabilities, transfer to other families, or any `test` result.
+- 2 Shortcuts/leakage: detectors read resident events only; evaluator snapshots ignored;
+  thresholds chosen only on `train` change-free runs; change ticks used only after detection;
+  no oracle in the agent; `test` refused by CLI and trace generator.
+- 3 Controls: existing `effect` and `count` window detectors on identical evidence/window/
+  baseline/persistence; G-test categorical LLR; two-sided standardized CUSUM; same aggregation
+  and train-calibrated false-alarm budget; unchanged old random/ceiling controls remain
+  untouched in earlier pilot docs. Ceiling is not applicable to this detector metric beyond
+  the marked `environment` artefact/ceiling signal; no capability ceiling is claimed.
+- 4 Difficulty: small n (10 unique change-free trajectories, 3 changed seeds), CUSUM still at
+  its 30 grid cap (2.639 > 2.0 target), no saturation claim; differences <0.2 inconclusive.
+- 5 Fair comparison: same evidence/window/baseline/persistence/aggregation and same train-only
+  selection target; experiences, updates, predictions, CPU and shared RSS reported apart.
+- 6 Generalization: held-out `val` worlds 1-4 seeds 0-2 and changed `val` world 0 seeds 0-2;
+  `test` refused; no new task family.
+- 7 Outcomes/uncertainty: per-row and per-seed tables, duplicate flags, per-method events and
+  raw alerts, bootstrap 95% intervals over unique trajectories, misses/delays and explicit
+  unavailable/limitations.
+- 8 Lifelong/cost: one I0 resident per run without reset; change-free rows 518-533 lived/
+  delivered experiences, 0 replays, 397-425 updates, 23212-31570 predictions, 5.88-7.92 MB
+  traces; changed rows 1702-1713 lived, 0 replays, 1067-1076 updates, 70148-72944 predictions.
+- 9 Next test: unchanged p126b next step (wider CUSUM grid/stable baseline with more worlds,
+  then offline PELT only if needed); no new experiment added by this merge.
+
+### Research validity (after merge)
+
+What the rerun shows: the merged tree keeps one G-test/CUSUM implementation and applies the
+same per-run isolation to all four public detectors, with order/presence-invariance and
+run-scoped aggregation covered by tests; the real `train`/`val` rerun gives the numbers above
+and explicitly explains the discrepancy from p126b as the main #114 behavior change (train
+8070->8337 ticks, val 6472->6509 unique ticks, thresholds count/gtest shifted). What it does
+not show: any method ranking on the old traces (they were regenerated), calibrated probability,
+causal/intention claims, general intelligence, transfer beyond these `val` worlds/seeds, or any
+`test` result; `environment` alerts remain resampling artefacts excluded from labels, and the
+p126b rules (`<0.2` inconclusive, CUSUM cap, PELT deferral) are preserved. The smallest
+next test stays the p126b one: widen CUSUM/baseline with more independent worlds, then compare
+an offline PELT cost/penalty only if those still fail.

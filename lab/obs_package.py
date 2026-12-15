@@ -13,12 +13,12 @@ from lab.skill import world
 from lab.skill_context import ContextAgent
 from lab.skill_transfer import target_world
 
-PACKAGE_VERSION = 1
+PACKAGE_VERSION = 2
 EXPORT_LIMITS = {
     "max_fragments": 6, "max_records_per_fragment": 120,
     "max_evidence_bytes": 131072, "padding_ticks": 2,
-    "max_evaluator_records": 32, "max_alerts": 32,
-    "max_metric_entries": 64, "max_report_alerts": 12,
+    "max_evaluator_records": 32, "max_alerts": 8,
+    "max_metric_entries": 64, "max_report_alerts": 8,
     "max_results_bytes": 16384,
 }
 PACKAGE_LIMITS = {"max_files": 6, "max_total_bytes": 196608}
@@ -126,6 +126,9 @@ def _index_text(files, limits, source, max_total_bytes):
         "records; evaluator truth records: "
         f"{limits['max_evaluator_records']}; alerts: {limits['max_alerts']}",
         "", "## View policy",
+        "- Independent runs are grouped by (run, world, resident) and analysed separately; "
+        "windows, baselines and detector state never cross runs. `report.md` and `metrics.json` "
+        "carry the per-run table and the aggregate built from finished per-run results.",
         "- `resident` records are what the resident observed and did; evaluator rows are "
         "evaluator-only truth (`view: evaluator`, `evaluator_only: true`), never resident "
         "evidence.",
@@ -188,6 +191,7 @@ def run_package(split="val", worlds=10, seeds=(0, 1, 2), *, out_dir,
         "split": split, "worlds": worlds, "seeds": seed_text,
         "runs": len(rows), "trace_records": len(records),
         "trace_ticks": sum(row["ticks"] for row in rows),
+        "analysis": "independent per-run (run, world, resident)",
     }
     outputs, export_ns = [], 0
     for _ in range(2):
@@ -204,6 +208,17 @@ def run_package(split="val", worlds=10, seeds=(0, 1, 2), *, out_dir,
     obs_export.write_package(out_dir, package)
     metrics = json.loads(package["metrics.json"])
     evidence = json.loads(package["evidence.json"])
+    analysis_by_run = {entry["run"]: entry for entry in metrics["analyst"]["runs"]}
+    world_rows = []
+    for source_row in rows:
+        entry = analysis_by_run.get(source_row["run"], {})
+        row = dict(source_row)
+        row["analysis"] = {
+            "alerts": entry.get("alerts", 0),
+            "unavailable": entry.get("unavailable", 0),
+            "signals": entry.get("signals", {}),
+        }
+        world_rows.append(row)
     files_info = {
         name: {"sha256": hashlib.sha256(text.encode("utf-8")).hexdigest(),
                "bytes": len(text.encode("utf-8"))}
@@ -251,7 +266,9 @@ def run_package(split="val", worlds=10, seeds=(0, 1, 2), *, out_dir,
             "files_sha256": files_info,
         },
         "seed_rows": seed_rows,
-        "world_rows": rows,
+        "analysis_runs": metrics["analyst"]["runs"],
+        "analysis_summary": metrics["analyst"]["runs_summary"],
+        "world_rows": world_rows,
     }
     if summary_path is not None:
         path = Path(summary_path)

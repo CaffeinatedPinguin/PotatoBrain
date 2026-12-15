@@ -83,14 +83,68 @@ def calibration_table(points, edges=CALIBRATION_EDGES):
     return {"bins": rows, "total": len(points), "validity": CALIBRATION_VALIDITY}
 
 
-def extract_evidence(records):
+def split_runs(records):
+    """Group independent runs by (run, world, resident), in sorted key order."""
+    groups = defaultdict(list)
+    for record in records:
+        groups[(record["run"], record["world"], record["resident"])].append(record)
+    return {key: groups[key] for key in sorted(groups)}
+
+
+def run_gaps(records):
+    """Validate one run; a leading sequence offset is not a gap inside that run."""
+    gaps = trace.validate(records)
+    if records and records[0]["seq"] > 0 and gaps and gaps[0] == (0, records[0]["seq"] - 1):
+        gaps = gaps[1:]
+    return gaps
+
+
+def validate_runs(records):
+    """Return {(run, world, resident): [(lo, hi), ...]} gaps with run identity.
+
+    A full trace is validated first so missing prefixes and gaps between runs are
+    detected; a later run's nonzero seq offset is expected only when the full trace is
+    globally sequential.  Independent traces that reset seq/tick per run fall back to
+    per-run validation without hiding a missing prefix.
+    """
+    groups = split_runs(records)
+    per_run = {key: [] for key in groups}
+    if not groups:
+        return per_run
+    try:
+        global_gaps = trace.validate(records)
+    except ValueError:
+        for key, items in groups.items():
+            per_run[key] = trace.validate(items)
+        return per_run
+    spans = {key: (min(record["seq"] for record in items),
+                   max(record["seq"] for record in items))
+             for key, items in groups.items()}
+    for lo, hi in global_gaps:
+        owner = next((key for key, (first, last) in spans.items()
+                      if first < lo and hi < last), None)
+        if owner is None:
+            following = [(first, key) for key, (first, _) in spans.items() if first > hi]
+            owner = min(following)[1] if following else min(spans)
+        per_run[owner].append((lo, hi))
+    return per_run
+
+
+def _analysis_gaps(records, groups):
+    if len(groups) > 1:
+        return validate_runs(records)
+    return {key: run_gaps(items) for key, items in groups.items()}
+
+
+def extract_evidence(records, *, gaps=None):
     """Extract per-signal resident evidence samples plus explicit missing-data markers.
 
     Prediction events are paired only with a result of the same key and tick in the same
     contiguous sequence segment, using the latest prediction; gaps and missing records break
     pairing and are reported as explicit unavailable data instead of a wrong pair.
     """
-    gaps = trace.validate(records)
+    if gaps is None:
+        gaps = trace.validate(records)
     signals = {name: [] for name in SIGNALS}
     missing, pending, matched, blocked, goals, evaluator_ignored = [], {}, {}, set(), {}, 0
     wait_ticks = set()
@@ -324,13 +378,13 @@ def _alert(signal, method, items, base_items, effect, statistic, threshold):
 
 
 def _detect(records, *, method, window, baseline_windows, threshold, persist,
-            collect=None, all_alerts=False, extracted=None):
+            collect=None, all_alerts=False, gaps=None, extracted=None):
     if window < 1 or baseline_windows < 1 or persist < 1:
         raise ValueError("window, baseline_windows and persist must be positive")
     if method not in ("effect", "count", "gtest"):
         raise ValueError(f"unknown window method {method!r}")
     if extracted is None:
-        extracted = extract_evidence(records)
+        extracted = extract_evidence(records, gaps=gaps)
     gap_missing = [(lo, hi, f"sequence gap {lo}-{hi}") for lo, hi in extracted["gaps"]]
     by_signal = defaultdict(list)
     for item in extracted["missing"]:
@@ -419,33 +473,93 @@ def _detect(records, *, method, window, baseline_windows, threshold, persist,
             "signals": summary}
 
 
+def _detect_runs(records, *, method, window, baseline_windows, threshold, persist,
+                 allowance=CUSUM_ALLOWANCE, all_alerts=False):
+    groups = split_runs(records)
+    if not groups:
+        if method == "cusum":
+            report = _cusum_extracted(extract_evidence(records), threshold=threshold,
+                                      window=window, baseline_windows=baseline_windows,
+                                      allowance=allowance, all_alerts=all_alerts)
+        else:
+            report = _detect(records, method=method, window=window,
+                             baseline_windows=baseline_windows, threshold=threshold,
+                             persist=persist, all_alerts=all_alerts)
+        report["runs"], report["summary"] = [], {
+            "runs": 0, "records": 0, "alerts": 0, "unavailable": 0,
+            "alerts_by_signal": {}}
+        return report
+    runs, alerts, unavailable = [], [], []
+    merged = {signal: {"status": "unavailable", "samples": 0, "windows": 0, "alerts": 0}
+              for signal in SIGNALS}
+    gap_map = _analysis_gaps(records, groups)
+    for (run, world, resident), items in groups.items():
+        if method == "cusum":
+            extracted = extract_evidence(items, gaps=gap_map.get((run, world, resident)))
+            report = _cusum_extracted(extracted, threshold=threshold, window=window,
+                                      baseline_windows=baseline_windows,
+                                      allowance=allowance, all_alerts=all_alerts)
+        else:
+            report = _detect(items, method=method, window=window,
+                             baseline_windows=baseline_windows, threshold=threshold,
+                             persist=persist, gaps=gap_map.get((run, world, resident)),
+                             all_alerts=all_alerts)
+        run_alerts = [dict(alert, run=run, world=world, resident=resident)
+                      for alert in report["alerts"]]
+        run_unavailable = [dict(entry, run=run, world=world, resident=resident)
+                           for entry in report["unavailable"]]
+        resident_records = sum(1 for record in items if record["view"] == "resident")
+        alerts.extend(run_alerts)
+        unavailable.extend(run_unavailable)
+        for signal in SIGNALS:
+            summary = report["signals"][signal]
+            merged[signal]["samples"] += summary["samples"]
+            merged[signal]["windows"] += summary["windows"]
+            merged[signal]["alerts"] += summary["alerts"]
+            if summary["status"] == "ok":
+                merged[signal]["status"] = "ok"
+        runs.append({
+            "run": run, "world": world, "resident": resident,
+            "records": resident_records, "alerts": len(run_alerts),
+            "unavailable": len(run_unavailable), "signals": report["signals"],
+        })
+    summary = {
+        "runs": len(runs), "records": sum(row["records"] for row in runs),
+        "alerts": len(alerts), "unavailable": len(unavailable),
+        "alerts_by_signal": dict(sorted(Counter(
+            alert["signal"] for alert in alerts).items())),
+    }
+    return {"method": method, "alerts": alerts, "unavailable": unavailable,
+            "signals": merged, "runs": runs, "summary": summary}
+
+
 def detect_changes(records, *, window=DEFAULT_WINDOW,
                    baseline_windows=DEFAULT_BASELINE, threshold=DEFAULT_THRESHOLD,
                    persist=DEFAULT_PERSIST):
-    """Main window-effect detector with persistence; returns evidence-linked alerts."""
-    return _detect(records, method="effect", window=window,
-                   baseline_windows=baseline_windows, threshold=threshold,
-                   persist=persist)
+    """Main window-effect detector, run independently per (run, world, resident)."""
+    return _detect_runs(records, method="effect", window=window,
+                        baseline_windows=baseline_windows, threshold=threshold,
+                        persist=persist)
 
 
 def count_window_control(records, *, window=DEFAULT_WINDOW,
                          baseline_windows=DEFAULT_BASELINE,
                          threshold=DEFAULT_THRESHOLD,
                          persist=DEFAULT_PERSIST):
-    """Simple count/window control over the same evidence, threshold and persistence."""
-    return _detect(records, method="count", window=window,
-                   baseline_windows=baseline_windows, threshold=threshold,
-                   persist=persist)
+    """Count/window control per run, same evidence, threshold and persistence."""
+    return _detect_runs(records, method="count", window=window,
+                        baseline_windows=baseline_windows, threshold=threshold,
+                        persist=persist)
 
 
 def gtest_control(records, *, window=DEFAULT_WINDOW,
                   baseline_windows=DEFAULT_BASELINE,
                   threshold=DEFAULT_GTEST_THRESHOLD,
                   persist=DEFAULT_PERSIST):
-    """Two-sample G-test/log-likelihood window detector on the same evidence."""
-    return _detect(records, method="gtest", window=window,
-                   baseline_windows=baseline_windows, threshold=threshold,
-                   persist=persist)
+    """Two-sample G-test/log-likelihood window detector per run on the same evidence."""
+    return _detect_runs(records, method="gtest", window=window,
+                        baseline_windows=baseline_windows, threshold=threshold,
+                        persist=persist)
 
 
 def _cusum_extracted(extracted, *, threshold, window, baseline_windows,
@@ -547,20 +661,30 @@ def _cusum_extracted(extracted, *, threshold, window, baseline_windows,
 def cusum_detect(records, *, threshold=DEFAULT_CUSUM_THRESHOLD, window=DEFAULT_WINDOW,
                  baseline_windows=DEFAULT_BASELINE, allowance=CUSUM_ALLOWANCE,
                  all_alerts=False, extracted=None):
-    """Two-sided tabular CUSUM (Page 1954) over standardized per-sample evidence."""
-    if extracted is None:
-        extracted = extract_evidence(records)
-    return _cusum_extracted(extracted, threshold=threshold, window=window,
-                            baseline_windows=baseline_windows,
-                            allowance=allowance, all_alerts=all_alerts)
+    """Two-sided tabular CUSUM (Page 1954) per run over standardized per-sample evidence."""
+    if extracted is not None:
+        return _cusum_extracted(extracted, threshold=threshold, window=window,
+                                baseline_windows=baseline_windows,
+                                allowance=allowance, all_alerts=all_alerts)
+    return _detect_runs(records, method="cusum", window=window,
+                        baseline_windows=baseline_windows, threshold=threshold,
+                        persist=DEFAULT_PERSIST, allowance=allowance,
+                        all_alerts=all_alerts)
 
 
 def aggregate_alerts(alerts, gap=AGGREGATION_GAP):
-    """Merge same-signal alerts whose next window starts within ``gap`` ticks."""
+    """Merge nearby same-signal alerts, never across different runs."""
+    groups = defaultdict(list)
+    for alert in alerts:
+        has_run = any(key in alert for key in ("run", "world", "resident"))
+        identity = ((alert.get("run"), alert.get("world"), alert.get("resident"))
+                    if has_run else None)
+        groups[(identity, alert["signal"])].append(alert)
     events = []
-    for signal in sorted({alert["signal"] for alert in alerts}):
+    for identity, signal in sorted(
+            groups, key=lambda item: (item[0] is not None, repr(item[0]), item[1])):
         current = None
-        ordered = sorted((alert for alert in alerts if alert["signal"] == signal),
+        ordered = sorted(groups[(identity, signal)],
                          key=lambda alert: (alert["tick_range"][0], alert["tick_range"][1]))
         for alert in ordered:
             start, end = alert["tick_range"]
@@ -575,6 +699,9 @@ def aggregate_alerts(alerts, gap=AGGREGATION_GAP):
                            "first_tick_range": [start, end],
                            "max_statistic": alert["statistic"],
                            "threshold": alert["threshold"]}
+                if identity is not None:
+                    current.update(run=identity[0], world=identity[1],
+                                   resident=identity[2])
                 events.append(current)
     return events
 
@@ -629,21 +756,51 @@ def _behavior_signature(extracted):
 
 
 def evidence_review(records):
-    """Summarise extracted resident evidence, ignored evaluator records and gaps."""
-    extracted = extract_evidence(records)
-    evidence = {}
-    for name in SIGNALS:
-        items = extracted["signals"][name]
-        evidence[name] = {"samples": len(items), "seqs": [item["seq"] for item in items],
-                          "tick_range": list(_ticks(items)) if items else None}
-    return {"records": len(records),
-            "resident_events": sum(1 for r in records
-                                   if r.get("kind") == "event"
-                                   and r.get("view") == "resident"),
-            "evaluator_ignored": extracted["evaluator_ignored"],
-            "gaps": [list(gap) for gap in extracted["gaps"]],
-            "missing": list(extracted["missing"]), "evidence": evidence,
-            "pairing": extracted["pairing"]}
+    """Summarise extracted resident evidence per run, aggregated only after each run."""
+    groups = split_runs(records)
+    if not groups:
+        groups = {None: list(records)}
+    evidence = {name: {"samples": 0, "seqs": [], "tick_range": None} for name in SIGNALS}
+    pairing = {key: 0 for key in ("predictions", "matched", "superseded", "gap_cleared",
+                                  "unmatched_outcomes", "unconsumed")}
+    gaps, missing, runs = [], [], []
+    resident_events = evaluator_ignored = 0
+    gap_map = (_analysis_gaps(records, groups) if groups != {None: list(records)}
+               else {})
+    for key, items in groups.items():
+        extracted = extract_evidence(
+            items, gaps=(gap_map.get(key, []) if key else None))
+        run_resident = sum(1 for r in items if r.get("kind") == "event"
+                           and r.get("view") == "resident")
+        run_gaps_list = [list(gap) for gap in extracted["gaps"]]
+        gaps.extend(run_gaps_list)
+        missing.extend(extracted["missing"])
+        resident_events += run_resident
+        evaluator_ignored += extracted["evaluator_ignored"]
+        for name in SIGNALS:
+            run_items = extracted["signals"][name]
+            entry = evidence[name]
+            entry["samples"] += len(run_items)
+            entry["seqs"].extend(item["seq"] for item in run_items)
+            if run_items:
+                lo, hi = _ticks(run_items)
+                if entry["tick_range"] is None:
+                    entry["tick_range"] = [lo, hi]
+                else:
+                    entry["tick_range"] = [min(entry["tick_range"][0], lo),
+                                           max(entry["tick_range"][1], hi)]
+        for name, value in extracted["pairing"].items():
+            pairing[name] = pairing.get(name, 0) + value
+        if key is not None:
+            run_key = {"run": key[0], "world": key[1], "resident": key[2]}
+            runs.append(dict(
+                run_key, records=run_resident, resident_events=run_resident,
+                evaluator_ignored=extracted["evaluator_ignored"],
+                gaps=len(run_gaps_list), missing=len(extracted["missing"]),
+                samples={name: len(extracted["signals"][name]) for name in SIGNALS}))
+    return {"records": len(records), "resident_events": resident_events,
+            "evaluator_ignored": evaluator_ignored, "gaps": gaps,
+            "missing": missing, "evidence": evidence, "pairing": pairing, "runs": runs}
 
 
 _ITEM, _OUT_RESULT = [0, 1, 0, 0], [0, 0]
