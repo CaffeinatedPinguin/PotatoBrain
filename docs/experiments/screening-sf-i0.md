@@ -1,0 +1,275 @@
+# SF integrated into I0 needs (`val`, not citable)
+
+Run 2026-12-15 on `val`, commit `local` (not published), dirty `yes`, image
+`python:3.13.18-slim`, Python 3.13.18, 10 worlds, seeds 0-2, practice 96, 120 ticks,
+`MAX_LEVEL=3`, `BUDGET=16`, `gamma=0.95`, hidden priority change at a seeded tick near the
+middle (`change_jitter=20`, `(0,1,0) -> (0,0,1)`), `test` refused. Method references:
+Barreto et al., *Successor Features for Transfer in Reinforcement Learning*,
+arXiv:1606.05312 (https://arxiv.org/abs/1606.05312); Barreto et al., *Transfer in Deep
+Reinforcement Learning using Successor Features and Generalised Policy Improvement*,
+arXiv:1901.10964 (https://arxiv.org/abs/1901.10964); the pilot
+[screening-successor-features.md](screening-successor-features.md) and
+[screening-sf-extend.md](screening-sf-extend.md) supply the SF solve, weights and extension
+mechanism. Command/extraction script and the deterministic-export hash are in the manifest
+[sf-i0-val-manifest.txt](../results/skill/sf-i0-val-manifest.txt) (deterministic hash
+`e021581fbe01732da485854765da9cd9ea6405ff82b41ae8e1989119aa92011d`). Timings were recorded
+inside a shared read-only test container and are indicative, not citable.
+
+## Design
+
+One integration, `lab/skill_sf_i0.py`, wraps `lab/skill_i0.py` and `lab/skill_sf*.py`
+without a second SF/planning implementation: `SFI0Agent(I0Agent)` attaches the same I0
+feature model and shares its per-tick `BUDGET=16` between `Thinker` search and the SF job
+on I0 decision ticks; `_needs_phase` gains an optional `source` hook (default unchanged);
+`SuccessorSolve` / `SuccessorSolveSet` in `lab/skill_sf.py` are the single successor-table
+algorithm and are resumable with plain serialisable state; `lab/skill_save.py` whitelists
+the SF classes; `skill_sf_i0` imports `skill_sf_extend` lazily so fresh imports and the
+manifest script work. The needs phase uses an I0 resident model fitted on the same 96
+practice observations per world, the same needs task, path cache and scalar reward; the
+priority tracker is the existing `PriorityTracker` and sees only features and scalar reward,
+never the change tick or flag.
+
+Arms: `sf_i0` (SF GPI need choice over the learned transition model, tables pre-solved as
+preparation cost and GPI revalued on detected weight change, 0 new experiences), current I0
+`fixed`, `weighted_plan` (existing weight-aware deadline rule using the same tracked
+weights), constant `need0`/`need1`, `replan` (from-scratch finite-horizon scalar DP on weight
+change), and marked privileged true-rule `oracle` (true transitions/schedule, evaluation
+only). The update check re-observes the 96 practice pairs under `changed_world` and compares
+stale vs refreshed SF. Feature extension uses the existing `skill_sf_extend` append-only
+tables: the computable feature is the three higher-threshold `healthy` columns in the same
+A MDP; the feature requiring new experience is the operation-0 next-state-code feature in
+the changed-rule B MDP. For B, old columns come from `tables_b` (re-solved under
+`bundle_b`, not stale `tables_a`) and the new column is solved under the same `bundle_b`;
+old-weight retention is checked by rollout scores against the true-rule oracle for the five
+old weights on each world's true MDP, not only by zero-padded policy identity. Save/resume
+saves a partially solved SF job mid-way through `lab.skill_save`, resumes in a fresh object,
+then runs the same further needs ticks. `test` is refused in `evaluate` and CLI; no oracle or
+given item-use rule is in a resident.
+
+## Research validity (before)
+
+| # | Answer |
+|---|---|
+| 0 | Information value: does SF integrated as an I0 needs source beat simple weight-aware controls under changing weights, what do preparation/update/storage/CPU/tick cost, does a resumable SF job match the unlimited solve under the per-tick budget, how does a computable feature extension differ from a new feature requiring experiences, and can SF state save/resume identically? Cheap 10-world `val` screen separating mechanics from an architecture claim. |
+| 1 | Claim: only these rates/costs on the N1 needs toy task at `val`, provided 3 or 6 observable features, one deterministic learned model seed and one hidden weight schedule. Does not show feature discovery, general intelligence, superiority over weighted_plan, `test` or a lifelong full-I0-stream result. Differences < 0.2 are inconclusive. |
+| 2 | Shortcuts/leakage: residents see items, levels, own actions/results and scalar reward only; tracker infers weights from reward, never reads the change tick; `oracle` is marked `privileged=true` and uses true rules only for evaluation; `test` refused; no item-use or scripted survival policy. |
+| 3 | Strong controls: current I0 `fixed`, weight-aware `weighted_plan`, constant `need0`/`need1`, from-scratch `replan`, marked true-rule `oracle`, stale vs refreshed SF update, old vs learned feature mismatch and old-weight truth-score checks; comparators share worlds, task, practice stream, action set, ticks, change tick and budget. |
+| 4 | Difficulty: oracle is below 1 (unsaturated but high); strong learned arms may approach it, so a near-ceiling cell is reported as inconclusive/not evidence of superiority, and a large gap to the fixed/constant controls is not attributed to SF over weighted_plan. Costs are reported even when scores tie. |
+| 5 | Fair comparison: same 96 practice observations and frozen model for learned arms, same `BUDGET=16`, same change tick per world/seed; experiences, replays, model updates, SF table updates/revaluations, cells/bytes, model/preparation/solve/revalue/act CPU, nodes and RSS are separate; oracle pays 0 experiences and is marked. |
+| 6 | Generalization: held out are 10 `val` worlds and seeds 0-2 (rollout/change seeds), hidden weight change and changed-rule update; no `test`, no new task family. |
+| 7 | Outcomes and uncertainty: per-world/per-seed rows and per-seed means in JSON; timer medians over seeds; all runs finish to horizon; timings under shared container load are not citable; peak RSS is process high-water, not isolated per arm. |
+| 8 | Lifelong cost: one stream per resident without resets, separate preparation/update/storage/CPU/tick and per-feature extension experience cost; limits: the main screen runs the I0 needs phase on an I0 resident model, not a full I0 task stream, and save/resume is checked on a partial SF solve plus needs ticks. |
+| 9 | Next smallest test: if SF matches `weighted_plan`/`replan` here, test on a harder unsaturated needs task (larger level/horizon or changed dynamics) where the simple deadline rule fails, keeping the same shared budget and cost accounting; otherwise stop SF-I0 score work and keep only cheaper integration pieces. |
+
+## Results on `val` (medians over seeds 0-2 of per-seed means over 10 worlds)
+
+Main changing-weight phase (`replays=0`; `sf_i0` fallback ticks 0, weight changes 1 per run;
+`oracle` marked privileged). Costs are per world/seed mean (`prep/solve/revalue/act` in us):
+
+| arm | score | alive | exp | updates | shared_updates | revalue_cells | memory_cells | state_bytes | prep_cpu_us | solve_cpu_us | revalue_cpu_us | initial_revalue_us | act_cpu_us | max path nodes/tick | combined nodes/tick |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| sf_i0 | 0.9800 | 0.0192 | 96 | 4096 | 49152 | 8192 | 53248 | 607871 | 159825.2 | 41720.3 | 11354.6 | 11561.4 | 3562.9 | 17.8 | 17.8 |
+| fixed | 0.5092 | 0.0675 | 96 | 0 | 0 | 0 | 0 | 0 | 0.0 | 0.0 | 0.0 | 0.0 | 3391.3 | 17.9 | 17.9 |
+| weighted_plan | 0.9800 | 0.0192 | 96 | 0 | 0 | 0 | 0 | 0 | 0.0 | 0.0 | 0.0 | 0.0 | 3768.8 | 17.8 | 17.8 |
+| need0 | 0.4850 | 0.0167 | 96 | 0 | 0 | 0 | 0 | 0 | 0.0 | 0.0 | 0.0 | 0.0 | 2829.5 | 17.3 | 17.3 |
+| need1 | 0.5308 | 0.0167 | 96 | 0 | 0 | 0 | 0 | 0 | 0.0 | 0.0 | 0.0 | 0.0 | 2895.0 | 17.0 | 17.0 |
+| replan | 0.9800 | 0.0192 | 96 | 0 | 0 | 251904 | 491520 | 0 | 159825.2 | 118166.7 | 60914.8 | 0.0 | 3700.1 | 17.8 | 17.8 |
+| oracle (ceiling) | 0.9933 | 0.0183 | 0 | 491520 | 0 | 0 | 491520 | 0 | 0.0 | 92927.9 | 0.0 | 0.0 | 2168.8 | 17.6 | 17.6 |
+
+`model_cpu_us` (shared 96-pair model fit) is 9551.2 for all non-oracle arms; `peak_rss_kib`
+is 97692 in the shared process (not per-arm isolated). `revalue_cpu_us` is the on-change
+revaluation only and is excluded from `act_cpu_us`; `initial_revalue_us` is the separate
+initial GPI policy build for `sf_i0`. The main `sf_i0` arm pre-solves SF tables as
+preparation, so `sf_nodes_max_per_tick=0` in the needs phase. The needs phase still uses the
+frozen I0 `PlanCache` whose per-tick cap is not enforced (same limitation as
+`screening-i0.md`): `max path nodes/tick` and `combined nodes/tick` are 17.0-17.9, above
+`BUDGET=16`; this report does **not** claim the needs-phase integration meets the 16-node
+cap. The standalone resumable SF job and the I0 decision-tick hook are checked separately
+below.
+
+Calibration (0.2 rule on score only): `sf_i0` vs `fixed` +0.4708 (clears 0.2), vs `need0`
++0.4950 (clears), vs `need1` +0.4492 (clears); vs `weighted_plan` 0.0000 (inconclusive),
+vs `replan` 0.0000 (inconclusive), vs `oracle` -0.0133 (inconclusive; oracle 0.9933 < 1).
+
+Per-seed means over 10 worlds for the strong controls and SF:
+
+| arm / seed | score | alive | updates | shared_updates | memory_cells | solve_cpu_us | revalue_cpu_us | initial_revalue_us | act_cpu_us | max SF nodes/tick |
+|---|---|---|---|---|---|---|---|---|---|---|
+| sf_i0 0 | 0.9800 | 0.0183 | 4096 | 49152 | 53248 | 41720.3 | 11450.9 | 11561.4 | 3580.8 | 0.0 |
+| sf_i0 1 | 0.9792 | 0.0192 | 4096 | 49152 | 53248 | 41720.3 | 11229.9 | 11545.0 | 3546.5 | 0.0 |
+| sf_i0 2 | 0.9800 | 0.0192 | 4096 | 49152 | 53248 | 41720.3 | 11354.6 | 11618.6 | 3562.9 | 0.0 |
+| weighted_plan 0 | 0.9800 | 0.0183 | 0 | 0 | 0 | 0.0 | 0.0 | 0.0 | 3768.8 | 0.0 |
+| weighted_plan 1 | 0.9792 | 0.0192 | 0 | 0 | 0 | 0.0 | 0.0 | 0.0 | 3743.7 | 0.0 |
+| weighted_plan 2 | 0.9800 | 0.0192 | 0 | 0 | 0 | 0.0 | 0.0 | 0.0 | 3827.4 | 0.0 |
+| replan 0 | 0.9800 | 0.0192 | 0 | 0 | 491520 | 118166.7 | 59989.7 | 0.0 | 3834.8 | 0.0 |
+| replan 1 | 0.9792 | 0.0200 | 0 | 0 | 491520 | 115531.3 | 61168.9 | 0.0 | 3700.1 | 0.0 |
+| replan 2 | 0.9800 | 0.0192 | 0 | 0 | 491520 | 119703.5 | 60914.8 | 0.0 | 3673.0 | 0.0 |
+
+Update after changed rules (medians over 10 worlds; 96 new observations re-observed,
+`replays=0`): model updates 47.5, model fit 4683.4 us, transitions/preparation 138670.3 us,
+SF refresh solve 42958.7 us / 71765 nodes, on-change revalue 11521.5 us, tables 53248 cells /
+650636 bytes, 26465 changed table cells; stale SF score 0.0167, refreshed SF score 0.9792
+(score gain +0.9583, clears 0.2).
+
+Feature extension (existing append-only `skill_sf_extend` mechanism; costs per world, median
+over 10 worlds; structural old columns/policies exact 10/10 and 50/50 in both arms, plus
+old-weight truth-score retention):
+
+| feature kind | new exp | extra exp | model updates / CPU | prepare CPU | old re-solve CPU | extension CPU | cells | bytes | old-weight truth score / oracle (gap) |
+|---|---|---|---|---|---|---|---|---|---|
+| computable `healthy` (same A MDP) | 0 | 0 | 0 / 0 | 0 | 0 | 55559.2 us | 102400 | 1103381 | 0.6682 / 0.6682 (median 0.0; range -0.0007..0) |
+| new feature requiring experience (changed B MDP, `tables_b`) | 96 | 0 | 47.5 / 4683.4 us | 138670.3 us | 42958.7 us | 55925.5 us | 102400 | 1080878.5 | 0.6665 / 0.6665 (median 0.0; range -0.0483..0) |
+| old data feature (control) | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 128/256 code mismatches vs changed truth; learned 0/256 |
+
+The new-feature arm uses `tables_b` (old columns re-solved under the changed-rule model and
+transitions) and extends them under the same `bundle_b`, so the combined table is one B MDP;
+old-weight policy identity is 5/5 and the old-weight rollout score is checked against the
+true-rule oracle on the changed world (median gap 0, one world -0.048, still <0.2). The
+computable arm is scored against the true-rule oracle on the unchanged A world (median gap 0).
+
+Resumable solve/budget checks (per world, `budget=16`): standalone `SuccessorSolveSet` vs
+`skill_sf.successors` is `equal_unlimited=true` 10/10 with `max_nodes_per_tick=16 <= 16` in
+every world; steps 4266-4885 (median 4569), nodes 68244-78156 (median 73092). The unit test
+on I0 decision ticks checks `Thinker` nodes plus SF solve nodes never exceed the shared
+`BUDGET` (needs-phase PlanCache is reported separately above, not capped).
+
+Save/resume (`lab.skill_save` on a partially solved SF job + further needs ticks): 10/10
+worlds have `hash_match`, `step_match`, `tables_match`, `policy_match`, `needs_match` and
+`state_hash_after_match` all true; the mid-solve save is loaded and continued with identical
+tables, policies and actions.
+
+## What it shows and what it does not
+
+- **SF as I0 need source is lossless against its strong simple controls, not better.**
+  `sf_i0` scores 0.9800, equal to `weighted_plan` (0.9800) and `replan` (0.9800), while
+  clearing current I0 `fixed` (+0.4708), `need0` (+0.4950) and `need1` (+0.4492) by >0.2.
+  The marked oracle ceiling is 0.9933 (<1, unsaturated but very close); the remaining
+  -0.0133 gap is <0.2 and inconclusive. No SF score advantage over the simple weight-aware
+  deadline rule is shown.
+- **Cost is real and separate (per world/seed mean).** One SF prepare/solve for a world uses
+  53248 table cells (~0.61 MB JSON) per world, ~159.8 ms preparation + ~41.7 ms solve +
+  ~11.35 ms on-change revalue and a separate ~11.56 ms initial policy build (on-change
+  revalue excluded from ~3.56 ms act CPU; not citable); `weighted_plan` stores nothing and
+  still matches the score at ~3.77 ms act CPU. `replan` stores 491520 cells/state layers,
+  spends ~118.2 ms initial solve and ~60.9 ms on-change revalue, ~3.70 ms act CPU.
+- **Update and extension are measured separately.** Changed rules require 96 new
+  experiences (47.5 model updates, ~138.7 ms preparation + ~43.0 ms refresh solve) to move
+  stale 0.0167 to refreshed 0.9792; a computable `healthy` extension costs 0 new
+  experiences and only 49152 new column updates (~55.6 ms extension solve) with old truth
+  gap ~0, whereas the new changed-rule feature requires 96 experiences, old-column re-solve
+  and a model refit before its column can be extended in the same MDP (old data is wrong on
+  128/256 codes; old-weight truth gap median 0, worst -0.048).
+- **Deferred solve equals unlimited and respects the standalone budget.** With `budget=16`,
+  every world's deferred tables exactly match the unlimited solve and no step exceeds 16
+  nodes; a partial solve survives `lab.skill_save` roundtrip and continues identically. The
+  main needs-phase arm uses pre-solved tables and frozen I0 `PlanCache` (17.0-17.9 combined
+  path nodes/tick, uncapped as in I0); this is not claimed as a shared-budget needs run.
+- **Peak RSS / timings.** `peak_rss_kib=97692` is the shared process high-water, not a
+  per-arm isolated RSS; timings ran under shared container load and are not citable.
+- **Not shown:** general feature discovery (the "new" feature is a changed-rule consequence
+  predicate requiring new experiences, not latent discovery), `test`, a new task family,
+  model-seed uncertainty, a score advantage of SF over `weighted_plan`, or full uninterrupted
+  I0 learning-stream wiring (the main screen runs the I0 needs phase and resident model).
+
+## Research validity (after)
+
+| # | Answer |
+|---|---|
+| 0-1 | Mechanically answers all five integration questions: SF matches strong simple controls (0.9800 vs weighted_plan 0.9800, replan 0.9800; oracle ceiling 0.9933 <1; gaps <0.2 inconclusive) while beating fixed/need0/need1 by >0.44; costs are separated; deferred solve equals unlimited at <=16 nodes/tick (standalone; needs PlanCache uncapped and reported); computable extension takes 0 new experiences vs 96 for the new changed-rule feature; save/resume is exact. Shows no SF score gain over weighted_plan or general/feature-discovery capability. |
+| 2-3 | No oracle in residents; tracker uses features/scalar reward only; oracle marked privileged; `test` refused; strong controls fixed/weighted_plan/need0/need1/replan/oracle; shared worlds/task/practice/ticks/budget; old vs refreshed update, old vs learned feature mismatch and old-weight truth-score controls. |
+| 4-5 | Ceiling 0.9933 unsaturated but near strong controls 0.9800; fixed/need controls 0.485-0.531; no superiority claim on tied cells. Experiences/replays/model updates/table updates/revaluations/cells/bytes/prep/solve/revalue/act CPU and nodes/RSS separated; initial vs on-change revalue split; oracle pays 0 experiences. |
+| 6-7 | `val` worlds 0-9, seeds 0-2, hidden weight change and changed-rule update; per-world/per-seed data in JSON; all runs complete; timings not citable and RSS shared-process. |
+| 8-9 | Lifelong single-stream needs phase with no resets and explicit cost; limits: not a full I0 task stream, no latent feature discovery, needs PlanCache budget unenforced. Next smallest test is a harder unsaturated needs task where the simple weighted_plan deadline rule fails; otherwise stop SF-I0 score work and keep the resumable/update/save pieces. |
+
+## after merge (#134 + main/#114)
+
+Rerun of the same `val` command/settings (10 worlds, seeds 0-2, practice 96, 120 ticks,
+`MAX_LEVEL=3`, `BUDGET=16`, `change_jitter=20`, hidden priority change, `test` refused) after
+merging #134 with main (#114 shared budget/prediction verification), in the read-only fast-gate
+container on shared load (`--network none`, JSON produced and parsed in-container via a small
+script from `lab.skill_sf_i0.evaluate`; raw JSON not persisted; timings not citable). New
+deterministic-export hash: `08c9a04443c17a68a756dacb8831986223f6f3578a3e1737d724746d8dfa0592`
+(old `e021581fbe01732da485854765da9cd9ea6405ff82b41ae8e1989119aa92011d`). Budget assumption
+changed: `skill_i0._needs_phase` now caps source-arm needs planning to the same per-tick budget as
+the SF job (`path_nodes + sf_nodes <= BUDGET`), so both `nodes_max_per_tick` and
+`combined_nodes_max_per_tick` stay at or below 16 for every arm (old 17.0-17.9 over budget),
+and on I0 decision ticks `SFI0Agent._before_search` spends from the remaining `_tick_nodes`
+budget shared with #114 prediction verification.
+
+### Research validity (before)
+
+| # | Answer |
+|---|---|
+| 0-1 | Information value: verify the merge preserves both #114 and #134 semantics and measure any change from the new shared needs cap; cheap rerun of a registered `val` screen. Claim limited to these rates/costs on this N1 needs `val` toy task; no new capability, `test`, full I0 stream or superiority over `weighted_plan`. |
+| 2-3 | Same observation-only residents, no oracle in residents; marked privileged `oracle`; `test` refused; same strong controls (fixed, weighted_plan, need0, need1, replan, stale/refreshed update, feature-extension controls). |
+| 4-5 | Same worlds/seeds/task/practice/action set/ticks/change tick/budget; experiences, replays, updates, cells, bytes, prep/solve/revalue/act CPU and nodes reported separately; near-ceiling tied arms are inconclusive, differences >= 0.2 needed for a claim. |
+| 6-9 | Held out: 10 `val` worlds, seeds 0-2, hidden weight change and changed-rule update; no `test` or new family. Per-seed rows below; timings not citable; next test unchanged (harder unsaturated needs task if score work continues). |
+
+### Results on `val` after merge (medians over seeds 0-2 of per-seed means over 10 worlds)
+
+| arm | score | alive | exp | updates | shared_updates | revalue_cells | memory_cells | state_bytes | prep_cpu_us | solve_cpu_us | revalue_cpu_us | initial_revalue_us | act_cpu_us | nodes max/tick | combined nodes/tick |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| sf_i0 | 0.9792 | 0.0183 | 96 | 4096 | 49152 | 8192 | 53248 | 607871 | 181255.8 | 50617.9 | 10207.5 | 11084.3 | 3751.2 | 12.0 | 12.0 |
+| fixed | 0.5092 | 0.0675 | 96 | 0 | 0 | 0 | 0 | 0 | 0.0 | 0.0 | 0.0 | 0.0 | 3426.4 | 12.1 | 12.1 |
+| weighted_plan | 0.9792 | 0.0183 | 96 | 0 | 0 | 0 | 0 | 0 | 0.0 | 0.0 | 0.0 | 0.0 | 3890.8 | 12.0 | 12.0 |
+| need0 | 0.4842 | 0.0167 | 96 | 0 | 0 | 0 | 0 | 0 | 0.0 | 0.0 | 0.0 | 0.0 | 2932.0 | 11.5 | 11.5 |
+| need1 | 0.5308 | 0.0167 | 96 | 0 | 0 | 0 | 0 | 0 | 0.0 | 0.0 | 0.0 | 0.0 | 3184.4 | 11.2 | 11.2 |
+| replan | 0.9792 | 0.0192 | 96 | 0 | 0 | 251904 | 491520 | 0 | 181255.8 | 113133.5 | 58834.0 | 0.0 | 3870.0 | 12.0 | 12.0 |
+| oracle (ceiling) | 0.9925 | 0.0192 | 0 | 491520 | 0 | 0 | 491520 | 0 | 0.0 | 90380.2 | 0.0 | 0.0 | 2436.6 | 11.8 | 11.8 |
+
+`model_cpu_us` is 4639.5 non-oracle; `peak_rss_kib` 387000 shared-process (not per arm);
+`sf_i0` fallback ticks 0, weight changes 1, failures 2.2, refills 59.5, unknown 0.0; fixed
+failures 58.9, refills 59.6; need1 unknown 0.1. Calibration: `sf_i0` vs fixed +0.4700, need0
++0.4950, need1 +0.4483 (all clear 0.2); vs weighted_plan 0.0000, replan 0.0000, oracle -0.0133
+(all < 0.2, inconclusive; oracle 0.9925 < 1). Versus the stored pre-merge numbers every score
+difference is <= 0.00083 (sf_i0/weighted_plan/replan .9800 -> .9792; fixed .5092 unchanged to
+rounding; need0 .4850 -> .4842; need1 .5308 unchanged; oracle .9933 -> .9925) and therefore
+inconclusive; the qualitative ranking and all gaps > 0.2 are unchanged. The small shift,
+including the oracle arm, follows from the new shared-budget needs planning.
+
+Per-seed rows after merge (means over 10 worlds):
+
+| arm / seed | score | alive | updates | shared_updates | memory_cells | solve_cpu_us | revalue_cpu_us | initial_revalue_us | act_cpu_us | nodes max / combined |
+|---|---|---|---|---|---|---|---|---|---|---|
+| sf_i0 0 | 0.9792 | 0.0192 | 4096 | 49152 | 53248 | 50617.9 | 10305.7 | 10950.6 | 3711.4 | 12.0 / 12.0 |
+| sf_i0 1 | 0.9783 | 0.0183 | 4096 | 49152 | 53248 | 50617.9 | 10207.5 | 11116.4 | 3751.2 | 12.0 / 12.0 |
+| sf_i0 2 | 0.9792 | 0.0183 | 4096 | 49152 | 53248 | 50617.9 | 10083.8 | 11084.3 | 3766.7 | 11.9 / 11.9 |
+| weighted_plan 0 | 0.9792 | 0.0192 | 0 | 0 | 0 | 0.0 | 0.0 | 0.0 | 3890.8 | 12.0 / 12.0 |
+| weighted_plan 1 | 0.9783 | 0.0183 | 0 | 0 | 0 | 0.0 | 0.0 | 0.0 | 3911.4 | 12.0 / 12.0 |
+| weighted_plan 2 | 0.9792 | 0.0183 | 0 | 0 | 0 | 0.0 | 0.0 | 0.0 | 3889.9 | 11.9 / 11.9 |
+| replan 0 | 0.9792 | 0.0200 | 0 | 0 | 491520 | 112938.0 | 55582.1 | 0.0 | 3870.0 | 12.0 / 12.0 |
+| replan 1 | 0.9783 | 0.0192 | 0 | 0 | 491520 | 113133.5 | 59642.3 | 0.0 | 3872.2 | 12.0 / 12.0 |
+| replan 2 | 0.9792 | 0.0183 | 0 | 0 | 491520 | 114676.0 | 58834.0 | 0.0 | 3835.2 | 11.9 / 11.9 |
+
+Changed-rule update (medians over 10 worlds; 96 new observations, `replays=0`): model updates
+47.5, model fit 4717.3 us, transitions/preparation 161180.9 us, refresh solve 41471.9 us /
+71765 nodes, on-change revalue 10192.1 us, tables 53248 cells / 650636 bytes, 26465 changed cells,
+stale score 0.0167, refreshed 0.9792 (gain +0.9583, clears 0.2; unchanged qualitatively, old
+timings 4683.4/138670.3/42958.7/11521.5 not citable).
+
+Feature extension (medians over 10 worlds): computable `healthy` 0 new experiences, old columns
+and 5/5 policies exact, 49152 updates, extension CPU 53642.3 us, 102400 cells / 1103381 bytes,
+old-weight truth score/oracle 0.6682 / 0.6682 (gap 0.0). Changed B MDP new feature via
+`tables_b`: 96 new experiences, 0 extra, 47.5 model updates / 4717.3 us, prepare 161180.9 us,
+old re-solve 41471.9 us, extension CPU 53390.7 us, 102400 cells / 1080878.5 bytes, old-weight
+truth score/oracle 0.6665 / 0.6665 (gap 0.0), 5/5 old policies exact; old-data control 128/256
+code mismatches, learned 0/256.
+
+Resumable solve/budget (10 worlds, `budget=16`): `equal_unlimited` and `nodes_le_budget` true
+10/10, `max_nodes_per_tick=16`, steps 4266-4885 (median 4569), nodes 68244-78156 (median 73092).
+Save/resume: all six flags (`hash_match`, `step_match`, `tables_match`, `policy_match`,
+`needs_match`, `state_hash_after_match`) true 10/10. `test` still refused in both CLIs.
+
+### Research validity (after)
+
+0-1: supports only that merging #114 with #134 keeps the SF-I0 mechanisms intact under the new
+shared per-tick needs/SF budget, with matched `val` rates/costs and <= 16 combined nodes/tick;
+does not show a new capability, `test`, general feature discovery, the full I0 task stream, or SF
+superiority over `weighted_plan`/`replan` (tied, inconclusive). 2-3: no oracle in residents, only
+marked privileged `oracle` is 0.9925 < 1; **3-5**: strong controls remain matched/same stream,
+budget and change tick; all score shifts <= 0.00083 (< 0.2, inconclusive), near-ceiling ties are
+not ranked, costs separated per arm (experiences/replays/updates/cells/bytes/prep/solve/revalue/
+act CPU/nodes/RSS). 6-8: `val` worlds 0-9, seeds 0-2, per-seed rows above, no timeouts, timings
+not citable, RSS shared-process; save/resume exact. 9: next test unchanged: a harder unsaturated
+needs task where the simple `weighted_plan` deadline rule fails, keeping the same shared budget
+and accounting; otherwise stop SF-I0 score work and keep resumable/update/save pieces.

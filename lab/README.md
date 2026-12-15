@@ -191,25 +191,6 @@ leaving and re-reaching it. `--practice` builds one frozen feature model shared 
 need; `oracle` plans with the true rules. The report is JSON; `test` is refused. See
 [screening-n1-needs.md](../docs/experiments/screening-n1-needs.md).
 
-## Prospective needs pilot (pg1)
-`lab.skill_prospective` screens a qualitatively new question on the same N1 needs world: bounded
-per-tick refill planning (`RefillPlanner`) uses need semantics for leave/return stage conditions
-and predicted consequences to select the intermediate subgoal state and paths; target need choice
-is level-only; the resident uses leftover budget to prepare the next need's plan from the current
-plan's predicted end state; seeded other-activity breaks test prospective memory (`prospective`
-keeps/resumes unfinished plans/searches and thinks during breaks, `no_pm` forgets old intentions at
-break start and plans fresh during the break with the same budget, `reactive` plans only at
-urgency, `random_prep` picks a random background target, `current` is the existing N1 `plan` +
-eager `PlanCache` strong control, and `ceiling` is the marked exact true-rules finite-horizon DP
-with the same dynamics and breaks). Rows and per-seed/summary output report alive, failures,
-refills, experiences, replays/updates (0 for the frozen model), executed mismatches and exhaustive
-model mismatches, preparation nodes/ticks/CPU, adopted/resumed/forgotten intentions, recovery
-ticks/nodes, per-tick nodes/CPU and memory cells with explicit units (`intention_cells`,
-`plan_cache_entries`, `not_applicable`); `val` only (`test`/`train` refused). The r2 fix rerun is
-inconclusive (floor/saturation), not a rejection. See
-[screening-prospective.md](../docs/experiments/screening-prospective.md) and
-[prospective-val-manifest.txt](../docs/results/skill/prospective-val-manifest.txt).
-
 ## I0 screening (one stream)
 `lab.skill_i0` runs one stream (learning, tasks, A -> B -> A, fixed needs); variants
 `i0_context`, `i0_overwrite`, `random`, `ceiling` (true rules, evaluation only). A live plan/search
@@ -289,31 +270,13 @@ per-seed rows separately for experiences, replays, updates/shared updates, memor
 solve/act CPU, plan nodes/tick, max nodes/tick, fresh per-arm process peak RSS and marked
 oracle ceiling; results are in
 [screening-sf-integration.md](../docs/experiments/screening-sf-integration.md).
+`lab.skill_sf_i0` is the thin SF integration into I0: `SFI0Agent` wraps `I0Agent`, reuses the same model and shared per-tick node budget, and `SuccessorSolve`/`SuccessorSolveSet` in `lab.skill_sf` make the SF solve/refresh resumable; `lab.skill_i0._needs_phase` accepts an optional need source and `lab.skill_save` whitelists the SF classes. After merging #114, the `_before_search` hook and needs source planning both spend from the same per-tick budget as Thinker search and prediction verification (combined nodes/tick <= `BUDGET`); `test` is refused. Arms are `sf_i0`, current `fixed`, `weighted_plan`, `need0`/`need1`, `replan` and marked true-rule `oracle`; rows report preparation/update/storage/CPU/tick costs, resumable-equality checks, computable vs new-experience feature extension costs, and save/resume checks. Results: [screening-sf-i0.md](../docs/experiments/screening-sf-i0.md), manifest `docs/results/skill/sf-i0-val-manifest.txt`.
 `lab.skill_sf_dynamic` extends that SF pilot with a hidden mid-episode change of need priorities (`need0` to `need1`) at a seeded random tick near the middle (`--change-jitter`, default 20 ticks) and records the hidden `change_tick` per row. Resident arms see only the observable need features and scalar per-tick reward, never a change tick or flag: `PriorityTracker` keeps the provided initial weight and infers a new weight only from reward on single-need-alive ticks. Arms: `sf_dynamic` (one frozen successor solve, GPI revaluation on detected change, 0 new experiences/learning updates), `replan` (from-scratch scalar DP on change), `ignore` (constant old GPI policy), `plan` (current weight-independent N1 strategy from `skill_needs`), `value_scratch` (Q-learning from scratch per weight, initial and post-change transitions counted) and marked privileged `oracle` (true-rule constrained DP with the known schedule). It reports `reaction_steps`/`reacted`, `preferred_share_after`, `success_after`/`score`, separate practice/initial/new experiences, `replays`, learning updates (including `post_change_learning_updates`), successor/revalue/replan cells, memory cells, CPU fields, per-arm process peak RSS (separate worker process per arm by default; `--no-isolate-rss` for in-process tests), sensitivity by change phase and calibration gaps (`test` is refused). Results: [screening-sf-dynamic.md](../docs/experiments/screening-sf-dynamic.md).
 `lab.skill_sf_features` is the learned-feature SF pilot on the same N1 needs world (`val` only, `test` refused): the same SF/GPI base policies and weights as `lab.skill_sf` but the 3 features are `provided` (hand-made alive indicators, marked feature ceiling), `random_features` (seeded Gaussian projection of raw observation), or `learned_features` (centered linear predictive autoencoder of one-step reward-free observed consequences at feature budgets 32/128/512), with controls `table_value` (tabular Q-learning from scratch per weight), current `needs_plan`/`needs_fixed` strategies and marked privileged true-rule `oracle`. Raw observation is 8 item bits plus one-hot joint need levels; non-provided arms fit task readout weights by least squares with intercept over all 4096 states, marked as provided-knowledge supervision (`provided_knowledge`, `supervision_states`, separate CPU, no environment interactions); `reward_r2`/`feature_r2` are centered/intercept R^2; the report separates practice/feature/TD experiences, replays, updates/shared updates, memory cells/encoder params, feature learn/prepare/readout/SF/act CPU, per-arm peak RSS (`arm_peak_rss_kib` from fork child processes) and per-seed rows. The 2026-12-15 `val` pilot is negative/weak for the centered linear learner and recorded in [screening-sf-features.md](../docs/experiments/screening-sf-features.md).
 
 `lab.skill_analogy` screens transfer to a renamed B. U2a adds `--sources`, `--replaced`, `certain`
 and `find_partial_renaming`/`PartialTransferAgent` (the rest is learned from B): results in
 `docs/experiments/screening-u2a-analogy.md`.
-
-## Behavioural object abstraction (ab1)
-
-`lab.skill_abstraction` runs one independent resident life per world: four objects with
-hidden material classes have 2-bit reactions to two probe actions; needs are abstract codes
-learned from reward; the resident builds online behaviour-signature prototypes (ignoring
-appearance) and transfers to unseen objects (`same_look`, `new_look`, and `trap` where an
-experienced appearance has a different material). Experienced appearance IDs are fixed;
-every non-experienced transfer appearance ID is fresh and appears in one transfer episode
-only. Controls are a no-prototype-set ablation (`no_prototypes`), appearance-keyed
-property memory (`appearance_memory`, current E5a-style solution), appearance lookup
-without behaviour transfer (`no_transfer`), random grouping (`random_grouping`) and a
-marked provided-property `ceiling`. Per-world/per-seed rows report success per kind, wrong
-generalizations, experiences, replays (0), update components (prototype/need/appearance),
-prototypes, memory entries, decision and update CPU; `test` is refused in
-`episodes`/`evaluate`/CLI. Run:
-`python -m lab.skill_abstraction --split val --out lab/runs/abstraction-val.json`; see
-[screening-abstraction.md](../docs/experiments/screening-abstraction.md) and
-`docs/results/skill/abstraction-val-manifest.txt`.
 ## Plan fragments (P3/U1)
 
 `lab.skill_fragments` trains the feature model on practice pairs, solves seeded tasks over practice
@@ -358,21 +321,6 @@ per-world/seed rows and `test` refused. See `docs/experiments/screening-skill-di
 
 ## E5a4 value-of-information choice (step 4)
 `lab.e5a_voi` replaces further simple-policy variants with a general information-choice task: two candidate objects with public prior `P(object 0 good)=0.70`, four property channels with public costs and hidden reliabilities (some informative, some `q=0.5` noise), probe payoff costs and knowledge-dependent Bayesian VOI with multi-probe stop/continue. `LearnedVoiAgent` (`learned`) estimates per-property reliabilities from its own probe outcomes inferred from its own choice and terminal net reward (no oracle, no given utility; clamped `[0.5,0.99]` estimates with UCB bonus; persistent counts, episodic belief resets; model seed breaks exact gain ties) and chooses probes by expected net VOI; controls are `never`, `always`, `threshold` (fixed order, assumed `q=0.75`, ignores cost/utility), simple `cheapest_once` (lowest-index cheapest property once), marked scripted true-VOI `scripted` and marked oracle `ceiling`. Variants are `standard` (lowest-index cheap channel is noise; informative channel priced away from it), held-out `transfer` (new informative index/costs/values) and all-noise `noise`; `evaluate`/`run`/`evaluate_agent`/CLI refuse `test`. Reports success, net payoff, information cost, probes, unnecessary probes (true expected net VOI <= 0), probe histogram, first-probe support/oppose continuation counts, experiences/ticks, replays (0), updates, CPU/memory, curves, spread, paired CIs and per-seed rows. Val results in [screening-e5a4.md](../docs/experiments/screening-e5a4.md) (learned learns useful channels, exercises multi-probe VOI, stops probing under noise; scripted true-VOI remains slightly better; cost/cheapest controls reported).
-The E5a5 follow-up (same module and document section, manifest `e5a5-val-manifest.txt`) adds `learned_reset` (same agent, reliability counts cleared before each episode), the `change` variant (phase A `standard` indices 0..49 -> phase B `transfer` 50..99, no change flag; both phase schedules in `change_phases`, per-row pre/post means, any-probe adaptation episode, new-informative and p1 first-probe shares), strong simple control `simple_rule` (recency window 8, fixed `q-0.5 >= cost/PAYOFF` rule, best `(q-0.5)/cost`, stop at confidence 0.85, no UCB/full VOI), and small cooperation ablations `model_voi` (explicit learned consequence model predicting probe bits under both hidden objects) and `sf_voi` (one-step successor features over task-success/resource-cost need consequences with weights `(PAYOFF, 1)` and choice base policies). `first_props`, `probed_masks` and change summaries are in rows; memory counts live stored count cells (not fixed capacity); `test` remains refused including `change`; no curiosity reward. Val results and before/after validity in [screening-e5a4.md](../docs/experiments/screening-e5a4.md) (retention lowers cost/unnecessary probes at slightly higher live memory, change adapts by any p2/p3 probe while stale p1 estimates persist when priced out and p1-first is 0, simple_rule ties/beats learned within 0.2, model_voi pays extra cost under noise, sf_voi equals learned algebraically on this one-step task).
-
-## Causal reasoning pilot (ca1)
-`lab.skill_causal` tests whether own interventions distinguish observationally equivalent causal
-structures and answer counterfactuals. `pair` has observed `x, y` and hypotheses `x->y`, `y->x`
-and a latent common cause; `chain` has `x, m, y` and `x->m->y`, `y->m->x` and fork `m->x,m->y`.
-Passive distributions are identical across hypotheses; only `do(var=value)` separates them.
-`CausalAgent` keeps exact Bayesian posteriors (public noise and intervention costs), chooses the
-intervention with largest expected accuracy gain, stops at posterior >= 0.9 or 12 interactions,
-and answers a counterfactual by abduction-action-prediction on its MAP model. Controls:
-`correlational` (passive only), `random`, `voi` (net VOI `PAYOFF*gain-cost` using `lab.e5a_voi`),
-and marked privileged `ceiling`. It reports explanation and counterfactual accuracy,
-interventions, cost, passive actions, experiences, replays (0), updates, CPU, memory, per-seed rows,
-spread and paired bootstrap CIs; `test` is refused. See
-[screening-causal.md](../docs/experiments/screening-causal.md) and `--help`.
 
 `lab.skill_context` runs A -> B -> A without a change label; `lab.skill_noise` compares last,
 majority, window, W1 context and ideal under noisy no-op actions. `lab.skill_evidence` adds
@@ -382,22 +330,6 @@ true-rules ideal on one shared A -> B -> A stream plus a new-pairs phase on unse
 reports false contexts/switches, recovery, retention, fresh-probe accuracy, CPU mean/max and
 held state, refuses `test`, and exposes the same CLI flags as `lab.skill_noise` plus `--evidence`
 and `--changed` (`python -m lab.skill_evidence --help`).
-
-`lab.skill_meta` screens meta-learning of a strategy prior across qualitatively new task families
-(M1.5 pilot): five observation-only generic strategies (`random`, `cyclic`, `win_stay`,
-`count_greedy`, `recent_greedy`) with a UCB count prior learned on train families `fixed`,
-`switch`, `noisy` (constant observation, 4 actions, 24 ticks) and evaluated on held-out families
-`context` and `context_change` (observable context selects hidden action; mapping changes once).
-Arms: `fresh`, `experienced`, `reset`, `random` (random strategy per episode), `memory` (fixed
-strong `count_greedy`), `knowledge` (memorized train consequences only) and marked `oracle`
-ceiling; `evaluate`/CLI refuse `test`. Rows report per world/seed experiences, replays=0,
-`meta_updates`/`value_updates`, first-success and threshold experiences, returns, strategy plays,
-knowledge hits/facts/bytes, `pre_life_*` train accounting (reset charges the same prior train
-experiences/updates/CPU/bytes then discards state, so it is behaviourally equal to fresh by
-construction), prior/state bytes and CPU; summary pairs seeded worlds and reports the pre-fixed
-strategy/knowledge transfer criteria. Results and manifest:
-[screening-meta.md](../docs/experiments/screening-meta.md),
-[meta-val-manifest.txt](../docs/results/skill/meta-val-manifest.txt).
 
 `lab.skill_prior` screens a generic pre-life prior over rule structure (U3 mechanics screen).
 `family_world` gives hidden regularity families `regular`, `uniform` and `shifted` (train KEEP=6,
@@ -592,11 +524,7 @@ strings and keys, bounds the whole evidence file plus metrics/report/results lis
 `lab.obs_package` runs the real I0 `i0_context` `val` stream (default 10 worlds x seeds 0-2,
 A/B/A learning and task phases, 4431 ticks) through the read-only trace adapter and wraps
 `lab.obs_export` with conversation limits (6 files, <= 192 KiB total, bounded evidence with
-explicit truncation), an `index.md` and a per-seed summary. `lab.obs_analyst` groups records by
-`(run, world, resident)` and analyses each independent run with its own windows, baseline and
-detector state, aggregating only finished per-run results; `report.md`/`metrics.json` carry a
-per-run table and summary, and alert fragments stay within the alert's run. Package version 2
-uses `max_alerts=8`, `max_report_alerts=8` and the same conversation limits as p89b. Command:
+explicit truncation), an `index.md` and a per-seed summary. Command:
 `python -m lab.obs_package --split val --worlds 10 --seeds 0,1,2 --out lab/runs/obs-package --summary lab/runs/obs-package-val.json`.
 It refuses `test` before creating output, writes no raw trace to Git, adds zero resident
 experiences/replays/updates and builds twice to check byte-identical determinism. See
