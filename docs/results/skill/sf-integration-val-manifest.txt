@@ -1,0 +1,52 @@
+# SF integration ablations val screening (not citable)
+status: run 2026-12-15
+commit: local (not published)
+dirty: yes
+image: python:3.13.18-slim
+python: 3.13.18
+split: val
+worlds: 10
+seeds: 0,1,2 (rollout/learning seeds; Q seed varies, deterministic arms repeat)
+practice: 96
+ticks: 120
+max_level: 3
+gamma: 0.95
+weight: mix=(0.5,1,2) (held-out from SF pilot; alive reported as sanity)
+bases: need0,need1,greedy,plan (frozen FeatureModelAgent seed 0, shared 96-pair practice)
+adapt: 96 (full re-observed practice stream under reversed rules for c_*; b_* uses the same full stream)
+return: 2 (b_* observations in A after returning)
+confidence: support/(support+1) consecutive supports since last contradiction; confidence_min=0.5, age_max=12
+budget: 16 (shared I0 per-tick node budget for d_plan_budget, d_greedy_budget, d_sf_budget)
+arms: a_model_truth,a_sf_truth,a_exact_model,b_context,b_overwrite,b_no_adapt,c_stale,c_refresh_all,c_belief,d_plan_budget,d_greedy_budget,d_sf_budget,fixed,greedy,random,value_scratch,oracle
+oracle: marked privileged true-rule DP ceiling (evaluation only)
+changed_dynamics: reversed operation rules; same 96 practice pairs re-observed under new rules
+cost_fields: experiences,replays,updates,shared_updates,memory_cells,solve_cpu_us,act_cpu_us,plan_nodes,nodes_per_tick,nodes_max_per_tick,peak_rss_kib,disagreements,refreshed_states,exact_states,contexts
+execution: each arm ran in its own fresh exec'd parser process (python -m lab.skill_sf_integration) inside python:3.13.18-slim; peak_rss_kib is that arm process's /proc/self/status VmHWM
+commands: |
+  for arm in a_model_truth a_sf_truth a_exact_model b_context b_overwrite b_no_adapt c_stale c_refresh_all c_belief d_plan_budget d_greedy_budget d_sf_budget fixed greedy random value_scratch oracle; do
+    docker run --rm --network none -e PYTHONDONTWRITEBYTECODE=1 -v "$PWD:/w" -w /w python:3.13.18-slim python -m lab.skill_sf_integration --split val --worlds 10 --seeds 0,1,2 --practice 96 --ticks 120 --max-level 3 --arms "$arm" --commit local --dirty yes --image python:3.13.18-slim --out "lab/runs/sf-int-$arm.json" || exit 1
+  done
+extract_script: |
+  python - <<'PY'
+  import hashlib, json
+  from lab import skill_sf_integration as m
+  data = {"results": [], "summary": [], "peak_rss_kib": {}}
+  for arm in m.ARMS:
+      report = json.load(open(f"lab/runs/sf-int-{arm}.json", encoding="utf-8"))
+      data["results"].extend(report["results"])
+      data["summary"].extend(report["summary"])
+      data["peak_rss_kib"][arm] = report["peak_rss_kib"]
+  data["calibration"] = m.calibration(data["summary"])
+  raw = json.dumps(data, sort_keys=True).encode("utf-8")
+  open("lab/runs/sf-integration-val.json", "wb").write(raw)
+  print("sha256", hashlib.sha256(raw).hexdigest())
+  for row in data["summary"]:
+      print(row["arm"], row["score"], row["retention"], row["experiences"],
+            row["updates"], row["shared_updates"], row["memory_cells"],
+            row["nodes_per_tick"], data["peak_rss_kib"][row["arm"]])
+  PY
+json_source: lab/runs/sf-integration-val.json (git-ignored local run output; merged from lab/runs/sf-int-*.json by extract_script)
+json_sha256: 5eb50a294ad110f2c63929335943f3e947274e9a8f8827b50fc920d7322e9310
+results: tables in docs/experiments/screening-sf-integration.md were printed from this merged JSON by the same script (summary, per-seed rows, calibration)
+timings: measured in a shared container; indicative, not citable
+peak_rss_note: fresh per-arm process VmHWM 26796-35004 KiB (memory_cells differentiates SF table groups)
