@@ -1,0 +1,40 @@
+# OBS long real-trace package (p89b) pilot manifest, not citable, run 2026-12-15
+status: run 2026-12-15; commit local (not published); dirty yes; image python:3.13.18-slim (Python 3.13.18); package output not committed
+split: val (test refused before output); variant: i0_context; worlds: 10; seeds: 0,1,2; runs: 30
+source: real lab.skill_i0 I0 val stream (learning A/B/A + 2 tasks per phase per run) traced read-only; evaluator rule snapshot per run; evaluation-only checkpoints and needs phase not traced
+command: docker run --rm --network none -e PYTHONDONTWRITEBYTECODE=1 -v "$PWD:/w" -w /w python:3.13.18-slim python -m lab.obs_package --split val --worlds 10 --seeds 0,1,2 --out lab/runs/obs-package --summary lab/runs/obs-package-val.json
+trace: 106325 records; 4431 ticks; 26658826 bytes; sha256 189b9b65344e31ae10c92270a6a74b8e0d62d413242f78d79a74a5b2588d1235
+package_limits: max_files 6; max_total_bytes 196608; max_fragments 6; max_records_per_fragment 120; max_evidence_bytes 131072; padding_ticks 2; max_evaluator_records 32; max_alerts 32; max_metric_entries 64; max_report_alerts 12; max_results_bytes 16384; two deterministic repeat builds
+package_files:
+  report.md 2065 sha256 07c41906ebb9f17df1b2658b3df8697dfbc54a2a64782c53376fed24f7d85123
+  metrics.json 37101 sha256 30b06576090c0f03be57a968d68d5a82451f7b0ef7fbcd20019541d85e629f58
+  evidence.json 130885 sha256 e135923915240c541a0f27cfb334320a0d824c678cacf188d01115be819e80ca
+  manifest.json 1251 sha256 b02533695f7aef5ba2b27ebe3ef19b6d2928d81ca4fa8320cce3c37a3ab571c8
+  questions.md 1225 sha256 3f26fea6bd80d7dd87939e0f6c3750fb6d508c5b7881ccaa9aa8d8ac56d6ebaa
+  index.md 1586 sha256 21cd1c60edc3dcf1db118ad56630d9301c3d40f13308aa1e89983cb86bf70fde
+package_totals: 6 files; 174113 bytes; deterministic true; repeats 2; alerts 1; fragments 1; evaluator_truth_records 30; evidence_truncated true; export experiences/replays/updates 0/0/0
+per_seed_rows: [{"delivered":1292,"experiences":1292,"predictions":30686,"records":32484,"replays":0,"runs":10,"seed":0,"ticks":1453,"trace_cpu_us":1209133.27,"updates":952},{"delivered":1314,"experiences":1314,"predictions":35476,"records":37337,"replays":0,"runs":10,"seed":1,"ticks":1494,"trace_cpu_us":1374696.52,"updates":976},{"delivered":1303,"experiences":1303,"predictions":34665,"records":36504,"replays":0,"runs":10,"seed":2,"ticks":1484,"trace_cpu_us":1331495.67,"updates":964}]
+timings: average export CPU 13852443.1 us per build and peak RSS 385768 KiB from the lab test process (shared high-water mark, parallel suite context; not citable)
+tests: python -m unittest discover -s lab/tests -t . (lab/tests/test_obs_package.py: 4 tests; whole lab suite 438 tests OK, 1 skipped)
+sample_report_md_start:
+# Observation export report
+
+## Goal
+Deterministic read-only export of a schema v1 observation trace for analysis by a human or an external AI; no local model, API, network or autonomous experiment execution.
+
+## Method
+- Validated trace schema v1: 106325 records (106295 events, 30 snapshots).
+- Resident records and evaluator-only truth are kept in separate marked sections; evaluator records are never resident evidence.
+- Non-AI analyst (`effect`) read resident events only and produced 1 alert(s).
+- Evidence is cut around alerts in bounded fragments (max 6 fragments, 120 records each, 131072 bytes) with event ids and refs; bounds also cap evaluator truth records, metric lists, result payloads and listed alerts.
+- Missing records, `unavailable` events and sequence gaps are explicit; absence of evidence is not evidence of no change.
+
+## Results
+- Records: 106325 total; resident=106295, evaluator=30; evaluator truth exported separately: 30.
+- Alerts: 1 listed, 1 total; unavailable markers: resident=241 (+527 omitted), evaluator=0 (+0 omitted), sequence gaps=0 (+0 omitted).
+- Evidence fragments: 1 (records=32, truncated=true, bytes=130885).
+- alert-001: signal=environment, seq_range=[11, 30], tick_range=[10, 29], effect=0.8, confidence='high' (uncalibrated label, not a probability), evidence_seqs=20.
+
+## Limitations
+- Alerts are window-statistic correlation evidence; they do not establish cause, intention, skill novelty or general intelligence.
+sample_report_md_end
