@@ -253,6 +253,25 @@ class I0Test(unittest.TestCase):
         self.assertEqual(set(row["invalidation_causes"]),
                          {"contradiction", "context", "predictions"})
         self.assertIn("needs_deferred", report["summary"][0])
+    def test_needs_phase_resumes_over_many_ticks_at_each_budget(self):
+        index, env, task, _ = _deferred_needs_case()
+        for budget in (1, 2, 4, 16):
+            agent = skill_i0.I0Agent(skill_i0.TrueRules(env), seed=0, budget=budget)
+            cache = skill_needs.PlanCache(agent.predict, task.bits)
+            meter, path_meter = [], skill_i0._PathMeter()
+            needs = skill_i0._needs_phase(agent, env, "val", index, 0, meter,
+                                          path_meter, cache=cache)
+            fields = path_meter.fields()
+            self.assertLessEqual(fields["nodes_needs_max"], budget)
+            self.assertLessEqual(fields["nodes_max_per_tick"], budget)
+            self.assertLessEqual(len(cache.pending), 1)
+            for (bit, state), plan in cache.cache.items():
+                expected, _ = skill_needs.refill_plan(env.apply, state, bit)
+                self.assertEqual(plan, expected)
+            if budget == 1:
+                self.assertGreater(needs["deferred"], 0)
+                self.assertGreater(needs["refills"], 0)
+
     def test_deferred_needs_plan_resumes_and_matches_unlimited(self):
         index, env, task, unlimited_path = _deferred_needs_case()
         agent = skill_i0.I0Agent(skill_i0.TrueRules(env), seed=0, budget=1)

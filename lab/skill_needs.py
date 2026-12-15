@@ -20,6 +20,7 @@ from lab.skill import BITS, OPS, Item, items, world
 from lab.skill_agents import IdealAgent
 from lab.skill_model import FeatureModelAgent
 from lab.skill_tasks import practice
+from lab.skill_thinking import Searcher
 
 MAX_LEVEL = 4  # a need at 0 is a failure; a refill sets it back to MAX_LEVEL
 TICKS = 120
@@ -75,22 +76,10 @@ def refill_plan(predict, item: Item, bit: int,
     """Shortest predicted path that leaves ``bit`` at 0 and returns it to 1; reports expanded states."""
     if limit is None:
         limit = PLAN_NODES
-    paths = {(item, item[bit] == 0): []}
-    queue, expanded = deque(paths), 0
-    while queue and expanded < limit:
-        node, left = queue.popleft()
-        expanded += 1
-        for op in range(OPS):
-            nxt = predict(node, op)
-            if nxt is None:
-                continue
-            state = (nxt, left or nxt[bit] == 0)
-            if state not in paths:
-                paths[state] = paths[(node, left)] + [op]
-                if state[1] and nxt[bit] == 1:
-                    return paths[state], expanded
-                queue.append(state)
-    return None, expanded
+    search = Searcher(predict, (item, item[bit] == 0), None, bit=bit)
+    search.step(max(0, limit))
+    plan = None if search.plan is None else list(search.plan)
+    return plan, search.expanded
 
 
 class PlanCache:
@@ -98,48 +87,46 @@ class PlanCache:
     def __init__(self, predict, bits: tuple[int, int]):
         self.predict, self.bits = predict, bits
         self.cache: dict[tuple[int, Item], list[int] | None] = {}
-        self.pending: dict[tuple[int, Item], dict] = {}
+        self.pending: dict[tuple[int, Item], Searcher] = {}
         self.nodes = 0
+
+    def _search(self, item: Item, bit: int) -> Searcher:
+        return Searcher(self, (item, item[bit] == 0), None, bit=bit)
 
     def path(self, item: Item, position: int,
              limit: int | None = None) -> list[int] | None:
         key = (self.bits[position], item)
         if key in self.cache:
             return self.cache[key]
+        bit = key[0]
         if limit is None:
-            found, expanded = refill_plan(self.predict, item, key[0])
-            self.cache[key], self.nodes = found, self.nodes + expanded
+            search = self._search(item, bit)
+            search.step(PLAN_NODES)
+            self.nodes += search.expanded
+            self.cache[key] = None if search.plan is None else list(search.plan)
             self.pending.pop(key, None)
-            return found
+            return self.cache[key]
         if limit <= 0:
             return None
-        bit = key[0]
         search = self.pending.get(key)
+        if search is not None and search.changed():
+            # the model changed while this search was deferred: the partial tree is stale
+            self.cache.clear()
+            self.pending.clear()
+            search = None
         if search is None:
-            paths = {(item, item[bit] == 0): []}
-            search = {"paths": paths, "queue": deque(paths), "expanded": 0}
+            search = self._search(item, bit)
             self.pending[key] = search
-        paths, queue, expanded = search["paths"], search["queue"], 0
-        while (queue and expanded < limit
-               and search["expanded"] < PLAN_NODES):
-            node, left = queue.popleft()
-            expanded += 1
-            search["expanded"] += 1
-            for op in range(OPS):
-                nxt = self.predict(node, op)
-                if nxt is None:
-                    continue
-                state = (nxt, left or nxt[bit] == 0)
-                if state not in paths:
-                    paths[state] = paths[(node, left)] + [op]
-                    if state[1] and nxt[bit] == 1:
-                        self.cache[key] = paths[state]
-                        self.nodes += expanded
-                        del self.pending[key]
-                        return paths[state]
-                    queue.append(state)
-        self.nodes += expanded
-        if not queue or search["expanded"] >= PLAN_NODES:
+        remaining = PLAN_NODES - search.expanded
+        if remaining > 0:
+            search.step(min(limit, remaining))
+            self.nodes += search.last_nodes
+        if search.plan is not None:
+            found = list(search.plan)
+            self.cache[key] = found
+            del self.pending[key]
+            return found
+        if not search.queue or search.expanded >= PLAN_NODES:
             self.cache[key] = None
             del self.pending[key]
         return None

@@ -16,17 +16,23 @@ The `needs` bucket measured `PlanCache` refill planning per tick and was include
 
 pbud (2026-12-15): the needs phase now spends from the same per-tick node budget `BUDGET` as the
 Thinker paths. `lab/skill_needs.py` adds the optional `limit=PLAN_NODES` to `refill_plan` and
-`limit=None` to `PlanCache.path`; with no limit the behaviour is unchanged, while a limited call
-keeps an unfinished BFS in `PlanCache.pending` and resumes it on a later call. The selected need
-(for `fixed`, `turn`) is planned first with the whole tick budget; when its search is deferred
-the item is kept and the same pending search resumes on the next tick (no wasted budget, no
-starvation of the other need), counted as `needs` `deferred` / summary `needs_deferred` and saved
-in `NeedsState.deferred`. `nodes_max_per_tick` therefore stays at or below `BUDGET` including
-needs. A live plan also stores the predicted transitions of its remaining steps
-(`Thinker.plan_predictions`); after `observe`, a changed model prediction for any remaining step
-invalidates the plan and increments the `predictions` cause. `invalidations` has a cause split
-(`invalidation_causes`: `contradiction`, `context`, `predictions`) in rows and summary; an
-observation without a changed plan prediction is not invalidated.
+`limit=None` to `PlanCache.path`; refill planning and the Thinker now share one BFS loop in
+`skill_thinking.Searcher` (refill states are `(item, left)` with a bit goal), so the node limit
+and resuming use the same mechanism; with no limit the behaviour is unchanged. A limited call
+keeps an unfinished search in `PlanCache.pending` and resumes it on a later call; if any recorded
+prediction differs when it resumes, the stale partial tree and cache are discarded and the search
+restarts from the root under the new knowledge. The selected need (for `fixed`, `turn`) is
+planned first with the whole tick budget; when its search is deferred the item is kept and the
+same pending search resumes on the next tick (no wasted budget, no starvation of the other need),
+counted as `needs` `deferred` / summary `needs_deferred` and saved in `NeedsState.deferred`.
+`nodes_max_per_tick` therefore stays at or below `BUDGET` including needs. A live plan also
+stores the predicted transitions of its remaining steps (`Thinker.plan_predictions`); after
+`observe`, a changed model prediction for any remaining step invalidates the plan and increments
+the `predictions` cause. `invalidations` has a cause split (`invalidation_causes`:
+`contradiction`, `context`, `predictions`) in rows and summary; an observation without a changed
+plan prediction is not invalidated. A rerun of `val` after the shared-BFS and stale-deferral
+changes left every outcome, accounting, node, deferral and invalidation number below unchanged
+(CPU timings vary with parallel load and are not citable).
 
 ## Design
 
@@ -172,10 +178,13 @@ the Thinker planning paths (direct, resumed, new), and invalidations plus per-pa
 pbud adds no oracle either: the prediction check reads only the resident's own model predictions
 for remaining plan transitions, invalidations are split by cause (totals 3/0/17 over rows), and
 the shared per-tick cap covers needs planning with counted deferral (19/21/0/9 events, median 0)
-without changing any outcome cell (differences 0 < 0.2). Limits: deferral was exercised in only
-21/120 rows because BUDGET=16 is usually sufficient; unit tests cover budget 1; a smaller-budget
-`val` run would be needed to probe deferral more broadly, and cost/timing differences are not
-citable.
+without changing any outcome cell (differences 0 < 0.2). The deferred-search invalidation also
+reads only the resident model's predictions, and the shared `Searcher` loop adds no oracle or
+extra information; the rerun keeps the same outcome, node, deferral and invalidation numbers.
+Limits: deferral was exercised in only 21/120 rows because BUDGET=16 is usually sufficient;
+unit tests cover budgets 1/2/4/16 (multi-tick resume and knowledge change during deferral); a
+smaller-budget `val` run would be needed to probe deferral more broadly, and cost/timing
+differences are not citable.
 ## Next
 The smallest discriminating test: start from the first gap (A after learn 0.25, A1 0.5) with the
 same model and budget, raising learning pairs in large jumps (32 -> 96) and depth (4 -> 8) until

@@ -83,6 +83,101 @@ class TaskTest(unittest.TestCase):
             self.assertEqual(chunked.cache, default.cache)
             self.assertEqual(chunked.pending, {})
 
+    def test_budgeted_cache_resumes_identical_plans_over_many_ticks(self):
+        budgets = (1, 2, 4, 16)
+        for index in range(3):
+            env, task = world("val", index), skill_needs.needs_task("val", index)
+            states = [task.start, *[env.apply(task.start, op) for op in range(OPS)]]
+            for budget in budgets:
+                cache, expected_nodes, seen = skill_needs.PlanCache(env.apply, task.bits), 0, set()
+                for state in states:
+                    for position in range(2):
+                        key = (task.bits[position], state)
+                        if key in seen:
+                            continue
+                        seen.add(key)
+                        expected, expanded = skill_needs.refill_plan(env.apply, state,
+                                                                     key[0])
+                        expected_nodes += expanded
+                        ticks = 0
+                        while key not in cache.cache:
+                            ticks += 1
+                            self.assertLessEqual(ticks, skill_needs.PLAN_NODES + 1)
+                            before = cache.nodes
+                            got = cache.path(state, position, limit=budget)
+                            self.assertLessEqual(cache.nodes - before, budget)
+                            if key in cache.cache:
+                                self.assertEqual(got, expected)
+                                self.assertEqual(cache.cache[key], expected)
+                            else:
+                                self.assertIsNone(got)
+                                self.assertIn(key, cache.pending)
+                        self.assertNotIn(key, cache.pending)
+                        if expanded > budget:
+                            self.assertGreater(ticks, 1)
+                self.assertEqual(cache.nodes, expected_nodes)
+                self.assertEqual(cache.pending, {})
+
+    def test_every_budget_resumes_one_deferred_plan_over_multiple_ticks(self):
+        budgets, steps = (1, 2, 4, 16), 40
+        chain = [tuple([0] + [(index >> bit) & 1 for bit in range(7)])
+                 for index in range(steps)]
+        goal = (1,) * 8
+        transitions = {item: (chain[index + 1] if index + 1 < steps else goal)
+                       for index, item in enumerate(chain)}
+
+        def predict(item, op):
+            return transitions[item] if op == 0 and item in transitions else None
+
+        expected, expanded = skill_needs.refill_plan(predict, chain[0], 0)
+        self.assertEqual((expected, expanded), ([0] * steps, steps))
+        for budget in budgets:
+            cache, key, ticks = skill_needs.PlanCache(predict, (0, 1)), (0, chain[0]), 0
+            while key not in cache.cache:
+                ticks += 1
+                before = cache.nodes
+                got = cache.path(chain[0], 0, limit=budget)
+                self.assertLessEqual(cache.nodes - before, budget)
+                if key in cache.cache:
+                    self.assertEqual(got, expected)
+                else:
+                    self.assertIsNone(got)
+                    self.assertIn(key, cache.pending)
+            self.assertGreater(ticks, 1)
+            self.assertEqual(cache.cache[key], expected)
+            self.assertEqual(cache.nodes, expanded)
+            self.assertEqual(cache.pending, {})
+
+    def test_knowledge_change_during_deferral_invalidates_the_partial_search(self):
+        start = (0,) * 8
+        middle, other, goal = (0, 1) + (0,) * 6, (0, 0, 1) + (0,) * 5, (1,) * 8
+        old_table = {(start, 0): middle, (middle, 0): other, (other, 0): goal}
+        new_table = {**old_table, (start, 1): goal}
+        current = [old_table]
+
+        def predict(item, op):
+            return current[0].get((item, op))
+
+        cache, key = skill_needs.PlanCache(predict, (0, 1)), (0, start)
+        self.assertIsNone(cache.path(start, 0, limit=1))
+        self.assertIn(key, cache.pending)
+        stale_nodes = cache.nodes
+        self.assertEqual(stale_nodes, 1)
+        old, _ = skill_needs.refill_plan(predict, start, 0)
+        self.assertEqual(old, [0, 0, 0])
+        current[0] = new_table
+        new, _ = skill_needs.refill_plan(predict, start, 0)
+        self.assertEqual(new, [1])
+        for _ in range(skill_needs.PLAN_NODES + 2):
+            result = cache.path(start, 0, limit=1)
+            if key in cache.cache:
+                self.assertEqual(result, new)
+                break
+        self.assertEqual(cache.cache[key], new)
+        self.assertNotEqual(cache.cache[key], old)
+        self.assertNotIn(key, cache.pending)
+        self.assertEqual(cache.nodes, stale_nodes + 1)
+
     def test_a_refill_path_returns_the_bit_and_can_refill_the_other_incidentally(self):
         found = False
         for index in range(12):

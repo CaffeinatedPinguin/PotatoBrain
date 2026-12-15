@@ -200,10 +200,13 @@ model prediction of a remaining plan step (`invalidations` total plus `invalidat
 plan predictions unchanged does not count). Plans store predicted transitions in
 `Thinker.plan_predictions`. One shared node budget per tick covers the Thinker direct, resumed and
 new planning paths and the needs phase; `refill_plan(predict, item, bit, limit=PLAN_NODES)` and
-`PlanCache.path(self, item, position, limit=None)` keep the no-limit behaviour identical while a
-limited call stores an unfinished refill search in `PlanCache.pending`. The selected need is
-planned first; if deferred, the item is kept and the same search resumes next tick without
-starving the other need (deferral counted as `deferred` in needs / summary `needs_deferred` and
+`PlanCache.path(self, item, position, limit=None)` reuse the same `Searcher` BFS (with refill
+states `(item, left)` and bit goal) so node limits and resuming share one mechanism while the
+no-limit behaviour is unchanged. A limited call stores an unfinished search in
+`PlanCache.pending`; if its recorded predictions change, the partial tree and cache are
+discarded and recomputed from the root under the new predictions. The selected need is planned
+first; if deferred, the item is kept and the same search resumes next tick without starving the
+other need (deferral counted as `deferred` in needs / summary `needs_deferred` and
 `NeedsState.deferred` in saves). Rows/summary report
 per-path CPU mean/max and node counts (`cpu_{direct,resumed,new,needs}_us_*`, `nodes_*`,
 `nodes_max_per_tick`; unplanned `random` has zeros on the Thinker paths, while `needs` planning is

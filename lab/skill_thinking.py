@@ -48,13 +48,53 @@ class Rules:
 
 
 class Searcher:
-    """BFS over predicted results; ``step`` expands at most ``budget`` nodes."""
+    """Resumable BFS over predicted results; ``step`` expands at most ``budget`` nodes.
 
-    def __init__(self, model, root: Item, goal: Item):
-        self.model, self.root, self.goal = model, root, goal
+    With ``bit=None`` states are items and the goal is ``goal``. With ``bit`` set the state is
+    ``(item, left)`` and the goal is a state that returned to the bit 1 after leaving it at 0,
+    so the one loop serves both thinking and needs refill planning.
+    """
+
+    def __init__(self, model, root: Item, goal: Item, bit: int | None = None):
+        self.model, self.root, self.goal, self.bit = model, root, goal, bit
         self.paths, self.queue, self.plan = {root: ()}, deque([root]), None
         self.expanded = self.last_nodes = 0
         self.rerooted = False
+        self.predictions = {}
+
+    def _call(self, item: Item, op: int):
+        predict = getattr(self.model, "predict", self.model)
+        return predict(item, op)
+
+    def _predict(self, node, op: int):
+        item = node if self.bit is None else node[0]
+        result = self._call(item, op)
+        if self.bit is not None:
+            self.predictions[(item, op)] = result
+        return result
+
+    def _state(self, node, result):
+        return result if self.bit is None else (result, node[1] or result[self.bit] == 0)
+
+    def _is_goal(self, state) -> bool:
+        if self.bit is None:
+            return state == self.goal
+        return bool(state[1] and state[0][self.bit] == 1)
+
+    def changed(self) -> bool:
+        """Whether predictions recorded by a refill search differ from the current model."""
+        if self.bit is None:
+            return False
+        return any(self._call(item, op) != result
+                   for (item, op), result in self.predictions.items())
+
+    def __eq__(self, other):
+        if not isinstance(other, Searcher):
+            return NotImplemented
+        fields = ("root", "goal", "bit", "paths", "queue", "plan", "expanded",
+                  "last_nodes", "rerooted", "predictions")
+        return all(getattr(self, name, None) == getattr(other, name, None)
+                   for name in fields)
 
     def step(self, budget: int) -> bool:
         start = self.expanded
@@ -62,14 +102,17 @@ class Searcher:
             node = self.queue.popleft()
             self.expanded += 1
             for op in range(OPS):
-                result = self.model.predict(node, op)
-                if result is None or result in self.paths:
+                result = self._predict(node, op)
+                if result is None:
                     continue
-                self.paths[result] = self.paths[node] + (op,)
-                if result == self.goal:
-                    self.plan, self.last_nodes = self.paths[result], self.expanded - start
+                state = self._state(node, result)
+                if state in self.paths:
+                    continue
+                self.paths[state] = self.paths[node] + (op,)
+                if self._is_goal(state):
+                    self.plan, self.last_nodes = self.paths[state], self.expanded - start
                     return True
-                self.queue.append(result)
+                self.queue.append(state)
         self.last_nodes = self.expanded - start
         return False
 

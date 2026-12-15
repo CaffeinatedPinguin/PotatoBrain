@@ -322,7 +322,7 @@ def _needs_phase(agent, env, split, index, seed, meter, path_meter=None, cache=N
     task = needs_task(split, index)
     # Needs planning spends from the same per-tick node budget as the Thinker paths. The
     # selected need is planned first; if its search is deferred, the item is kept until the
-    # same pending search finishes on a later tick, so no budget is spent on abandoned work.
+    # same pending Searcher finishes on a later tick, so no budget is spent on abandoned work.
     cache = PlanCache(agent.predict, task.bits) if cache is None else cache
     budget = getattr(agent, "budget", BUDGET)
     item, turn, rng = task.start, 0, random.Random(seed)
@@ -346,8 +346,7 @@ def _needs_phase(agent, env, split, index, seed, meter, path_meter=None, cache=N
         planning = time.process_time_ns()
         path = cache.path(item, target, limit=budget)
         planning = time.process_time_ns() - planning
-        wait = path is None and (key in cache.pending
-                                 or (budget <= 0 and key not in cache.cache))
+        wait = path is None and key in cache.pending
         if wait:
             deferred += 1
         else:
