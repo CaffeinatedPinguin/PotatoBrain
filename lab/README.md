@@ -194,17 +194,34 @@ need; `oracle` plans with the true rules. The report is JSON; `test` is refused.
 ## I0 screening (one stream)
 `lab.skill_i0` runs one stream (learning, tasks, A -> B -> A, fixed needs); variants
 `i0_context`, `i0_overwrite`, `random`, `ceiling` (true rules, evaluation only). A live plan/search
-is invalidated when an observation contradicts stored knowledge or switches context
-(`invalidations`, only for live plan/search; new pairs do not count); one shared node budget per
-tick covers the Thinker direct, resumed and new planning paths, and rows/summary report per-path
-CPU mean/max and node counts (`cpu_{direct,resumed,new,needs}_us_*`, `nodes_*`,
+is invalidated when an observation contradicts stored knowledge, switches context, or changes the
+model prediction of a remaining plan step (`invalidations` total plus `invalidation_causes` with
+`contradiction`, `context`, `predictions`, only for live plan/search; a first new pair that leaves
+plan predictions unchanged does not count). Plans store predicted transitions in
+`Thinker.plan_predictions`, and their verification is charged as `nodes_verify` to the same
+per-tick budget (deferred to the next tick when full; `nodes_verify_max`, `cpu_verify_us_*`,
+included in `nodes_max_per_tick`). `Searcher` records predictions and supports `changed()`,
+bounded cursor `verify(limit)` and `verify_slice(budget)` for item searches (`bit=None`) as well
+as refill searches; `Thinker.decide` and `PlanCache.path` charge checked predictions to their
+tick node budget and report verification, needs verifies are included in `nodes_needs` and
+`nodes_verify` without double counting, an unfinished Thinker item search restarts when checked
+predictions change, and I0 reserves one node on resumed searches for observation verification
+(invalidating on changed predictions or conservatively when the budget cannot check the tree).
+Pre-p114 saves default the new fields and resume identically. One shared node budget per tick
+covers the Thinker direct, resumed and new planning paths, prediction verification, and needs;
+`refill_plan(predict, item, bit, limit=PLAN_NODES)` and
+`PlanCache.path(self, item, position, limit=None)` reuse the same `Searcher` BFS (with refill
+states `(item, left)` and bit goal) so node limits and resuming share one mechanism while the
+no-limit behaviour is unchanged. A limited call stores an unfinished search in
+`PlanCache.pending`; if its recorded predictions change, the partial tree and cache are
+discarded and recomputed from the root under the new predictions. The selected need is planned
+first; if deferred, the item is kept and the same search resumes next tick without starving the
+other need (deferral counted as `deferred` in needs / summary `needs_deferred` and
+`NeedsState.deferred` in saves). Rows/summary report
+per-path CPU mean/max and node counts (`cpu_{direct,resumed,new,needs}_us_*`, `nodes_*`,
 `nodes_max_per_tick`; unplanned `random` has zeros on the Thinker paths, while `needs` planning is
-still measured). It also reports per-phase lived/delivered/
-updates/predictions and CPU (`accounting`). The needs `PlanCache` is measured in the `needs`
-bucket and in `nodes_max_per_tick`, but its shared cap is not enforced because the frozen
-`lab/skill_needs.py` lacks a limit/deferral argument (needed: `refill_plan(predict, item, bit,
-limit=PLAN_NODES)` and `PlanCache.path(self, item, position, limit=None)`).
-See [screening-i0.md](../docs/experiments/screening-i0.md).
+still measured). It also reports per-phase lived/delivered/updates/predictions and CPU
+(`accounting`). See [screening-i0.md](../docs/experiments/screening-i0.md).
 
 ## I0-R screening (what is lost)
 `lab.skill_i0r` composes I0 to check the pair-replay/practice-prefix confounds, cross dynamics

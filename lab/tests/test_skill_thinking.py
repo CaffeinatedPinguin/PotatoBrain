@@ -7,11 +7,23 @@ from pathlib import Path
 
 from lab.skill import composition_world, detour_world
 from lab.skill_tasks import composition_tasks, detour_tasks
-from lab.skill_thinking import Rules, Thinker, UNLIMITED, main, resume
+from lab.skill_thinking import Rules, Searcher, Thinker, UNLIMITED, main, resume
+
+
+class _TableModel:
+    def __init__(self, table):
+        self.table = table
+
+    def predict(self, item, op):
+        return self.table.get((item, op))
 
 
 def _flip(item, bit):
     return item[:bit] + (1 - item[bit],) + item[bit + 1:]
+
+
+def _chain(index):
+    return (0,) + tuple((index >> bit) & 1 for bit in range(7))
 
 
 def _play(thinker, env, task, ticks=200):
@@ -55,6 +67,65 @@ class ThinkingTest(unittest.TestCase):
         self.assertIsNot(thinker.search, old_search)
         self.assertEqual(thinker.search.root, changed)
         self.assertEqual(thinker.restarts, 1)
+
+    def test_unfinished_item_search_resumes_safely_over_many_ticks(self):
+        root, goal, steps = _chain(0), (1,) * 8, 8
+        table = {(_chain(index), 0): (_chain(index + 1) if index + 1 < steps else goal)
+                 for index in range(steps)}
+        model = _TableModel(table)
+        thinker = Thinker(model, 2, "resume")
+        item, actions, ticks = root, [], []
+        for _ in range(40):
+            if item == goal:
+                break
+            plan_active = bool(thinker.plan)
+            op = thinker.decide(item, goal)
+            self.assertLessEqual(thinker.last_nodes, thinker.budget)
+            if not plan_active:
+                self.assertIsNotNone(thinker.search)
+                self.assertLessEqual(thinker.search.last_nodes, thinker.last_nodes)
+                ticks.append((thinker.last_nodes, thinker.search.last_nodes))
+            if op is not None:
+                actions.append(op)
+                item = model.predict(item, op)
+        self.assertEqual(item, goal)
+        self.assertEqual(thinker.restarts, 0)
+        self.assertEqual(actions, [0] * steps)
+        self.assertTrue(any(total > expanded for total, expanded in ticks))
+        self.assertTrue(all(total <= 2 for total, _ in ticks))
+
+    def test_unfinished_item_search_restarts_after_deeper_prediction_change(self):
+        root, goal, steps = _chain(0), (1,) * 8, 30
+        table = {(_chain(index), 0): (_chain(index + 1) if index + 1 < steps else goal)
+                 for index in range(steps)}
+        model = _TableModel(table)
+        thinker = Thinker(model, 2, "resume")
+        item = root
+        for _ in range(3):
+            self.assertIsNone(thinker.decide(item, goal))
+            self.assertLessEqual(thinker.last_nodes, 2)
+        search = thinker.search
+        self.assertIsInstance(search, Searcher)
+        self.assertIsNone(search.plan)
+        self.assertTrue(search.queue)
+        self.assertGreater(search.expanded, 2)
+        deeper = (_chain(1), 0)
+        self.assertIn(deeper, search.predictions)
+        model.table = {**table, deeper: goal}
+        restarted = False
+        for _ in range(120):
+            op = thinker.decide(item, goal)
+            self.assertLessEqual(thinker.last_nodes, 2)
+            if thinker.restarts > 0:
+                restarted = True
+                if op is not None:
+                    item = model.predict(item, op)
+                if item == goal:
+                    break
+            else:
+                self.assertIsNone(op)
+        self.assertTrue(restarted)
+        self.assertEqual(item, goal)
 
     def test_cli_writes_summary(self):
         with tempfile.TemporaryDirectory() as directory:
