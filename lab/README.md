@@ -194,6 +194,20 @@ need; `oracle` plans with the true rules. The report is JSON; `test` is refused.
 `lab.skill_analogy` screens transfer to a renamed B. U2a adds `--sources`, `--replaced`, `certain`
 and `find_partial_renaming`/`PartialTransferAgent` (the rest is learned from B): results in
 `docs/experiments/screening-u2a-analogy.md`.
+## Plan fragments (P3/U1)
+
+`lab.skill_fragments` trains the feature model on practice pairs, solves seeded tasks over practice
+items, keeps frequent contiguous sub-plans (lengths 2/3, min support 2) and uses each as one BFS
+macro step under the same node budget. Planned steps (sum of returned plan lengths) and plan memory
+(fragment library) are reported separately from real experiences and observed-pair memory:
+`practice_steps` counts practice observations (0 for oracle), `experienced_steps` counts world
+actions in the measured phase (0 in prediction-only `discover`, held-out test actions in rows,
+including oracle), and `experience_memory` counts distinct observed `(item, operation)` pairs supplied
+to the agent (practice plus test, 0 for oracle), independent of `memory_fragments`/`memory_ops`.
+Oracle actions count as experienced steps but not observations. Controls: scratch, random fragments
+of the same count and lengths, true-rules oracle (evaluation only); `test` is refused. See
+`docs/experiments/screening-u1-fragments.md` and `lab/skill_fragments.py --help`.
+
 ## Context and evidence screening (W1/W2/W12)
 
 ## E5a material information (step 1)
