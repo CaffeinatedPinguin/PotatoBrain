@@ -390,6 +390,21 @@ synthetic scenarios: effect detector 0 false alarms/0 misses, count/window contr
 alarms/1 miss, and real fixtures evidence-only/unavailable (too few samples). See
 [screening-obs005.md](../docs/experiments/screening-obs005.md).
 
+## Observation export (#89)
+
+`lab.obs_export` writes a deterministic read-only package for human or external-AI analysis:
+`report.md` (goal, method, results, limitations), `metrics.json`, `evidence.json` (bounded
+fragments around analyst alerts with event ids/refs, top-level marked bounded evaluator truth
+section, separated resident/evaluator views and explicit `unavailable`/gaps), `manifest.json`
+(versions, command, seed, input hashes) and `questions.md`. Command:
+`python -m lab.obs_export --trace TRACE.jsonl --out DIR`; optional `--alerts FILE` (labelled as
+caller-provided/unverified), `--results FILE` and `--seed N` (`--pilot` prints pilot JSON). It
+runs the OBS-005 analyst over resident-only events, omits resident snapshots, redacts path/e-mail
+strings and keys, bounds the whole evidence file plus metrics/report/results lists and refuses
+`test` splits before creating output. See
+[obs-export.md](../docs/experiments/obs-export.md) and
+[obs-export-manifest.txt](../docs/results/obs-export-manifest.txt).
+
 ## Manifest
 
 The output JSON has exactly these fields: `commit`, `dirty`, `image`, `experiment`, `python`,
