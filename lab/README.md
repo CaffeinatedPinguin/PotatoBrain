@@ -304,6 +304,19 @@ and text from the recorded manifest with:
 python -m lab.a10 --render-tables docs/results/lab-009/a10-val-manifest.txt
 ```
 
+## Event Recorder pilot (OBS-002)
+
+`lab.recorder.EventRecorder` adds a bounded non-blocking queue and one writer to the v1 contract:
+append/chunk-flushed JSON Lines, live snapshots, explicit `unavailable` gap markers,
+`complete=false` after loss, duplicate `eid`, out-of-order rejection, partial-tail restart and
+strict `replay`. Rerun timings: `python -m lab.recorder_bench --pilot`; see
+[screening-obs002.md](../docs/experiments/screening-obs002.md).
+
+`lab.recorder_growth` writes deterministic 1e3/1e4/1e5-record synthetic traces at 0/10/50%
+gap markers and measures gap-structure sizes and restart/replay time: rerun
+`python -m lab.recorder_growth`; see
+[recorder-gaps-and-resume.md](../docs/architecture/recorder-gaps-and-resume.md) and the
+one-run manifest [obs002-gaps-manifest.txt](../docs/results/obs002-gaps-manifest.txt).
 ## Live Viewer (OBS-003)
 
 Read-only offline-first replay of `lab.trace` v1 JSON Lines. Open the demo with one command:
