@@ -191,6 +191,25 @@ leaving and re-reaching it. `--practice` builds one frozen feature model shared 
 need; `oracle` plans with the true rules. The report is JSON; `test` is refused. See
 [screening-n1-needs.md](../docs/experiments/screening-n1-needs.md).
 
+## Prospective needs pilot (pg1)
+`lab.skill_prospective` screens a qualitatively new question on the same N1 needs world: bounded
+per-tick refill planning (`RefillPlanner`) uses need semantics for leave/return stage conditions
+and predicted consequences to select the intermediate subgoal state and paths; target need choice
+is level-only; the resident uses leftover budget to prepare the next need's plan from the current
+plan's predicted end state; seeded other-activity breaks test prospective memory (`prospective`
+keeps/resumes unfinished plans/searches and thinks during breaks, `no_pm` forgets old intentions at
+break start and plans fresh during the break with the same budget, `reactive` plans only at
+urgency, `random_prep` picks a random background target, `current` is the existing N1 `plan` +
+eager `PlanCache` strong control, and `ceiling` is the marked exact true-rules finite-horizon DP
+with the same dynamics and breaks). Rows and per-seed/summary output report alive, failures,
+refills, experiences, replays/updates (0 for the frozen model), executed mismatches and exhaustive
+model mismatches, preparation nodes/ticks/CPU, adopted/resumed/forgotten intentions, recovery
+ticks/nodes, per-tick nodes/CPU and memory cells with explicit units (`intention_cells`,
+`plan_cache_entries`, `not_applicable`); `val` only (`test`/`train` refused). The r2 fix rerun is
+inconclusive (floor/saturation), not a rejection. See
+[screening-prospective.md](../docs/experiments/screening-prospective.md) and
+[prospective-val-manifest.txt](../docs/results/skill/prospective-val-manifest.txt).
+
 ## I0 screening (one stream)
 `lab.skill_i0` runs one stream (learning, tasks, A -> B -> A, fixed needs); variants
 `i0_context`, `i0_overwrite`, `random`, `ceiling` (true rules, evaluation only). A live plan/search

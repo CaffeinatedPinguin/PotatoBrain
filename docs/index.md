@@ -64,6 +64,8 @@
 | [results/skill/s5-dependencies-val-manifest.txt](results/skill/s5-dependencies-val-manifest.txt) | S5 dependency `val` runs: commit, image, commands, seeds (no archive) |
 | [experiments/screening-n1-needs.md](experiments/screening-n1-needs.md) | N1 screening: two decaying needs, goal choice and plan length (not citable) |
 | [results/skill/n1-needs-val-manifest.txt](results/skill/n1-needs-val-manifest.txt) | N1 needs `val` run: commit, image, command, seeds (no archive) |
+| [experiments/screening-prospective.md](experiments/screening-prospective.md) | Prospective needs pilot: bounded subgoal planning, background preparation, unfinished intentions across breaks, controls, exact DP ceiling and r2 fix rerun (not citable) |
+| [results/skill/prospective-val-manifest.txt](results/skill/prospective-val-manifest.txt) | Prospective needs `val` run 2026-12-15: image, command, seeds, settings (no archive) |
 | [experiments/screening-i0.md](experiments/screening-i0.md) | I0 screening: one resident stream, minimal mechanisms, first bottleneck (not citable) |
 | [experiments/screening-obs002.md](experiments/screening-obs002.md) | OBS-002 Event Recorder pilot: bounded buffer, storage/replay, loss policy and cadence (not citable) |
 | [results/obs002-manifest.txt](results/obs002-manifest.txt) | OBS-002 Event Recorder pilot command and settings (no archive) |

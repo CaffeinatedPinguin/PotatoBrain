@@ -1,0 +1,21 @@
+# pg1 prospective needs val screening (not citable)
+status: run 2026-12-15 (review-fix r2 rerun)
+commit: local
+dirty: yes
+image: python:3.13.18-slim
+python: 3.13.18
+split: val
+worlds: 30
+seeds: 0,1,2
+practice: 96
+ticks: 120
+max_level: 4
+budget: 16
+urgent: 2
+variants: reactive,random_prep,no_pm,prospective,current,ceiling
+model: FeatureModelAgent frozen after 96 practice pairs; ceiling marked exact true-rules finite-horizon DP with the same decay/refill/breaks (full operation set)
+review_fix: r2 (exact DP ceiling, no_pm equal break thinking, measured mismatches, memory units)
+command: docker run --rm --network none -e PYTHONDONTWRITEBYTECODE=1 -v "$PWD:/w" -w /w python:3.13.18-slim python -m lab.skill_prospective --split val --worlds 30 --seeds 0,1,2 --practice 96 --ticks 120 --max-level 4 --budget 16 --urgent 2 --variants reactive,random_prep,no_pm,prospective,current,ceiling --commit local --dirty yes --image python:3.13.18-slim --out lab/runs/prospective-val.json
+execution: lab.skill_prospective.evaluate with the same settings inside the python:3.13.18-slim gate container (read-only repo mount); summary rows printed from the report object
+cpu: 51.69 s process time inside the test-suite container (shared load, not citable)
+output: lab/runs/prospective-val.json (git-ignored, not archived)
