@@ -1,0 +1,31 @@
+# Successor-feature extensibility screening val (not citable)
+status: run 2026-12-15
+commit: local (not published)
+dirty: yes
+image: python:3.13.18-slim
+python: 3.13.18
+split: val
+worlds: 10
+rollout_seeds: 0,1,2
+practice: 96
+extension_pairs: 24
+ticks: 120
+max_level: 3
+gamma: 0.95
+old_features: both_alive,need0_alive,need1_alive (provided observable indicators, post-decay level > 0)
+new_features: both_healthy,need0_healthy,need1_healthy (provided observable indicators, post-decay level >= 2 at max_level 3)
+weights_old: alive=1,0,0; need0=0,1,0; need1=0,0,1 (sanity/alignment); mix=0.5,1,2; even=0,1,1 (padded with three zeros)
+weights_new: healthy=0,0,0,1,0,0; buffer=0.5,1,2,1,2,1
+bases: need0,need1,greedy,plan (frozen FeatureModelAgent seed 0, shared 96-pair practice)
+arms: extend_before,extend,reset,reset_full,separate,fixed,greedy,plan,random,value_scratch,oracle
+extension: extend appends 3 new feature columns to the same base tables using the existing model (0 new experiences, 0 replays); reset relearns extended 6-dim SF from the 24 extension pairs only; reset_full replays 96 old + 24 new pairs from scratch; separate keeps old tables and learns a separate 6-dim module from the 24 extension pairs only (no transfer)
+value_baseline: tabular Q-learning from scratch per weight on real task interactions; TD_EPISODES=30, alpha=0.2, epsilon=0.1, gamma=0.95; own 30*ticks transitions/weight reported
+oracle: true-rule exact constrained DP, marked privileged
+retention: 50/50 old-weight policies byte-identical before/after; 150 matched world-seed-weight score checks max abs diff 0.0
+results_summary: extend reaches oracle near-equality on old weights and buffer (0.339333 vs 0.339778); healthy is structurally floor 1/120=0.008333 (only both_healthy weighted); buffer gaps vs plan +0.031, reset +0.110, separate +0.110, Q +0.044 all inconclusive (<0.2); reset loses >=0.2 on alive, need0, need1, mix; peak RSS per arm 28,496-45,196 KiB
+save_resume: lab/tests/test_skill_sf_extend.py saves/loads extended state through lab.skill_save with exact hash, tables, cache and rollout parity
+cost_fields: experiences,extension_experiences,replays,updates,shared_updates,extension_updates,memory_cells,state_bytes,solve_cpu_us,extension_cpu_us,shared_cpu_us,model_fit_cpu_us,fit_cpu_us,act_cpu_us,peak_rss_kib
+model_cpu: row model_fit_cpu_us is initial model0 fit per world (also for extend/current/Q/separate); row fit_cpu_us is extension/reset model fit; top-level model_cpu_us is sum of model0 fits over worlds
+results: recorded in docs/experiments/screening-sf-extend.md; raw JSON lab/runs/sf-extend-val.json (git-ignored); timings not citable (shared container)
+command: docker run --rm --network none -e PYTHONDONTWRITEBYTECODE=1 -v "$PWD:/w" -w /w python:3.13.18-slim python -m lab.skill_sf_extend --split val --worlds 10 --rollout-seeds 0,1,2 --practice 96 --extension 24 --ticks 120 --max-level 3 --per-arm-rss --out lab/runs/sf-extend-val.json
+output: lab/runs/sf-extend-val.json (git-ignored, not archived)

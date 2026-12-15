@@ -90,6 +90,8 @@
 | [results/skill/n1-optimum-val-manifest.txt](results/skill/n1-optimum-val-manifest.txt) | N1 optimum `val` run: commit, image, command, seeds (no archive) |
 | [experiments/screening-successor-features.md](experiments/screening-successor-features.md) | Successor-feature pilot on N1 needs: transfer weights, changed dynamics, controls and cost (not citable) |
 | [results/skill/sf-val-manifest.txt](results/skill/sf-val-manifest.txt) | Successor-feature pilot `val` run 2026-12-15: image, command, rollout seeds, weights, Q baseline (no archive) |
+| [experiments/screening-sf-extend.md](experiments/screening-sf-extend.md) | Successor-feature extensibility screening: append-only feature columns/weights, retention, reset/separate/Q controls, costs and save/resume (not citable) |
+| [results/skill/sf-extend-val-manifest.txt](results/skill/sf-extend-val-manifest.txt) | Successor-feature extensibility `val` run 2026-12-15: image, command, rollout seeds, features/weights, controls, per-arm RSS (no archive) |
 | [results/lab-007-grid-controls.md](results/lab-007-grid-controls.md) | grid environments, controls, EXP-004 and EXP-005 |
 | [experiments/e4-environment.md](experiments/e4-environment.md) | E4 environment and `val` controls (not citable) |
 | [experiments/screening-lab008.md](experiments/screening-lab008.md) | LAB-008 protocol screening on val: E4 adaptation, new skill, W3 retention (not citable) |
