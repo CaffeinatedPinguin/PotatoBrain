@@ -278,6 +278,16 @@ time; no replay vs at most 32 replays; B checked before/after replay; frozen che
 scratch below 0.8 makes failure to learn inconclusive. See
 [screening-lab008.md](../docs/experiments/screening-lab008.md). E4 recovery is N/A where the pre-event action
 already matches the new rule; new-skill reports threshold brackets/fractions and never drops unreached runs.
+## Selective consolidation pilot (p23)
+`lab.skill_consolidation` runs the W3 retention setup with a bounded observed archive (capacity 96,
+binding eviction) and equal-budget replay selection: `none`, `uniform` (existing W3 source-only random
+replay, same `w3-replay` seed), `newest`, `error` (encoding-time prediction error/uncertainty),
+`utility` (weak binary changed-bit proxy with newest tie-break) and marked `ceiling` (all surviving
+source archive, not equal-budget); only observed facts are replayed (no hypothetical samples).
+Situation loss, recovery from `old_post_situation`, net loss, interference, archive capacity, B
+scratch guard (`< 0.8` inconclusive), CPU and per-seed rows are reported; `test` is refused. The
+`val` pilot results (all arms tied, no recovery) are in
+[screening-consolidation.md](../docs/experiments/screening-consolidation.md).
 
 ## Few-shot pilot (fs1)
 

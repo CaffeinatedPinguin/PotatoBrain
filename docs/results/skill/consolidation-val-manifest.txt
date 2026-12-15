@@ -1,0 +1,7 @@
+# p23 selective consolidation pilot val manifest (not citable; no experiment registered)
+date: 2026-12-15; split: val; commit: local (not published); dirty: yes; image: python:3.13.18-slim; python: 3.13.18
+protocol: lab.skill_consolidation worlds=5 seeds=0,1,2 tasks=2 depth=4 source=128 budget=32 capacity=96 strategies=none,uniform,newest,error,utility,ceiling situations=experiences:32,interference:8; replay from observed archive only; hypothetical_samples=0; uniform=W3 source-only w3-replay seed; error=encoding-time surprise; utility=weak binary change-magnitude; ceiling=not equal-budget; capacity 96<160 evicts; loss=before-post_situation; recovery=after-post_situation; target=0.8; scratch<0.8=>inconclusive; loss threshold=0.2
+results: val.json (git-ignored); 15 runs/cell, 180 rows; all arms old_after median 0.5 (experiences) and 0.0 (interference), loss median 0.5/1.0, recovery median 0.0; no selective gain over uniform; peak_kib=26388; details in screening-consolidation.md
+commands:
+docker run --rm --network none -v "$PWD:/w" -w /w python:3.13.18-slim python -m lab.skill_consolidation --split val --worlds 5 --seeds 0,1,2 --source 128 --tasks 2 --depth 4 --budget 32 --capacity 96 --commit local --dirty yes --image python:3.13.18-slim --out lab/runs/consolidation/val.json
+output: lab/runs/consolidation/val.json (git-ignored, not archived)
