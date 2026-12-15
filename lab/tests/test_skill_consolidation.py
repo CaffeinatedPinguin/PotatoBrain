@@ -6,6 +6,7 @@ import random
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 from lab import skill_consolidation as consolidation
 from lab.protocols import Tally
@@ -140,6 +141,114 @@ class ConsolidationTest(unittest.TestCase):
                 "--tasks", "1", "--depth", "2", "--budget", "2", "--capacity", "40",
                 "--out", str(good)]), 0)
             self.assertEqual(json.loads(good.read_text(encoding="utf-8"))["split"], "val")
+
+    def test_replay_order_and_needed_facts_mechanism(self):
+        archive = consolidation.Archive(8)
+        zero = (0,) * 8
+        for value in (1, 2, 3):
+            archive.add(zero, value, (value,) + (0,) * 7, "source")
+        chosen = list(archive.entries)
+        self.assertEqual(consolidation.order_replays(chosen, "fixed"), chosen)
+        self.assertEqual(consolidation.order_replays(chosen, "reversed"),
+                         list(reversed(chosen)))
+        first = consolidation.order_replays(chosen, "shuffled", random.Random(7))
+        second = consolidation.order_replays(chosen, "shuffled", random.Random(7))
+        self.assertEqual(first, second)
+        self.assertEqual(sorted(entry.op for entry in first), [1, 2, 3])
+        self.assertNotEqual(first, chosen)
+        with self.assertRaises(ValueError):
+            consolidation.order_replays(chosen, "bogus", random.Random(0))
+
+        source = [(zero, 0, zero), (zero, 1, zero), (zero, 2, zero)]
+        later = [(zero, 0, (1,) + (0,) * 7), (zero, 1, zero),
+                 ((1,) + (0,) * 7, 0, (1,) + (0,) * 7)]
+        self.assertEqual(consolidation.needed_keys(source, later), {(zero, 0)})
+
+    def test_shared_pool_capacities_needed_facts_and_orders(self):
+        with mock.patch.object(consolidation, "_pool",
+                               wraps=consolidation._pool) as spy:
+            report = consolidation.evaluate(
+                "val", 1, (0, 1), 4, 1, 2, 2, 36,
+                strategies=("none", "uniform", "error", "ceiling"),
+                situations=(("interference", 8),),
+                capacities=(35, 36, 160, 256),
+                orders=("fixed", "reversed", "shuffled"))
+        self.assertEqual(spy.call_count, 2)  # once per world/seed/situation
+        self.assertEqual(report["capacities"], [35, 36, 160, 256])
+        self.assertEqual(report["orders"], ["fixed", "reversed", "shuffled"])
+        rows = report["rows"]
+        self.assertEqual(len(rows), 2 * 4 * (1 + 1 + 3 + 3))
+        for row in rows:
+            self.assertEqual(row["pool_lived"], 36)
+            self.assertEqual(row["lived"], row["pool_lived"])
+            self.assertEqual(row["needed_facts_removed"],
+                             row["needed_facts"] - row["needed_facts_available"])
+            self.assertEqual(row["needed_facts_intact"],
+                             row["needed_facts_removed"] == 0)
+            if row["archive_capacity"] >= 36:
+                self.assertEqual(row["source_facts_removed"], 0)
+                self.assertEqual(row["needed_facts_removed"], 0)
+                self.assertTrue(row["needed_facts_intact"])
+            else:
+                self.assertEqual(row["source_facts"], 4)
+                self.assertEqual(row["source_facts_surviving"], 3)
+                self.assertEqual(row["source_facts_removed"], 1)
+        for strategy in ("none", "uniform", "error", "ceiling"):
+            orders = {row["replay_order"] for row in rows if row["strategy"] == strategy}
+            expected = ({"fixed"} if strategy in ("none", "ceiling")
+                        else {"fixed", "reversed", "shuffled"})
+            self.assertEqual(orders, expected)
+        self.assertTrue(all(line["comparison_valid_runs"] == line["runs"]
+                            for line in report["summary"] if line["archive_capacity"] >= 36))
+        dropped = [line for line in report["summary"] if line["archive_capacity"] == 35]
+        self.assertTrue(all(line["needed_facts_removed_total"] >= 0 for line in dropped))
+
+    def test_old_before_is_checked_before_later_observations(self):
+        from lab.protocols import frozen_check
+        from lab.skill import world
+        from lab.skill_tasks import practice
+        from lab.skill_transfer import target_tasks
+
+        split, index, source, tasks, depth = "val", 0, 4, 1, 2
+        env_a = world(split, index)
+        a_obs = [(item, op, env_a.apply(item, op))
+                 for item, op in practice(split, index, source)]
+        agent = ModelAgent(0)
+        for item, op, result in a_obs:
+            agent.observe(item, op, result)
+        expected = frozen_check(agent, env_a, target_tasks(split, index, 0, depth, tasks),
+                                depth)
+        report = consolidation.evaluate(
+            split, 1, (0,), source, tasks, depth, 2, 36,
+            strategies=("none",), situations=(("interference", 8),),
+            capacities=(36,))
+        row = report["rows"][0]
+        self.assertEqual(row["old_before"], expected)
+        self.assertIsNotNone(row["old_post_situation"])
+        if row["old_post_situation"] != row["old_before"]:
+            self.assertEqual(row["loss"], row["old_before"] - row["old_post_situation"])
+
+    def test_cli_capacities_orders_and_refusal(self):
+        with tempfile.TemporaryDirectory() as folder:
+            bad, good = Path(folder) / "bad.json", Path(folder) / "val.json"
+            self.assertEqual(consolidation.main([
+                "--split", "test", "--worlds", "1", "--seeds", "0", "--source", "4",
+                "--tasks", "1", "--depth", "2", "--budget", "2", "--capacities", "36,160",
+                "--orders", "fixed,reversed", "--out", str(bad)]), 2)
+            self.assertFalse(bad.exists())
+            self.assertEqual(consolidation.main([
+                "--split", "val", "--worlds", "1", "--seeds", "0", "--source", "4",
+                "--tasks", "1", "--depth", "2", "--budget", "2", "--capacities", "36",
+                "--orders", "fixed,reversed", "--out", str(good)]), 0)
+            data = json.loads(good.read_text(encoding="utf-8"))
+            self.assertEqual(data["capacities"], [36])
+            self.assertEqual(data["orders"], ["fixed", "reversed"])
+            orders = {(row["strategy"], row["replay_order"]) for row in data["rows"]}
+            self.assertIn(("uniform", "reversed"), orders)
+            self.assertNotIn(("none", "reversed"), orders)
+            with self.assertRaises(ValueError):
+                consolidation.evaluate("val", 1, (0,), 4, 1, 2, 2, 36,
+                                       orders=("bogus",))
 
 
 if __name__ == "__main__":
