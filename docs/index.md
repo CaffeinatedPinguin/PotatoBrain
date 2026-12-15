@@ -124,6 +124,8 @@
 | [results/e5a3-val-manifest.txt](results/e5a3-val-manifest.txt) | E5a3 `val` run: commit, image, commands, seeds, variants, results status (no archive) |
 | [experiments/screening-e5a4.md](experiments/screening-e5a4.md) | E5a4 screening: value-of-information choice, differing utility/cost, learned vs controls and new properties; `val` results and before/after review (not citable) |
 | [results/e5a4-val-manifest.txt](results/e5a4-val-manifest.txt) | E5a4 `val` run: commit, image, commands, seeds, variants, measures (no archive) |
+| [experiments/screening-causal.md](experiments/screening-causal.md) | Causal reasoning screening: own interventions separate observationally equivalent graphs, counterfactuals, controls, noise and new structure; `val` results and before/after review (not citable) |
+| [results/skill/causal-val-manifest.txt](results/skill/causal-val-manifest.txt) | Causal reasoning `val` run 2026-12-15: image, command, seeds, variants, noises, agents, JSON hash (no archive) |
 | [research/observatory-methods.md](research/observatory-methods.md) | OBS-004: behavior discovery methods, synthetic/real trace protocol and OBS-005 decision |
 | [research/ai-scientist-methods.md](research/ai-scientist-methods.md) | AI-scientist methods review, analyst baseline, offline benchmark and read-only OBS-007 protocol (#85) |
 | [architecture/observation-contract.md](architecture/observation-contract.md) | versioned read-only observation trace contract (OBS-001) |

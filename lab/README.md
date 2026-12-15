@@ -286,6 +286,20 @@ per-world/seed rows and `test` refused. See `docs/experiments/screening-skill-di
 ## E5a4 value-of-information choice (step 4)
 `lab.e5a_voi` replaces further simple-policy variants with a general information-choice task: two candidate objects with public prior `P(object 0 good)=0.70`, four property channels with public costs and hidden reliabilities (some informative, some `q=0.5` noise), probe payoff costs and knowledge-dependent Bayesian VOI with multi-probe stop/continue. `LearnedVoiAgent` (`learned`) estimates per-property reliabilities from its own probe outcomes inferred from its own choice and terminal net reward (no oracle, no given utility; clamped `[0.5,0.99]` estimates with UCB bonus; persistent counts, episodic belief resets; model seed breaks exact gain ties) and chooses probes by expected net VOI; controls are `never`, `always`, `threshold` (fixed order, assumed `q=0.75`, ignores cost/utility), simple `cheapest_once` (lowest-index cheapest property once), marked scripted true-VOI `scripted` and marked oracle `ceiling`. Variants are `standard` (lowest-index cheap channel is noise; informative channel priced away from it), held-out `transfer` (new informative index/costs/values) and all-noise `noise`; `evaluate`/`run`/`evaluate_agent`/CLI refuse `test`. Reports success, net payoff, information cost, probes, unnecessary probes (true expected net VOI <= 0), probe histogram, first-probe support/oppose continuation counts, experiences/ticks, replays (0), updates, CPU/memory, curves, spread, paired CIs and per-seed rows. Val results in [screening-e5a4.md](../docs/experiments/screening-e5a4.md) (learned learns useful channels, exercises multi-probe VOI, stops probing under noise; scripted true-VOI remains slightly better; cost/cheapest controls reported).
 
+## Causal reasoning pilot (ca1)
+`lab.skill_causal` tests whether own interventions distinguish observationally equivalent causal
+structures and answer counterfactuals. `pair` has observed `x, y` and hypotheses `x->y`, `y->x`
+and a latent common cause; `chain` has `x, m, y` and `x->m->y`, `y->m->x` and fork `m->x,m->y`.
+Passive distributions are identical across hypotheses; only `do(var=value)` separates them.
+`CausalAgent` keeps exact Bayesian posteriors (public noise and intervention costs), chooses the
+intervention with largest expected accuracy gain, stops at posterior >= 0.9 or 12 interactions,
+and answers a counterfactual by abduction-action-prediction on its MAP model. Controls:
+`correlational` (passive only), `random`, `voi` (net VOI `PAYOFF*gain-cost` using `lab.e5a_voi`),
+and marked privileged `ceiling`. It reports explanation and counterfactual accuracy,
+interventions, cost, passive actions, experiences, replays (0), updates, CPU, memory, per-seed rows,
+spread and paired bootstrap CIs; `test` is refused. See
+[screening-causal.md](../docs/experiments/screening-causal.md) and `--help`.
+
 `lab.skill_context` runs A -> B -> A without a change label; `lab.skill_noise` compares last,
 majority, window, W1 context and ideal under noisy no-op actions. `lab.skill_evidence` adds
 `EvidenceAgent` (a W1 `ContextAgent` needing `--evidence` contradictions of one pair before a
