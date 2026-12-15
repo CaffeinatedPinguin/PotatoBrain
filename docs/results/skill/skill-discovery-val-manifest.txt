@@ -1,0 +1,21 @@
+# Skill discovery options val screening (not citable)
+status: run 2026-12-15
+commit: local
+dirty: yes
+image: python:3.13.18-slim
+python: 3.13.18
+split: val
+worlds: 10
+tasks: 4 distinct per world (2 known-context + 2 unseen-context); 40 unique pairs total (20+20), 120 task-seed runs per agent
+seeds: 0,1,2 (agent seeds)
+budget: 3 nodes per plan call
+experience: 384 practice pairs per world
+training: 4 distinct A + 4 distinct B depth-4 tasks per world (interleaved, 8 unique pairs); discovery planning limit 512
+options: cluster own successful trajectories; min support 2, min length 3; 2 options and 8 ops per world, support 4 each from 4 distinct starts
+discovery cost: 80/80 unique training tasks solved; 3840 practice steps + 320 discovery steps (416 mean experiences to library per world); 4160 updates; 0 replays; mean experience memory 415.8 distinct pairs/world
+controls: fair controls share model/observations/B: scratch (primitives); random fragments same count/lengths; u1 existing fragments lengths 2,3 min support 2 (10 fragments, 24 ops per world); ungated U1 lengths=(4,) min support 2 (2 fragments, 8 ops per world); separate privileged ceiling given with true rules and two true options supplied per world (2 skills, 8 ops, 10 initiation literals, 8 effect literals; 0 learned experiences)
+evaluation: frozen test (0 test observations/updates); separate experiences/updates/replays/memory/CPU; per-(world,seed,agent) rows in JSON
+outcome: options 0.500 overall (known 1.000, unseen 0.000), scratch/random/u1 0.000, ungated 1.000 (known 1.000, unseen 1.000), given 1.000; nodes options 25.5 (3 on solved known tasks, 48 on failed unseen), scratch/random/u1 48, ungated 3, given 3; known options vs ungated gap 0.000 (<0.2), overall ungated vs options gap 0.500 in favor of ungated, so no benefit of learned gate shown
+notes: observation-only 16-bit/12-op world with three chains A->B->C, C unused; no oracle in resident; CPU process_time screening values, not citable under parallel load; practice 56.57 ms, discovery 162.82 ms, option 0.087 ms, u1 8.26 ms, ungated 8.18 ms per world; about 5.1 s CPU
+command: docker run --rm --network none -v "$PWD:/w" -w /w python:3.13.18-slim python -m lab.skill_options --split val --worlds 10 --tasks 4 --seeds 0,1,2 --budget 3 --experience 384 --train-tasks 4 --min-support 2 --commit local --dirty yes --image python:3.13.18-slim --out lab/runs/skill-discovery-val.json
+output: lab/runs/skill-discovery-val.json (git-ignored, not archived)
