@@ -143,6 +143,21 @@ context 8->9 / overwrite 12->13 (3 contradiction + 0 context + 19 predictions), 
 deferral totals 19/21 -> 48/126 because verification is charged to the needs search budget;
 median needs_deferred stays 0 and median needs alive stays .508.
 
+### after merge (#134 + main/#114)
+
+The `val` rerun from the manifest command after merging #134 with main (same 10 worlds, seeds
+0-2, 4 variants) reproduces every stored outcome, accounting, node, deferral and invalidation
+number above exactly: solved .500/.500/1.000, checks context .25/.75/.25/.25/.75/.75 and
+overwrite .25/.75/.5/.5/.75/.75, needs alive .508, further 1.000/1.000 and 1.000/0.000, context
+exp/task 5.50, first drop 3.50, solve ticks 10.50, overwrite 4.75/3.50/10.50, memory log
+128.5/0 and observations 69/60, `needs_deferred` totals 48/126/0/9, invalidation totals
+context 0/0/9 and overwrite 3/0/10, `nodes_verify` 40.5/39.5/0/36, `nodes_verify_max`
+5/4.5/0/3.5, `nodes_max_per_tick` 16/16/1/16, accounting predictions
+0/854/0/1145.5/0/964/175.5 (context) and 0/854/0/1671.5/0/819.5/171 (overwrite), and planning
+node medians resumed 215/254, new 196.5/182.5, needs 23.5/22.5. Only CPU timings differ with
+parallel load (context 146.6/2994.5 us mean/max, overwrite 152.4/3271.3, random 7.2/27.9,
+ceiling 14.5/193.9) and are not citable; no budget assumption or result changed for this run.
+
 ## What it shows and what it does not
 
 - **First bottleneck: the learned model on new tasks, before any rule change.** After only the 32
@@ -229,6 +244,8 @@ Limits: BUDGET=16 still leaves median needs_deferred 0 though totals rose; unit 
 budgets 1/2/4/16 (multi-tick resume, deeper-recorded-prediction change, deferred needs
 verification, old-save defaults); a smaller-budget `val` run would probe deferral more broadly,
 and cost/timing differences are not citable.
+The after-merge rerun adds no oracle or phase signal either; it repeats the same deterministic
+cells and budget numbers, with only non-citable CPU timing variation.
 ## Next
 The smallest discriminating test: start from the first gap (A after learn 0.25, A1 0.5) with the
 same model and budget, raising learning pairs in large jumps (32 -> 96) and depth (4 -> 8) until

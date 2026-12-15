@@ -1,0 +1,56 @@
+# SF integrated into I0 needs val screening (not citable)
+status: run 2026-12-15; feedback r2 fixes (lazy import, revalue excluded from act CPU, combined nodes reported, feature extension same MDP + truth-score check)
+commit: local (not published)
+dirty: yes
+image: python:3.13.18-slim
+python: 3.13.18
+split: val
+worlds: 10
+seeds: 0,1,2 (rollout/change seeds; deterministic arms repeat apart from change timing)
+practice: 96
+ticks: 120
+max_level: 3
+gamma: 0.95
+budget: 16 (I0 decision-tick Thinker+SF hook and standalone resumable SF solve; needs PlanCache cap unenforced and reported)
+change_jitter: 20
+priorities: before=(0,1,0), after=(0,0,1) (hidden mid-run change inferred from features/reward only)
+arms: sf_i0,fixed,weighted_plan,need0,need1,replan,oracle
+oracle: marked privileged true-rule finite-horizon DP ceiling (evaluation only)
+features: old both_alive,need0_alive,need1_alive; computable extension both_healthy,need0_healthy,need1_healthy (same A MDP); new-experience feature operation-0 next-state code in changed B MDP with old columns from tables_b and old-weight truth-score check
+update: 96 practice pairs re-observed under changed_world; stale vs refreshed SF
+save_resume: partial SF solve saved/loaded through lab.skill_save; exact state hash, steps, tables, policy, needs run
+cost_fields: experiences,replays,model_updates,updates,shared_updates,revalue_cells,revalue_updates,memory_cells,state_bytes,model_cpu_us,prep_cpu_us,solve_cpu_us,revalue_cpu_us,initial_revalue_cpu_us,act_cpu_us,cpu_us_mean,cpu_us_max,plan_nodes,nodes_per_tick,nodes_max_per_tick,combined_nodes_max_per_tick,sf_nodes_total,sf_nodes_max_per_tick,peak_rss_kib
+execution: run in python:3.13.18-slim inside the read-only gate container via lab.skill_sf_i0.evaluate; the recorded run printed tables and the deterministic-export hash. No raw JSON artifact was persisted (the container mount was read-only); the numbers in docs/experiments/screening-sf-i0.md are from that recorded printout. Timings and RSS are not hashed and are not citable.
+command: |
+  docker run --rm --network none -e PYTHONDONTWRITEBYTECODE=1 -v "$PWD:/w" -w /w python:3.13.18-slim \
+    python -m lab.skill_sf_i0 --split val --worlds 10 --seeds 0,1,2 --practice 96 --ticks 120 \
+    --max-level 3 --change-jitter 20 --commit local --dirty yes --image python:3.13.18-slim \
+    --out lab/runs/sf-i0-val.json
+extract_script: |
+  python - <<'PY'
+  import hashlib, json
+  from lab import skill_sf_i0 as m
+  report = m.evaluate("val", 10, (0, 1, 2), 96, 120, 3, 20, "local", "yes", "python:3.13.18-slim")
+  export = m.deterministic_export(report)
+  text = json.dumps(export, sort_keys=True, separators=(",", ":"))
+  print("deterministic_sha256", hashlib.sha256(text.encode()).hexdigest())
+  for row in report["summary"]:
+      print(row["arm"], row["score"], row["alive"], row["experiences"],
+            row["updates"], row["shared_updates"], row["revalue_cells"],
+            row["memory_cells"], row["state_bytes"], row["prep_cpu_us"],
+            row["solve_cpu_us"], row["revalue_cpu_us"], row["initial_revalue_cpu_us"],
+            row["act_cpu_us"], row["nodes_max_per_tick"],
+            row["combined_nodes_max_per_tick"])
+  print(report["calibration"])
+  print(report["update_summary"])
+  print(report["feature_summary"])
+  print(report["deferred_rows"])
+  print(report["save_resume"])
+  PY
+json_source: no raw JSON persisted (read-only gate container); deterministic export excludes all timing/RSS fields and prints the hash above; tables are the recorded run printout from lab.skill_sf_i0.evaluate
+json_sha256: e021581fbe01732da485854765da9cd9ea6405ff82b41ae8e1989119aa92011d
+deterministic_export_scope: summary scores/experiences/updates/cells/state_bytes/per-seed deterministic fields, calibration, update/feature deterministic fields including truth scores, deferred equality/nodes and save/resume flags; all CPU timings and peak RSS excluded
+results: tables in docs/experiments/screening-sf-i0.md were printed from this recorded run (timings are from the same printout and are not part of the hash)
+timings: measured in a shared container; indicative, not citable
+peak_rss_note: shared-process VmHWM 97692 KiB, not isolated per arm
+after_merge: 2026-12-15 rerun of the same command/settings after merging #134 with main (#114) in the read-only fast-gate container (JSON produced/parsed in-container, not persisted; timings not citable); new deterministic export hash 08c9a04443c17a68a756dacb8831986223f6f3578a3e1737d724746d8dfa0592; shared budget now caps needs source planning too, so nodes_max_per_tick and combined_nodes_max_per_tick are 11.2-12.1 <= 16 for all arms (old 17.0-17.9); scores: sf_i0 0.9792, fixed 0.5092, weighted_plan 0.9792, need0 0.4842, need1 0.5308, replan 0.9792, oracle 0.9925 (all shifts <= 0.00083 vs stored numbers, inconclusive); update/feature/deferred/save checks unchanged qualitatively (equal_unlimited 10/10, save/resume all true); tables, per-seed rows and before/after validity in docs/experiments/screening-sf-i0.md under "after merge"

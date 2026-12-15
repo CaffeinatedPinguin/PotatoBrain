@@ -17,6 +17,8 @@ from lab.skill_context import ContextAgent
 from lab.skill_i0 import I0Agent, RandomI0, TrueRules, _Counted
 from lab.skill_model import FeatureModelAgent
 from lab.skill_needs import PlanCache
+from lab.skill_sf import SuccessorSolve, SuccessorSolveSet
+from lab.skill_sf_i0 import SFI0Agent
 from lab.skill_thinking import Searcher, Thinker
 
 FORMAT, VERSION = "potato-skill-resident-save", 1
@@ -64,10 +66,11 @@ class Resident:
 
 
 _CLASSES = {"Resident": Resident, "NeedsState": NeedsState, "TaskState": TaskState,
-            "I0Agent": I0Agent, "RandomI0": RandomI0, "RandomAgent": RandomAgent,
-            "ContextAgent": ContextAgent, "ModelAgent": ModelAgent,
+            "I0Agent": I0Agent, "SFI0Agent": SFI0Agent, "RandomI0": RandomI0,
+            "RandomAgent": RandomAgent, "ContextAgent": ContextAgent, "ModelAgent": ModelAgent,
             "FeatureModelAgent": FeatureModelAgent, "TrueRules": TrueRules, "World": World,
             "Rule": Rule, "Thinker": Thinker, "Searcher": Searcher, "PlanCache": PlanCache,
+            "SuccessorSolve": SuccessorSolve, "SuccessorSolveSet": SuccessorSolveSet,
             "_Counted": _Counted}
 
 

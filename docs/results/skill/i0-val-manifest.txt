@@ -6,3 +6,4 @@ cpu: p114 r2 rerun 2026-12-15 inside the fast test gate with other tests (not ci
 command: python -m lab.skill_i0 --split val --worlds 10 --seeds 0,1,2 --variants i0_context,i0_overwrite,random,ceiling --commit local --dirty yes --image python:3.13.18-slim --out lab/runs/i0-val.json
 output: lab/runs/i0-val.json (git-ignored, not archived)
 results: tables and row totals in docs/experiments/screening-i0.md
+after merge (#134 + main/#114): val rerun from the same command in the fast gate (timing not citable) reproduces all stored outcome, accounting, node, deferral, verification and invalidation cells exactly (see the after-merge addendum in screening-i0.md); no budget assumption or result changed for skill_i0.

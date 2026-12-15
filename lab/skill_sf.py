@@ -109,35 +109,127 @@ def base_actions(nexts, cache, max_level=MAX_LEVEL):
     return actions
 
 
+class SuccessorSolve:
+    """Resumable exact psi(s) = phi(s) + gamma psi(nxt(s)) on a functional graph.
+
+    ``step(budget)`` advances at most ``budget`` work nodes and reports ``last_nodes``. The
+    state is plain values (no generator), so lab.skill_save can serialize a partial solve.
+    """
+    def __init__(self, nxt, features, dim=FEATURES, gamma=GAMMA):
+        self.nxt, self.features, self.dim, self.gamma = list(nxt), features, dim, gamma
+        self.psi = [None] * len(self.nxt)
+        self.start, self.stage = 0, "next"
+        self.path, self.pos, self.s = [], {}, None
+        self.cycle, self.prefix = [], []
+        self.total, self.factor, self.index = None, gamma, 0
+        self.done, self.last_nodes = len(self.nxt) == 0, 0
+
+    def _advance(self):
+        if self.stage == "next":
+            while self.start < len(self.nxt) and self.psi[self.start] is not None:
+                self.start += 1
+            if self.start >= len(self.nxt):
+                self.done = True
+                return
+            self.path, self.pos, self.s, self.stage = [], {}, self.start, "walk"
+        elif self.stage == "walk":
+            s = self.s
+            if self.psi[s] is not None:
+                self.prefix, self.index, self.stage = self.path, len(self.path) - 1, "unwind"
+            elif s in self.pos:
+                cut = self.pos[s]
+                self.cycle, self.prefix = self.path[cut:], self.path[:cut]
+                self.total = [float(v) for v in self.features[self.cycle[0]]]
+                self.factor, self.index, self.stage = self.gamma, 1, "cycle_total"
+            else:
+                self.pos[s] = len(self.path)
+                self.path.append(s)
+                self.s = self.nxt[s]
+        elif self.stage == "cycle_total":
+            if self.index < len(self.cycle):
+                for d in range(self.dim):
+                    self.total[d] += self.factor * self.features[self.cycle[self.index]][d]
+                self.factor *= self.gamma
+                self.index += 1
+            else:
+                size = len(self.cycle)
+                self.psi[self.cycle[0]] = [v / (1.0 - self.gamma ** size)
+                                            for v in self.total]
+                if size > 1:
+                    self.index, self.stage = size - 1, "cycle_fill"
+                else:
+                    self.index, self.stage = len(self.prefix) - 1, "unwind"
+        elif self.stage == "cycle_fill":
+            if self.index >= 1:
+                node, nxt_node = self.cycle[self.index], self.cycle[(self.index + 1) % len(self.cycle)]
+                self.psi[node] = [self.features[node][d] + self.gamma * self.psi[nxt_node][d]
+                                  for d in range(self.dim)]
+                self.index -= 1
+            else:
+                self.index, self.stage = len(self.prefix) - 1, "unwind"
+        else:  # unwind
+            if self.index >= 0:
+                node, other = self.prefix[self.index], self.psi[self.nxt[self.prefix[self.index]]]
+                self.psi[node] = [self.features[node][d] + self.gamma * other[d]
+                                  for d in range(self.dim)]
+                self.index -= 1
+            else:
+                self.start, self.stage = self.start + 1, "next"
+
+    def step(self, budget):
+        if budget < 0:
+            raise ValueError("SF solve budget must be non-negative")
+        used = 0
+        if not self.done:
+            while used < budget and not self.done:
+                self._advance()
+                used += 1
+        self.last_nodes = used
+        return self.done
+
+
+class SuccessorSolveSet:
+    """Resumable multi-base SF solve sharing one per-tick node budget."""
+    def __init__(self, nexts, actions, features, bases=BASES, dim=FEATURES, gamma=GAMMA):
+        self.nexts, self.actions, self.features = nexts, actions, features
+        self.bases, self.dim, self.gamma = tuple(bases), dim, gamma
+        self.tables, self.index, self.current = {}, 0, None
+        self.done, self.last_nodes, self.total_nodes = not self.bases, 0, 0
+        self._start_base()
+
+    def _start_base(self):
+        self.current = None
+        if self.index >= len(self.bases):
+            self.done = True
+            return
+        name = self.bases[self.index]
+        nxt = [self.nexts[s][self.actions[name][s]] for s in range(len(self.nexts))]
+        self.current = SuccessorSolve(nxt, self.features, self.dim, self.gamma)
+
+    def step(self, budget):
+        if budget < 0:
+            raise ValueError("SF solve budget must be non-negative")
+        used = 0
+        while used < budget and not self.done:
+            cur = self.current
+            cur.step(budget - used)
+            used += cur.last_nodes
+            if cur.done:
+                self.tables[self.bases[self.index]] = cur.psi
+                self.index += 1
+                self._start_base()
+            elif cur.last_nodes == 0:
+                break
+        self.last_nodes, self.total_nodes = used, self.total_nodes + used
+        return self.done
+
+
 def _successor_table(nxt, features, dim=FEATURES, gamma=GAMMA):
     """Exact psi(s) = phi(s) + gamma psi(nxt(s)) on a functional graph."""
-    psi = [None] * len(nxt)
-    for start in range(len(nxt)):
-        if psi[start] is not None:
-            continue
-        path, pos, s = [], {}, start
-        while psi[s] is None and s not in pos:
-            pos[s] = len(path)
-            path.append(s)
-            s = nxt[s]
-        if psi[s] is None:  # new cycle
-            cycle, size = path[pos[s]:], len(path) - pos[s]
-            total, factor = [float(v) for v in features[cycle[0]]], gamma
-            for node in cycle[1:]:
-                for d in range(dim):
-                    total[d] += factor * features[node][d]
-                factor *= gamma
-            psi[cycle[0]] = [v / (1.0 - gamma ** size) for v in total]
-            for i in range(size - 1, 0, -1):
-                node, nxt_node = cycle[i], cycle[(i + 1) % size]
-                psi[node] = [features[node][d] + gamma * psi[nxt_node][d] for d in range(dim)]
-            prefix = path[:pos[s]]
-        else:
-            prefix = path
-        for node in reversed(prefix):
-            other = psi[nxt[node]]
-            psi[node] = [features[node][d] + gamma * other[d] for d in range(dim)]
-    return psi
+    solve = SuccessorSolve(nxt, features, dim, gamma)
+    while not solve.done:
+        solve.step(max(1, len(nxt) * 2))
+    return solve.psi
 
 
 def successors(nexts, actions, features, bases=BASES):
