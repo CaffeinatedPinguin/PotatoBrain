@@ -1,0 +1,27 @@
+# SF transfer to new goals val screening (not citable)
+status: run 2026-12-15
+commit: local (not published)
+dirty: yes
+image: python:3.13.18-slim
+python: 3.13.18
+split: val
+worlds: 10
+rollout_seeds: 0,1,2
+practice: 96
+ticks: 120
+max_level: 3
+gamma: 0.95
+features: both_alive,need0_alive,need1_alive (simple observable indicators, provided)
+train_goals: train_a=0.4,0.4,0.2; train_b=0.4,0.2,0.4; train_c=0.2,0.4,0.4
+held_out_goals: need1_extrap=0,0,1 (outside hull); alive_extrap=1,0,0 (outside hull); in_hull=1/3,1/3,1/3 (inside hull contrast)
+training_policies: discounted value iteration (gamma=0.95) on the learned FeatureModelAgent transitions per training goal
+sf: exact discounted successor features of the three training policies from the shared learned model; GPI revalues a new weight vector with 0 adaptation experiences
+strategies: fixed,greedy,plan,random,value_scratch,one_policy,sf_single,sf_gpi,oracle
+value_baseline: tabular Q-learning from scratch per weight on real task interactions; TD_EPISODES=30, alpha=0.2, epsilon=0.1, gamma=0.95; own 30*ticks transitions/weight reported
+oracle: true-rule exact constrained finite-horizon DP, marked privileged
+cost_fields: experiences,consequence_experiences,adapt_experiences,total_interactions,replays,updates,model_updates,shared_updates,adapt_updates,memory_cells,learn_cpu_us,shared_cpu_us,adapt_cpu_us,act_cpu_us,peak_rss_kib
+one_policy_cost: charged shared_updates/shared_cpu_us of the single nearest training policy it reuses (not full SF library)
+rss: each arm runs in its own fresh subprocess and reports that process's peak VmHWM after high-water reset; arm peaks 27628-30696 KiB
+results: recorded in docs/experiments/screening-sf-transfer.md; summary JSON lab/runs/sf-transfer-val.json (git-ignored); timings not citable
+command: docker run --rm --network none -v "$PWD:/w" -w /w python:3.13.18-slim python -m lab.skill_sf_transfer --split val --worlds 10 --rollout-seeds 0,1,2 --practice 96 --ticks 120 --max-level 3 --out lab/runs/sf-transfer-val.json
+output: lab/runs/sf-transfer-val.json (git-ignored; 1620-row report in the same run, summary extract kept)
