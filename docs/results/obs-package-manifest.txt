@@ -38,3 +38,43 @@ Deterministic read-only export of a schema v1 observation trace for analysis by 
 ## Limitations
 - Alerts are window-statistic correlation evidence; they do not establish cause, intention, skill novelty or general intelligence.
 sample_report_md_end
+
+# p128b independent per-run package (2026-12-15), new section; previous p89b values above unchanged
+status: run 2026-12-15; commit local (not published); dirty yes; image python:3.13.18-slim (Python 3.13.18); package output not committed (generated in test temp dir via same code path, stays in git-ignored lab/runs/obs-package/ when CLI runs)
+split: val (test refused before output); variant: i0_context; package_version: 2; worlds: 10; seeds: 0,1,2; runs: 30
+source: real lab.skill_i0 I0 val stream (learning A/B/A + 2 tasks per phase per run) traced read-only; one evaluator rule snapshot per run; analysis isolated per (run, world, resident), aggregate only from finished per-run results
+command: docker run --rm --network none -e PYTHONDONTWRITEBYTECODE=1 -v "$PWD:/w" -w /w python:3.13.18-slim python -m lab.obs_package --split val --worlds 10 --seeds 0,1,2 --out lab/runs/obs-package --summary lab/runs/obs-package-val.json
+trace: 106325 records; 4431 ticks; 26658826 bytes; sha256 189b9b65344e31ae10c92270a6a74b8e0d62d413242f78d79a74a5b2588d1235
+package_limits: max_files 6; max_total_bytes 196608; max_fragments 6; max_records_per_fragment 120; max_evidence_bytes 131072; padding_ticks 2; max_evaluator_records 32; max_alerts 8; max_metric_entries 64; max_report_alerts 8; max_results_bytes 16384; two deterministic repeat builds
+package_files:
+  report.md 5722 sha256 40b15087e7efc160e293e7a599c29f1f602e87dd653b4cbf43de2760b2cfeee7
+  metrics.json 94740 sha256 4baacae159d0bc405f91d89ebe88ac2fa52879c51b28b4ad17fea5229b299f26
+  evidence.json 68909 sha256 773dc67511ad917b90b3e54786555eecb59f6ddcb313de3aa45eeb25dfbe1361
+  manifest.json 1248 sha256 a697f00951b84424cfc0b4111963d0ae291dabb90a625a92ff830c0e36de9f32
+  questions.md 1393 sha256 be04459e8a6b1083e1faadd4c002b5eafc35cdc7d4cf25b54e76266d81381b30
+  index.md 1887 sha256 51254d24b6bc6dce7b84afdd238b6956455155d9219fbb035ae3e91b89c4eac9
+package_totals: 6 files; 173899 bytes; deterministic true; repeats 2; alerts 46 (environment 30, action_distribution 16); alerts_listed 8; fragments 1; evaluator_truth_records 30; evidence_truncated true; unavailable resident markers 0 listed / 768 omitted; analyst unavailable entries 269; export experiences/replays/updates 0/0/0
+analysis_summary: {"alerts": 46, "alerts_by_signal": {"action_distribution": 16, "environment": 30}, "records": 106295, "runs": 30, "unavailable": 269}
+per_seed_rows: [{"delivered":1292,"experiences":1292,"predictions":30686,"records":32484,"replays":0,"runs":10,"seed":0,"ticks":1453,"trace_cpu_us":1223403.85,"updates":952},{"delivered":1314,"experiences":1314,"predictions":35476,"records":37337,"replays":0,"runs":10,"seed":1,"ticks":1494,"trace_cpu_us":1434376.53,"updates":976},{"delivered":1303,"experiences":1303,"predictions":34665,"records":36504,"replays":0,"runs":10,"seed":2,"ticks":1484,"trace_cpu_us":1368162.44,"updates":964}]
+timings: average export CPU 32015032.79 us per build and peak RSS 386240 KiB from the lab test process (shared high-water mark, parallel suite context; not citable); per-run trace CPU sum 4025942.82 us
+tests: python -m unittest discover -s lab/tests -t . (lab/tests/test_obs_package.py: 6 tests; whole lab suite 455 tests OK, 1 skipped)
+sample_report_md_start:
+# Observation export report
+
+## Goal
+Deterministic read-only export of a schema v1 observation trace for analysis by a human or an external AI; no local model, API, network or autonomous experiment execution.
+
+## Method
+- Validated trace schema v1: 106325 records (106295 events, 30 snapshots).
+- Resident records and evaluator-only truth are kept in separate marked sections; evaluator records are never resident evidence.
+- Independent runs are grouped by (run, world, resident) and analysed separately; windows, baselines and detector state never cross runs.
+- Non-AI analyst (`effect`) read resident events only and produced 8 alert(s).
+- Evidence is cut around alerts in bounded fragments (max 6 fragments, 120 records each, 131072 bytes) with event ids and refs; bounds also cap evaluator truth records, metric lists, result payloads and listed alerts.
+- Missing records, `unavailable` events and sequence gaps are explicit; absence of evidence is not evidence of no change.
+
+## Results
+- Records: 106325 total; resident=106295, evaluator=30; evaluator truth exported separately: 30.
+- Alerts: 8 listed, 46 total; unavailable markers: resident=0 (+768 omitted), evaluator=0 (+0 omitted), sequence gaps=0 (+0 omitted).
+- Evidence fragments: 1 (records=32, truncated=true, bytes=68909).
+- alert-001: signal=environment, seq_range=[11, 30], tick_range=[10, 29], effect=0.8, confidence='high' (uncalibrated label, not a probability), evidence_seqs=20.
+sample_report_md_end

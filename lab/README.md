@@ -523,7 +523,11 @@ strings and keys, bounds the whole evidence file plus metrics/report/results lis
 `lab.obs_package` runs the real I0 `i0_context` `val` stream (default 10 worlds x seeds 0-2,
 A/B/A learning and task phases, 4431 ticks) through the read-only trace adapter and wraps
 `lab.obs_export` with conversation limits (6 files, <= 192 KiB total, bounded evidence with
-explicit truncation), an `index.md` and a per-seed summary. Command:
+explicit truncation), an `index.md` and a per-seed summary. `lab.obs_analyst` groups records by
+`(run, world, resident)` and analyses each independent run with its own windows, baseline and
+detector state, aggregating only finished per-run results; `report.md`/`metrics.json` carry a
+per-run table and summary, and alert fragments stay within the alert's run. Package version 2
+uses `max_alerts=8`, `max_report_alerts=8` and the same conversation limits as p89b. Command:
 `python -m lab.obs_package --split val --worlds 10 --seeds 0,1,2 --out lab/runs/obs-package --summary lab/runs/obs-package-val.json`.
 It refuses `test` before creating output, writes no raw trace to Git, adds zero resident
 experiences/replays/updates and builds twice to check byte-identical determinism. See
