@@ -1,0 +1,8 @@
+# E5a step 1 val screening (not citable), run 2026-12-14
+commit: e06dc6a (HEAD, not published; E5a changes uncommitted); dirty: yes; branch: task/e5a; image: python:3.13.18-slim; python: 3.13.18
+split: val; episodes: 100 per seed; seeds: 0,1,2 (300 episode evaluations per agent; deterministic consecutive seeds repeat the same 100 episodes); size: 9; families: maze (standard/causal), open (transfer)
+agents: random,reactive,last_result,decaying,feature,cheap_automaton,feature_planner,map_planner,retry_planner,privileged (oracle, marked); all share delivered history; map_planner ignores probe outcomes (causal baseline); retry_planner remembers reward==0 objects and tries another
+measures: success, ticks, out (solved with matching object out of view at need onset, no post-need probe, and winning appearance's observed reaction matching need), peak memory entries, CPU/tick; Wilson 95% intervals over 100 episodes; failures are budget exhaustion, no timeouts
+variants: standard; causal (independent reactions, same marginals); transfer (open geometry, 3 appearances); medians and notes in docs/experiments/screening-e5a.md
+command: python -c "from lab.e5a import E5a; from lab.e5a_eval import AGENT_NAMES, run, medians; print(medians(run(E5a(9), AGENT_NAMES, 'val', 100, (0,1,2))))" (repeat with E5a(9, causal=True) and E5a(9, 'open'))
+output: per-seed rows from lab.e5a_eval.run (not archived)
