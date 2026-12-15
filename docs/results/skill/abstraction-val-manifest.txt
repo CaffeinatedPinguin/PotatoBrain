@@ -1,0 +1,17 @@
+# ab1 behavioural abstraction val screening (not citable)
+run: 2026-12-15, commit e612912 + dirty working tree (changed: lab/skill_abstraction.py, lab/tests/test_skill_abstraction.py, docs/experiments/screening-abstraction.md, docs/results/skill/abstraction-val-manifest.txt, lab/README.md; JSON produced from this working tree), image python:3.13.18-slim, python 3.13.18
+gate: one fast gate run of 365 s after the r3 fixes (all lab tests plus this pilot's evaluate call)
+split: val; worlds: 10; experience: 24 episodes; transfer: 8 per kind (same_look,new_look,trap); seeds: 0,1,2
+agents: prototypes,no_prototypes,appearance_memory,no_transfer,random_grouping,ceiling (ceiling marked provided true properties)
+appearances: 8 experienced IDs; fresh opaque random IDs unique per transfer episode (never reused within transfer)
+command: python -m lab.skill_abstraction --split val --worlds 10 --seeds 0,1,2 --out lab/runs/abstraction-val.json
+         (recorded run called the same evaluate(...) from the fast gate and printed its JSON-derived tables; CLI flags reproduce the JSON, git-ignored)
+output: 180 per-world/per-seed rows, 6 summary cells, 18 per-seed cells; manifest peak RSS 99,648 KiB, Python 3.13.18
+results (medians over 30 lives; exp/same/new/trap/trans success, wrong transfer count, steps, transfer steps, updates=prototype/need/appearance, memory entries, cpu us/step):
+  prototypes        0.792 1.000 0.875 0.875 0.917 wrong 2.0  steps 200.0 tr 101.0 upd 12.0=4/8/0   mem 16.0 cpu 11.37
+  no_prototypes     0.792 1.000 0.875 0.875 0.875 wrong 3.0  steps 200.0 tr 102.5 upd  7.5=0/7.5/0 mem 11.5 cpu 10.78
+  appearance_memory 0.792 1.000 0.875 0.000 0.625 wrong 9.0  steps  99.0 tr  56.0 upd 30.0=4/9/17  mem 34.0 cpu 11.71
+  no_transfer       0.646 0.750 0.313 0.000 0.375 wrong 15.0 steps  48.0 tr  24.0 upd 28.0=0/0/28  mem 28.0 cpu  4.53
+  random_grouping   0.333 0.500 0.250 0.250 0.292 wrong 17.0 steps 210.0 tr 106.0 upd 13.0=4/9/0   mem 16.0 cpu 12.14
+  ceiling provided  1.000 1.000 1.000 1.000 1.000 wrong 0.0  steps  48.0 tr  24.0 upd  0.0=0/0/0   mem  1.0 cpu  1.36
+replays: 0 for all agents; timings measured on a shared host, not citable; per-seed rows are in the experiment doc.
