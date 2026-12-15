@@ -112,33 +112,41 @@ def _memory_swap(policy, x: np.ndarray, targets: np.ndarray) -> dict:
             "skipped": episodes - total}
 
 
-def _parity(weights: dict, delay: int, split: str, episodes: int) -> dict:
-    """Compare every tick of the NumPy path with PyTorch on the evaluated episodes."""
-    x, _ = data.batch(split, 0, episodes, delay, allow_test=split == "test")
+def _parity_batch(weights: dict, x: np.ndarray) -> tuple[dict, np.ndarray]:
+    """Compare every tick of the NumPy path with PyTorch on ``x``; returns fields and actions."""
     net = mem_model.from_weights(weights)
     with torch.no_grad():
         logits, torch_hidden, torch_memory = net(torch.from_numpy(x))
     logits, torch_hidden, torch_memory = (logits.numpy(), torch_hidden.numpy(),
                                           torch_memory.numpy())
     policy = memory.Policy(weights)
-    hidden, memory_state = policy.start(episodes)
+    hidden, memory_state = policy.start(x.shape[1])
     output_max = hidden_max = memory_max = 0.0
     disagreements = 0
+    actions = np.zeros(x.shape[1], dtype=np.int64)
     for tick in range(x.shape[0]):
         outputs, hidden, memory_state = policy.step(x[tick], hidden, memory_state)
         output_max = max(output_max, _max_abs(outputs, logits[tick]))
         hidden_max = max(hidden_max, _max_abs(hidden, torch_hidden[tick]))
         memory_max = max(memory_max, _max_abs(memory_state, torch_memory[tick]))
         if tick == x.shape[0] - 1:
-            disagreements = int((outputs.argmax(1) != logits[tick].argmax(1)).sum())
+            actions = outputs.argmax(1)
+            disagreements = int((actions != logits[tick].argmax(1)).sum())
+    return {"output_max_abs": output_max, "hidden_max_abs": hidden_max,
+            "memory_max_abs": memory_max, "disagreements": disagreements}, actions
+
+
+def _parity(weights: dict, delay: int, split: str, episodes: int) -> dict:
+    """Compare every tick of the NumPy path with PyTorch on the evaluated episodes."""
+    x, _ = data.batch(split, 0, episodes, delay, allow_test=split == "test")
+    fields, _ = _parity_batch(weights, x)
+    output_max, hidden_max, memory_max = (
+        fields["output_max_abs"], fields["hidden_max_abs"], fields["memory_max_abs"])
     return {
-        "variant": policy.variant,
+        "variant": memory.weights_variant(weights),
         "episodes": int(episodes),
         "decisions": int(episodes),
-        "disagreements": disagreements,
-        "output_max_abs": output_max,
-        "hidden_max_abs": hidden_max,
-        "memory_max_abs": memory_max,
+        **fields,
         "tolerance": TOLERANCE,
         "tolerance_exceeded": bool(
             max(output_max, hidden_max, memory_max) > TOLERANCE),
@@ -155,6 +163,7 @@ def _parser() -> argparse.ArgumentParser:
     parser.add_argument("--commit", default=UNKNOWN)
     parser.add_argument("--dirty", choices=("yes", "no", UNKNOWN), default=UNKNOWN)
     parser.add_argument("--image", default=UNKNOWN)
+    parser.add_argument("--test-block")
     parser.add_argument("--out", required=True, help="output JSON report")
     return parser
 
@@ -164,8 +173,12 @@ def _problem(args, directory) -> str | None:
         return "delay must be non-negative"
     if args.episodes < 1:
         return "episodes must be at least 1"
-    return guard.check_split(args.split, args.experiment, args.commit, args.image,
-                             args.dirty, directory)
+    problem = guard.check_split(args.split, args.experiment, args.commit, args.image,
+                                args.dirty, directory)
+    if problem is not None:
+        return problem
+    return guard.check_test_block(args.split, args.test_block, args.experiment, args.commit,
+                                  args.delay, args.episodes, 0)
 
 
 def main(argv: list[str] | None = None, experiments_dir=None) -> int:
