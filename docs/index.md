@@ -12,7 +12,7 @@
 | [results/few-shot-pilot.md](results/few-shot-pilot.md) | one-shot / few-shot screening results (not citable) |
 | [specs/practical-limits.md](specs/practical-limits.md) | practical usefulness: targets, budgets and verdicts per ability |
 | [specs/skill-acquisition.md](specs/skill-acquisition.md) | faster acquisition of complex skills before the world |
-| [specs/research-priorities.md](specs/research-priorities.md) | proposed priorities by information value (M1.5 and M2-0 proposal) |
+| [specs/research-priorities.md](specs/research-priorities.md) | proposed priorities by information value (M1.5 measurable completion criteria, observation value conditions, M2-0 proposal) |
 | [specs/few-shot-pilot.md](specs/few-shot-pilot.md) | proposed one-shot / few-shot learning pilot |
 | [tasks/lab-001.md](tasks/lab-001.md) | the first implementation task |
 | [architecture/overview.md](architecture/overview.md) | target boundaries and invariants |
