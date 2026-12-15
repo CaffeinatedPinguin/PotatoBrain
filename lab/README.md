@@ -232,6 +232,7 @@ per-seed rows separately for experiences, replays, updates/shared updates, memor
 solve/act CPU, plan nodes/tick, max nodes/tick, fresh per-arm process peak RSS and marked
 oracle ceiling; results are in
 [screening-sf-integration.md](../docs/experiments/screening-sf-integration.md).
+`lab.skill_sf_dynamic` extends that SF pilot with a hidden mid-episode change of need priorities (`need0` to `need1`) at a seeded random tick near the middle (`--change-jitter`, default 20 ticks) and records the hidden `change_tick` per row. Resident arms see only the observable need features and scalar per-tick reward, never a change tick or flag: `PriorityTracker` keeps the provided initial weight and infers a new weight only from reward on single-need-alive ticks. Arms: `sf_dynamic` (one frozen successor solve, GPI revaluation on detected change, 0 new experiences/learning updates), `replan` (from-scratch scalar DP on change), `ignore` (constant old GPI policy), `plan` (current weight-independent N1 strategy from `skill_needs`), `value_scratch` (Q-learning from scratch per weight, initial and post-change transitions counted) and marked privileged `oracle` (true-rule constrained DP with the known schedule). It reports `reaction_steps`/`reacted`, `preferred_share_after`, `success_after`/`score`, separate practice/initial/new experiences, `replays`, learning updates (including `post_change_learning_updates`), successor/revalue/replan cells, memory cells, CPU fields, per-arm process peak RSS (separate worker process per arm by default; `--no-isolate-rss` for in-process tests), sensitivity by change phase and calibration gaps (`test` is refused). Results: [screening-sf-dynamic.md](../docs/experiments/screening-sf-dynamic.md).
 
 `lab.skill_analogy` screens transfer to a renamed B. U2a adds `--sources`, `--replaced`, `certain`
 and `find_partial_renaming`/`PartialTransferAgent` (the rest is learned from B): results in
@@ -302,6 +303,11 @@ Situation loss, recovery from `old_post_situation`, net loss, interference, arch
 scratch guard (`< 0.8` inconclusive), CPU and per-seed rows are reported; `test` is refused. The
 `val` pilot results (all arms tied, no recovery) are in
 [screening-consolidation.md](../docs/experiments/screening-consolidation.md).
+The p23b repeat adds `--capacities 160,256` (no eviction in the 160-entry stream), one shared lived
+pool per world/seed/situation, per-run `needed_facts`/removed/available/replayed counters, and
+`--orders fixed,shuffled,reversed` for equal-budget arms; the new `val` results and manifest are in
+the same document and
+[consolidation2-val-manifest.txt](../docs/results/skill/consolidation2-val-manifest.txt).
 
 ## Belief-currency pilot (p20)
 `lab.skill_belief` runs a noisy two-phase stream over 32 practice pairs on `val` (`steady`: A -> A;
