@@ -148,3 +148,172 @@ What the run shows:
 | 4-5 | Ceiling/floor: `ours_rl`, `simple_tabular`, `scripted_ceiling` at 1.0, `stream_x` at 0.0-0.264 (spanning below and near the ~0.25 floor). Matched episodes/ticks/seeds and no tuning; replays 0; updates, train CPU/wall (eval excluded), update cost, params, traces and per-worker RSS reported per seed. Wall/CPU timings are not citable (single run under parallel jobs). Final `ours_rl` - `stream_x` gap 0.736 >= 0.2; `stream_x` vs floor and any comparison among 1.0 arms are inconclusive by the < 0.2 rule. |
 | 6-7 | Generalization: held-out delay 15 only, one E2 family, 3 model seeds; per-seed rows, curves and spread reported; all rows completed 3200 episodes with no recorded timeout/failure. Uncertainty: 3 seeds, one run, timings not citable; no new task family or delay-transfer claim. |
 | 8-9 | No lifelong residents; per-worker peak RSS includes the PyTorch baseline (229264-337824 KiB (per-row min and max over all 12 rows)) and `stream_x` holds 2725 eligibility-trace entries. Observed training cost was much higher for per-transition updates than 50 batch updates (timings not citable). Next smallest discriminating test: first a delay-0/5 sanity check of the Stream-X adaptation (trace/hyperparameters) to separate adaptation failure from delay-15 difficulty, then a separate validation of online recurrent GRU gradients on a memory task; do not transfer this feedforward result to GRU/POMDP. |
+
+## p18b follow-up (`val`, not citable): reference conformance, credit assignment and 2x2 architecture/update separation
+
+New experiment in the same file and module; old pilot rows, thresholds and commands above are unchanged.
+Reference sources were read only for comparison (repo `mohmdelsayed/streaming-drl`, pinned at commit
+`407dca7a8b584c1c20bc649053557f66e270b1e6` — branch `2024`, the revision behind the raw `main` files
+`stream_ac_discrete.py`, `optim.py`, `sparse_init.py`, `normalization_wrappers.py`; and
+<https://arxiv.org/abs/2410.14606>; accessed 2026-12-15) and are not vendored or added as a dependency.
+`training/tests/test_stream_x.py::StreamReferenceTest` checks the same fixed weights and transition sequence
+against the reference update/ObGD code after every nonterminal transition and records the initialisation difference. Documented differences:
+(a) `_sparse_init` caps zeros at `fan_in - 1`, while the reference `sparse_init` does not; with the pilot's
+6 inputs `ceil(0.9*6)=6` would zero every first-layer row, so one input weight per row stays nonzero (identical
+for all other fan-ins); (b) running observation/reward normalisation wrappers are omitted (inputs one-hot,
+rewards 0/1); (c) private `torch.Generator` per agent instead of the global torch RNG (same per-seed stream);
+(d) optional `overshooting_info` diagnostic omitted; `update_params` has default `entropy_coeff=0.01`;
+(e) parameter names `actor`/`critic` vs `policy_net`/`value_net`. ObGD update, eligibility trace decay/reset,
+TD delta, entropy sign and actor/critic gradients match the reference on the fixed example.
+
+New command (separate manifest `docs/results/stream-x2-val-manifest.txt`, raw row JSON in git-ignored
+`lab/runs/stream-x2-val.json`, full stdout log in `lab/runs/gate_out.txt`):
+`python -m training.stream_x --suite x2 --split val --task e2 --budget-steps 51200 --eval-every 64 --val-episodes 512 --seeds 0 1 2 --threads 1 --jobs 4`
+
+Arms (same 51200-tick interaction budget per seed per arm, same val train/eval index split, fresh worker
+process per row; the smallest set answering Q2/Q3, baseline cells reused from the pilot above):
+- credit assignment: `stream_x` (FF hidden 32 + layer norm, sparse 0.9, ObGD) with `lamda` in {0.0, 0.95}
+  at delay 15, plus `lamda=0.8` at delay 5; delay 15 baseline `lamda=0.8` is the pilot `stream_x` row above
+  (same seed/episode/val indices, 3200 episodes/51200 ticks). Delay 15 uses 3200 episodes (51200 ticks),
+  delay 5 uses 8533 episodes (51198 ticks, floor of the same tick budget). Lambda 0 removes trace carry-over;
+  lambda 0.95 keeps it longer.
+- 2x2 architecture x update at delay 15: architecture = FF hidden 32 + layer norm (sparse init) or GRU-64
+  (`rl.make_net`); update = our batch Adam actor-critic (batch 64, `rl.returns`/policy+value+entropy objective,
+  lr 0.01, value coefficient 0.5) or ObGD per-transition. Cells: `ff_adam` (FF+Adam batch; new),
+  `stream_x_l0.8_d15` (FF+ObGD; pilot row above), `ours_rl` (GRU+Adam batch; rerun here and pilot above),
+  `gru_obgd` (GRU+ObGD per transition; new). `gru_obgd` is an **adaptation**, not a pure update factor: the
+  shared GRU trunk uses one ObGD optimizer kappa 2.0 (not separate policy/value optimizers kappa 3.0/2.0), the
+  combined loss is `log_prob + entropy - v_s` (its value term gradient equals the batch squared-value term with
+  coefficient 0.5 because `d[0.5(V-G)^2]/dV = V-G = -delta`), hidden state is carried per tick and detached
+  and reset on done. Therefore `ours_rl` vs `gru_obgd` is not interpreted as isolating architecture vs update.
+- controls: `simple_tabular` and marked non-privileged `scripted_ceiling` at delay 15, 3200 episodes, same
+  seeds; `test`/`train` splits are refused by the CLI.
+
+### Research validity (before)
+
+| # | Answer |
+|---|---|
+| 0 | Value: tells whether the pilot's slow Stream-X learning is tied to trace decay / delayed credit (lambda and delay), and whether it comes from the FF architecture or the ObGD/per-transition update (2x2 with FF/GRU and batch Adam/ObGD per transition; `gru_obgd` is an adaptation with shared trunk/one kappa-2 optimizer/combined loss so architecture-vs-update is bounded); plus a fixed-transition parity check against the authors' code. Worth one small screen at the registered budget; no broad tuning. |
+| 1 | Claim: supports only this E2 `val` setup with the listed configs and one run per seed; not a general verdict on Stream-AC, online recurrent training or other tasks; a difference < 0.2 is inconclusive. |
+| 2 | Shortcuts/leakage: agents see observations and rewards only, no hidden target/oracle; `val` train/eval indices disjoint; CLI rejects `test`/`train`; `scripted_ceiling` is marked scripted and non-privileged; E2 has a trivial reactive solution, so 1.0 is a ceiling not evidence of credit assignment. |
+| 3 | Controls: strong simple `simple_tabular` (credited tick-0 pair, no neural net) and marked `scripted_ceiling`, plus the 2x2 cells sharing architecture or update, and lambda=0 ablation; not only random. |
+| 4 | Difficulty: E2 delay 5/15 is saturated by GRU+Adam, tabular and scripted controls, so final 1.0 cannot separate them; discriminating measures are learning curves, crossing time, final reward below 1.0, per-seed spread and whether lambda/delay or architecture/update moves `stream_x` off the floor. Ceiling/floor results are reported as inconclusive. |
+| 5 | Fair comparison: same seeds 0-2, same interaction budget (~51200 env ticks per seed per arm), same `val` evaluation 512 episodes, no tuning; experiences, updates, replays, params, trace entries, train CPU/wall (eval excluded), eval CPU/wall and update/action cost reported per seed; peak RSS is recorded but inherits the gate-parent floor (not arm-comparable); timings under parallel jobs are not citable. `gru_obgd` differs from the reference in shared trunk/one optimizer kappa 2.0/combined loss, so its comparison with `ours_rl` is not a pure update-factor test. |
+| 6 | Generalization: held-out E2 delay 15 and delay 5 with new val indices, same 3 model seeds; no new task family. |
+| 7 | Outcomes and uncertainty: per-seed rows, curves every 64 episodes, spread and per-row cost; differences < 0.2 inconclusive; 3 seeds and one run; no timeouts expected but any failure reported. |
+| 8 | Lifelong/cost: no lifelong residents; per-transition arms use eligibility traces (2725 FF / 14149 GRU entries) and batch arms use Adam; measured peak RSS includes the PyTorch baseline and inherits the gate-parent floor (arm differences below it are not visible). |
+| 9 | Next: if delay 5 learns where delay 15 fails, the smallest discriminating follow-up is a matched longer-lambda/trace test at delay 15; if FF+Adam vs GRU+Adam separates, test the matching architecture/update on a hidden-credit task (E2b) without raising budget; otherwise stop and do not tune on `test`. |
+
+### Results on `val` (x2 run, 2026-12-15)
+
+All numbers below are extracted from the 24 row JSON objects emitted by the completed x2 run (3 seeds;
+raw row JSON saved in git-ignored `lab/runs/stream-x2-val.json`, full stdout in `lab/runs/gate_out.txt`).
+Wall/CPU timings were measured with 4 workers sharing the host inside one full-gate run and are **not
+citable**; `peak RSS KiB` is 461572 on every row because workers inherit the gate test process's
+`ru_maxrss` floor, so arm-specific memory is masked and not comparable (reported as a limitation).
+Experiences, updates, replays, parameters and trace entries are exact; `difference < 0.2` is inconclusive.
+
+Per-seed rows (`update us` = wall per update call; train CPU/wall exclude `val` evaluation):
+
+| agent | seed | final val | episodes | env steps | replays | updates | update us | train CPU s | train wall s | eval CPU s | params | trace entries | peak RSS KiB |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| stream_x_l0_d15 | 0 | 0.250 | 3200 | 51200 | 0 | 51200 | 1986.515 | 116.910 | 116.914 | 0.326 | 2725 | 2725 | 461572 |
+| stream_x_l0_d15 | 1 | 0.514 | 3200 | 51200 | 0 | 51200 | 1956.302 | 115.115 | 115.118 | 0.325 | 2725 | 2725 | 461572 |
+| stream_x_l0_d15 | 2 | 0.264 | 3200 | 51200 | 0 | 51200 | 1954.590 | 115.073 | 115.079 | 0.327 | 2725 | 2725 | 461572 |
+| stream_x_l0.95_d15 | 0 | 0.736 | 3200 | 51200 | 0 | 51200 | 1975.675 | 116.294 | 116.297 | 0.325 | 2725 | 2725 | 461572 |
+| stream_x_l0.95_d15 | 1 | 0.498 | 3200 | 51200 | 0 | 51200 | 1959.581 | 115.529 | 115.532 | 0.325 | 2725 | 2725 | 461572 |
+| stream_x_l0.95_d15 | 2 | 1.000 | 3200 | 51200 | 0 | 51200 | 1949.301 | 114.782 | 114.785 | 0.325 | 2725 | 2725 | 461572 |
+| stream_x_l0.8_d5 | 0 | 1.000 | 8533 | 51198 | 0 | 51198 | 1955.565 | 115.617 | 115.621 | 0.358 | 2725 | 2725 | 461572 |
+| stream_x_l0.8_d5 | 1 | 1.000 | 8533 | 51198 | 0 | 51198 | 1988.339 | 117.568 | 117.571 | 0.358 | 2725 | 2725 | 461572 |
+| stream_x_l0.8_d5 | 2 | 1.000 | 8533 | 51198 | 0 | 51198 | 1961.915 | 115.968 | 115.971 | 0.357 | 2725 | 2725 | 461572 |
+| ff_adam | 0 | 1.000 | 3200 | 51200 | 0 | 50 | 5077.570 | 0.479 | 0.479 | 0.352 | 2725 | 0 | 461572 |
+| ff_adam | 1 | 1.000 | 3200 | 51200 | 0 | 50 | 5063.297 | 0.477 | 0.477 | 0.325 | 2725 | 0 | 461572 |
+| ff_adam | 2 | 1.000 | 3200 | 51200 | 0 | 50 | 5092.325 | 0.478 | 0.478 | 0.322 | 2725 | 0 | 461572 |
+| gru_obgd | 0 | 0.234 | 3200 | 51200 | 0 | 51200 | 1283.388 | 93.569 | 93.572 | 1.322 | 14149 | 14149 | 461572 |
+| gru_obgd | 1 | 0.000 | 3200 | 51200 | 0 | 51200 | 1258.053 | 92.076 | 92.078 | 1.328 | 14149 | 14149 | 461572 |
+| gru_obgd | 2 | 0.252 | 3200 | 51200 | 0 | 51200 | 1266.352 | 92.785 | 92.788 | 1.329 | 14149 | 14149 | 461572 |
+| ours_rl | 0 | 1.000 | 3200 | 51200 | 0 | 50 | 13408.504 | 1.174 | 1.175 | 1.330 | 14149 | 0 | 461572 |
+| ours_rl | 1 | 1.000 | 3200 | 51200 | 0 | 50 | 13202.243 | 1.156 | 1.156 | 1.312 | 14149 | 0 | 461572 |
+| ours_rl | 2 | 1.000 | 3200 | 51200 | 0 | 50 | 13196.484 | 1.156 | 1.156 | 1.317 | 14149 | 0 | 461572 |
+| simple_tabular | 0 | 1.000 | 3200 | 51200 | 0 | 3200 | 6.475 | 0.783 | 0.783 | 0.087 | 16 | 0 | 461572 |
+| simple_tabular | 1 | 1.000 | 3200 | 51200 | 0 | 3200 | 6.571 | 0.785 | 0.785 | 0.087 | 16 | 0 | 461572 |
+| simple_tabular | 2 | 1.000 | 3200 | 51200 | 0 | 3200 | 6.600 | 0.789 | 0.789 | 0.092 | 16 | 0 | 461572 |
+| scripted_ceiling | 0 | 1.000 | 3200 | 51200 | 0 | 0 | 0.000 | 0.472 | 0.472 | 0.062 | 0 | 0 | 461572 |
+| scripted_ceiling | 1 | 1.000 | 3200 | 51200 | 0 | 0 | 0.000 | 0.475 | 0.475 | 0.062 | 0 | 0 | 461572 |
+| scripted_ceiling | 2 | 1.000 | 3200 | 51200 | 0 | 0 | 0.000 | 0.476 | 0.476 | 0.062 | 0 | 0 | 461572 |
+
+Medians and spread over seeds (timings not citable; `action us/step` median):
+
+| agent | final val median (min-max) | spread | episodes | env steps | updates | train CPU s | update us | action us/step | params | trace entries |
+|---|---|---|---|---|---|---|---|---|---|---|
+| stream_x_l0_d15 | 0.264 (0.250-0.514) | 0.264 | 3200 | 51200 | 51200 | 115.115 | 1956.302 | 263.922 | 2725 | 2725 |
+| stream_x_l0.95_d15 | 0.736 (0.498-1.000) | 0.502 | 3200 | 51200 | 51200 | 115.529 | 1959.581 | 266.734 | 2725 | 2725 |
+| stream_x_l0.8_d5 | 1.000 (1.000-1.000) | 0.000 | 8533 | 51198 | 51198 | 115.968 | 1961.915 | 266.609 | 2725 | 2725 |
+| ff_adam | 1.000 (1.000-1.000) | 0.000 | 3200 | 51200 | 50 | 0.478 | 5077.570 | 1.043 | 2725 | 0 |
+| gru_obgd | 0.234 (0.000-0.252) | 0.252 | 3200 | 51200 | 51200 | 92.785 | 1266.352 | 515.585 | 14149 | 14149 |
+| ours_rl | 1.000 (1.000-1.000) | 0.000 | 3200 | 51200 | 50 | 1.156 | 13202.243 | 6.335 | 14149 | 0 |
+| simple_tabular | 1.000 (1.000-1.000) | 0.000 | 3200 | 51200 | 3200 | 0.785 | 6.571 | 9.341 | 16 | 0 |
+| scripted_ceiling | 1.000 (1.000-1.000) | 0.000 | 3200 | 51200 | 0 | 0.475 | 0.000 | 3.913 | 0 | 0 |
+
+`gru_obgd` now reports action and update phases separately (action includes per-tick forward/sampling,
+update includes backward and the ObGD step); `stream_x` also splits action/update phases.
+
+Learning curves (`val` reward at selected 64-episode milestones; delay-5 rows continue to episode 8533,
+final 1.000 on all seeds; `simple_tabular`/`scripted_ceiling` have no curve, final 1.000 on all seeds):
+
+| agent | seed | 0 | 64 | 128 | 256 | 512 | 1024 | 2048 | 3200 |
+|---|---|---|---|---|---|---|---|---|---|
+| stream_x_l0_d15 | 0 | 0.250 | 0.484 | 0.250 | 0.514 | 0.250 | 0.250 | 0.250 | 0.250 |
+| stream_x_l0_d15 | 1 | 0.264 | 0.514 | 0.250 | 0.250 | 0.484 | 0.250 | 0.250 | 0.514 |
+| stream_x_l0_d15 | 2 | 0.000 | 0.498 | 0.234 | 0.234 | 0.234 | 0.252 | 0.252 | 0.264 |
+| stream_x_l0.95_d15 | 0 | 0.250 | 0.502 | 0.502 | 0.252 | 0.252 | 0.502 | 0.736 | 0.736 |
+| stream_x_l0.95_d15 | 1 | 0.264 | 0.514 | 0.250 | 0.514 | 0.252 | 0.252 | 0.264 | 0.498 |
+| stream_x_l0.95_d15 | 2 | 0.000 | 0.516 | 0.264 | 0.766 | 0.750 | 0.750 | 1.000 | 1.000 |
+| stream_x_l0.8_d5 | 0 | 0.250 | 0.502 | 0.252 | 0.486 | 0.252 | 0.486 | 1.000 | 1.000 |
+| stream_x_l0.8_d5 | 1 | 0.264 | 0.264 | 0.264 | 0.252 | 0.502 | 0.502 | 0.766 | 1.000 |
+| stream_x_l0.8_d5 | 2 | 0.000 | 0.514 | 0.514 | 0.766 | 0.766 | 0.766 | 1.000 | 1.000 |
+| ff_adam | 0 | 0.250 | 0.486 | 0.252 | 0.486 | 0.252 | 1.000 | 1.000 | 1.000 |
+| ff_adam | 1 | 0.264 | 0.502 | 0.484 | 0.484 | 0.484 | 0.736 | 0.736 | 1.000 |
+| ff_adam | 2 | 0.000 | 0.252 | 0.252 | 0.252 | 0.252 | 0.766 | 1.000 | 1.000 |
+| gru_obgd | 0 | 0.252 | 0.252 | 0.252 | 0.252 | 0.252 | 0.252 | 0.252 | 0.234 |
+| gru_obgd | 1 | 0.000 | 0.250 | 0.250 | 0.250 | 0.250 | 0.250 | 0.234 | 0.000 |
+| gru_obgd | 2 | 0.250 | 0.250 | 0.250 | 0.250 | 0.250 | 0.000 | 0.234 | 0.252 |
+| ours_rl | 0 | 0.252 | 0.000 | 0.252 | 0.252 | 0.252 | 0.252 | 0.502 | 1.000 |
+| ours_rl | 1 | 0.000 | 0.000 | 0.250 | 0.250 | 0.484 | 0.252 | 0.252 | 1.000 |
+| ours_rl | 2 | 0.250 | 0.250 | 0.250 | 0.252 | 0.252 | 0.252 | 1.000 | 1.000 |
+
+What the run shows:
+- Q1 (conformance): fixed-transition parity with the pinned reference updates/traces holds for
+  lambda 0/0.8/0.95; the only behavioural code difference is the documented `sparse_init` fan-in-1 cap,
+  plus omitted normalisation wrappers, private RNG generator, omitted overshooting diagnostic and names.
+- Q2 (credit assignment): at delay 15 the pilot `stream_x` (lambda 0.8) median is 0.264, lambda 0 median
+  0.264 (gap 0.000 < 0.2, inconclusive vs lambda 0.8) and lambda 0.95 median 0.736 (gap 0.472 >= 0.2;
+  one seed reaches 1.0). At delay 5 with lambda 0.8, `stream_x` reaches 1.0 on all three seeds (first 1.0
+  at episodes 1408/2112/1344; median gap vs delay-15 pilot 0.736 >= 0.2). This supports that slow Stream-X
+  learning on E2 delay 15 is largely a credit-assignment / trace-decay limit rather than lack of
+  interaction budget: longer traces and shorter delay both move it off the floor, while lambda 0 does not.
+- Q3 (2x2): FF+Adam batch `ff_adam` 1.000 on all seeds vs FF+ObGD pilot `stream_x` 0.264 median
+  (gap 0.736 >= 0.2); GRU+Adam `ours_rl` 1.000 vs `gru_obgd` 0.234 median (gap 0.766 >= 0.2), but the
+  latter cell is a confounded adaptation (shared trunk, one ObGD optimizer kappa 2.0, combined loss,
+  detached hidden state), so it does not isolate architecture vs update. Under Adam, FF vs GRU both sit
+  at 1.000 (gap 0 < 0.2, inconclusive; ceiling); under ObGD, FF lambda 0.8 vs GRU `gru_obgd` gap 0.030
+  < 0.2 (inconclusive; both near the ~0.25 floor). Architecture is therefore not separated on this
+  saturated/floor task; the strong, consistent signal is that the per-transition ObGD update fails far
+  below batched Adam on this task while longer eligibility traces/less delay rescue FF Stream-X.
+- Cost (observed, not citable): per-transition updates are ~40-100x more train CPU than 50 batch Adam
+  updates at matched ~51200 ticks (`stream_x` ~115 s, `gru_obgd` ~93 s vs `ours_rl` ~1.16 s and `ff_adam`
+  ~0.48 s); `gru_obgd` update/action split is ~1266/516 us per tick; replays 0 in every row.
+- Limits: one run, 3 model seeds, timings under parallel load not citable; peak RSS is the gate-parent
+  floor 461572 KiB on all rows (not arm-comparable); `gru_obgd` confound above; E2 is saturated for
+  tabular/scripted/Adam arms and near floor for ObGD arms, so comparisons among 1.0 arms or below-floor
+  arms are inconclusive. No oracle, no `test` split, no tuning on `test`.
+
+### Research validity (after)
+
+| # | Answer |
+|---|---|
+| 0-1 | Shows for this E2 `val` setup at ~51200 ticks and 3 seeds that FF Stream-X's delay-15 failure is credit-assignment/trace related (lambda 0.95 and delay 5 help; median gaps >= 0.2) and that per-transition ObGD is far worse than batch Adam at matched budget; does not establish a general Stream-AC/GRU or other-task verdict, and `gru_obgd` is an adaptation with shared trunk/one kappa-2 optimizer/combined loss. |
+| 2-3 | No oracle/leakage; scripted `scripted_ceiling` is marked scripted and non-privileged; `simple_tabular` and `scripted_ceiling` both 1.0 confirm the ceiling; CLI refuses `test`/`train`; strong controls included. |
+| 4-5 | Ceiling/floor: E2 delay 5 and 15 is saturated by tabular/scripted/Adam arms (1.0) and near floor for ObGD arms (0.234-0.514 at delay 15); final reward separates the update-method gap (>=0.2) but cannot rank architectures at the ceiling/floor. Matched ~51200 env ticks, seeds, val split and no tuning; per-seed rows report episodes/ticks/updates/replays/CPU/RSS/params/traces; timings and RSS floor not citable. Differences < 0.2 (lambda 0 vs 0.8; architecture pairs at same update) are reported inconclusive. |
+| 6-7 | Generalization: held-out E2 delays 5/15 with new val indices and 3 model seeds, one run; per-seed rows, curves, spread and failures (none/timeouts none) reported. 3 seeds and one run limit uncertainty. |
+| 8-9 | No lifelong residents; per-transition arms hold 2725 (FF) / 14149 (GRU) trace entries and cost ~80-100x train CPU of 50 batch updates (observed, not citable). Next smallest test suggested by the results: evaluate the `gru_obgd` adaptation with matched policy/value kappa and separate traces on a non-saturated hidden-credit task (E2b) and re-check FF lambda 0.78-0.95 across more seeds; do not tune on `test`. |

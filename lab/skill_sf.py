@@ -12,9 +12,10 @@ import argparse, json, random, sys, time
 from pathlib import Path
 from statistics import median
 from lab.env import SPLITS
-from lab.skill import BITS, OPS, Item, World, world
+from lab.skill import BITS, OPS, Item, Rule, World, items, world
 from lab.skill_model import FeatureModelAgent
-from lab.skill_needs import MAX_LEVEL, PRACTICE, TICKS, PlanCache, needs_task, select_need
+from lab.skill_needs import (MAX_LEVEL, PRACTICE, TICKS, PlanCache, needs_task, refill_plan,
+                             select_need)
 from lab.skill_tasks import practice
 
 GAMMA, FEATURES, PILOT_MAX_LEVEL = 0.95, 3, 3
@@ -30,6 +31,14 @@ STRATEGIES = CURRENT + ("value_scratch", "sf_plan", "sf_greedy", "sf_gpi", "orac
 SHIFTED = ("sf_stale", "sf_tables_stale")
 METRICS = ("score", "alive", "experiences", "total_interactions", "replays", "updates",
            "shared_updates", "memory_cells", "solve_cpu_us", "act_cpu_us", "shared_cpu_us")
+SF2_WEIGHTS = (("alive", (1.0, 0.0, 0.0)),
+               ("bias0", (0.5, 4.0, 1.0)), ("bias1", (0.5, 1.0, 4.0)))
+SF2_TRANSFER_WEIGHTS = ("bias0", "bias1")
+SF2_SANITY_WEIGHTS = ("alive",)
+SF2_STRATEGIES = CURRENT + ("need0", "need1", "weighted_plan", "value_scratch",
+                            "sf_plan", "sf_greedy", "sf_gpi", "oracle")
+SF2_STALE = ("sf_stale", "sf_tables_stale")
+SF2_METRICS = METRICS + ("model_cpu_us", "peak_rss_kib")
 
 
 
@@ -208,7 +217,7 @@ def q_learning(env, task, cache, weights, training_seed, ticks=TICKS,
 
 
 def rollout(env, task, cache, weights=(1.0, 0.0, 0.0), strategy=None, action_map=None,
-            layers=None, seed=0, ticks=TICKS, max_level=MAX_LEVEL):
+            layers=None, seed=0, ticks=TICKS, max_level=MAX_LEVEL, return_components=False):
     """Execute a need policy in the real world; returns weighted score and alive share."""
     count, level2 = max_level + 1, (max_level + 1) ** 2
     item, code = task.start, _code(task.start)
@@ -226,7 +235,10 @@ def rollout(env, task, cache, weights=(1.0, 0.0, 0.0), strategy=None, action_map
             target = layers[remaining - 1][state]
         else:
             lengths = [None if (p := cache.path(item, i)) is None else len(p) for i in range(2)]
-            target = select_need(strategy, [d0, d1], lengths, rng, turn)
+            if strategy == "weighted_plan":
+                target = weighted_plan_target([d0, d1], lengths, weights)
+            else:
+                target = select_need(strategy, [d0, d1], lengths, rng, turn)
         path = cache.path(item, target)
         if path:
             op = path[0]
@@ -242,7 +254,10 @@ def rollout(env, task, cache, weights=(1.0, 0.0, 0.0), strategy=None, action_map
         item, code = new_item, ncode
     w0, w1, w2 = weights
     total = (w0 * sums[0] + w1 * sums[1] + w2 * sums[2]) / (ticks * sum(weights))
-    return {"score": total, "alive": sums[0] / ticks}
+    out = {"score": total, "alive": sums[0] / ticks}
+    if return_components:
+        out["components"] = [value / ticks for value in sums]
+    return out
 
 
 def _metrics(name, states, ticks, phase_exp, prior_exp, times, bases, stale=None):
@@ -382,29 +397,273 @@ def evaluate(split, worlds, rollout_seeds=(0, 1, 2), practice_pairs=PRACTICE, ti
             "summary": summary, "calibration": calibration}
 
 
-def summarize(rows, rollout_seeds):
+def changed_world(base, task):
+    """A genuinely different consequence structure on the same items and operations.
+
+    Every operation keeps its operation index but gets a new target bit (cyclic shift +1,
+    with the condition moved off the target when it would touch it): the same operation now
+    changes a different observable bit under a different condition.  A shift whose two task
+    needs are still refillable from the task start is chosen; the operation labels are not
+    merely permuted.
+    """
+    for shift in range(1, BITS):
+        rules = []
+        for rule in base.rules:
+            target = (rule.target + shift) % BITS
+            condition = rule.condition
+            if condition == target:
+                condition = (condition + 1) % BITS
+                if condition == target:
+                    condition = (condition + 1) % BITS
+            rules.append(Rule(condition, rule.value, target))
+        env = World(tuple(rules))
+        if all(refill_plan(env.apply, task.start, bit)[0] is not None
+               for bit in task.bits):
+            return env
+    raise ValueError("changed world has no refillable task needs")
+
+
+def _peak_rss_kib():
+    """Process high-water RSS in KiB (single-process limit, not isolated per arm)."""
+    try:
+        import resource
+    except ImportError:  # pragma: no cover - Windows-only fallback
+        return 0
+    value = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss
+    if sys.platform == "darwin":
+        value //= 1024
+    return int(value)
+
+
+def weighted_plan_target(levels, lengths, weights):
+    """Simple weight-aware deadline rule: choose smallest slack/need_weight."""
+    need_weights = (weights[1], weights[2])
+    if lengths[0] is None or lengths[1] is None:
+        if need_weights[0] <= 0 and need_weights[1] <= 0:
+            return 0 if levels[0] <= levels[1] else 1
+        return min(range(2), key=lambda i: (
+            levels[i] / need_weights[i] if need_weights[i] > 0 else float("inf"),
+            levels[i], i))
+    if need_weights[0] <= 0 and need_weights[1] <= 0:
+        return select_need("plan", levels, lengths, None, 0)
+    slack = [level - length for level, length in zip(levels, lengths)]
+    return min(range(2), key=lambda i: (
+        slack[i] / need_weights[i] if need_weights[i] > 0 else float("inf"),
+        slack[i], levels[i], i))
+
+
+def _metrics2(name, states, ticks, phase_exp, prior_exp, times, bases, stale=None,
+              model_cpu_us=0.0):
+    """Per-phase experience, update, memory and CPU fields for one SF2 arm.
+
+    ``shared_updates``/``shared_cpu_us``/the base-solve part of ``memory_cells`` count
+    base successor solves performed in THIS phase; stale arms reuse earlier tables and
+    therefore have zero new shared solve cost. ``memory_cells`` still counts the new
+    action-policy cells written in this phase. ``total_interactions`` is cumulative
+    (prior standard observations plus this phase).
+    """
+    total = prior_exp + phase_exp
+    if name.startswith("sf_"):
+        reused = stale in ("model", "tables")
+        phase_bases = () if reused else bases
+        common = {"experiences": 0 if stale == "model" else phase_exp,
+                  "total_interactions": prior_exp if stale == "model" else total,
+                  "updates": states,
+                  "shared_updates": len(phase_bases) * states * FEATURES,
+                  "memory_cells": len(phase_bases) * states * FEATURES + states,
+                  "shared_cpu_us": sum(times[b] for b in phase_bases) * 1e6,
+                  "model_cpu_us": 0.0 if stale == "model" else model_cpu_us}
+        return common
+    if name == "value_scratch":
+        steps = TD_EPISODES * ticks
+        return {"experiences": phase_exp + steps, "total_interactions": total + steps,
+                "updates": steps, "shared_updates": 0, "memory_cells": 2 * states,
+                "shared_cpu_us": 0.0, "model_cpu_us": model_cpu_us}
+    if name == "oracle":
+        return {"experiences": 0, "total_interactions": 0, "updates": ticks * states,
+                "shared_updates": 0, "memory_cells": ticks * states, "shared_cpu_us": 0.0,
+                "model_cpu_us": 0.0}
+    return {"experiences": phase_exp, "total_interactions": total, "updates": 0,
+            "shared_updates": 0, "memory_cells": 0, "shared_cpu_us": 0.0,
+            "model_cpu_us": model_cpu_us}
+
+
+def evaluate_sf2(split, worlds, rollout_seeds=(0, 1, 2), practice_pairs=PRACTICE,
+                 ticks=TICKS, max_level=PILOT_MAX_LEVEL, return_components=False):
+    """SF2: real changed consequence structure, changed need weights, stale controls, cost."""
+    _check(split)
+    if worlds < 1 or ticks < 1 or practice_pairs < 0 or max_level < 1:
+        raise ValueError("need positive worlds/ticks/level and non-negative practice")
+    rollout_seeds = tuple(rollout_seeds)
+    if not rollout_seeds or any(not isinstance(seed, int) for seed in rollout_seeds):
+        raise ValueError("rollout_seeds must be a non-empty list of integers")
+    for _, weights in SF2_WEIGHTS:
+        if len(weights) != FEATURES or any(v < 0 for v in weights) or sum(weights) <= 0:
+            raise ValueError("weights must be non-negative with a positive sum")
+    started, rows, model_cpu = time.process_time(), [], 0.0
+    checks = {"prediction_pairs": 0, "standard_learned_mismatches": 0,
+              "changed_stale_mismatches": 0, "changed_adapted_mismatches": 0}
+    for index in range(worlds):
+        env_a, task = world(split, index), needs_task(split, index)
+        env_b = changed_world(env_a, task)
+        stream = practice(split, index, practice_pairs)
+        fits = {}
+        for label, env in (("standard", env_a), ("changed", env_b)):
+            t0 = time.process_time()
+            model = FeatureModelAgent(0)
+            for item, op in stream:
+                model.observe(item, op, env.apply(item, op))
+            model.prepare()
+            fits[label] = (model, time.process_time() - t0)
+            model_cpu += fits[label][1]
+        old_model, new_model = fits["standard"][0], fits["changed"][0]
+        for item in items():
+            for op in range(OPS):
+                old_prediction = old_model.predict(item, op)
+                new_prediction = new_model.predict(item, op)
+                checks["prediction_pairs"] += 1
+                checks["standard_learned_mismatches"] += old_prediction != env_a.apply(item, op)
+                checks["changed_stale_mismatches"] += old_prediction != env_b.apply(item, op)
+                checks["changed_adapted_mismatches"] += new_prediction != env_b.apply(item, op)
+        stale = None
+        for dynamics, env, label, prior_exp, shifted in (
+                ("standard", env_a, "standard", 0, False),
+                ("changed", env_b, "changed", practice_pairs, True)):
+            model, fit_cpu = fits[label]
+            fit_us = fit_cpu * 1e6
+            item_next, cache = model_transitions(model.predict, task)
+            nexts, features = state_tables(item_next, task, max_level)
+            acts = base_actions(nexts, cache, max_level)
+            table, psi_times = successors(nexts, acts, features)
+            true_next, true_cache = model_transitions(env.apply, task)
+            true_nexts, _ = state_tables(true_next, task, max_level)
+            if not shifted:
+                stale = (nexts, table, cache, psi_times, model, fit_cpu)
+            for weight_index, (weight_name, weights) in enumerate(SF2_WEIGHTS):
+                plans = {n: {"strategy": n, "cache": cache, "model_cpu_us": fit_us}
+                         for n in CURRENT}
+                plans["weighted_plan"] = {"strategy": "weighted_plan", "cache": cache,
+                                          "model_cpu_us": fit_us}
+                plans["need0"] = {"action_map": acts["need0"], "cache": cache,
+                                  "model_cpu_us": fit_us}
+                plans["need1"] = {"action_map": acts["need1"], "cache": cache,
+                                  "model_cpu_us": fit_us}
+                solve = {}
+                for name, bases in (("sf_plan", ("plan",)), ("sf_greedy", ("greedy",)),
+                                    ("sf_gpi", BASES)):
+                    t0 = time.process_time()
+                    amap = gpi_policy(nexts, table, bases, weights)
+                    solve[name] = time.process_time() - t0
+                    plans[name] = {"action_map": amap, "cache": cache, "bases": bases,
+                                   "model_cpu_us": fit_us}
+                t0 = time.process_time()
+                oracle_layers = value_layers(true_nexts, features, weights, ticks)
+                solve["oracle"] = time.process_time() - t0
+                plans["oracle"] = {"layers": oracle_layers, "cache": true_cache,
+                                   "privileged": True, "model_cpu_us": 0.0}
+                t0 = time.process_time()
+                training_seed = index * 1009 + weight_index * 17 + (5000 if shifted else 0)
+                q_policy, _ = q_learning(env, task, cache, weights, training_seed, ticks,
+                                         max_level)
+                solve["value_scratch"] = time.process_time() - t0
+                plans["value_scratch"] = {"action_map": q_policy, "cache": cache,
+                                          "model_cpu_us": fit_us}
+                if shifted and stale is not None:
+                    s_nexts, s_table, s_cache, s_times, _, _ = stale
+                    t0 = time.process_time()
+                    amap = gpi_policy(s_nexts, s_table, BASES, weights)
+                    solve["sf_stale"] = time.process_time() - t0
+                    plans["sf_stale"] = {"action_map": amap, "cache": s_cache, "bases": BASES,
+                                         "stale": "model", "model_cpu_us": 0.0}
+                    t0 = time.process_time()
+                    amap = gpi_policy(nexts, s_table, BASES, weights)
+                    solve["sf_tables_stale"] = time.process_time() - t0
+                    plans["sf_tables_stale"] = {"action_map": amap, "cache": cache,
+                                                "bases": BASES, "stale": "tables",
+                                                "model_cpu_us": fit_us}
+                for seed in rollout_seeds:
+                    for name, spec in plans.items():
+                        t0 = time.process_time()
+                        out = rollout(env, task, spec["cache"], weights,
+                                      strategy=spec.get("strategy"),
+                                      action_map=spec.get("action_map"),
+                                      layers=spec.get("layers"), seed=seed,
+                                      ticks=ticks, max_level=max_level,
+                                      return_components=return_components)
+                        rows.append({
+                            "world": index, "rollout_seed": seed, "dynamics": dynamics,
+                            "weight": weight_name, "strategy": name, **out,
+                            "privileged": bool(spec.get("privileged")), "replays": 0,
+                            "solve_cpu_us": solve.get(name, 0.0) * 1e6,
+                            "act_cpu_us": (time.process_time() - t0) * 1e6,
+                            "peak_rss_kib": _peak_rss_kib(),
+                            **_metrics2(name, len(nexts), ticks, practice_pairs, prior_exp,
+                                        spec.get("psi_times", psi_times),
+                                        spec.get("bases", ()), spec.get("stale"),
+                                        spec.get("model_cpu_us", 0.0))})
+    summary = summarize(rows, rollout_seeds, SF2_STRATEGIES + SF2_STALE,
+                        SF2_WEIGHTS, SF2_METRICS, ("standard", "changed"))
+    calibration = {}
+    for dynamics in ("standard", "changed"):
+        for weight_name, _ in SF2_WEIGHTS:
+            cell = {r["strategy"]: r["score"] for r in summary
+                    if r["dynamics"] == dynamics and r["weight"] == weight_name}
+            if "oracle" not in cell:
+                continue
+            entry = {"oracle": cell["oracle"], "oracle_below_one": cell["oracle"] < 1.0,
+                     "transfer_weight": weight_name in SF2_TRANSFER_WEIGHTS,
+                     "sf_gpi": cell.get("sf_gpi"), "plan": cell.get("plan"),
+                     "weighted_plan": cell.get("weighted_plan"),
+                     "need0": cell.get("need0"), "need1": cell.get("need1"),
+                     "value_scratch": cell.get("value_scratch"), "random": cell.get("random")}
+            if dynamics == "changed":
+                entry["sf_stale"] = cell.get("sf_stale")
+                entry["sf_tables_stale"] = cell.get("sf_tables_stale")
+            for right in ("plan", "weighted_plan", "need0", "need1", "value_scratch"):
+                if cell.get("sf_gpi") is not None and cell.get(right) is not None:
+                    gap = cell["sf_gpi"] - cell[right]
+                    entry[f"sf_gpi_minus_{right}"] = gap
+                    entry[f"inconclusive_sf_gpi_vs_{right}"] = abs(gap) < 0.2
+            calibration[f"{dynamics}/{weight_name}"] = entry
+    return {"split": split, "worlds": worlds, "rollout_seeds": list(rollout_seeds),
+            "practice": practice_pairs, "ticks": ticks, "max_level": max_level,
+            "gamma": GAMMA, "weights": {n: list(w) for n, w in SF2_WEIGHTS},
+            "transfer_weights": list(SF2_TRANSFER_WEIGHTS),
+            "sanity_weights": list(SF2_SANITY_WEIGHTS), "bases": list(BASES),
+            "strategies": list(SF2_STRATEGIES), "replays": 0,
+            "model_experiences": practice_pairs, "model_cpu_us": model_cpu * 1e6,
+            "peak_rss_kib": _peak_rss_kib(), "model_checks": checks,
+            "cpu_s": time.process_time() - started,
+            "results": rows, "summary": summary, "calibration": calibration}
+
+
+def summarize(rows, rollout_seeds, strategies=None, weights=None, metrics=METRICS,
+              dynamics_names=("standard", "shifted")):
     """Per-rollout-seed mean over worlds, then the median over seeds."""
+    strategies = STRATEGIES + SHIFTED if strategies is None else strategies
+    weights = WEIGHTS if weights is None else weights
     groups = {}
     for row in rows:
         groups.setdefault((row["dynamics"], row["weight"], row["strategy"]), []).append(row)
     summary = []
-    for dynamics in ("standard", "shifted"):
-        for weight_name, _ in WEIGHTS:
-            for name in [n for n in STRATEGIES + SHIFTED
+    for dynamics in dynamics_names:
+        for weight_name, _ in weights:
+            for name in [n for n in strategies
                          if (dynamics, weight_name, n) in groups]:
                 data = groups[(dynamics, weight_name, name)]
-                per_seed = [{key: sum(r[key] for r in runs) / len(runs) for key in METRICS}
+                per_seed = [{key: sum(r[key] for r in runs) / len(runs) for key in metrics}
                             for seed in rollout_seeds
                             if (runs := [r for r in data if r["rollout_seed"] == seed])]
                 entry = {"dynamics": dynamics, "weight": weight_name, "strategy": name,
                          "runs": len(data), "privileged": name == "oracle"}
-                entry.update({key: median([p[key] for p in per_seed]) for key in METRICS})
+                entry.update({key: median([p[key] for p in per_seed]) for key in metrics})
                 summary.append(entry)
     return summary
 
 
 def main(argv=None) -> int:
     parser = argparse.ArgumentParser(prog="python -m lab.skill_sf", description=__doc__)
+    parser.add_argument("--experiment", choices=("sf", "sf2"), default="sf")
     parser.add_argument("--split", choices=SPLITS, default="val")
     parser.add_argument("--worlds", type=int, default=10)
     parser.add_argument("--rollout-seeds", "--seeds", dest="rollout_seeds", default="0,1,2")
@@ -418,7 +677,8 @@ def main(argv=None) -> int:
         return int(exit_code.code)
     try:
         seeds = [int(part) for part in args.rollout_seeds.split(",") if part.strip()]
-        report = evaluate(args.split, args.worlds, seeds, args.practice, args.ticks, args.max_level)
+        run = evaluate_sf2 if args.experiment == "sf2" else evaluate
+        report = run(args.split, args.worlds, seeds, args.practice, args.ticks, args.max_level)
     except ValueError as error:
         print(f"lab.skill_sf: {error}", file=sys.stderr)
         return 2
