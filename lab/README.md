@@ -220,6 +220,7 @@ and keeps `.prev`; `load` falls back to the previous complete save on a corrupt/
 file. `skill_model` adds schema 2 (legacy 8 bits + `sensor` with `UNAVAILABLE=-1` distinct from
 `0`); `migrate_sensor`/observing a schema-2 item keeps old results, change examples and trees. See
 [screening-save1.md](../docs/experiments/screening-save1.md).
+`lab.skill_sf` is the successor-feature pilot on the same N1 needs world at the pre-registered harder level 3: three simple observable level features (both needs alive, need 0/1 alive) are explicitly provided and valued by non-negative weights (`alive`, `need0`, `need1` sanity/alignment checks; held-out transfer weights `mix`, `even`); a frozen `FeatureModelAgent` seed 0 learns consequences from the shared 96-pair practice stream, exact discounted successor features are solved once per world for base need policies (`need0`, `need1`, `greedy`, `plan`), and GPI revalues them for new weights without new experiences or a successor solve. Controls are current `fixed`/`greedy`/`plan`/`random`, tabular Q-learning from scratch per weight (`value_scratch`, fixed TD budget), `sf_plan`/`sf_greedy` policy-dependence arms, shifted-dynamics (reversed operation labels, same 96 pairs re-observed; adapted, `sf_tables_stale` new model + old SF tables, and `sf_stale` old model + old tables), and marked true-rule `oracle` (N1 constrained optimum for `alive`). `--rollout-seeds` are rollout seeds (deterministic arms repeat across them, no model-seed variance). The JSON reports per-world-rollout-seed rows and summary with separate experiences, total interactions, replays, updates, shared SF updates, memory cells and solve/act/shared CPU; `test` is refused. The 2026-12-15 `val` results (not citable) are recorded in [screening-successor-features.md](../docs/experiments/screening-successor-features.md).
 
 `lab.skill_analogy` screens transfer to a renamed B. U2a adds `--sources`, `--replaced`, `certain`
 and `find_partial_renaming`/`PartialTransferAgent` (the rest is learned from B): results in
@@ -355,6 +356,23 @@ and `--out FILE` writes a standalone offline page (use `--network none` there; n
 Unknown versions are refused; measurements, real-E3a run commands and limits are in
 [screening-obs003.md](../docs/experiments/screening-obs003.md). `python -m lab.trace_adapters
 --e3a-out FILE` writes a real E3a trace through `GridTrace`.
+
+## Observation analyst (OBS-005)
+
+`lab.obs_analyst` is a stdlib-only, non-AI analyst over schema v1 traces. `extract_evidence`
+reads resident events only, ignores all evaluator records (including evaluator `unavailable`),
+and lists missing-data markers/gaps as `unavailable`. `detect_changes` compares fixed windows
+against a baseline over four signals (`environment`, `action_distribution`,
+`prediction_quality`, `skill_success`) with effect `>= 0.2` and persistence;
+`count_window_control` is the simple count/window control over the same evidence with the same
+threshold and persistence. Alerts carry evidence seqs, seq/tick ranges, alternative explanations,
+confidence, uncertainty and limitations; they do not infer intention. `synthetic_trace` builds
+controlled synthetic scenarios (variable onset/magnitude/noise/rare/missing) and `pilot_report`
+(or `python -m lab.obs_analyst [--trace path] [--out file]`) reports false alarms, misses, delay,
+uncertainty, CPU/RSS and real `val` fixture evidence. The 2026-12-15 pilot manifest reports on 16
+synthetic scenarios: effect detector 0 false alarms/0 misses, count/window control 0 false
+alarms/1 miss, and real fixtures evidence-only/unavailable (too few samples). See
+[screening-obs005.md](../docs/experiments/screening-obs005.md).
 
 ## Manifest
 
