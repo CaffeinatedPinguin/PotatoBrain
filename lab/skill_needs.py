@@ -70,11 +70,14 @@ def needs_task(split: str, index: int) -> NeedsTask:
     raise ValueError(f"world {index} has no start with two refillable bits")
 
 
-def refill_plan(predict, item: Item, bit: int) -> tuple[list[int] | None, int]:
+def refill_plan(predict, item: Item, bit: int,
+                limit: int = PLAN_NODES) -> tuple[list[int] | None, int]:
     """Shortest predicted path that leaves ``bit`` at 0 and returns it to 1; reports expanded states."""
+    if limit is None:
+        limit = PLAN_NODES
     paths = {(item, item[bit] == 0): []}
     queue, expanded = deque(paths), 0
-    while queue and expanded < PLAN_NODES:
+    while queue and expanded < limit:
         node, left = queue.popleft()
         expanded += 1
         for op in range(OPS):
@@ -95,14 +98,51 @@ class PlanCache:
     def __init__(self, predict, bits: tuple[int, int]):
         self.predict, self.bits = predict, bits
         self.cache: dict[tuple[int, Item], list[int] | None] = {}
+        self.pending: dict[tuple[int, Item], dict] = {}
         self.nodes = 0
 
-    def path(self, item: Item, position: int) -> list[int] | None:
+    def path(self, item: Item, position: int,
+             limit: int | None = None) -> list[int] | None:
         key = (self.bits[position], item)
-        if key not in self.cache:
+        if key in self.cache:
+            return self.cache[key]
+        if limit is None:
             found, expanded = refill_plan(self.predict, item, key[0])
             self.cache[key], self.nodes = found, self.nodes + expanded
-        return self.cache[key]
+            self.pending.pop(key, None)
+            return found
+        if limit <= 0:
+            return None
+        bit = key[0]
+        search = self.pending.get(key)
+        if search is None:
+            paths = {(item, item[bit] == 0): []}
+            search = {"paths": paths, "queue": deque(paths), "expanded": 0}
+            self.pending[key] = search
+        paths, queue, expanded = search["paths"], search["queue"], 0
+        while (queue and expanded < limit
+               and search["expanded"] < PLAN_NODES):
+            node, left = queue.popleft()
+            expanded += 1
+            search["expanded"] += 1
+            for op in range(OPS):
+                nxt = self.predict(node, op)
+                if nxt is None:
+                    continue
+                state = (nxt, left or nxt[bit] == 0)
+                if state not in paths:
+                    paths[state] = paths[(node, left)] + [op]
+                    if state[1] and nxt[bit] == 1:
+                        self.cache[key] = paths[state]
+                        self.nodes += expanded
+                        del self.pending[key]
+                        return paths[state]
+                    queue.append(state)
+        self.nodes += expanded
+        if not queue or search["expanded"] >= PLAN_NODES:
+            self.cache[key] = None
+            del self.pending[key]
+        return None
 
 
 def select_need(strategy, levels, lengths, rng, turn=0):

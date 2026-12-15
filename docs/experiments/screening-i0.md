@@ -1,21 +1,32 @@
 # I0 screening: one stream, minimal mechanisms, first bottleneck
 
-`val` screening, not citable. Run 2026-12-15, commit `local`, `dirty: yes`, image
-`python:3.13.18-slim` (Python 3.13.18), 13.7 s wall time on an idle machine. The 2026-12-14 run
-reported 8.7 s process CPU under full-suite load; the measure and load differ, so the times are not
-directly comparable. Command and seeds:
-[manifest](../results/skill/i0-val-manifest.txt); raw JSON stays in git-ignored `lab/runs/`.
+`val` screening, not citable. Run 2026-12-15, `commit: local (not published); dirty: yes`, image
+`python:3.13.18-slim` (Python 3.13.18), 14 s wall time with other jobs in parallel (not citable
+timing; earlier runs reported 13.7 s on an idle machine and 8.7 s process CPU under full-suite
+load, so wall/CPU times are not directly comparable). Command and seeds:
+[manifest](../results/skill/i0-val-manifest.txt); raw JSON (`lab/runs/i0-val.json`) stays in
+git-ignored `lab/runs/`.
 
-p81 rerun (2026-12-15): a live plan/search is invalidated when an observation contradicts stored
-exact knowledge or switches context (`invalidations` in rows and summary); the Thinker planning
-paths (direct, resumed, new) share one per-tick node budget; and rows/summary report per-path CPU
+p81 (2026-12-15): a live plan/search is invalidated when an observation contradicts stored exact
+knowledge or switches context (`invalidations` in rows and summary); the Thinker planning paths
+(direct, resumed, new) share one per-tick node budget; and rows/summary report per-path CPU
 mean/max and node counts (`cpu_{direct,resumed,new,needs}_us_*`, `nodes_*`, `nodes_max_per_tick`).
-The `needs` bucket measures the frozen N1 `PlanCache` refill planning per tick and is included in
-`nodes_max_per_tick`; the shared cap is enforced only on the Thinker paths because
-`lab/skill_needs.py` (outside p81 allowed files, frozen N1) exposes no node limit. Enforcement
-would need `refill_plan(predict, item, bit, limit=PLAN_NODES)` and
-`PlanCache.path(self, item, position, limit=None)` (or a resumable step/deferral) in
-`lab/skill_needs.py`, with `lab/skill_i0.py` passing the remaining shared budget.
+The `needs` bucket measured `PlanCache` refill planning per tick and was included in
+`nodes_max_per_tick`, but in p81 only the Thinker paths were capped.
+
+pbud (2026-12-15): the needs phase now spends from the same per-tick node budget `BUDGET` as the
+Thinker paths. `lab/skill_needs.py` adds the optional `limit=PLAN_NODES` to `refill_plan` and
+`limit=None` to `PlanCache.path`; with no limit the behaviour is unchanged, while a limited call
+keeps an unfinished BFS in `PlanCache.pending` and resumes it on a later call. The selected need
+(for `fixed`, `turn`) is planned first with the whole tick budget; when its search is deferred
+the item is kept and the same pending search resumes on the next tick (no wasted budget, no
+starvation of the other need), counted as `needs` `deferred` / summary `needs_deferred` and saved
+in `NeedsState.deferred`. `nodes_max_per_tick` therefore stays at or below `BUDGET` including
+needs. A live plan also stores the predicted transitions of its remaining steps
+(`Thinker.plan_predictions`); after `observe`, a changed model prediction for any remaining step
+invalidates the plan and increments the `predictions` cause. `invalidations` has a cause split
+(`invalidation_causes`: `contradiction`, `context`, `predictions`) in rows and summary; an
+observation without a changed plan prediction is not invalidated.
 
 ## Design
 
@@ -27,11 +38,14 @@ composes `ContextAgent`/`ModelAgent` (learned feature model and exact memory), r
 search (`resume`, one shared `BUDGET=16` nodes per tick across direct plan execution, resumed
 search and a new search; waiting while the queue is live and exploring only when the model leaves
 no plan; a knowledge contradiction or context switch invalidates a live plan/search and increments
-`invalidations`, ignoring finished tasks and exhausted queues; a first observation of a new pair is
-not a contradiction and keeps the plan) and the fixed need rotation. The needs phase keeps the
-frozen N1 `PlanCache` (`PLAN_NODES` per refill plan); its planning CPU and nodes per tick are
-measured in the `needs` path bucket and included in `nodes_max_per_tick`, but its cap enforcement
-is blocked by the frozen `lab/skill_needs.py` signatures above. The agent owns one persistent RNG;
+`invalidations` under its cause, ignoring finished tasks and exhausted queues; a first observation
+of a new pair is not a contradiction and keeps the plan only if no remaining plan prediction
+changed; a changed model prediction for a remaining plan step invalidates with cause `predictions`)
+and the fixed need rotation. The needs phase plans the selected need first with the same per-tick
+`BUDGET`; an unfinished refill search stays in `PlanCache.pending` and the item is kept until the
+same search finishes on a later tick (deferral counted as `deferred`/`needs_deferred`). Its
+planning CPU and nodes per tick are measured in the `needs` path bucket and included in
+`nodes_max_per_tick`, which stays at or below `BUDGET`. The agent owns one persistent RNG;
 `start_task` takes no phase key, and fresh/after in `further` use the same seed. Tasks stop at
 `TASK_ACTIONS=8` (2*depth) or `TASK_TICKS=16`. Checkpoints deep-copy the agent and check 4 held-out
 tasks without learning; `further` gives fresh and after-life agents the same 96 new detour
@@ -41,7 +55,7 @@ Variants share stream, tasks, ticks and budget: `i0_context`, `i0_overwrite`, `r
 floor), `ceiling` (true rules, evaluation only; same planner/rotation). Time wraps every tick;
 checkpoints and further setup are excluded. Planning CPU mean/max and node totals/max are also
 reported per path (`direct`, `resumed`, `new`, `needs`); `nodes_max_per_tick` includes every
-planning tick (Thinker and needs), while the shared cap is enforced on the Thinker paths.
+planning tick (Thinker and needs) and the shared cap covers all four paths.
 `first drop` is ticks from goal assignment to the
 first action whose result strictly lowers true BFS distance to the goal (evaluator only), missing
 charged `TASK_TICKS=16`; `solve ticks` is ticks to solution, unsolved also charged 16. 10 worlds x
@@ -51,35 +65,50 @@ charged `TASK_TICKS=16`; `solve ticks` is ticks to solution, unsolved also charg
 
 | # | Answer |
 |---|---|
-| 0-1 | Value: do the simplest mechanisms compose in one stream, and what fails first? 120 runs, 13.7 s wall time on an idle machine (prior run 8.7 s process CPU under full-suite load; different measure/load, not directly comparable); supports only "in this 10-world val stream variant X has these rates/costs", not a mechanism decision, ranking or `test`. |
+| 0-1 | Value: do the simplest mechanisms compose in one stream, and what fails first? 120 runs, 14 s wall time with other jobs in parallel (not citable timing; prior runs 13.7 s idle / 8.7 s process CPU under load, not directly comparable); supports only "in this 10-world val stream variant X has these rates/costs", not a mechanism decision, ranking or `test`. |
 | 2-3 | Agents see items, goals and `(item, op, result)` only; no phase, changed list or rule. Starts are outside practice; true distance is never an agent input. Controls: overwrite (same model/planner), random floor, marked ceiling, same fixed rotation. |
 | 4-5 | Ceiling solves 1.0, random 0 on tasks and 0.025 needs alive, so the range is below ceiling. Same stream, tasks, seeds, action/tick limits and node budget; only memory policy differs between I0 variants; ceiling is not a competitor. |
 | 6-9 | Held out: 10 `val` worlds, starts outside practice, held checkpoints, detour depth-4 family. Per-seed rows in JSON; fixed limits make failures explicit; no timeouts or resets. |
 
-## Results on `val` (medians of 30 world-seed runs per variant)
+## Results on `val` (medians of 30 world-seed runs per variant; totals over all 30 rows)
 
 Checkpoints on held-out tasks: A after learn; A before B; B after B; A right after B (retention);
-A after return (recovery); A after needs.
+A after return (recovery); A after needs. Invalidations are totals over all rows by cause
+(`contradiction`/`context`/`predictions`) and `needs_deferred` is the total over all rows.
 
-| variant | solved A1/B/A2 | exp/task | first drop | solve ticks | A learn / before B / B / A after B / return / needs | needs alive | fresh/after | CPU us mean/max | nodes max/tick | invalidations | contexts/obs/log |
-|---|---|---|---|---|---|---|---|---|---|---|---|
-| i0_context | .500/.500/1.000 | 5.75 | 3.25 | 10.50 | .250/.750/.375/.250/.750/.750 | .508 | 1.000/1.000 | 128.9/2803.4 | 16 | 0 | 2/69/130 |
-| i0_overwrite | .500/.500/1.000 | 5.00 | 3.50 | 10.25 | .250/.750/.500/.500/.750/.750 | .508 | 1.000/0.000 | 133.6/3115.5 | 16 | 3 total/30 runs | 1/61/0 |
-| random | .000/.000/.000 | 8.00 | 3.75 | 16.00 | .000/.000/.000/.000/.000/.000 | .025 | - | 5.5/19.7 | 2 | 0 | 0/0/0 |
-| ceiling | 1.000/1.000/1.000 | 4.00 | 2.00 | 5.00 | 1.000/1.000/1.000/1.000/1.000/1.000 | .508 | - | 9.4/101.7 | 16 | 0 | 0/0/0 |
+| variant | solved A1/B/A2 | exp/task | first drop | solve ticks | A learn / before B / B / A after B / return / needs | needs alive | fresh/after | CPU us mean/max | nodes max/tick | invalidation totals c/c/p (total) | needs_deferred total | contexts/obs/log |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| i0_context | .500/.500/1.000 | 5.75 | 3.25 | 10.50 | .250/.750/.375/.250/.750/.750 | .508 | 1.000/1.000 | 135.5/2864.3 | 16 | 0/0/8 (8) | 19 | 2/69/130 |
+| i0_overwrite | .500/.500/1.000 | 5.00 | 3.50 | 10.25 | .250/.750/.500/.500/.750/.750 | .508 | 1.000/0.000 | 140.4/3203.7 | 16 | 3/0/9 (12) | 21 | 1/61/0 |
+| random | .000/.000/.000 | 8.00 | 3.75 | 16.00 | .000/.000/.000/.000/.000/.000 | .025 | - | 6.4/20.5 | 1 | 0/0/0 (0) | 0 | 0/0/0 |
+| ceiling | 1.000/1.000/1.000 | 4.00 | 2.00 | 5.00 | 1.000/1.000/1.000/1.000/1.000/1.000 | .508 | - | 11.0/120.8 | 16 | 0/0/0 (0) | 9 | 0/0/0 |
 
 Planning cost on `val` (medians; CPU us per path tick, nodes total per run):
 
 | variant | direct | resumed | new | needs |
 |---|---|---|---|---|
-| i0_context | 62.9/351.7 (0) | 376.2/648.1 (229) | 1387.5/2800.7 (188.5) | 26.8/1737.3 (46) |
-| i0_overwrite | 59.9/387.5 (0) | 436.0/642.3 (212) | 1647.7/3113.2 (174) | 23.4/1914.0 (37.5) |
-| random | 0/0 (0) | 0/0 (0) | 0/0 (0) | 3.3/8.2 (62) |
-| ceiling | 4.2/6.9 (0) | 35.0/64.9 (36) | 80.0/92.3 (89.5) | 4.3/83.6 (35.5) |
+| i0_context | 11.2/14.6 (0) | 403.9/690.6 (229) | 1435.1/2862.1 (188.5) | 20.5/1286.0 (23.5) |
+| i0_overwrite | 11.1/14.5 (0) | 465.8/684.6 (212) | 1624.7/3190.9 (174) | 19.9/1436.1 (22) |
+| random | 0/0 (0) | 0/0 (0) | 0/0 (0) | 2.9/8.4 (37) |
+| ceiling | 4.9/7.3 (0) | 51.2/85.7 (36) | 99.5/113.4 (89.5) | 3.4/75.6 (24) |
 
-`nodes max/tick` is the median of each run's largest planning tick across all paths. Individual
-`needs` ticks can exceed the 16-node Thinker cap (largest observed 56), confirming that needs cap
-enforcement still needs the `lab/skill_needs.py` limit/deferral signature above.
+`nodes max/tick` is the median of each run's largest planning tick across all paths; every row
+observed stays at or below `BUDGET=16` (context/overwrite/ceiling medians 16, random 1; median
+`nodes_needs_max` 9/8/1/9). In the p81 run individual `needs` ticks could exceed 16 (largest
+observed 56); pbud caps every path at 16.
+
+What changed versus the 2026-12-15 #81 run: all outcome cells are unchanged (solved A1/B/A2,
+checkpoints, needs alive, exp/task, first drop, solve ticks, fresh/after, memory; differences are
+0 and below the 0.2 inconclusive threshold). CPU timings differ (e.g. overall mean/max context
+135.5/2864.3 vs 128.9/2803.4 us; overwrite 140.4/3203.7 vs 133.6/3115.5; random 6.4/20.5 vs
+5.5/19.7; ceiling 11.0/120.8 vs 9.4/101.7) and are not citable/comparable (this run was under
+parallel load); needs nodes total medians fell (context 46->23.5, overwrite 37.5->22, random
+62->37, ceiling 35.5->24) and `nodes max/tick` for random fell 2->1. Invalidations by cause
+total over all rows: context 0/0/8 (was 0 total), overwrite 3/0/9 (was 3 total), random and
+ceiling 0; all 20 invalidations are 3 contradiction + 0 context + 17 predictions. Needs deferral
+totals are 19/21/0/9 (49 events in 21/120 rows; median `needs_deferred` 0 in every summary row),
+so deferral was exercised where the budget was binding and did not change median needs outcomes
+(.508 all I0 variants and ceiling, .025 random).
 
 ## What it shows and what it does not
 
@@ -88,8 +117,8 @@ enforcement still needs the `lab/skill_needs.py` limit/deferral signature above.
   0.500 against 1.000, need 5.75/5.00 experiences per task against 4.00, first drop at 3.25/3.50
   ticks against 2.00, and solve in 10.50/10.25 penalized ticks against 5.00. A1 task experiences
   lift the checkpoint to 0.750; the gap is model coverage, not the 16-node cap (ceiling uses it).
-  Mean CPU is 128.9/133.6 us per tick (overall, now including needs and all planning paths), max
-  2.8/3.1 ms (rare new-search tree builds): the 0.4 ms average budget is still met.
+  Mean CPU is 135.5/140.4 us per tick (overall, including needs and all planning paths), max
+  2.9/3.2 ms (rare new-search tree builds): the 0.4 ms average budget is still met.
 - **Retention is separate from recovery.** A knowledge falls from 0.750 before B to 0.250 (context)
   / 0.500 (overwrite) right after B before A2; that 0.25 gap is in the overwrite direction, so
   context does not retain A better. After A2 stream and tasks both recover to 0.750 and stay 0.750
@@ -99,30 +128,36 @@ enforcement still needs the `lab/skill_needs.py` limit/deferral signature above.
   overwriting reaches 1.000, after-life overwriting stays 0.000; context reaches 1.000 both fresh
   and after life. Context fresh/after is a ceiling (inconclusive); overwrite contrast is a clear
   negative kept on record.
-- **Invalidation is rare and counted.** `invalidations` is 0 for context, random and ceiling and 3
-  total across the 30 overwrite runs; only live plans/search count, so most rule changes did not
-  catch a running plan. The rerun reproduces the old solved/checkpoint cells, so the
-  first-bottleneck and retention conclusions (and the <0.2 inconclusive rule) are unchanged.
-- **Another problem kind exposes the rotation, not the model.** Both I0 variants and ceiling have
-  needs alive 0.508 with `unknown=0.0` (random 0.025); fixed rotation caps the score even with true
-  rules (N1 reported 0.499 on its task), so this phase says nothing about model quality.
+- **Invalidation is rare and counted.** In p81, `invalidations` was 0 for context, random and
+  ceiling and 3 total across the 30 overwrite runs; pbud now invalidates also on changed remaining
+  plan predictions and splits causes: context 0/0/8 (8), overwrite 3/0/9 (12), random and ceiling
+  0, total 3/0/17 (20). Only live plans/search count, and context-switch cause did not fire in
+  these rows. Outcomes are unchanged, so the added prediction-change invalidations did not cost a
+  cell change at this val resolution.
+- **Another problem kind exposes the rotation, not the model.** Both I0 variants, ceiling and
+  overwrite have needs alive 0.508 with `unknown=0.0` (random 0.025); fixed rotation caps the
+  score even with true rules (N1 reported 0.499 on its task), so this phase says nothing about
+  model quality. Needs deferral occurred in 21/120 rows (totals 19/21/0/9; median 0) and did not
+  move the median: .508 stayed .508.
 - **Not shown:** one depth (4), one held-out family, 10 worlds, 3 model seeds, `val` only, no
-  `test`; per-seed rows are in the JSON. The needs phase is frozen, and its shared cap remains
-  unenforced until `lab/skill_needs.py` exposes the limit/deferral argument.
+  `test`; per-seed rows are in the JSON. The shared cap covers needs too, but needs deferral is
+  exercised only where BUDGET=16 is binding (21/120 rows here); unit tests cover a binding
+  budget of 1 and resumable continuation, while a smaller-budget `val` run (e.g. BUDGET=4) would
+  exercise deferral more broadly and was not run. Whether deferral changes needs survival in
+  other worlds/budgets is not established by this run.
 
 ## Accounting counters (I0-R)
 `skill_i0` now reports per phase `lived` (environment transitions lived), `delivered` (observe
 calls), `updates` (observed result added or changed in the active model), `predictions` (one work
-counter: `model.predict` calls covering search nodes and needs plan cache) and `cpu_us`. Behaviour
-is unchanged: the 2026-12-15 I0-R rerun reproduces the behaviour cells (solved .500/.500/1.000,
-checks .25/.75/.375/.25/.75/.75 context and .25/.75/.5/.5/.75/.75 overwrite, further 1.000/1.000 and
-1.000/0.000). The 2026-12-15 rerun JSON (`lab/runs/i0r-val.json`) has no `accounting` field, so the
-per-phase counter medians below remain from the 2026-12-14 I0 accounting run and need a separate I0
-`val` run to refresh. Median per run over 30 rows, phase learn_A/A1/learn_B/B/learn_A2/A2/needs:
-context lived 32/12/32/12/32/10.5/120, delivered same except needs 0, updates 32/12/30/12/1.5/10.5/0,
-predictions 0/833/0/1119.5/0/939/330.5, cpu_us 174/5881/188/7125/337/6684/2435; overwrite updates
-32/12/4/8/4/8/0, predictions 0/833/0/1614/0/741/270, needs lived 120 delivered 0 updates 0.
-See [screening-i0r.md](screening-i0r.md).
+counter: `model.predict` calls covering search nodes and needs plan cache) and `cpu_us`. The
+2026-12-15 pbud run keeps the behaviour cells (solved .500/.500/1.000, checks
+.25/.75/.375/.25/.75/.75 context and .25/.75/.5/.5/.75/.75 overwrite, further 1.000/1.000 and
+1.000/0.000). Its summary medians per run, phase learn_A/A1/learn_B/B/learn_A2/A2/needs:
+context lived 32/12/32/12/32/10.5/120, delivered same except needs 0, updates
+32/12/30/12/1.5/10.5/0, predictions 0/833/0/1119.5/0/939/174.5, cpu_us
+425/9245/444/10367/740/10072/3175; overwrite lived 32/12/32/9/32/8/120, delivered same except
+needs 0, updates 32/12/4/8/4/8/0, predictions 0/833/0/1614/0/741/166, cpu_us
+357/9165/362/13857/360/8895/3087. See [screening-i0r.md](screening-i0r.md).
 
 ## Research validity (after)
 0-2 hold: no phase/change signal, phase key or rule reaches an agent; the only oracle is the
@@ -132,9 +167,15 @@ comparison; same stream, tasks, budget and limits; the 0.25 retention gap (overw
 (0.125 gap) and needs (0.508 all) are ceiling/floor-inconclusive and not ranked. 6-8: `val`,
 per-seed rows, memory and CPU reported apart; no resident or resets. p81 adds no oracle or phase
 signal: invalidation reads only the model's observed knowledge/context, the shared node cap covers
-the three Thinker planning paths (direct, resumed, new), and invalidations plus per-path CPU/nodes
+the Thinker planning paths (direct, resumed, new), and invalidations plus per-path CPU/nodes
 (including the measured `needs` bucket in `nodes_max_per_tick`) are reported per row and summary.
-The needs cap remains unenforced pending the `lab/skill_needs.py` limit/deferral signature above.
+pbud adds no oracle either: the prediction check reads only the resident's own model predictions
+for remaining plan transitions, invalidations are split by cause (totals 3/0/17 over rows), and
+the shared per-tick cap covers needs planning with counted deferral (19/21/0/9 events, median 0)
+without changing any outcome cell (differences 0 < 0.2). Limits: deferral was exercised in only
+21/120 rows because BUDGET=16 is usually sufficient; unit tests cover budget 1; a smaller-budget
+`val` run would be needed to probe deferral more broadly, and cost/timing differences are not
+citable.
 ## Next
 The smallest discriminating test: start from the first gap (A after learn 0.25, A1 0.5) with the
 same model and budget, raising learning pairs in large jumps (32 -> 96) and depth (4 -> 8) until

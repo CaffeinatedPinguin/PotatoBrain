@@ -67,12 +67,11 @@
 | [results/skill/s5-dependencies-val-manifest.txt](results/skill/s5-dependencies-val-manifest.txt) | S5 dependency `val` runs: commit, image, commands, seeds (no archive) |
 | [experiments/screening-n1-needs.md](experiments/screening-n1-needs.md) | N1 screening: two decaying needs, goal choice and plan length (not citable) |
 | [results/skill/n1-needs-val-manifest.txt](results/skill/n1-needs-val-manifest.txt) | N1 needs `val` run: commit, image, command, seeds (no archive) |
-| [experiments/screening-i0.md](experiments/screening-i0.md) | I0 screening: one resident stream, minimal mechanisms, first bottleneck (not citable) |
+| [experiments/screening-i0.md](experiments/screening-i0.md) | I0 screening: one resident stream, plan invalidation with causes, shared tick budget incl. needs deferral, first bottleneck (not citable) |
 | [experiments/screening-obs002.md](experiments/screening-obs002.md) | OBS-002 Event Recorder pilot: bounded buffer, storage/replay, loss policy and cadence (not citable) |
 | [results/obs002-manifest.txt](results/obs002-manifest.txt) | OBS-002 Event Recorder pilot command and settings (no archive) |
 | [results/obs002-gaps-manifest.txt](results/obs002-gaps-manifest.txt) | OBS-002 gap structures and resume pilot one-run values and limits (no archive) |
 | [experiments/screening-save1.md](experiments/screening-save1.md) | SAVE-1 screening: mid-plan save/resume, atomic fallback and sensor schema migration (not citable) |
-| [experiments/screening-i0.md](experiments/screening-i0.md) | I0 screening: one resident stream, plan invalidation, shared Thinker budget, per-path CPU incl. needs, first bottleneck (not citable) |
 | [results/skill/i0-val-manifest.txt](results/skill/i0-val-manifest.txt) | I0 `val` run: commit, image, command, seeds (no archive) |
 | [experiments/screening-i0r.md](experiments/screening-i0r.md) | I0-R screening: what exactly is lost in I0, confounds, cross, paired copies (not citable) |
 | [results/skill/i0r-val-manifest.txt](results/skill/i0r-val-manifest.txt) | I0-R `val` run: commit, image, command, seeds (no archive) |

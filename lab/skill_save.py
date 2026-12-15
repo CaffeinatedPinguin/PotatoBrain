@@ -43,6 +43,7 @@ class NeedsState:
     unknown: int = 0
     ticks: int = 0
     cache: PlanCache | None = None
+    deferred: int = 0
 
 
 @dataclass

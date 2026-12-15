@@ -3,11 +3,31 @@
 import json
 import tempfile
 import unittest
+from collections import deque
 from pathlib import Path
 
 from lab import skill_needs
 from lab.skill import OPS, items, world
 from lab.skill_model import FeatureModelAgent
+
+
+def _old_refill_plan(predict, item, bit):
+    paths = {(item, item[bit] == 0): []}
+    queue, expanded = deque(paths), 0
+    while queue and expanded < skill_needs.PLAN_NODES:
+        node, left = queue.popleft()
+        expanded += 1
+        for op in range(OPS):
+            nxt = predict(node, op)
+            if nxt is None:
+                continue
+            state = (nxt, left or nxt[bit] == 0)
+            if state not in paths:
+                paths[state] = paths[(node, left)] + [op]
+                if state[1] and nxt[bit] == 1:
+                    return paths[state], expanded
+                queue.append(state)
+    return None, expanded
 
 
 class TaskTest(unittest.TestCase):
@@ -35,6 +55,33 @@ class TaskTest(unittest.TestCase):
                      lambda: skill_needs.needs_task("val", -1)):
             with self.assertRaises(ValueError):
                 call()
+
+    def test_default_limit_is_identical_and_limited_cache_resumes(self):
+        for index in range(3):
+            env, task = world("val", index), skill_needs.needs_task("val", index)
+            states = [task.start, *[env.apply(task.start, op) for op in range(OPS)]]
+            default = skill_needs.PlanCache(env.apply, task.bits)
+            chunked = skill_needs.PlanCache(env.apply, task.bits)
+            for state in states:
+                for position in range(2):
+                    bit = task.bits[position]
+                    found, expanded = skill_needs.refill_plan(env.apply, state, bit)
+                    self.assertEqual((found, expanded),
+                                     _old_refill_plan(env.apply, state, bit))
+                    self.assertEqual(skill_needs.refill_plan(env.apply, state, bit,
+                                                             limit=0), (None, 0))
+                    self.assertEqual(default.path(state, position), found)
+                    key = (bit, state)
+                    steps = 0
+                    while key not in chunked.cache and steps <= skill_needs.PLAN_NODES:
+                        chunked.path(state, position, limit=5)
+                        steps += 1
+                    self.assertIn(key, chunked.cache)
+                    self.assertEqual(chunked.cache[key], default.path(state, position))
+                    self.assertNotIn(key, chunked.pending)
+            self.assertEqual(chunked.nodes, default.nodes)
+            self.assertEqual(chunked.cache, default.cache)
+            self.assertEqual(chunked.pending, {})
 
     def test_a_refill_path_returns_the_bit_and_can_refill_the_other_incidentally(self):
         found = False

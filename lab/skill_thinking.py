@@ -94,12 +94,30 @@ class Thinker:
             raise ValueError(f"unknown mode {mode!r}")
         self.model, self.budget, self.mode = model, budget, mode
         self.rng, self.search, self.plan, self.expected = random.Random(seed), None, (), None
+        self.plan_predictions = ()
         self.last_nodes = self.restarts = self.reused = self.mismatches = 0
 
     def _restart(self, item: Item, goal: Item) -> None:
         if self.search is not None:
             self.restarts += 1
         self.search, self.plan, self.expected = Searcher(self.model, item, goal), (), None
+        self.plan_predictions = ()
+
+    def _set_plan(self, item: Item, plan) -> None:
+        """Start ``plan`` and record the predicted transitions it is built on."""
+        self.plan, self.expected = tuple(plan), item
+        paths = (self.search.paths if self.search is not None
+                 and self.search.root == item else {})
+        by_path = {tuple(path): node for node, path in paths.items()}
+        state, prefix, steps = item, (), []
+        for op in self.plan:
+            prefix += (op,)
+            nxt = by_path.get(prefix)
+            if nxt is None:
+                break
+            steps.append((state, op, nxt))
+            state = nxt
+        self.plan_predictions = tuple(steps)
 
     def _reuse(self, item: Item) -> bool:
         if self.search is None or not self.search.reroot(item):
@@ -110,6 +128,8 @@ class Thinker:
     def _act(self, item: Item) -> int:
         op, self.plan = self.plan[0], self.plan[1:]
         self.expected = self.model.predict(item, op)
+        if self.plan_predictions:
+            self.plan_predictions = self.plan_predictions[1:]
         if not self.plan:
             self.search = None
         return op
@@ -131,10 +151,10 @@ class Thinker:
                 if self.mode != "reuse" or not self._reuse(item):
                     self._restart(item, goal)
                 elif self.search.plan is not None:
-                    self.plan, self.expected = self.search.plan, item
+                    self._set_plan(item, self.search.plan)
                     return self._act(item)
                 else:
-                    self.plan, self.expected = (), None
+                    self.plan, self.expected, self.plan_predictions = (), None, ()
             else:
                 return self._act(item)
         if self.mode.startswith("resume") or self.mode == "reuse":
@@ -157,7 +177,7 @@ class Thinker:
             self.last_nodes += self.search.last_nodes
         if self.search.plan is None:
             return self._explore(item) if self.mode.endswith("explore") else None
-        self.plan, self.expected = self.search.plan, item
+        self._set_plan(item, self.search.plan)
         return self._act(item)
 
 
