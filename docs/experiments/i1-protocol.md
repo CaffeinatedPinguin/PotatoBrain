@@ -290,3 +290,281 @@ Per-world lists (world order): A life solved/tasks, A held-out after hits/tasks,
 | 4-5 | Range: floor controls 0-0.25 A and 0.47-0.60 B, resident 0.75 A and 0.867 B, ceiling 1.0; B success resident-ceiling gap 0.133 < 0.2 and B life gaps to `no_voi`/`always`/`threshold`/`scripted` < 0.2 are explicitly inconclusive; A seed 2 ceiling gap 0.125 is ceiling-inconclusive; A per-world counts expose spread. Same worlds/tasks/episodes/budgets; delivered, updates, predictions, replays, timeouts, CPU and separate transition/VOI memory reported; scratch's missing stage-1 delivery explicit. |
 | 6-8 | Held-out pairs, starts outside practice, 8 held-out tasks, 10 held-out B episodes, `val` only; 5 worlds x 3 seeds per-seed rows in JSON, per-world lists in tables; small world/episode limits flagged. One uninterrupted resident per run; no reset between stages (tested with patched stages asserting one object identity); transition and VOI memory separate; measured replays 0 in stages 1-3. |
 | 9 | Unresolved: stage-4 composite C not measured; B needs a longer life (100 episodes) or a larger held-out block to separate from `always`/`threshold`/`scripted`/ceiling; context/belief memory awaits stage 5. Next smallest test: run registered stage 4 with balanced-hidden A-only/B-only/fresh/ceiling controls; then repeat stage 3 at 100 episodes if B discrimination is needed before stage 4. |
+
+## I1b (2026-12-15, r2): self-acquired experiences, C-conjunction vs C-interaction, ablation interface
+
+Run 2026-12-15 on `task/i1b`, commit `local (not published)`, dirty: yes; image
+`python:3.13.18-slim` (Python 3.13.18); shared host, so CPU timings are not
+citable. Raw JSON stays outside git (git-ignored `lab/runs/`, not archived);
+settings, seeds and command: [manifest](../results/i1b-val-manifest.txt).
+Command:
+`python -m lab.i1_life --suite i1b --split val --worlds 5 --seeds 0,1,2 --variants delivered,self,random,ceiling --commit unknown --dirty yes --image python:3.13.18-slim --out lab/runs/i1b-val.json`.
+Stages 1-3 are re-run for the new `self` variant with `delivered` as control;
+stage 4 runs C-conjunction and C-interaction in the same `Resident` object with
+no reset but as a frozen post-life probe (`learn=False`, so stage-4 model
+updates are 0 and transition experiences are still counted). Stages 5-6 stay
+registered above, unchanged and not run. `test` is refused by both `evaluate_i1b`
+and the CLI.
+
+### Owner scope added in I1b (r2 fixes)
+
+- **Self-acquired experiences (separate variant, not replacing the control).**
+  `delivered` keeps the registered stage-1 stream (32 delivered observations);
+  `self` receives zero delivered observations. Its `SelfAcquirer` component
+  (`lab/i1_life.py`) chooses operations from the observed current item and its
+  own observed-transition memory only (untried operation at the item, else the
+  neighbour with most untried pairs); it never reads model internals. Counters
+  are incremented at the source by `_observe_source(..., source="own"/"delivered")`:
+  stage-1 `self` own=32/delivered=0, stage-2/4 self-chosen transitions are `own`
+  and delivered=0 (delivered is only the externally delivered stage-1 stream).
+  Start item is a seeded practice item; no rules, stream order, hidden object or
+  oracle reach the resident.
+- **Problem C: conjunction is intermediate, interaction is a separate family.**
+  `CompositeSession` remains the conjunction (object choice AND transition goal).
+  C-conjunction, C-interaction and stage-2 tasks now come from disjoint,
+  deterministic task slices (stage 2 = 0..11, conjunction = 12..19, interaction
+  starts from 20 onward; tested disjoint), not the stage-2 prefix.
+  `InteractionSession` (`lab/i1_env.py`) is an A -> B interaction with one public
+  transition task `start -> goal`: after reaching the goal, the public `post_op`
+  is applied once; its actual transition outcome decides whether the hidden good
+  object from B must be chosen or flipped (`hidden XOR flip`, with flip balanced
+  0/1 across tasks). Independent A (standalone goal only) and independent B
+  (choice + A plan to the public goal, without conditioning on the A outcome)
+  therefore fail every flip=1 task; the observation tuple is unchanged and never
+  exposes the hidden object, reliabilities or flip. Hidden0/1 and flip0/1 are
+  balanced (`C_TASKS=8` per family per world).
+- **Stage-4 controls, fresh copies, frozen probe.** `resident` uses the same
+  `Resident` object's post-stage-3 components; controls are rebuilt as deep
+  copies of that same post-stage-3 state for each family (`_stage4_policies`
+  called once per family; `scratch` gets a fresh `TrackedContext` each time), so
+  conjunction never trains the interaction controls. `a_only` = fixed object 0 +
+  standalone A plan to the public goal; `b_only` = learned B choice, no
+  transition; `both_independent` = learned B choice + standalone A plan to the
+  public goal (no A-outcome coupling); `scratch` = fresh `TrackedContext`
+  planning from zero + learned B; `ceiling` = marked evaluator-only `TrueRules` +
+  `PrivilegedVoiAgent`. C is frozen measurement (`learn=False`): `upd=0`,
+  `own`/transitions and ticks/predictions/nodes/CPU still counted. No recipes,
+  ready subgoals or experience sequences are given to the resident.
+- **Ablation interface.** `Resident(..., components=...)`,
+  `resolve_components`, `evaluate_i1b(..., components=...)` and CLI
+  `--components` enable/disable `context` (TrackedContext vs ModelAgent) and
+  `voi` (LearnedVoiAgent vs NeverAgent), including both the life agent and the
+  stage-3 fresh assessment agent (fixed by passing `resident.components`).
+  `sf`, `latent_cause` and `discovered_skills` are registered names but not
+  attached in this round: enabling them raises `ValueError`. Integrations remain
+  separate next steps; M1.5 criteria remain unchanged.
+- **Full cost and counters.** Stages 1-4 run on one `Resident` object without
+  reset (tested with patched `_stage1`..`_stage4` object identity). Stage 4
+  reports per policy and family joint success, hidden0/1 success, flip0/1
+  success, `finished`, `abandoned` (policy stopped before target), `timeouts`
+  (tick limit), tasks, transitions, ticks, VOI ticks, predictions, updates,
+  `own`/delivered/lived, measured replays, planner nodes and CPU; transition and
+  VOI memory are reported separately in the final row. VOI components are
+  acquired in stage 3 and are not updated during stage 4.
+
+### Research validity (before) - I1b
+
+| # | Answer |
+|---|---|
+| 0 | Value: whether a resident that chooses its own knowledge-acquisition actions learns the transition rules and composes A and B, and whether C-interaction (A outcome changes B's object condition) separates coupled use from natural independent A+B where C-conjunction cannot. Small `val` run (5 worlds x 3 seeds x 4 variants, 8 C tasks per family per world) answers a new composition question not covered by I1a. |
+| 1 | Claim: only this controlled 8-bit transition + 2-object/4-channel VOI family on `val`; self acquisition is one small observed-memory active policy, not a general active-learning claim; interaction is one A -> B post-op-conditioned goal task, not general intelligence or architecture; no stage-5/6, `test` or new-algorithm claim. |
+| 2 | Shortcuts/leakage: resident sees observed item, public VOI observation `(last_action, result, costs)`, chosen object, last op and task reward; no rules, reliabilities, hidden object, stage label or test split. Self uses only its own observed transitions/current item; start item is a practice item. Interaction observation has the same public tuple and no `hidden`; hidden and flip are balanced and checked. Only marked `ceiling` has true rules and privileged hidden object. |
+| 3 | Controls: delivered stage-1 control, random floor, marked ceiling; each C family runs `a_only`, `b_only`, `both_independent` (B choice + standalone A plan to the public goal), `scratch` planning from zero and marked `ceiling` on disjoint tasks; controls are fresh post-stage-3 deep copies per family; I1a strong simple VOI controls (`no_voi`, `always`, `threshold`, `cheapest_once`, marked `scripted`) remain in the registered stage-3 report unchanged. |
+| 4 | Discriminating difficulty: ceiling solves all tasks; `b_only` cannot reach the target (finished 0, abandoned 8); `a_only` fixes object 0; `both_independent` cannot satisfy flip=1 tasks because the post-op target and object mapping depend on the A outcome; `resident` is between floor and ceiling; `scratch` is frozen without in-task learning. Any difference < 0.2 will be called inconclusive. |
+| 5 | Fair comparison: same worlds, seeds, streams, task slices, episode pools, action/ticks budgets and `C_TASKS`; delivered and self differ only in stage-1 acquisition; controls start from the same post-stage-3 resident state; resident keeps its own object and state with `learn=False` in stage 4; own/delivered/lived/ticks, updates, predictions, replays, nodes, finished/abandoned/timeouts, CPU and transition/VOI memory separate; shared-host CPU not citable. |
+| 6 | Generalization: stage-1 held-out pairs, stage-2 held-out tasks, stage-3 held-out episodes and disjoint C task slices outside practice at exact depth 4; interaction hidden0/1 and flip0/1 balanced; only `val`, never `test`; `test` refused by CLI and functions. |
+| 7 | Outcomes/uncertainty: per-world-seed JSON rows and per-variant-seed median tables below; 5 worlds, 3 seeds, 8 C tasks per family per world are small; differences < 0.2 called inconclusive; failures split into finished/abandoned/timeouts and per-hidden/per-flip outcomes; CPU not citable. |
+| 8 | Lifelong/cost: one `Resident` object per run carries state through stages 1-4 with no reset (stage 4 frozen probe); transition contexts/observations/log and VOI counts/memory reported apart; stage-4 costs include transitions, VOI ticks, predictions, updates, replays, nodes, finished/abandoned/timeouts and CPU for resident and every control; no offline training or oracle in the resident. |
+| 9 | Next smallest test: test one alternate self-acquisition rule and longer/depth-6 interaction tasks that preserve the A-outcome coupling; then run registered stage 5 (partial change, context vs overwrite). Attaching SF/VOI/Latent Cause/discovered skills stays a separate one-component-at-a-time step. |
+
+### Results on `val` (I1b r2; 5 worlds x seeds 0,1,2; per-seed medians over 5 worlds)
+
+Tables are rendered from the JSON by `lab.i1_life.render_report_i1b`. `k_own`
+is self-acquired observations and `k_del` delivered observations; `A_*` and
+`B_*` reuse the registered stage measures. In the stage-4 table `fin` = finished,
+`aband` = abandoned before target, `h0`/`h1` = hidden0/1 success, `f0`/`f1` =
+flip0/1 success (`n/a` for conjunction), `trans`/`own`/`del` = transitions,
+own experiences and delivered observations in C, `upd` = transition updates
+(0 in the frozen stage-4 probe); values are per 8-task family for that policy
+(medians over worlds). CPU is from a shared host and is not citable.
+
+| variant | seed | k_acc | k_own | k_del | k_upd | k_pred | A_solved | A_after | A_fresh | A_exp | A_upd | A_pred | B_succ | B_after | B_fresh | B_exp | B_upd | B_timeouts | cpu_us |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| delivered | 0 | 0.625 | 0 | 32 | 32 | 16 | 0.750 | 0.625 | 0.000 | 21 | 21 | 1863 | 0.833 | 1.000 | 0.800 | 66 | 36 | 0 | 49181.9 |
+| delivered | 1 | 0.625 | 0 | 32 | 32 | 16 | 0.750 | 0.625 | 0.000 | 24 | 24 | 2228 | 0.867 | 1.000 | 0.700 | 62 | 32 | 0 | 60812.4 |
+| delivered | 2 | 0.625 | 0 | 32 | 32 | 16 | 0.750 | 0.875 | 0.000 | 23 | 23 | 2010 | 0.867 | 1.000 | 0.800 | 64 | 34 | 0 | 59935.7 |
+| self | 0 | 0.625 | 32 | 0 | 32 | 16 | 0.250 | 0.500 | 0.000 | 25 | 24 | 2883 | 0.833 | 1.000 | 0.800 | 66 | 36 | 0 | 117487.6 |
+| self | 1 | 0.750 | 32 | 0 | 32 | 16 | 0.750 | 0.375 | 0.000 | 18 | 18 | 2834 | 0.867 | 1.000 | 0.700 | 62 | 32 | 0 | 92348.9 |
+| self | 2 | 0.688 | 32 | 0 | 32 | 16 | 0.500 | 0.375 | 0.000 | 20 | 20 | 2523 | 0.867 | 1.000 | 0.800 | 64 | 34 | 0 | 95327.8 |
+| random | 0 | 0.000 | 0 | 32 | 0 | 16 | 0.000 | 0.000 | 0.000 | 32 | 0 | 0 | 0.467 | 0.300 | 0.600 | 114 | 0 | 0 | 489.4 |
+| random | 1 | 0.000 | 0 | 32 | 0 | 16 | 0.000 | 0.000 | 0.000 | 32 | 0 | 0 | 0.600 | 0.500 | 0.400 | 118 | 0 | 1 | 498.6 |
+| random | 2 | 0.000 | 0 | 32 | 0 | 16 | 0.000 | 0.000 | 0.000 | 32 | 0 | 0 | 0.600 | 0.400 | 0.600 | 102 | 0 | 0 | 470.1 |
+| ceiling | 0 | 1.000 | 0 | 32 | 0 | 16 | 1.000 | 1.000 | 1.000 | 16 | 0 | 842 | 1.000 | 1.000 | 1.000 | 30 | 0 | 0 | 1168.4 |
+| ceiling | 1 | 1.000 | 0 | 32 | 0 | 16 | 1.000 | 1.000 | 1.000 | 16 | 0 | 842 | 1.000 | 1.000 | 1.000 | 30 | 0 | 0 | 1176.4 |
+| ceiling | 2 | 1.000 | 0 | 32 | 0 | 16 | 1.000 | 1.000 | 1.000 | 16 | 0 | 842 | 1.000 | 1.000 | 1.000 | 30 | 0 | 0 | 1165.3 |
+
+| variant | seed | family | policy | tasks | success | h0 | h1 | f0 | f1 | fin | aband | timeouts | trans | own | del | ticks | pred | upd | nodes | cpu_us |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| delivered | 0 | conjunction | resident | 8 | 0.750 | 1.00 | 0.75 | n/a | n/a | 6 | 2 | 0 | 36 | 36 | 0 | 52 | 2718 | 0 | 337 | 15698.1 |
+| delivered | 0 | conjunction | a_only | 8 | 0.500 | 1.00 | 0.00 | n/a | n/a | 6 | 2 | 0 | 36 | 36 | 0 | 44 | 2718 | 0 | 337 | 15129.5 |
+| delivered | 0 | conjunction | b_only | 8 | 0.000 | 0.00 | 0.00 | n/a | n/a | 0 | 8 | 0 | 0 | 0 | 0 | 16 | 0 | 0 | 0 | 386.3 |
+| delivered | 0 | conjunction | both_independent | 8 | 0.750 | 1.00 | 0.75 | n/a | n/a | 6 | 2 | 0 | 36 | 36 | 0 | 52 | 2718 | 0 | 337 | 15497.7 |
+| delivered | 0 | conjunction | ceiling | 8 | 1.000 | 1.00 | 1.00 | n/a | n/a | 8 | 0 | 0 | 32 | 32 | 0 | 40 | 1389 | 0 | 173 | 1612.1 |
+| delivered | 0 | conjunction | scratch | 8 | 0.000 | 0.00 | 0.00 | n/a | n/a | 0 | 8 | 0 | 64 | 64 | 0 | 80 | 312 | 0 | 39 | 1676.0 |
+| delivered | 0 | interaction | resident | 8 | 0.750 | 0.75 | 0.75 | 0.75 | 0.75 | 7 | 1 | 0 | 42 | 42 | 0 | 58 | 1834 | 0 | 226 | 11094.9 |
+| delivered | 0 | interaction | a_only | 8 | 0.250 | 0.50 | 0.00 | 0.50 | 0.00 | 4 | 4 | 0 | 35 | 35 | 0 | 43 | 1834 | 0 | 226 | 10540.0 |
+| delivered | 0 | interaction | b_only | 8 | 0.000 | 0.00 | 0.00 | 0.00 | 0.00 | 0 | 8 | 0 | 0 | 0 | 0 | 16 | 0 | 0 | 0 | 394.4 |
+| delivered | 0 | interaction | both_independent | 8 | 0.375 | 0.50 | 0.50 | 0.75 | 0.00 | 4 | 4 | 0 | 35 | 35 | 0 | 51 | 1834 | 0 | 226 | 10783.1 |
+| delivered | 0 | interaction | ceiling | 8 | 1.000 | 1.00 | 1.00 | 1.00 | 1.00 | 8 | 0 | 0 | 40 | 40 | 0 | 48 | 1438 | 0 | 177 | 1723.0 |
+| delivered | 0 | interaction | scratch | 8 | 0.000 | 0.00 | 0.00 | 0.00 | 0.00 | 0 | 8 | 0 | 64 | 64 | 0 | 72 | 288 | 0 | 36 | 1618.4 |
+| delivered | 1 | conjunction | resident | 8 | 0.750 | 1.00 | 0.50 | n/a | n/a | 6 | 2 | 0 | 38 | 38 | 0 | 56 | 2718 | 0 | 337 | 15804.9 |
+| delivered | 1 | conjunction | a_only | 8 | 0.500 | 1.00 | 0.00 | n/a | n/a | 6 | 2 | 0 | 38 | 38 | 0 | 46 | 2718 | 0 | 337 | 15240.9 |
+| delivered | 1 | conjunction | b_only | 8 | 0.000 | 0.00 | 0.00 | n/a | n/a | 0 | 8 | 0 | 0 | 0 | 0 | 16 | 0 | 0 | 0 | 376.5 |
+| delivered | 1 | conjunction | both_independent | 8 | 0.750 | 1.00 | 0.50 | n/a | n/a | 6 | 2 | 0 | 38 | 38 | 0 | 56 | 2718 | 0 | 337 | 15598.5 |
+| delivered | 1 | conjunction | ceiling | 8 | 1.000 | 1.00 | 1.00 | n/a | n/a | 8 | 0 | 0 | 32 | 32 | 0 | 40 | 1389 | 0 | 173 | 1611.0 |
+| delivered | 1 | conjunction | scratch | 8 | 0.000 | 0.00 | 0.00 | n/a | n/a | 0 | 8 | 0 | 64 | 64 | 0 | 80 | 296 | 0 | 37 | 1670.6 |
+| delivered | 1 | interaction | resident | 8 | 0.750 | 0.75 | 0.75 | 0.75 | 0.75 | 6 | 2 | 0 | 43 | 43 | 0 | 58 | 3056 | 0 | 381 | 16979.1 |
+| delivered | 1 | interaction | a_only | 8 | 0.250 | 0.25 | 0.00 | 0.25 | 0.00 | 4 | 4 | 0 | 35 | 35 | 0 | 43 | 3054 | 0 | 381 | 16067.7 |
+| delivered | 1 | interaction | b_only | 8 | 0.000 | 0.00 | 0.00 | 0.00 | 0.00 | 0 | 8 | 0 | 0 | 0 | 0 | 16 | 0 | 0 | 0 | 378.2 |
+| delivered | 1 | interaction | both_independent | 8 | 0.375 | 0.25 | 0.50 | 0.75 | 0.00 | 4 | 4 | 0 | 35 | 35 | 0 | 52 | 3054 | 0 | 381 | 16543.9 |
+| delivered | 1 | interaction | ceiling | 8 | 1.000 | 1.00 | 1.00 | 1.00 | 1.00 | 8 | 0 | 0 | 40 | 40 | 0 | 48 | 1438 | 0 | 177 | 1704.1 |
+| delivered | 1 | interaction | scratch | 8 | 0.000 | 0.00 | 0.00 | 0.00 | 0.00 | 0 | 8 | 0 | 64 | 64 | 0 | 72 | 344 | 0 | 43 | 1685.3 |
+| delivered | 2 | conjunction | resident | 8 | 0.750 | 1.00 | 0.50 | n/a | n/a | 7 | 1 | 0 | 36 | 36 | 0 | 57 | 2173 | 0 | 270 | 13111.4 |
+| delivered | 2 | conjunction | a_only | 8 | 0.500 | 1.00 | 0.00 | n/a | n/a | 7 | 1 | 0 | 36 | 36 | 0 | 44 | 2173 | 0 | 270 | 12524.0 |
+| delivered | 2 | conjunction | b_only | 8 | 0.000 | 0.00 | 0.00 | n/a | n/a | 0 | 8 | 0 | 0 | 0 | 0 | 20 | 0 | 0 | 0 | 466.0 |
+| delivered | 2 | conjunction | both_independent | 8 | 0.750 | 1.00 | 0.50 | n/a | n/a | 7 | 1 | 0 | 36 | 36 | 0 | 57 | 2173 | 0 | 270 | 12963.3 |
+| delivered | 2 | conjunction | ceiling | 8 | 1.000 | 1.00 | 1.00 | n/a | n/a | 8 | 0 | 0 | 32 | 32 | 0 | 40 | 1389 | 0 | 173 | 1610.5 |
+| delivered | 2 | conjunction | scratch | 8 | 0.000 | 0.00 | 0.00 | n/a | n/a | 0 | 8 | 0 | 64 | 64 | 0 | 84 | 304 | 0 | 38 | 1746.6 |
+| delivered | 2 | interaction | resident | 8 | 0.625 | 0.75 | 0.75 | 0.75 | 0.75 | 6 | 2 | 0 | 43 | 43 | 0 | 59 | 3846 | 0 | 480 | 21726.1 |
+| delivered | 2 | interaction | a_only | 8 | 0.250 | 0.25 | 0.00 | 0.25 | 0.00 | 4 | 4 | 0 | 36 | 36 | 0 | 44 | 3845 | 0 | 480 | 20877.7 |
+| delivered | 2 | interaction | b_only | 8 | 0.000 | 0.00 | 0.00 | 0.00 | 0.00 | 0 | 8 | 0 | 0 | 0 | 0 | 19 | 0 | 0 | 0 | 440.4 |
+| delivered | 2 | interaction | both_independent | 8 | 0.375 | 0.25 | 0.25 | 0.75 | 0.00 | 4 | 4 | 0 | 36 | 36 | 0 | 52 | 3845 | 0 | 480 | 21206.7 |
+| delivered | 2 | interaction | ceiling | 8 | 1.000 | 1.00 | 1.00 | 1.00 | 1.00 | 8 | 0 | 0 | 40 | 40 | 0 | 48 | 1438 | 0 | 177 | 1707.4 |
+| delivered | 2 | interaction | scratch | 8 | 0.000 | 0.00 | 0.00 | 0.00 | 0.00 | 0 | 8 | 0 | 64 | 64 | 0 | 75 | 264 | 0 | 33 | 1634.4 |
+| self | 0 | conjunction | resident | 8 | 0.250 | 0.50 | 0.00 | n/a | n/a | 2 | 6 | 0 | 47 | 47 | 0 | 63 | 8822 | 0 | 1102 | 47966.9 |
+| self | 0 | conjunction | a_only | 8 | 0.250 | 0.50 | 0.00 | n/a | n/a | 2 | 6 | 0 | 47 | 47 | 0 | 55 | 8822 | 0 | 1102 | 47265.7 |
+| self | 0 | conjunction | b_only | 8 | 0.000 | 0.00 | 0.00 | n/a | n/a | 0 | 8 | 0 | 0 | 0 | 0 | 16 | 0 | 0 | 0 | 390.9 |
+| self | 0 | conjunction | both_independent | 8 | 0.250 | 0.50 | 0.00 | n/a | n/a | 2 | 6 | 0 | 47 | 47 | 0 | 63 | 8822 | 0 | 1102 | 47594.8 |
+| self | 0 | conjunction | ceiling | 8 | 1.000 | 1.00 | 1.00 | n/a | n/a | 8 | 0 | 0 | 32 | 32 | 0 | 40 | 1389 | 0 | 173 | 1613.9 |
+| self | 0 | conjunction | scratch | 8 | 0.000 | 0.00 | 0.00 | n/a | n/a | 0 | 8 | 0 | 64 | 64 | 0 | 80 | 312 | 0 | 39 | 1687.5 |
+| self | 0 | interaction | resident | 8 | 0.500 | 0.25 | 0.50 | 0.50 | 0.25 | 4 | 4 | 0 | 48 | 48 | 0 | 58 | 7228 | 0 | 903 | 38750.3 |
+| self | 0 | interaction | a_only | 8 | 0.125 | 0.25 | 0.00 | 0.25 | 0.00 | 2 | 6 | 0 | 44 | 44 | 0 | 52 | 7228 | 0 | 903 | 37930.2 |
+| self | 0 | interaction | b_only | 8 | 0.000 | 0.00 | 0.00 | 0.00 | 0.00 | 0 | 8 | 0 | 0 | 0 | 0 | 16 | 0 | 0 | 0 | 395.6 |
+| self | 0 | interaction | both_independent | 8 | 0.250 | 0.25 | 0.25 | 0.50 | 0.00 | 2 | 6 | 0 | 44 | 44 | 0 | 60 | 7228 | 0 | 903 | 38981.8 |
+| self | 0 | interaction | ceiling | 8 | 1.000 | 1.00 | 1.00 | 1.00 | 1.00 | 8 | 0 | 0 | 40 | 40 | 0 | 48 | 1438 | 0 | 177 | 1745.2 |
+| self | 0 | interaction | scratch | 8 | 0.000 | 0.00 | 0.00 | 0.00 | 0.00 | 0 | 8 | 0 | 64 | 64 | 0 | 72 | 288 | 0 | 36 | 1639.5 |
+| self | 1 | conjunction | resident | 8 | 0.375 | 0.75 | 0.25 | n/a | n/a | 3 | 5 | 0 | 40 | 40 | 0 | 62 | 5545 | 0 | 696 | 31093.9 |
+| self | 1 | conjunction | a_only | 8 | 0.375 | 0.75 | 0.00 | n/a | n/a | 3 | 5 | 0 | 40 | 40 | 0 | 48 | 5545 | 0 | 696 | 30237.6 |
+| self | 1 | conjunction | b_only | 8 | 0.000 | 0.00 | 0.00 | n/a | n/a | 0 | 8 | 0 | 0 | 0 | 0 | 16 | 0 | 0 | 0 | 371.5 |
+| self | 1 | conjunction | both_independent | 8 | 0.375 | 0.75 | 0.25 | n/a | n/a | 3 | 5 | 0 | 40 | 40 | 0 | 62 | 5545 | 0 | 696 | 30844.6 |
+| self | 1 | conjunction | ceiling | 8 | 1.000 | 1.00 | 1.00 | n/a | n/a | 8 | 0 | 0 | 32 | 32 | 0 | 40 | 1389 | 0 | 173 | 1613.5 |
+| self | 1 | conjunction | scratch | 8 | 0.000 | 0.00 | 0.00 | n/a | n/a | 0 | 8 | 0 | 64 | 64 | 0 | 80 | 296 | 0 | 37 | 1707.7 |
+| self | 1 | interaction | resident | 8 | 0.250 | 0.25 | 0.50 | 0.25 | 0.25 | 4 | 4 | 0 | 43 | 43 | 0 | 58 | 6921 | 0 | 868 | 35382.1 |
+| self | 1 | interaction | a_only | 8 | 0.125 | 0.25 | 0.00 | 0.25 | 0.00 | 3 | 5 | 0 | 37 | 37 | 0 | 45 | 6921 | 0 | 868 | 34593.0 |
+| self | 1 | interaction | b_only | 8 | 0.000 | 0.00 | 0.00 | 0.00 | 0.00 | 0 | 8 | 0 | 0 | 0 | 0 | 16 | 0 | 0 | 0 | 376.4 |
+| self | 1 | interaction | both_independent | 8 | 0.250 | 0.25 | 0.50 | 0.25 | 0.00 | 3 | 5 | 0 | 37 | 37 | 0 | 59 | 6921 | 0 | 868 | 34980.1 |
+| self | 1 | interaction | ceiling | 8 | 1.000 | 1.00 | 1.00 | 1.00 | 1.00 | 8 | 0 | 0 | 40 | 40 | 0 | 48 | 1438 | 0 | 177 | 1701.3 |
+| self | 1 | interaction | scratch | 8 | 0.000 | 0.00 | 0.00 | 0.00 | 0.00 | 0 | 8 | 0 | 64 | 64 | 0 | 72 | 344 | 0 | 43 | 1693.3 |
+| self | 2 | conjunction | resident | 8 | 0.375 | 0.50 | 0.50 | n/a | n/a | 3 | 5 | 0 | 41 | 41 | 0 | 63 | 8143 | 0 | 1020 | 44372.8 |
+| self | 2 | conjunction | a_only | 8 | 0.250 | 0.50 | 0.00 | n/a | n/a | 3 | 5 | 0 | 41 | 41 | 0 | 49 | 8143 | 0 | 1020 | 47583.0 |
+| self | 2 | conjunction | b_only | 8 | 0.000 | 0.00 | 0.00 | n/a | n/a | 0 | 8 | 0 | 0 | 0 | 0 | 20 | 0 | 0 | 0 | 458.4 |
+| self | 2 | conjunction | both_independent | 8 | 0.375 | 0.50 | 0.50 | n/a | n/a | 3 | 5 | 0 | 41 | 41 | 0 | 63 | 8143 | 0 | 1020 | 44085.7 |
+| self | 2 | conjunction | ceiling | 8 | 1.000 | 1.00 | 1.00 | n/a | n/a | 8 | 0 | 0 | 32 | 32 | 0 | 40 | 1389 | 0 | 173 | 1634.0 |
+| self | 2 | conjunction | scratch | 8 | 0.000 | 0.00 | 0.00 | n/a | n/a | 0 | 8 | 0 | 64 | 64 | 0 | 84 | 304 | 0 | 38 | 1747.1 |
+| self | 2 | interaction | resident | 8 | 0.500 | 0.75 | 0.25 | 0.25 | 0.50 | 4 | 4 | 0 | 47 | 47 | 0 | 61 | 4329 | 0 | 543 | 23766.7 |
+| self | 2 | interaction | a_only | 8 | 0.125 | 0.25 | 0.00 | 0.25 | 0.00 | 2 | 6 | 0 | 43 | 43 | 0 | 51 | 4328 | 0 | 543 | 23090.3 |
+| self | 2 | interaction | b_only | 8 | 0.000 | 0.00 | 0.00 | 0.00 | 0.00 | 0 | 8 | 0 | 0 | 0 | 0 | 19 | 0 | 0 | 0 | 437.0 |
+| self | 2 | interaction | both_independent | 8 | 0.125 | 0.25 | 0.25 | 0.25 | 0.00 | 2 | 6 | 0 | 43 | 43 | 0 | 61 | 4328 | 0 | 543 | 23592.9 |
+| self | 2 | interaction | ceiling | 8 | 1.000 | 1.00 | 1.00 | 1.00 | 1.00 | 8 | 0 | 0 | 40 | 40 | 0 | 48 | 1438 | 0 | 177 | 1710.0 |
+| self | 2 | interaction | scratch | 8 | 0.000 | 0.00 | 0.00 | 0.00 | 0.00 | 0 | 8 | 0 | 64 | 64 | 0 | 75 | 264 | 0 | 33 | 1633.1 |
+
+| variant | seed | cpu_us | replays | contexts | obs | rules | log | voi_counts | voi_memory |
+|---|---|---|---|---|---|---|---|---|---|
+| delivered | 0 | 49181.9 | 0 | 1.0 | 53.0 | 0.0 | 53.0 | 36 | 12.0 |
+| delivered | 1 | 60812.4 | 0 | 1.0 | 56.0 | 0.0 | 56.0 | 32 | 12.0 |
+| delivered | 2 | 59935.7 | 0 | 1.0 | 55.0 | 0.0 | 55.0 | 34 | 14.0 |
+| self | 0 | 117487.6 | 0 | 1.0 | 55.0 | 0.0 | 57.0 | 36 | 12.0 |
+| self | 1 | 92348.9 | 0 | 1.0 | 50.0 | 0.0 | 50.0 | 32 | 12.0 |
+| self | 2 | 95327.8 | 0 | 1.0 | 51.0 | 0.0 | 52.0 | 34 | 14.0 |
+| random | 0 | 489.4 | 0 | 0.0 | 0.0 | 0.0 | 0.0 | 0 | 0.0 |
+| random | 1 | 498.6 | 0 | 0.0 | 0.0 | 0.0 | 0.0 | 0 | 0.0 |
+| random | 2 | 470.1 | 0 | 0.0 | 0.0 | 0.0 | 0.0 | 0 | 0.0 |
+| ceiling | 0 | 1168.4 | 0 | 0.0 | 0.0 | 0.0 | 0.0 | 0 | 1.0 |
+| ceiling | 1 | 1176.4 | 0 | 0.0 | 0.0 | 0.0 | 0.0 | 0 | 1.0 |
+| ceiling | 2 | 1165.3 | 0 | 0.0 | 0.0 | 0.0 | 0.0 | 0 | 1.0 |
+
+### What the I1b results show and do not show
+
+- **Self-acquired knowledge works on held-out pairs at least as well as delivered on
+  this sample, but is below ceiling.** `self` acquires 32 own observations via its
+  `SelfAcquirer` component (delivered 0), 32 updates, 16 held-out predictions;
+  held-out accuracy is 0.625/0.750/0.688 vs delivered 0.625 (32 delivered, 0 own) on
+  all seeds and marked ceiling 1.000. Seed 0 ties; seed 1-2 differences to delivered
+  are < 0.2 (inconclusive); every seed is below ceiling by 0.250-0.375 (> 0.2). Source
+  counting is separate: in new stage 2 own equals experiences and delivered is 0, and
+  stage 4 own equals transitions/delivered 0.
+- **Self-acquisition did not carry through to better planning/A.** `self` solves
+  0.250/0.750/0.500 of stage-2 life tasks vs delivered 0.750 on all seeds, and
+  held-out after-life A is 0.500/0.375/0.375 vs 0.625/0.625/0.875; self uses more
+  predictions (2523-2883 vs 1863-2228) and has lower total A_exp on seeds 1-2.
+  Some seed-1 gaps are < 0.2 (inconclusive), while seed 0/2 A_solved and seed-2
+  held-out gaps exceed 0.2 in the worse direction. The acquisition choice changed the
+  observed transition distribution; held-out pair accuracy alone did not guarantee
+  planning skill. B is identical between delivered and self (same B life): stage-3
+  success 0.833/0.867/0.867, held-out after 1.000 vs fresh 0.700-0.800, matching the
+  I1a B boundary; strong VOI controls remain in the I1a tables.
+- **C-conjunction is solvable by independent A and B, as intended for the intermediate.**
+  On disjoint held-out tasks, delivered `resident` and `both_independent` both reach
+  0.750 on all seeds; self resident and both_independent match (0.250/0.375/0.375).
+  `a_only` fixes object 0 and gets 0.500 delivered (hidden0=1.0, hidden1=0.0; self
+  0.250/0.375/0.250), `b_only` 0 (finished 0, abandoned 8), `scratch` 0 (abandoned 8,
+  frozen without in-task learning), ceiling 1.000. This confirms conjunction is not
+  the interaction test.
+- **C-interaction separates coupled from natural independent composition.** In the
+  redone interaction, the A post-op outcome flips B's object condition and the target.
+  Delivered `resident` reaches 0.750/0.750/0.625, while `both_independent` (B choice +
+  standalone A plan to the public goal) gets 0.375 on all seeds with flip1 success 0
+  (it reaches only flip0 tasks: f0=0.75, f1=0.00); `a_only` gets 0.250 (f1=0), `b_only`
+  0 (finished 0, abandoned 8), `scratch` 0 (abandoned 8), ceiling 1.000. Resident -
+  both_independent gaps are 0.375/0.375/0.250 (all > 0.2), resident - a_only gaps are
+  0.500/0.500/0.375, resident - scratch 0.625-0.750, and resident - ceiling gaps
+  0.250/0.250/0.375 (> 0.2 below ceiling on all seeds). Self `resident` gets
+  0.500/0.250/0.500 vs `both_independent` 0.250/0.250/0.125 (gaps 0.250/0.000/0.375;
+  seed 1 < 0.2 is inconclusive), `a_only` 0.125 all seeds, `b_only`/`scratch` 0 and
+  ceiling 1.000 (gaps 0.500/0.750/0.500). Both independent controls have flip1 success
+  0.00 on every seed. Self - both_independent on conjunction is 0.000, so the gain is
+  specific to interaction, not a general A/B boost.
+- **Disjoint pools, fresh controls and honest failures.** Stage 2 (tasks 0..11),
+  conjunction (12..19) and interaction (starts from 20 onward) are disjoint tested
+  slices; each family gets fresh deep-copied controls and a fresh scratch, and C is a
+  frozen probe (`upd=0` everywhere; `own` counts transitions). `b_only` is 0 success
+  and 8 abandoned in both families; `a_only`/`both_independent` on interaction have
+  finished=4 and abandoned=4 (they finish flip0 tasks and are abandoned on flip1).
+  `timeouts=0`; abandoning is reported separately, not hidden as zero failure.
+- **Ceiling gaps and uncertainty.** Interaction ceiling is 1.000; delivered resident
+  gap 0.250-0.375 and self gap 0.500-0.750 are > 0.2 below ceiling; conjunction
+  ceiling gaps are 0.250 (delivered) and > 0.625 (self). Self interaction vs
+  both_independent seed 1 gap 0.000 and vs a_only seed 1 gap 0.125 are inconclusive
+  (< 0.2); small 8-task blocks with 0.125 steps and 5 worlds make boundary differences
+  inconclusive. No single-task or architecture claim is made.
+- **Costs and memory.** Stage-4 resident uses 36-43 transitions, 52-59 ticks,
+  1834-3846 transition predictions, 226-480 planner nodes and 11-22 ms CPU per 8-task
+  interaction family (13-16 ms conjunction) for delivered, and 23-48 ms for self;
+  `scratch` uses 64 transitions, 264-344 predictions, 33-43 nodes but finishes 0;
+  marked ceiling uses 40 transitions, 1438 predictions, 177 nodes and about 1.7 ms
+  CPU; all stage-4 updates are 0. Final transition memory is one context with 53-56
+  exact observations/log 53-56 for delivered and 50-55 obs/log 50-57 for self; VOI
+  holds 32-36 reliability counts and 12-14 memory entries; measured replays are 0 in
+  all runs (no rule contradiction occurred). All CPU values come from a shared host
+  and are not citable. Stage 5/6, `test`, SF/Latent Cause/discovered-skill
+  integration and any longer life were not run.
+
+### Research validity (after) - I1b
+
+| # | Check against the recorded runs |
+|---|---|
+| 0-1 | New knowledge: self-chosen acquisition reached held-out 0.625-0.750 (vs delivered 0.625, ceiling 1.0) with own=32/delivered=0 through the SelfAcquirer component, but did not improve downstream A planning; C-interaction separated coupled resident (0.750/0.750/0.625 delivered; 0.500/0.250/0.500 self) from natural independent both_independent (0.375 all delivered; 0.250/0.250/0.125 self, flip1 0 every seed) and a_only/b_only/scratch, while C-conjunction tied both_independent as expected. Claims limited to this val family, one active-acquisition policy, A -> B post-op outcome coupling and 5 worlds x 8 disjoint tasks. |
+| 2-3 | Leakage: resident observations contain only item/public VOI/chosen/last_op and task reward; self uses own observed transitions/current state; interaction observation has no hidden attribute, hidden and flip balanced (tested); test checks no oracle in resident and `test` refusal (function and CLI). Strong controls: delivered, random, marked ceiling, I1a controls unchanged; stage-4 a_only, b_only, both_independent (natural B choice + standalone A plan), scratch (fresh, frozen), marked ceiling on disjoint tasks with fresh post-life copies; ablation components now passed to stage-3 fresh agent too. |
+| 4-5 | Difficulty: ceiling solves all; b_only 0 (finished 0, abandoned 8); a_only 0.250 delivered interaction (flip1 0); both_independent interaction flip1 0 and 0.375 delivered; resident intermediate 0.625-0.750 delivered, ceiling gap > 0.2 on all seeds; scratch 0 frozen. Differences < 0.2 explicitly inconclusive (self seed1 ties). Same worlds/seeds/task slices/budgets; fresh controls per family; C frozen (`upd=0`); own/delivered/ticks/transitions/predictions/nodes/finished/abandoned/timeouts/CPU and transition/VOI memory separate; VOI not updated in C. |
+| 6-8 | Disjoint C task slices outside practice at exact depth 4, hidden0/1 and flip0/1 balanced, `val` only never `test`; per-world-seed JSON rows and per-seed median tables; 5 worlds x 3 seeds x 8 tasks small and flagged; one Resident object through stages 1-4 no reset (identity test); transition and VOI memory separate; measured replays 0; CPU not citable. |
+| 9 | Unresolved: self active policy loses downstream planning; sample small and self interaction seed1 vs both_independent/a_only inconclusive; no stage 5/6 and no SF/VOI/Latent Cause/discovered-skill attachment (reserved ablation names raise). Next smallest tests: one alternate self-acquisition rule and depth-6 interaction preserving the A-outcome coupling; then registered stage 5 context vs overwrite. |

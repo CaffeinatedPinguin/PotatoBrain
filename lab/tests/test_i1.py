@@ -11,12 +11,13 @@ from pathlib import Path
 from unittest.mock import patch
 
 from lab import e5a_voi, i1_env, i1_life, skill_i0
-from lab.e5a_voi import (AlwaysAgent, CHOOSE, CheapestOnceAgent, PrivilegedVoiAgent,
-                         ScriptedVoiAgent, ThresholdAgent)
-from lab.i1_env import (CompositeSession, VOI_ACTIONS, composite_success,
-                        composite_tasks)
-from lab.i1_life import (FrozenVoi, RandomVoi, Resident, _replays, _transition_agent,
-                         _voi_agent)
+from lab.e5a_voi import (AlwaysAgent, CHOOSE, CheapestOnceAgent, NeverAgent,
+                         PrivilegedVoiAgent, ScriptedVoiAgent, ThresholdAgent)
+from lab.i1_env import (C_TASKS, CompositeSession, InteractionSession, VOI_ACTIONS,
+                        composite_success, composite_tasks, interaction_tasks)
+from lab.i1_life import (FrozenVoi, RandomVoi, Resident, SelfAcquirer, _c_episode,
+                         _observe_source, _replays, _transition_agent, _voi_agent,
+                         evaluate_i1b, render_report_i1b, resolve_components)
 from lab.skill_belief import TrackedContext
 from lab.skill_agents import ModelAgent
 from lab.skill_context import ContextAgent
@@ -269,3 +270,250 @@ class I1PilotTest(unittest.TestCase):
             self.assertTrue(all(row["stage3"]["success"] < 1.0 for row in random_row))
             scripted = [row for row in report["summary"] if row["variant"] == "scripted"]
             self.assertTrue(all(row["scripted"] for row in scripted))
+
+
+class I1bTest(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.report = evaluate_i1b("val", worlds=1, seeds=(0,),
+                                  variants=("delivered", "self"))
+        cls.rows = {row["variant"]: row for row in cls.report["rows"]}
+
+    def test_self_acquisition_counts_own_vs_delivered(self):
+        delivered, own = self.rows["delivered"], self.rows["self"]
+        self.assertEqual(delivered["stage1"]["own"], 0)
+        self.assertEqual(delivered["stage1"]["delivered"], i1_env.KNOWLEDGE)
+        self.assertEqual(own["stage1"]["own"], i1_env.KNOWLEDGE)
+        self.assertEqual(own["stage1"]["delivered"], 0)
+        self.assertEqual(own["stage1"]["lived"], i1_env.KNOWLEDGE)
+        self.assertGreater(own["stage1"]["updates"], 0)
+        self.assertGreaterEqual(own["stage1"]["predictions"], i1_env.HELDOUT)
+        self.assertGreater(own["memory"]["transition"]["observations"], 0)
+        for name in ("delivered", "self"):
+            self.assertGreater(self.rows[name]["stage2"]["own"], 0)
+            self.assertEqual(self.rows[name]["stage2"]["delivered"], 0)
+        agent = _transition_agent("self", i1_env.world("val", 0), 0)
+        env = i1_env.world("val", 0)
+        (item0, op0), (item1, op1) = i1_env.knowledge_stream("val", 0, 2)
+        _observe_source(agent, item0, op0, env.apply(item0, op0), "own")
+        self.assertEqual(agent.stats["own"], 1)
+        self.assertEqual(agent.stats["delivered"], 0)
+        _observe_source(agent, item1, op1, env.apply(item1, op1), "delivered")
+        self.assertEqual((agent.stats["own"], agent.stats["delivered"]), (1, 1))
+        resident = Resident("self", env, 0)
+        self.assertIsInstance(resident.acquirer, SelfAcquirer)
+        self.assertFalse(hasattr(resident.acquirer, "model"))
+        meter = []
+        i1_life._self_acquire(resident, env, 8,
+                              i1_env.knowledge_stream("val", 0, 1)[0][0], meter)
+        self.assertEqual(resident.transition.stats["own"], 8)
+        self.assertEqual(resident.transition.stats["delivered"], 0)
+        self.assertEqual(resident.transition.stats["lived"], 8)
+        self.assertEqual(len(meter), 8)
+        self.assertGreater(len(resident.acquirer.memory), 0)
+
+    def test_interaction_requires_coupled_a_and_b_and_disjoint_pools(self):
+        tasks = interaction_tasks("val", 0, C_TASKS)
+        hidden = [task.episode.hidden for task in tasks]
+        self.assertEqual(hidden.count(0), C_TASKS // 2)
+        self.assertEqual(hidden.count(1), C_TASKS // 2)
+        self.assertEqual([task.flip() for task in tasks].count(0), C_TASKS // 2)
+        self.assertEqual([task.flip() for task in tasks].count(1), C_TASKS // 2)
+        self.assertTrue(all(task.start != task.target() for task in tasks))
+        env = tasks[0].world
+        pool = i1_env.a_tasks("val", 0, i1_life.A_TASKS + i1_life.A_ASSESS, env.rules)
+        jump = i1_life.A_TASKS + i1_life.A_ASSESS
+        conj = i1_env.composite_tasks("val", 0, C_TASKS, offset=jump)
+        inter = interaction_tasks("val", 0, C_TASKS, offset=jump + C_TASKS)
+        stage2 = {(task.start, task.goal) for task in pool}
+        conj_set = {(task.transition.start, task.transition.goal) for task in conj}
+        inter_set = {(task.transition.start, task.transition.goal) for task in inter}
+        self.assertFalse(stage2 & conj_set)
+        self.assertFalse(stage2 & inter_set)
+        self.assertFalse(conj_set & inter_set)
+        plain = InteractionSession(tasks[0])
+        self.assertEqual(len(plain.observation()), 4)
+        self.assertFalse(hasattr(plain, "hidden"))
+        self.assertIn("interaction", InteractionSession.__doc__.lower())
+
+        def run(policy, choice, plan):
+            a = skill_i0.I0Agent(TrueRules(env), 0) if plan != "none" else None
+            voi = PrivilegedVoiAgent()
+            return [_c_episode(task, "interaction", a, voi, choice, plan)
+                    for task in policy]
+
+        a_only = run(tasks, "fixed0", "goal_only")
+        self.assertEqual(sum(row["success"] for row in a_only if row["flip"] == 1), 0)
+        self.assertGreater(sum(row["success"] for row in a_only), 0)
+        b_only = run(tasks, "oracle", "none")
+        self.assertEqual(sum(row["success"] for row in b_only), 0)
+        self.assertTrue(all(row["abandoned"] == 1 and row["finished"] == 0
+                            for row in b_only))
+        independent = run(tasks, "oracle", "goal_only")
+        self.assertEqual(sum(row["success"] for row in independent
+                             if row["flip"] == 1), 0)
+        self.assertGreater(sum(row["success"] for row in independent), 0)
+        coupled = run(tasks, "oracle", "target")
+        self.assertEqual(sum(row["success"] for row in coupled), len(tasks))
+        for result in coupled:
+            self.assertGreater(result["ticks"], result["voi_ticks"])
+            self.assertGreater(result["nodes"], 0)
+            self.assertTrue(result["finished"])
+        for task in tasks[:2]:
+            session = InteractionSession(task)
+            observation = session.observation()
+            self.assertEqual(len(observation), 4)
+            self.assertEqual(len(observation[1]), e5a_voi.OBSERVATION_SIZE)
+            self.assertFalse(hasattr(session, "hidden"))
+
+    def test_stage4_controls_ranges_and_counters(self):
+        for name in ("delivered", "self"):
+            row = self.rows[name]
+            self.assertEqual(row["stages_run"],
+                             ["stage1", "stage2", "stage3", "stage4"])
+            for family in ("conjunction", "interaction"):
+                block = row["stage4"][family]
+                self.assertEqual(block["controls"]["ceiling"]["success"], 1.0)
+                self.assertEqual(block["controls"]["b_only"]["success"], 0.0)
+                self.assertEqual(block["controls"]["b_only"]["finished"], 0)
+                self.assertGreater(block["controls"]["b_only"]["abandoned"], 0)
+                for policy in ("a_only", "both_independent", "scratch", "ceiling"):
+                    self.assertIn(policy, block["controls"])
+                    self.assertGreaterEqual(block["controls"][policy]["tasks"], 1)
+                res = block["resident"]
+                self.assertGreater(res["tasks"], 0)
+                self.assertGreater(res["ticks"], 0)
+                self.assertGreater(res["transitions"], 0)
+                self.assertGreater(res["cpu_us"], 0.0)
+                self.assertGreater(res["nodes"], 0)
+                self.assertGreater(res["own"], 0)
+                self.assertEqual(res["delivered"], 0)
+                self.assertEqual(res["updates"], 0)
+                if family == "interaction":
+                    self.assertEqual(block["controls"]["a_only"]["flip1_success"], 0.0)
+                    self.assertEqual(
+                        block["controls"]["both_independent"]["flip1_success"], 0.0)
+        interaction = self.rows["self"]["stage4"]["interaction"]["resident"]
+        self.assertLessEqual(interaction["success"], 1.0)
+        self.assertGreaterEqual(interaction["success"], 0.0)
+
+        calls = []
+        original = i1_life._stage4_policies
+
+        def spy(resident, env, seed):
+            policies = original(resident, env, seed)
+            calls.append(policies)
+            return policies
+
+        with patch.object(i1_life, "_stage4_policies", spy):
+            evaluate_i1b("val", 1, seeds=(0,), variants=("delivered",))
+        self.assertEqual(len(calls), 2)
+        self.assertIsNot(calls[0]["scratch"]["a"], calls[1]["scratch"]["a"])
+        self.assertIsNot(calls[0]["both_independent"]["a"],
+                         calls[1]["both_independent"]["a"])
+
+    def test_i1b_one_resident_object_through_stage4(self):
+        seen = []
+        originals = (i1_life._stage1, i1_life._stage2, i1_life._stage3, i1_life._stage4)
+
+        def wrap(original):
+            def inner(resident, *args, **kwargs):
+                seen.append(resident)
+                return original(resident, *args, **kwargs)
+            return inner
+
+        with patch.object(i1_life, "_stage1", wrap(originals[0])), \
+                patch.object(i1_life, "_stage2", wrap(originals[1])), \
+                patch.object(i1_life, "_stage3", wrap(originals[2])), \
+                patch.object(i1_life, "_stage4", wrap(originals[3])):
+            report = evaluate_i1b("val", 1, seeds=(0,), variants=("delivered",))
+        self.assertEqual(len(seen), 4)
+        self.assertTrue(all(item is seen[0] for item in seen))
+        self.assertIsInstance(seen[0], Resident)
+        self.assertEqual(seen[0].stages, ["stage1", "stage2", "stage3", "stage4"])
+        self.assertEqual(report["rows"][0]["stages_run"],
+                         ["stage1", "stage2", "stage3", "stage4"])
+
+    def test_ablation_interface_and_test_refusal(self):
+        self.assertEqual(resolve_components(), frozenset({"context", "voi"}))
+        self.assertIsInstance(_transition_agent("delivered", i1_env.world("val", 0), 0,
+                                                ("context",)).model, TrackedContext)
+        self.assertIsInstance(_transition_agent("delivered", i1_env.world("val", 0), 0,
+                                                ("voi",)).model, ModelAgent)
+        self.assertIsInstance(_voi_agent("delivered", 0, ("context",)), NeverAgent)
+        self.assertIsInstance(_voi_agent("delivered", 0, ("voi",)),
+                              e5a_voi.LearnedVoiAgent)
+        for bad in (("sf",), ("latent_cause",), ("discovered_skills",), ("unknown",)):
+            with self.assertRaises(ValueError):
+                resolve_components(bad)
+        calls = []
+        original = i1_life._voi_agent
+
+        def spy(name, seed, components=None):
+            calls.append((name, seed, components))
+            return original(name, seed, components)
+
+        with patch.object(i1_life, "_voi_agent", spy):
+            report = evaluate_i1b("val", 1, seeds=(0,),
+                                  variants=("delivered", "ceiling"),
+                                  components=("context",))
+        delivered_calls = [call for call in calls if call[0] == "delivered"]
+        self.assertGreaterEqual(len(delivered_calls), 2)
+        self.assertTrue(all(call[2] == frozenset({"context"})
+                            for call in delivered_calls))
+        self.assertTrue(all(row["privileged"] for row in report["rows"]
+                            if row["variant"] == "ceiling"))
+        self.assertTrue(all(row["stage3"]["assess_success_fresh"] == 0.7
+                            for row in report["rows"] if row["variant"] == "delivered"))
+        with self.assertRaises(ValueError):
+            evaluate_i1b("test", 1, seeds=(0,), variants=("delivered",))
+        with tempfile.TemporaryDirectory() as tmp:
+            refused = Path(tmp) / "refused.json"
+            with contextlib.redirect_stderr(io.StringIO()):
+                code = i1_life.main(["--suite", "i1b", "--split", "test",
+                                     "--out", str(refused)])
+            self.assertNotEqual(code, 0)
+            self.assertFalse(refused.exists())
+            accepted = Path(tmp) / "i1b.json"
+            code = i1_life.main(["--suite", "i1b", "--split", "val", "--worlds", "1",
+                                 "--seeds", "0", "--variants", "random",
+                                 "--out", str(accepted)])
+            self.assertEqual(code, 0)
+            report = json.loads(accepted.read_text(encoding="utf-8"))
+            text = render_report_i1b(report)
+            self.assertNotIn("pending", text)
+
+
+class I1bPilotTest(unittest.TestCase):
+    def test_val_i1b_pilot_report(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            output = Path(tmp) / "i1b-val.json"
+            code = i1_life.main([
+                "--suite", "i1b", "--split", "val", "--worlds", "5", "--seeds", "0,1,2",
+                "--variants", ",".join(i1_life.VARIANTS_I1B),
+                "--commit", "unknown", "--dirty", "yes",
+                "--image", "python:3.13.18-slim", "--out", str(output)])
+            self.assertEqual(code, 0)
+            report = json.loads(output.read_text(encoding="utf-8"))
+            self.assertEqual(len(report["rows"]),
+                             5 * 3 * len(i1_life.VARIANTS_I1B))
+            self.assertEqual(len(report["summary"]),
+                             3 * len(i1_life.VARIANTS_I1B))
+            text = render_report_i1b(report)
+            print("\n" + text)
+            self.assertNotIn("pending", text)
+            for marker in ("k_own", "k_del", "family", "policy", "f0", "f1",
+                           "aband", "own", "both_independent", "interaction",
+                           "conjunction"):
+                self.assertIn(marker, text)
+            ceiling = [row for row in report["summary"] if row["variant"] == "ceiling"]
+            self.assertTrue(all(row["stage2"]["solved_rate"] == 1.0
+                                and row["stage3"]["success"] == 1.0
+                                for row in ceiling))
+            self.assertTrue(all(row["stage1"]["own"] == i1_env.KNOWLEDGE
+                                and row["stage1"]["delivered"] == 0
+                                for row in report["summary"] if row["variant"] == "self"))
+            self.assertTrue(all(row["stage1"]["own"] == 0
+                                and row["stage1"]["delivered"] == i1_env.KNOWLEDGE
+                                for row in report["summary"]
+                                if row["variant"] == "delivered"))

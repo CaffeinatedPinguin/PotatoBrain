@@ -229,23 +229,37 @@ with disjoint/overlapping later pairs, trace learning curves for fresh vs after-
 measure retention before/after B with an A->A->A control, and clean stale exact entries on an
 isolated copy. See [screening-i0r.md](../docs/experiments/screening-i0r.md).
 
-## I1 integrated life protocol (stages 1-3)
+## I1 integrated life protocol (stages 1-3 and I1b)
 `lab.i1_env` defines the controlled I1 family: an unknown hidden-rule transition world plus a
 hidden-property probe world (2 objects, 4 channels, public costs, hidden reliabilities), skill A
-transition tasks, skill B episodes, partial rule change (`CHANGED=2`), a new detour family and
-composite task C requiring object choice and transition planning. `lab.i1_life` runs one
-`Resident` object (both components carried through stages 1-3 without reset) using existing
-components (`skill_i0.I0Agent`, `skill_belief.TrackedContext`/`ModelAgent`,
+transition tasks, skill B episodes, partial rule change (`CHANGED=2`), a new detour family,
+composite task C requiring object choice and transition planning (conjunction), and the I1b
+interaction family `interaction_tasks`/`InteractionSession`: one public transition task plus a
+public `post_op` applied after its goal, whose actual A outcome decides whether B's hidden object
+is chosen or flipped (balanced hidden and flip, public goal/post_op, no hidden object in
+observations). Stage-2, conjunction and interaction tasks use disjoint deterministic slices.
+`lab.i1_life` runs one `Resident` object without reset using existing components
+(`skill_i0.I0Agent`, `skill_belief.TrackedContext`/`ModelAgent`,
 `e5a_voi.LearnedVoiAgent`/`NeverAgent`/`AlwaysAgent`/`ThresholdAgent`/`CheapestOnceAgent`/
-`ScriptedVoiAgent`/`PrivilegedVoiAgent`) with variants `resident`, `overwrite`, `scratch`, `no_voi`,
-`always`, `threshold`, `cheapest_once`, marked `scripted`, `random` and marked `ceiling`; it
-reports per stage lived/delivered/updates/predictions/measured replays/timeouts, CPU, separate
-transition/VOI memory, 5-episode learning curves, per-world task counts and per-seed medians,
-refuses `test`, and `render_report` renders tables from the JSON. Composite C uses balanced hidden
-episodes and is explicitly a conjunction. Stages 4-6 are registered only in
-[i1-protocol.md](../docs/experiments/i1-protocol.md); manifest
-[i1-val-manifest.txt](../docs/results/i1-val-manifest.txt). CLI:
-`python -m lab.i1_life --split val --worlds 5 --seeds 0,1,2 --out lab/runs/i1-val.json`.
+`ScriptedVoiAgent`/`PrivilegedVoiAgent`). The registered stages 1-3 CLI keeps variants
+`resident`, `overwrite`, `scratch`, `no_voi`, `always`, `threshold`, `cheapest_once`, marked
+`scripted`, `random` and marked `ceiling` and renders `render_report` (see
+[i1-protocol.md](../docs/experiments/i1-protocol.md), manifest
+[i1-val-manifest.txt](../docs/results/i1-val-manifest.txt)). The I1b suite
+(`--suite i1b`, variants `delivered` control, `self` with its `SelfAcquirer` observed-memory
+component and source-counted own/delivered counters, `random`, marked `ceiling`) adds a frozen
+stage-4 probe (`learn=False`) of C-conjunction and C-interaction in the same resident with fresh
+per-family controls `a_only`, `b_only`, `both_independent` (natural B choice + standalone A plan),
+`scratch` planning from zero and marked `ceiling`, full per-policy counters (ticks, transitions,
+predictions, updates, replays, nodes, finished/abandoned/timeouts, CPU) and final transition/VOI
+memory; `render_report_i1b` renders tables from the JSON. The ablation interface
+`Resident(..., components=...)`/`resolve_components`/`--components` toggles `context` and `voi`
+(including the stage-3 fresh agent); `sf`, `latent_cause` and `discovered_skills` are reserved
+and not attached yet. Stages 5-6 stay registered in the protocol and are not run. Both CLI modes
+refuse `test`. CLI:
+`python -m lab.i1_life --split val --worlds 5 --seeds 0,1,2 --out lab/runs/i1-val.json`
+or `python -m lab.i1_life --suite i1b --split val --worlds 5 --seeds 0,1,2 --out lab/runs/i1b-val.json`;
+manifest `docs/results/i1b-val-manifest.txt`.
 
 ## Save/resume and sensor schema (SAVE-1)
 `lab.skill_save` wraps an `I0Agent` from outside (`Resident(agent, env, needs, task)`): `save`

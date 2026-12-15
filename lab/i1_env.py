@@ -28,6 +28,7 @@ A_ASSESS = 8
 B_EPISODES = 30
 B_ASSESS = 10
 C_TICKS = 64
+C_TASKS = 8
 VOI_ACTIONS = PROBES + 2
 
 
@@ -117,11 +118,12 @@ def balanced_episodes(voi: E5aVoi, split: str, offset: int, count: int):
     return out[:count]
 
 
-def composite_tasks(split: str, index: int, count: int = 4):
+def composite_tasks(split: str, index: int, count: int = 4, offset: int = 0):
     _check(split, index)
     env = world(split, index)
-    pool = tasks(split, index, DEPTH, count, env=env.rules)
-    episodes = balanced_episodes(env.voi, split, index * 1000, len(pool))
+    pool = tasks(split, index, DEPTH, offset + count, env=env.rules)[offset:]
+    episodes = balanced_episodes(env.voi, split, index * 10000 + 1000 + offset * 100,
+                                 len(pool))
     return [CompositeTask(env, pool[i], episodes[i]) for i in range(len(pool))]
 
 
@@ -178,3 +180,122 @@ def composite_success(task: CompositeTask, session: CompositeSession) -> bool:
     """Evaluator-only outcome of a finished composite session."""
     return bool(session._done and session._chosen == task.episode.hidden
                 and session._item == task.transition.goal)
+
+
+@dataclass(frozen=True)
+class InteractionTask:
+    """Interaction C: the outcome of A changes the object condition for B.
+
+    The public transition task is ``transition`` and ``post_op`` is applied once
+    after its goal; the resulting item determines whether the hidden object maps
+    to itself or flips.  No hidden object or outcome flag is exposed.
+    """
+    world: I1World
+    transition: Task
+    post_op: int
+    episode: object
+    ticks: int = C_TICKS
+
+    @property
+    def start(self) -> Item:
+        return self.transition.start
+
+    @property
+    def goal(self) -> Item:
+        return self.transition.goal
+
+    def target(self) -> Item:
+        return self.world.apply(self.transition.goal, self.post_op)
+
+    def flip(self) -> int:
+        return int(self.target() != self.transition.goal)
+
+    def required_object(self, hidden: int) -> int:
+        return int(hidden) ^ self.flip()
+
+
+def interaction_tasks(split: str, index: int, count: int = C_TASKS, offset: int = 0):
+    """Balanced-hidden, balanced-flip interaction tasks from a disjoint task slice."""
+    _check(split, index)
+    env = world(split, index)
+    candidates = a_tasks(split, index, offset + 8 * count, env.rules)[offset:]
+    episodes = balanced_episodes(env.voi, split, index * 10000 + 5000 + offset * 100,
+                                 count)
+    need = [count - count // 2, count // 2]
+    buckets = [[], []]
+    for task in candidates:
+        for want in (0, 1):
+            if len(buckets[want]) >= need[want]:
+                continue
+            ops = [op for op in range(OPS)
+                   if int(env.rules.apply(task.goal, op) != task.goal) == want]
+            if ops:
+                buckets[want].append((task, ops[0]))
+                break
+        if all(len(buckets[w]) >= need[w] for w in (0, 1)):
+            break
+    if not all(len(buckets[w]) >= need[w] for w in (0, 1)):
+        raise ValueError("not enough interaction tasks with both flip values")
+    chosen = buckets[0] + buckets[1]
+    return [InteractionTask(env, task, post_op, episode)
+            for (task, post_op), episode in zip(chosen[:count], episodes)]
+
+
+class InteractionSession:
+    """Interaction C session: the outcome of A changes the condition for B.
+
+    The transition task ``start -> goal`` is public and ``post_op`` is applied
+    once at the goal; the resulting item determines whether the chosen object
+    must equal the hidden good object or its flip.  The observation is the same
+    public tuple as ``CompositeSession`` and never exposes the hidden object,
+    reliabilities or the outcome flag.  Reward is 1 only when the item is the
+    post-op target and the chosen object matches that A-dependent condition.
+    """
+    def __init__(self, task: InteractionTask):
+        self._task = task
+        self._voi = task.episode.begin()
+        self._item = task.transition.start
+        self._target = task.target()
+        self._flip = task.flip()
+        self._chosen = None
+        self._last_op = None
+        self._voi_done = False
+        self._ticks = 0
+        self._done = False
+
+    def observation(self):
+        return (self._item, self._voi.observation(), self._chosen, self._last_op)
+
+    def step(self, action: int):
+        if self._done:
+            raise RuntimeError("the episode is already finished")
+        if not isinstance(action, int) or not 0 <= action < VOI_ACTIONS + OPS:
+            raise ValueError(f"unknown action: {action}")
+        if action < VOI_ACTIONS:
+            if self._voi_done:
+                raise ValueError("VOI part is already finished")
+            self._voi.step(action)
+            if action >= CHOOSE:
+                self._chosen = action - CHOOSE
+                self._voi_done = True
+            self._ticks += 1
+        else:
+            op = action - VOI_ACTIONS
+            self._last_op = op
+            self._item = self._task.world.apply(self._item, op)
+            self._ticks += 1
+        reached = self._item == self._target
+        if self._ticks >= self._task.ticks or (self._chosen is not None and reached):
+            self._done = True
+        reward = (int(self._chosen is not None
+                     and self._chosen == (self._task.episode.hidden ^ self._flip)
+                     and reached)
+                  if self._done else 0)
+        return reward, self._done
+
+
+def interaction_success(task: InteractionTask, session: InteractionSession) -> bool:
+    """Evaluator-only outcome of a finished interaction session."""
+    return bool(session._done and session._chosen is not None
+                and session._chosen == task.required_object(task.episode.hidden)
+                and session._item == task.target())
