@@ -18,14 +18,22 @@ docker run --rm --network none -v "$PWD:/w" -w /w python:3.13.18-slim \
 World `lab.skill`: 8-bit items, 8 hidden rules, practice items are half of the items. Per world the
 resident observes 256 single-operation practice pairs with the S1 feature model, then solves 16
 seeded practice tasks (8 at verified depth 2, 8 at depth 3) whose start and goal are practice items.
-`discover` reads only predictions, starts and goals; it cuts contiguous sub-plans of length 2 and 3
-from successful plans and keeps those in at least 2 plans. Held-out tasks come from
+`discover` reads only predictions, starts and goals and executes no world step; it cuts contiguous
+sub-plans of length 2 and 3 from successful predicted plans and keeps those in at least 2 plans. It
+reports `planned_steps` (sum of returned predicted plan lengths; failed plan calls add 0) and
+`experienced_steps = 0`, and it reads no model memory. `evaluate` adds `practice_steps` (real practice
+observations: 256 per learning agent and world, 0 for the oracle) and `experience_memory` (distinct
+observed `(item, operation)` pairs supplied: practice plus test observations, 0 for the oracle),
+separate from planned fragment memory (`memory_fragments`, `memory_ops`). Held-out tasks come from
 `skill_tasks.tasks`: starts outside practice items, depths 2/4/8, 4 tasks per world and depth, 3
 agent seeds. BFS may apply a primitive operation or a fragment as one transition and one node
-(limit 10 per `act`); test limit is `2 * depth` and the resident keeps observing. Controls share
-practice observations, tasks and budget: `scratch`, `fragments`, `random` (same count/lengths,
-uniform operations), `oracle` (true rules, evaluation only). **B = 10 was fixed before the run**
-because scratch often fails at it.
+(limit 10 per `act`); test limit is `2 * depth` and the resident keeps observing. Each result row also
+reports `planned_steps` (sum of every plan length returned during the test, including plans on
+unsolved tasks; no-plan calls add 0), `practice_steps`, `experienced_steps` (world actions executed
+in the held-out test, including oracle actions) and `test_observations` (agent observations only,
+0 for the oracle). Controls share practice observations, tasks and budget: `scratch`, `fragments`,
+`random` (same count/lengths, uniform operations), `oracle` (true rules, evaluation only).
+**B = 10 was fixed before the run** because scratch often fails at it.
 
 ## Research validity (before)
 
@@ -34,7 +42,7 @@ because scratch often fails at it.
 | 0-1 | New knowledge: do own successful-plan fragments transfer to held-out tasks sharing the world/structure but not task pairs/goals at one node budget? Supports solved, nodes and plan-length comparison on this family; not a mechanism, general intelligence, `test` or architecture ranking. ~12 s CPU. |
 | 2-3 | Agents see observations/predictions only; discovery is tested with a blind model and never reads rules/roles; test starts are outside practice items and task pairs are not discovery pairs; no decomposition, macros or intermediate goals are supplied. Controls: same model without fragments, random fragments of same count/lengths, true-rules oracle (ceiling only). |
 | 4-6 | B = 10 fixed before the recorded run so scratch often fails (overall < 0.5); depth 2 is a ceiling, depth 8 a near-floor, depth 4 discriminating; only gaps >= 0.2 count. Same information, experience, action-set shape, test limit and tuning; only fragment contents differ. Held out: 10 `val` worlds, starts outside practice, new task pairs, 3 agent seeds; no `test`. |
-| 7-9 | Per-(world, seed, agent, depth) rows in JSON; failures are budget/`2*depth` limits, not timeouts; 120 tasks per agent and depth. No residents or resets; practice has 256 real observations, discovery 16 tasks/world, memory and test observations reported separately. Next: a larger fragment library (more practice tasks, longer/less frequent fragments) at the same range if no separation. |
+| 7-9 | Per-(world, seed, agent, depth) rows in JSON; failures are budget/`2*depth` limits, not timeouts; 120 tasks per agent and depth. No residents or resets; practice has 256 real observations, discovery 16 tasks/world, planned vs experienced steps, plan vs experience memory and test observations reported separately. Next: a larger fragment library (more practice tasks, longer/less frequent fragments) at the same range if no separation. |
 
 ## Results on `val` (10 worlds, 3 seeds; 120 tasks per agent and depth; B = 10)
 
@@ -46,9 +54,11 @@ because scratch often fails at it.
 | oracle | 1.000 / 0.475 / 0.000 (0.492) | 3.7 / 59.2 / 160.0 | 2.00 / 2.80 / — |
 
 Plan length is the mean longest plan returned on solved tasks (— when none solved). Discovery:
-160 practice tasks, 136 solved (85.0 %), 5.54 nodes and 0.121 ms per task, 328 applications, 196
-candidates, 47 kept fragments over 10 worlds (2-7 per world, mean 4.7; all length 2), memory 94
-stored operations (mean 9.4 per world).
+160 practice tasks, 136 solved (85.0 %), 5.54 nodes and 0.121 ms per task, 328 planned steps
+(predicted plan operations, not experiences), 196 candidates, 47 kept fragments over 10 worlds
+(2-7 per world, mean 4.7; all length 2), plan memory 94 stored operations (mean 9.4 per world).
+The planned/experienced and memory split changes only reporting fields and does not change any
+recorded outcome number above; the recorded JSON predates the new counters and a rerun will add them.
 
 ## What it shows and what it does not
 

@@ -81,17 +81,17 @@ def plan_with_fragments(model, start: Item, goal: Item, fragments=(), limit: int
 
 def discover(model, tasks: list[Task], limit: int = BUDGET, min_support: int = MIN_SUPPORT,
              lengths=FRAGMENT_LENGTHS) -> tuple[list[Fragment], dict]:
-    """Cut frequent contiguous fragments from successful plans; reads predictions only."""
+    """Cut fragments from successful predicted plans; reads predictions only, executes no world step."""
     if limit < 1 or min_support < 1 or not lengths or min(lengths) < 1:
         raise ValueError("limit, min_support and lengths must be positive")
-    started, nodes, solved, applications = time.process_time_ns(), 0, 0, 0
+    started, nodes, solved, planned_steps = time.process_time_ns(), 0, 0, 0
     support: Counter = Counter()
     for task in tasks:
         path, expanded = plan_with_fragments(model, task.start, task.goal, (), limit)
         nodes += expanded
         if path is None:
             continue
-        solved, applications = solved + 1, applications + len(path)
+        solved, planned_steps = solved + 1, planned_steps + len(path)
         for size in lengths:
             for position in range(len(path) - size + 1):
                 support[tuple(path[position:position + size])] += 1
@@ -99,8 +99,9 @@ def discover(model, tasks: list[Task], limit: int = BUDGET, min_support: int = M
     library.sort(key=lambda fragment: (-fragment.support, -len(fragment.ops), fragment.ops))
     return library, {"tasks": len(tasks), "solved": solved, "nodes": nodes,
                      "ms": (time.process_time_ns() - started) / 1e6,
-                     "experiences": applications, "candidates": len(support),
-                     "library": len(library), "memory_fragments": len(library),
+                     "planned_steps": planned_steps, "experienced_steps": 0,
+                     "candidates": len(support), "library": len(library),
+                     "memory_fragments": len(library),
                      "memory_ops": sum(len(fragment.ops) for fragment in library)}
 
 
@@ -137,20 +138,27 @@ class _OracleAgent(FragmentAgent):
         PlanningAgent.observe(self, item, op, result)
 
 
-def _play(env, agent, task: Task, limit: int, learn: bool):
-    item, nodes, planned, observed = task.start, 0, None, 0
+def _play(env, agent, task: Task, limit: int, learn: bool) -> dict:
+    item, nodes, planned, longest, observed, steps = task.start, 0, 0, 0, 0, 0
+    observed_pairs = set()
     for _ in range(limit):
         if item == task.goal:
             break
         op = agent.act(item, task.goal)
         nodes += getattr(agent, "nodes", 0)
-        planned = max(planned or 0, getattr(agent, "plan_length", 0)) or None
+        length = getattr(agent, "plan_length", 0)
+        planned += length
+        longest = max(longest, length)
         result = env.apply(item, op)
+        steps += 1
         if learn:
             agent.observe(item, op, result)
             observed += 1
+            observed_pairs.add((item, op))
         item = result
-    return item == task.goal, nodes, planned, observed
+    return {"solved": item == task.goal, "nodes": nodes, "planned_steps": planned,
+            "longest_plan": longest, "experienced_steps": steps, "observations": observed,
+            "observed_pairs": frozenset(observed_pairs)}
 
 
 def evaluate(split: str = "val", worlds: int = 10, count: int = TEST_TASKS,
@@ -166,6 +174,7 @@ def evaluate(split: str = "val", worlds: int = 10, count: int = TEST_TASKS,
     rows, discovery = [], []
     for index in range(worlds):
         env, pairs = world(split, index), practice(split, index, experience)
+        practice_keys = {(item, op) for item, op in pairs}
         model = FragmentAgent(seed=0, limit=limit)
         for item, op in pairs:
             model.observe(item, op, env.apply(item, op))
@@ -173,7 +182,8 @@ def evaluate(split: str = "val", worlds: int = 10, count: int = TEST_TASKS,
         training = [task for depth in PRACTICE_DEPTHS
                     for task in practice_tasks(split, index, depth, PRACTICE_TASKS)]
         library, stats = discover(model, training, limit)
-        stats.update(world=index, experience=len(pairs))
+        stats.update(world=index, experience=len(pairs), practice_steps=len(pairs),
+                     experience_memory=len(practice_keys))
         discovery.append(stats)
         held = {depth: tasks(split, index, depth, count) for depth in depths}
         for seed in seeds:
@@ -182,6 +192,8 @@ def evaluate(split: str = "val", worlds: int = 10, count: int = TEST_TASKS,
             for name in AGENTS:
                 chosen = {"scratch": (), "fragments": library, "random": control,
                           "oracle": ()}[name]
+                practice_steps = 0 if name == "oracle" else len(pairs)
+                observed = set() if name == "oracle" else set(practice_keys)
                 if name == "oracle":
                     agent = _OracleAgent(env, limit)
                 else:
@@ -192,17 +204,25 @@ def evaluate(split: str = "val", worlds: int = 10, count: int = TEST_TASKS,
                 for depth in depths:
                     cells = [_play(env, agent, task, 2 * depth, name != "oracle")
                              for task in held[depth]]
-                    solved = sum(cell[0] for cell in cells)
-                    planned = [cell[2] for cell in cells if cell[0] and cell[2] is not None]
+                    for cell in cells:
+                        observed.update(cell["observed_pairs"])
+                    solved = sum(cell["solved"] for cell in cells)
+                    longest = [cell["longest_plan"] for cell in cells
+                               if cell["solved"] and cell["longest_plan"]]
                     base = index, seed, name, depth, len(cells)
                     rows.append({
                         "world": base[0], "seed": base[1], "agent": base[2], "depth": base[3],
                         "tasks": base[4], "solved": solved / base[4] if base[4] else None,
-                        "nodes": sum(c[1] for c in cells) / base[4] if base[4] else None,
-                        "plan_length": sum(planned) / len(planned) if planned else None,
-                        "test_observations": sum(c[3] for c in cells),
+                        "nodes": (sum(c["nodes"] for c in cells) / base[4]
+                                  if base[4] else None),
+                        "plan_length": sum(longest) / len(longest) if longest else None,
+                        "planned_steps": sum(c["planned_steps"] for c in cells),
+                        "practice_steps": practice_steps,
+                        "experienced_steps": sum(c["experienced_steps"] for c in cells),
+                        "test_observations": sum(c["observations"] for c in cells),
                         "memory_fragments": len(chosen),
-                        "memory_ops": sum(len(item.ops) for item in chosen)})
+                        "memory_ops": sum(len(item.ops) for item in chosen),
+                        "experience_memory": len(observed)})
     summary = []
     for name in AGENTS:
         for depth in depths:
@@ -217,14 +237,20 @@ def evaluate(split: str = "val", worlds: int = 10, count: int = TEST_TASKS,
                 "solved": sum(row["solved"] * row["tasks"] for row in cells) / total,
                 "nodes": sum(row["nodes"] * row["tasks"] for row in cells) / total,
                 "plan_length": sum(found) / len(found) if found else None,
+                "planned_steps": sum(r["planned_steps"] for r in cells) / total,
+                "practice_steps": sum(r["practice_steps"] for r in cells) / len(cells),
+                "experienced_steps": sum(r["experienced_steps"] for r in cells) / total,
+                "test_observations": sum(r["test_observations"] for r in cells) / total,
                 "memory_fragments": sum(r["memory_fragments"] for r in cells) / len(cells),
-                "memory_ops": sum(r["memory_ops"] for r in cells) / len(cells)})
+                "memory_ops": sum(r["memory_ops"] for r in cells) / len(cells),
+                "experience_memory": sum(r["experience_memory"] for r in cells) / len(cells)})
     total = sum(item["tasks"] for item in discovery)
     averages = {key: (sum(item[key] for item in discovery) / total if total else None)
                 for key in ("solved", "nodes", "ms")}
     totals = {key: sum(item[key] for item in discovery)
-              for key in ("experiences", "candidates", "library", "memory_fragments",
-                          "memory_ops")}
+              for key in ("planned_steps", "practice_steps", "experienced_steps",
+                          "candidates", "library", "memory_fragments", "memory_ops",
+                          "experience_memory")}
     manifest = {"commit": commit, "dirty": dirty, "image": image,
                 "python": platform.python_version()}
     return {"split": split, "worlds": worlds, "tasks": count, "seeds": list(seeds),
