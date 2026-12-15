@@ -1,0 +1,20 @@
+# P3/U1 fragments val screening (not citable)
+status: run 2026-12-14
+commit: local
+dirty: yes
+image: python:3.13.18-slim
+python: 3.13.18
+split: val
+worlds: 10
+tasks: 4 per world and depth; depths 2,4,8
+seeds: 0,1,2 (agent seeds)
+budget: 10 nodes per act
+experience: 256 practice pairs per world
+discovery: 16 practice tasks per world (8 at depth 2, 8 at depth 3); fragment lengths 2,3; min support 2
+plan memory: 47 fragments and 94 stored ops over 10 worlds (mean 4.7 fragments, 9.4 ops; all length 2)
+counters: 328 planned steps over 10 worlds (sum of returned predicted plan lengths, not experiences); practice_steps 256 per learning agent and world (0 oracle); experienced_steps is 0 in prediction-only discover and counts held-out test world actions in rows; experience_memory is distinct observed practice+test pairs, separate from plan memory; recorded outcomes unchanged, new fields appear on the next run
+precondition: B=10 fixed before the run; scratch fails often (overall 0.461, depth 4 0.375, depth 8 0.008)
+outcome: fragments 0.497 overall, scratch 0.461, random 0.486, oracle 0.492; depth-4 gaps 9.2 and 0.8 points are below 0.2, so inconclusive; depth 2 ceiling, depth 8 floor even for the oracle
+notes: observation-only feature model; fragments cut from own successful practice plans; random control same count/length; oracle uses true rules for evaluation only; about 12 s CPU
+command: docker run --rm --network none -v "$PWD:/w" -w /w python:3.13.18-slim python -m lab.skill_fragments --split val --worlds 10 --tasks 4 --seeds 0,1,2 --depths 2,4,8 --budget 10 --experience 256 --commit local --dirty yes --image python:3.13.18-slim --out lab/runs/u1-fragments-val.json
+output: lab/runs/u1-fragments-val.json (git-ignored, not archived)
