@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import contextlib
+import io
 import json
 import tempfile
 import unittest
@@ -136,6 +138,21 @@ class A10Test(unittest.TestCase):
             old = stale[size]["stale"]
             self.assertEqual((old["old_plan_bumped"], old["old_plan_failed"], old["replanned_status"],
                               old["detoured"], old["new_plan_reached"]), (True, True, "found", True, True))
+    def test_report_tables_are_rendered_from_manifest(self):
+        root = Path(__file__).resolve().parents[2]
+        manifest = root / "docs/results/lab-009/a10-val-manifest.txt"
+        report = (root / "docs/results/lab-009-planning.md").read_text(encoding="utf-8")
+        rendered = a10.render_manifest_report(str(manifest))
+        self.assertIn(rendered, report)
+        buffer = io.StringIO()
+        with contextlib.redirect_stdout(buffer):
+            code = a10.main(["--render-tables", str(manifest)])
+        self.assertEqual(code, 0)
+        tables = [block for block in buffer.getvalue().split("\n\n") if block.startswith("|")]
+        self.assertEqual(len(tables), 6)
+        for table in tables:
+            self.assertIn(table, report)
+
     def test_cli_records_one_step_manifest_and_checksum(self):
         with tempfile.TemporaryDirectory() as tmp:
             out, manifest = Path(tmp) / "run.json", Path(tmp) / "manifest.txt"

@@ -71,5 +71,5 @@
 | [results/lab-005-rl-pilot.md](results/lab-005-rl-pilot.md) | RL training cost pilot |
 | [results/lab-005-rl-exp002.md](results/lab-005-rl-exp002.md) | EXP-002: RL from random weights on E1 |
 | [results/lab-005-e2b-pilot.md](results/lab-005-e2b-pilot.md) | E2b pilot: many decisions against one delayed decision |
-| [results/lab-009-planning.md](results/lab-009-planning.md) | LAB-009 rung 6 on E3 and A10 planning cost |
+| [results/lab-009-planning.md](results/lab-009-planning.md) | LAB-009 rung 6 on E3 and A10 planning cost (tables rendered from manifest) |
 | [results/lab-009/a10-val-manifest.txt](results/lab-009/a10-val-manifest.txt) | LAB-009 A10 val run: commands, maps, settings (no archive) |

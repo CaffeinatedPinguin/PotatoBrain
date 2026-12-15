@@ -346,10 +346,157 @@ def write_record(result: dict[str, object], out_path: str, manifest_path: str | 
     return metadata
 
 
+def _manifest_sections(path: str) -> tuple[dict[str, str], dict[str, list[list[str]]]]:
+    meta: dict[str, str] = {}
+    sections: dict[str, list[list[str]]] = {}
+    current = None
+    with open(path, encoding="utf-8") as handle:
+        for raw in handle:
+            line = raw.rstrip("\n")
+            if line.startswith("## "):
+                current = line[3:].strip()
+                sections[current] = []
+            elif current is None:
+                if line and not line.startswith("#") and ":" in line:
+                    key, value = line.split(":", 1)
+                    meta[key.strip()] = value.strip()
+            elif line:
+                sections.setdefault(current, []).append(line.split("\t"))
+    return meta, sections
+
+
+def _records(lines: list[list[str]]) -> list[dict[str, str]]:
+    return [dict(zip(lines[0], row)) for row in lines[1:]] if lines else []
+
+
+def _md(header: list[str], rows: list[list[str]]) -> list[str]:
+    return ["| " + " | ".join(header) + " |", "|" + "|".join("---" for _ in header) + "|"] + [
+        "| " + " | ".join(row) + " |" for row in rows]
+
+
+def _ratio3(value: str) -> str:
+    number = float(value)
+    return "0" if number == 0 else f"{number:.3f}"
+
+
+def render_manifest_report(path: str) -> str:
+    """Render the LAB-009 markdown tables and text from a recorded manifest."""
+    meta, sections = _manifest_sections(path)
+    lines: list[str] = []
+    e3 = _records(sections.get("e3_rows", []))
+    groups = {(row["env"], int(row["size"])): row for row in e3}
+    refs = {"e3a": ("memory", "memoryless"), "e3b": ("planner", "greedy")}
+    lines += [f"## Rung 6 on E3 ({meta['e3_episodes']} val episodes per cell)", "",
+              "`Rung6Agent` keeps a private observation-only map and plans with `BoundedPlanner`: resumable A* over "
+              "`(cell, heading)`, total node budget, `cancel()`/`resume()`; no environment import or hidden state. On E3a "
+              "a bump discards the current plan and replans; controls are existing E3 agents plus planner-free "
+              "`WallFollowerAgent` and two-state `SmallAutomatonAgent`.", ""]
+    rows = []
+    for env, size in sorted(groups):
+        row, (ref, control) = groups[(env, size)], refs[env]
+        cells = [env.capitalize(), str(size)]
+        for agent in ("rung6", ref, control, "wall_follower", "automaton", "random0"):
+            value = f"{_ratio3(row[f'{agent}:success'])}/{_ratio3(row[f'{agent}:spl'])}"
+            cells.append(f"{agent} {value}" if agent in (ref, control) else value)
+        rows.append(cells)
+    lines += _md(["env", "size", "rung6", "existing ref", "existing control", "wall follower", "automaton", "random0"],
+                 rows) + [""]
+
+    def cpu(env: str, agent: str) -> str:
+        sizes = sorted(int(row["size"]) for row in e3 if row["env"] == env)
+        return "/".join(f"{float(groups[(env, size)][f'{agent}:cpu_us_per_act']):.1f}" for size in sizes)
+
+    controls = [float(row[a]) for row in e3 for a in row
+                if a.endswith(":cpu_us_per_act") and row[a]
+                and a.split(":", 1)[0] not in ("rung6", "memory", "planner")]
+    lines += [f"Values are success/SPL. Rung 6 matches both references at {cpu('e3a', 'rung6')} µs per query act on E3a "
+              f"and {cpu('e3b', 'rung6')} µs on E3b (existing memory {cpu('e3a', 'memory')}; E3b planner {cpu('e3b', 'planner')}; "
+              f"controls {min(controls):.1f}-{max(controls):.1f}; manifest has all rows/traces). E3 is saturated for rung "
+              "6/reference while planner-free controls are weak: these rows show implementation parity and cost only. "
+              "**No capability or architecture comparison is claimed; any architecture implication is explicitly withdrawn.**", ""]
+
+    map_sizes = json.loads(meta["map_sizes"])
+    lines += [f"## A10 planning cost and node-budget effectiveness ({meta['split']} maps, repeats {meta['repeats']}, "
+              f"all cost axes {min(map_sizes)}-{max(map_sizes)})", "",
+              "A* (Manhattan) vs `bounded_bfs` (zero-heuristic A*) get the **same node cap** in every cost cell; `val_map` "
+              "derives corridors with free degree `branching` from `val`. CPU is `time.process_time_ns` per run "
+              "(mean/median/p95/max µs, clean idle manifest); `peak` is tracemalloc peak Python allocation per call (KiB), "
+              "not process RSS. Private map is a dense bytearray per resident (`measured` = `sys.getsizeof`).", ""]
+    memory = _records(sections["private_map_memory"])
+    lines += _md(["metric"] + [row["size"] for row in memory], [
+        ["buffer bytes"] + [f"{int(row['buffer_bytes']):,}" for row in memory],
+        ["measured bytes"] + [f"{int(row['measured_bytes']):,}" for row in memory]]) + [""]
+    budgets = json.loads(meta["node_budgets"])
+    lines += ["Node-budget curve: corridor tasks of increasing length, cells are `success/SPL/exhausted`:", ""]
+    budget_rows = []
+    for row in _records(sections["node_budget"]):
+        cells = [row["size"], row["algorithm"]]
+        cells += [f"{float(row[f'{b}:success']):.2f}/{float(row[f'{b}:spl']):.2f}/{row[f'{b}:exhausted']}"
+                  for b in budgets]
+        budget_rows.append(cells)
+    lines += _md(["size", "algorithm"] + [str(b) for b in budgets], budget_rows) + [""]
+
+    fields = ("mean_us", "median_us", "p95_us", "max_us")
+    perf_header = ["A* nodes", "A* mean/med/p95/max µs", "A* peak KiB",
+                   "BFS nodes", "BFS mean/med/p95/max µs", "BFS peak KiB"]
+    def perf(row, prefix):
+        return [row[f"{prefix}:nodes"], "/".join(row[f"{prefix}:{f}"] for f in fields), row[f"{prefix}:peak_kib"]]
+
+    lines += ["`plan_length` (steps; shared cap per row in the manifest):", ""]
+    lines += _md(["size", "len"] + perf_header, [
+        [row["size"], row["requested_length"]] + perf(row, "astar") + perf(row, "bounded_bfs")
+        for row in _records(sections["plan_length"])]) + [""]
+    lines += ["`branching` (maximum free degree; shared cap):", ""]
+    lines += _md(["size", "branching"] + perf_header, [
+        [row["size"], row["branching"]] + perf(row, "astar") + perf(row, "bounded_bfs")
+        for row in _records(sections["branching"])]) + [""]
+
+    pending = _records(sections["pending_plans"])
+    step = pending[0][f"{map_sizes[0]}:step_nodes"] if pending else "16"
+    lines += [f"`pending plans` (interleaved `step({step})` quanta, shared read-only map; planner state only; cells are "
+              "expanded/calls/total µs; mean/med/p95/max µs; peak KiB):", ""]
+    pending_rows = []
+    for row in pending:
+        cells = [row["pending"]]
+        for size in map_sizes:
+            p = str(size)
+            cells.append(f"{row[f'{p}:expanded_nodes']}/{row[f'{p}:calls']}/{row[f'{p}:total_cpu_us']}; "
+                         f"{row[f'{p}:mean_us']}/{row[f'{p}:median_us']}/{row[f'{p}:p95_us']}/{row[f'{p}:max_us']}; "
+                         f"{row[f'{p}:peak_kib']}")
+        pending_rows.append(cells)
+    lines += _md(["pending"] + [str(s) for s in map_sizes], pending_rows) + [""]
+
+    stale = sorted((json.loads(entry[0]) for entry in sections.get("stale_plan", []) if entry),
+                   key=lambda row: row["size"])
+    def joined(get):
+        return "/".join(str(get(row)) for row in stale)
+    def flag(value):
+        return "true" if value else "false"
+    cancel = ",".join(sorted({row["resume"]["status_after_cancel"] for row in stale}))
+    resume = ",".join(sorted({row["resume"]["status_after_resume"] for row in stale}))
+    lines += [f"Stale-plan replay (all sizes): old plan reaches the target before the block "
+              f"(lengths {joined(lambda r: r['stale']['old_plan_length'])}); blocking its midpoint makes old-plan replay bump "
+              f"(`old_plan_bumped={flag(all(r['stale']['old_plan_bumped'] for r in stale))}`, "
+              f"`old_plan_failed={flag(all(r['stale']['old_plan_failed'] for r in stale))}`); replanning from the bump pose "
+              f"and executing reaches the target via a detour ({joined(lambda r: r['stale']['new_plan_length'])} actions, "
+              f"`detoured={flag(all(r['stale']['detoured'] for r in stale))}`). Search cancel -> `{cancel}`, resume -> "
+              f"`{resume}` ({joined(lambda r: r['resume']['resumed_nodes'])} nodes and plan length "
+              f"{joined(lambda r: r['resume']['plan_length'])}).", ""]
+    if pending:
+        last, size = pending[-1], max(map_sizes)
+        peak = float(last[f"{size}:peak_kib"])
+        lines += [f"Planning overhead is only planner search/state plus private map (see bytes in the table above), separate "
+                  f"from a full-world estimate: observations, world updates and other components are not included. The last "
+                  f"pending row ({last['pending']} plans on size {size} maps) peaks at {last[f'{size}:peak_kib']} KiB "
+                  f"(~{peak / 1024:.0f} MiB) of planner state; the map is shared in the pending test."]
+    return "\n".join(lines) + "\n"
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="python -m lab.a10")
-    parser.add_argument("--out", required=True)
+    parser.add_argument("--out")
     parser.add_argument("--manifest")
+    parser.add_argument("--render-tables", metavar="MANIFEST")
     parser.add_argument("--image", default="python:3.13.18-slim")
     parser.add_argument("--commit")
     parser.add_argument("--dirty", choices=("yes", "no", "unknown"))
@@ -362,6 +509,11 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--split", default="val")
     parser.add_argument("--pilot", action="store_true")
     args = parser.parse_args(argv)
+    if args.render_tables:
+        print(render_manifest_report(args.render_tables), end="")
+        return 0
+    if not args.out:
+        parser.error("--out is required unless --render-tables is used")
     result = run_benchmark(
         tuple(map(int, args.sizes.split(","))), args.repeats,
         tuple(map(int, args.pending.split(","))),
