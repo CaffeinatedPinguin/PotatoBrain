@@ -10,7 +10,18 @@
   [E4 screening](../experiments/screening-lab008.md),
   [E5a screening](../experiments/screening-e5a.md),
   [E5a2 screening](../experiments/screening-e5a2.md),
+  [E5a3 screening](../experiments/screening-e5a3.md),
   [U3 screening](../experiments/screening-u3-metalearning.md),
+  [I0 screening](../experiments/screening-i0.md),
+  [I0-R screening](../experiments/screening-i0r.md),
+  [SAVE-1 screening](../experiments/screening-save1.md),
+  [LAB-009 planning](../results/lab-009-planning.md),
+  [SF screening](../experiments/screening-successor-features.md),
+  [consolidation screening](../experiments/screening-consolidation.md),
+  [belief screening](../experiments/screening-belief-currency.md),
+  [Stream-X screening](../experiments/screening-stream-x.md),
+  [OBS-005 screening](../experiments/screening-obs005.md),
+  [trace contract](../architecture/observation-contract.md),
   [research validity](../experiments/research-validity.md),
   [practical limits](../specs/practical-limits.md).
 
@@ -29,12 +40,22 @@ The E5a2 screening ([entry](../experiments/screening-e5a2.md),
 learner_reset 0.480 (difference below 0.2, inconclusive) and scripted reference 0.650: no
 demonstrated benefit from self-acquired experience. U3
 ([entry](../experiments/screening-u3-metalearning.md)) found no material meta-learning effect.
-Two further observations are **unmerged PR #102 (LAB-009), not yet repository results** and
-**unmerged PR #99 (I0-R), not yet repository results**: they report planning cost/E3 saturation
-and narrow real loss on overwritten changed pairs respectively, but they are not settled evidence
-here. Issue #34 requires a disposition for the open risks; issue #41 and ADR 0005 keep M1 on
-Ryzen with `val` screenings rather than new `test` blocks, and forbid selecting an architecture
-from saturated toy tasks.
+Merged #102 LAB-009 ([planning result](../results/lab-009-planning.md)) gives rung 6 parity 1.000
+on E3a/E3b sizes 5/9/15 and measures A10 planning cost, confirming E3 saturation without an
+architecture claim; merged #99 I0-R ([screening](../experiments/screening-i0r.md)) finds narrow real
+loss only for overwrite and access/context loss, with further learning unresolved under ceiling.
+Merged pilots #107–#112 are `val` screens: Successor Features reaches the oracle but is +0.139 over
+`plan` on held-out `mix` (<0.2, inconclusive); selective consolidation has no recovery and capacity
+96 evicted the conflict facts; beliefs tie a simple W2 window with no >=0.2 win; E5a3 has no >=0.2
+gain and no carry benefit; feedforward Stream-X reaches 0.264 vs our GRU 1.000 on E2 delay 15;
+OBS-005 analyst matches a count/window control on synthetic traces and real fixtures are too short.
+Merged #77, #81, #94, #98, #103 and #105 provide the integrated I0 agent, save/restore, versioned
+and bounded traces; further learning remains unresolved under their ceilings. Owner directions for
+M1.5 include #20 confidence/age, unknown-item generalization, rarer contradictions and return of
+earlier rules, and #25 general information-action selection with information utility and cost
+instead of repeating simple probing-policy variants. Issue #34 requires a
+disposition for the open risks; issue #41 and ADR 0005 keep M1 on Ryzen with `val` screenings
+rather than new `test` blocks, and forbid selecting an architecture from saturated toy tasks.
 
 Owner decision of 2026-12-15: M2-0 is not yet approved to start; M1 can formally close once the
 acceptance criteria are met and real N/A and deferrals are documented, and that closure does not
@@ -53,9 +74,13 @@ and do not open new `test` blocks for N/A cells. Closure of M1 does not end labo
 
 M2-0 is not approved to start and is not the next step. The next stage is M1.5 as scoped below and
 in the proposal; it needs owner acceptance, does not repeat saturated experiments, and does not
-build the proper world yet. M2-0 remains a later minimal persistent-world trial requiring its own
-acceptance after M1.5; it is not a requirement for perfect intelligence, and AI Scientist, Gateway,
-social mechanisms, culture and large models do not block it.
+build the proper world yet. Formal closure of M1 alone does not admit M2: M1.5 ends only when the
+measurable completion criteria in `research-priorities.md` (M1.5 and lasting-resident sections) are
+met with registered results and repo evidence or explicit "to obtain", and the resident observation
+meets the value conditions in the proposal (observable behaviors/traces, pre-registered evidence,
+strong simple baselines; no value from saturated toys). M2-0 remains a later minimal persistent-world
+trial requiring its own acceptance after M1.5; it is not a requirement for perfect intelligence, and
+AI Scientist, Gateway, social mechanisms, culture and large models do not block it.
 
 ## Keep
 
@@ -99,25 +124,39 @@ social mechanisms, culture and large models do not block it.
 ## Defer
 
 - **M1.5 research lines (proposed scope, awaiting owner acceptance):** integrated intelligence in
-  the laboratory: #18 Stream-X (first a small online learning pilot), #20 hidden-cause inference
-  and belief reliability/currency, #23 selective consolidation instead of simple repetition, #22
-  Successor Features and transfer between needs, #25 E5a (fewer delivered strategies,
-  self-acquisition), and #21 plasticity-preservation mechanisms only if measurements justify them.
-  Compare adapted literature methods with current solutions; repeat no saturated experiment.
+  the laboratory: #18 Stream-X (first a small online learning pilot), #20 belief reliability and
+  currency: separate confidence and age, generalization to unknown items, rarer contradictions and
+  return of earlier rules; hidden-cause inference from the literature still to be tested, #23
+  selective consolidation instead of simple repetition, #22 Successor Features as a candidate with
+  a changed-consequence-structure test, #25 E5a: general information-action selection, information
+  utility and cost of acquiring information; do not repeat variants of the same simple probing
+  policy, and #21 plasticity-preservation mechanisms only if measurements justify them. Compare
+  adapted literature methods with current solutions; repeat no saturated experiment. Line
+  definitions, criteria and thresholds are in `research-priorities.md` (M1.5 and lasting-resident
+  sections); observation-value conditions are in the proposal. Merged pilots #107–#112 (see
+  Evidence) are `val` screens, not registered results; #23's next test needs capacity >= 160, #22
+  needs a changed-consequence-structure test with a pre-registered >0.2 gap over `plan`, #20 needs
+  separate confidence/age, unknown-item generalization, rarer contradictions and return of rules,
+  #18 needs a delay-0/5 sanity and online recurrent check, and #25 needs general information-action
+  selection with varying utility and cost, not another simple probing-policy variant. Thresholds
+  for these are to be registered before launch by the experiment author and approved by the owner.
 - **M1.5 observation:** continue #88; in #89 export research reports, metrics, evidence and history
   fragments for human or external AI analysis instead of an own AI Scientist; #91 remains deferred
   (no local LLM, API integration or autonomous experiment execution).
 - **Memory and hidden causes:** G-1 capacity, retention (large jumps 60, 500, 2000) and
-  overwrite/interference ladders with explicit memory and stateful controls (#19) and #20 hidden
-  causes, credibility and currency of beliefs before adding a second task family.
+  overwrite/interference ladders with explicit memory and stateful controls (#19) and #20
+  separate confidence and age, unknown-item generalization, rarer contradictions, return of earlier
+  rules and hidden-cause inference from the literature still to test before adding a second task
+  family.
 - **Skill acquisition and transfer:** S0–S6 in `docs/specs/skill-acquisition.md` only where a
-  frozen rung has a measured reason, with #25 (fewer delivered strategies), #22 (Successor Features
-  and transfer between needs) and #23 (selective consolidation); the screening did not show
-  earlier practice shortening unrelated learning (LAB-008 new-skill cell).
+  frozen rung has a measured reason, with #25 general information-action selection, information
+  utility and cost, #22 Successor Features with a changed-consequence-structure test and #23
+  selective consolidation; the screening did not show earlier practice shortening unrelated
+  learning (LAB-008 new-skill cell).
 - **Planning:** P1–P5 in `docs/specs/research-priorities.md` (resumable thinking, backward planning,
   hierarchy, failure memory, uncertainty; #24, #30) on a range where flat small-map BFS is not
-  saturated; LAB-009 is unmerged PR #102, not yet repository results, and needs merging into
-  `main` before being cited as a result.
+  saturated; merged LAB-009 (#102, [planning result](../results/lab-009-planning.md)) shows rung 6
+  parity 1.000 on E3a/E3b and A10 cost, E3 saturated, no architecture claim.
 - **Online learning and plasticity:** #18 small online-learning pilot first and #21 only if
   measurements justify it; #26, #27, #31 only after a measured reason; a real time/decay retention
   process and the numerical-stability proposal remain open.
@@ -138,14 +177,15 @@ social mechanisms, culture and large models do not block it.
 | Explicit memory benefit over GRU (H3) | unresolved | H3 N/A at E1 ceiling; 5b seed 100 export failure; defer to G-1 discriminating rung. |
 | Capacity, retention and interference beyond 2 bits | deferred | E1 tests one cue; G-1 wave 1 (issues #19/#20). |
 | Credit assignment with real consequences | deferred | E2/E2b are easy and do not separate assignment from delay; needs separate owner scope. |
-| Hidden causes and belief reliability/currency | deferred to M1.5 | #20 is a proposed M1.5 research line; no repository result yet. |
-| Planning effectiveness and cost at scale | unresolved / partial | E3 saturated for the scripted reference (EXP-005); LAB-009 cost is unmerged PR #102, not yet repository results; P1–P5 and larger-map tests deferred. |
+| Hidden causes and belief reliability/currency | deferred to M1.5 | #20 merged pilot #110 (`screening-belief-currency.md`) ties simple W2 window, no >=0.2 win; next separate confidence/age, unknown-item generalization, rarer contradictions and return of earlier rules; hidden-cause inference from literature still to test. |
+| Planning effectiveness and cost at scale | unresolved / partial | E3 saturated for rung 6 and reference (EXP-005, merged #102 `results/lab-009-planning.md` gives parity 1.000 and A10 cost); P1–P5 and larger-map tests deferred. |
 | Richer adaptation (context, unreliable reward) | unresolved / deferred | Present E4 saturated by scripted arms; trained GRU missing; owner decisions in `e4-environment.md`. |
-| Lifelong retention and forgetting | unresolved | W3 screening shows loss without consistent replay restoration; I0-R narrow-loss claim is unmerged PR #99, not yet repository results. |
-| Faster skill acquisition / transfer / meta-learning | unresolved / negative | LAB-008 screening shows no speed benefit; U3 no material effect; S0–S6 deferred. |
+| Lifelong retention and forgetting | unresolved | W3 loss without replay restoration; merged #109 `screening-consolidation.md` no recovery (capacity 96 evicted conflict facts); merged #99 `screening-i0r.md` narrow overwrite loss and further learning unresolved. |
+| Faster skill acquisition / transfer / meta-learning | unresolved / negative | LAB-008 no speed benefit; U3 no material effect; #77 `screening-u1-fragments.md` no transfer; #107 `screening-successor-features.md` +0.139 over `plan` <0.2; S0–S6 deferred. |
+| Online learning (#18) | unresolved / negative pilot | Merged #112 `screening-stream-x.md`: 0.264 vs our GRU 1.000 on E2 delay 15, negative only for this feedforward adaptation; delay 0/5 sanity and online recurrent check next. |
 | Export numerical differences | unresolved | 5b seed 100 failed export check; ADR 0008 unchanged; stability test is a proposal. |
 | Wyse CPU budget (H4) | deferred | M1 only on Ryzen (ADR 0005); separate validation stage. |
-| Free self-acquisition and E5a | unresolved | Delivered-outcome use supported on `val` (`screening-e5a.md`); E5a2 learner 0.550 vs reset 0.480 is below 0.2 (`screening-e5a2.md`); #25 E5a (fewer delivered strategies, self-acquisition) is proposed for M1.5. |
+| Free self-acquisition and E5a | unresolved | Delivered-outcome use supported on `val` (`screening-e5a.md`); E5a2 learner 0.550 vs reset 0.480 is below 0.2 (`screening-e5a2.md`); merged #111 `screening-e5a3.md` shows no >=0.2 gain and no cross-episode carry; #25 E5a is proposed for M1.5 as general information-action selection with information utility and cost, not another simple probing-policy variant. |
 | AI Scientist / Gateway / social mechanisms | deferred, not blocking | Architecture overview lists them as later; #89 is report/metrics/evidence/history export, #91 is deferred, and M1.5 does not depend on them. |
 
 ## M1.5 scope (proposal; M2-0 not approved)
@@ -153,19 +193,26 @@ social mechanisms, culture and large models do not block it.
 M1.5 is integrated intelligence in the laboratory, not the proper world and not a start of M2-0. Its
 goal is a resident whose observation has real research value, without repeating saturated
 experiments. In scope for owner acceptance: research lines #18 Stream-X (first a small online
-learning pilot), #20 hidden-cause inference and belief reliability/currency, #23 selective
-consolidation instead of simple repetition, #22 Successor Features and transfer between needs, #25
-E5a (fewer delivered strategies, self-acquired knowledge), and #21 plasticity-preservation
-mechanisms only if measurements justify them. Adapted literature methods use original publications
-and reference code without implementing whole frameworks, and are compared with current solutions.
-Observation: continue #88; in #89 export research reports, metrics, evidence and history fragments
-for human or external AI analysis instead of an own AI Scientist; #91 remains deferred (no local
-LLM, API integration or autonomous experiment execution). Existing scientific criteria, strong
-controls, the 0.2 rule, separate counters for lived experiences/replays/weight updates and the
-Ryzen budget (0.4 ms average CPU per tick per resident, 32 replays per experience) remain in force;
-`test` seeds are not tuned on. Out of scope and not blocking: building the proper world or M2-0,
-reproduction, evolution, eras, multiple islands, Gateway, AI Scientist, social mechanisms/culture,
-and Laya/distillation.
+learning pilot), #20 beliefs: separate confidence and age, generalization to unknown items, rarer
+contradictions and return of earlier rules, with hidden-cause inference from the literature still
+to be tested, #23 selective consolidation instead of simple repetition, #22 Successor Features as
+a candidate with a changed-consequence-structure test, #25 E5a: general information-action
+selection, information utility and cost of acquiring information; do not repeat variants of the
+same simple probing policy, and #21 plasticity-preservation mechanisms only if measurements justify
+them. Adapted literature methods use original publications and reference code without implementing
+whole frameworks, and are compared with current solutions. Line definitions, ordering, measurable
+completion criteria and thresholds are solely in `research-priorities.md` (M1.5 and
+lasting-resident sections); observation-value conditions are in
+`docs/specs/m1-closure-proposal.md`. Formal M1 closure does not admit M2; M2-0 stays not approved
+until M1.5 completion and separate owner acceptance. Observation: continue #88 (merged #108 pilot
+`screening-obs005.md`; longer real traces and calibration to obtain); in #89 export
+research reports, metrics, evidence and history fragments for human or external AI analysis instead
+of an own AI Scientist; #91 remains deferred (no local LLM, API integration or autonomous
+experiment execution). Existing scientific criteria, strong controls, the 0.2 rule, separate
+counters for lived experiences/replays/weight updates and the Ryzen budget (0.4 ms average CPU per
+tick per resident, 32 replays per experience) remain in force; `test` seeds are not tuned on. Out
+of scope and not blocking: building the proper world or M2-0, reproduction, evolution, eras,
+multiple islands, Gateway, AI Scientist, social mechanisms/culture, and Laya/distillation.
 
 ## Alternatives
 
@@ -185,11 +232,12 @@ and Laya/distillation.
 - M1 can formally close once the acceptance criteria are met and real N/A and deferrals are
   documented; closure does not end laboratory research. The two E3a `val` screens are optional and
   small, and no new `test` block is created for N/A cells.
-- The next stage is M1.5, whose scope awaits owner acceptance; M2-0 is not approved to start and
-  needs separate acceptance after M1.5.
+- The next stage is M1.5, whose scope awaits owner acceptance; formal closure of M1 is not enough
+  for M2. M2-0 is not approved to start and needs separate acceptance after M1.5 meets the completion
+  criteria in `research-priorities.md` and the observation-value conditions.
 - E5a2 is a `val` screening committed in this tree (`docs/experiments/screening-e5a2.md`), not a
-  registered result; LAB-009 and I0-R are unmerged PR #102/#99, not yet repository results, and
-  do not block this decision.
+  registered result; merged #102 LAB-009, #99 I0-R and pilots #107–#112 are `val` screens in this
+  tree, not registered results, and do not block this decision.
 - M1.5 adds no new dependency and keeps the Ryzen/Wyse boundary; Wyse/H4 remains a later validated
   stage.
 - Future experiments must still answer the research-validity review before and after, and an
