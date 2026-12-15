@@ -88,8 +88,9 @@
 | [results/skill/u1-fragments-val-manifest.txt](results/skill/u1-fragments-val-manifest.txt) | P3/U1 fragments `val` run: commit, image, command, seeds (no archive) |
 | [experiments/screening-n1-optimum.md](experiments/screening-n1-optimum.md) | N1 optimum: exact need-choice ceiling, order/model decomposition (not citable) |
 | [results/skill/n1-optimum-val-manifest.txt](results/skill/n1-optimum-val-manifest.txt) | N1 optimum `val` run: commit, image, command, seeds (no archive) |
-| [experiments/screening-successor-features.md](experiments/screening-successor-features.md) | Successor-feature pilot on N1 needs: transfer weights, changed dynamics, controls and cost (not citable) |
+| [experiments/screening-successor-features.md](experiments/screening-successor-features.md) | Successor-feature pilot and SF2 screening on N1 needs: transfer weights, changed dynamics/structure, controls and cost (not citable) |
 | [results/skill/sf-val-manifest.txt](results/skill/sf-val-manifest.txt) | Successor-feature pilot `val` run 2026-12-15: image, command, rollout seeds, weights, Q baseline (no archive) |
+| [results/skill/sf2-val-manifest.txt](results/skill/sf2-val-manifest.txt) | Successor-feature SF2 `val` run 2026-12-15: real changed structure, changed weights, commands, seeds, Q baseline (no archive) |
 | [experiments/screening-sf-extend.md](experiments/screening-sf-extend.md) | Successor-feature extensibility screening: append-only feature columns/weights, retention, reset/separate/Q controls, costs and save/resume (not citable) |
 | [results/skill/sf-extend-val-manifest.txt](results/skill/sf-extend-val-manifest.txt) | Successor-feature extensibility `val` run 2026-12-15: image, command, rollout seeds, features/weights, controls, per-arm RSS (no archive) |
 | [experiments/screening-sf-transfer.md](experiments/screening-sf-transfer.md) | SF transfer to new goals on N1: train/held-out convex-hull split, GPI library vs one policy, controls, costs and validity (not citable) |
