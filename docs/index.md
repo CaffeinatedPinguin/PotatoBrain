@@ -58,6 +58,8 @@
 | [results/skill/u2a-analogy-val-manifest.txt](results/skill/u2a-analogy-val-manifest.txt) | U2a analogy `val` run: commit, image, command, seeds (no archive) |
 | [experiments/screening-u3-metalearning.md](experiments/screening-u3-metalearning.md) | U3 mechanics screen: generic pre-life prior, controls, frozen tasks and spread (not citable) |
 | [results/skill/u3-val-manifest.txt](results/skill/u3-val-manifest.txt) | U3 mechanics screen `val` run: commit, image, command, seed (no archive) |
+| [experiments/screening-meta.md](experiments/screening-meta.md) | M1.5 meta-strategy pilot: strategy prior vs fresh/reset/random/memory/knowledge/marked oracle on held-out families, pre/post validity (not citable) |
+| [results/skill/meta-val-manifest.txt](results/skill/meta-val-manifest.txt) | M1.5 meta-strategy `val` run: commit, image, command, seeds, counters, results prefix (no archive) |
 | [experiments/screening-s6-transfer.md](experiments/screening-s6-transfer.md) | S6 screening on transfer between partially shared worlds (not citable) |
 | [results/skill/s6-transfer-val-manifest.txt](results/skill/s6-transfer-val-manifest.txt) | S6 transfer `val` run: commit, image, command, seeds (no archive) |
 | [experiments/screening-s5-dependencies.md](experiments/screening-s5-dependencies.md) | S5 screening: a shared resource, skill order and planning (not citable) |

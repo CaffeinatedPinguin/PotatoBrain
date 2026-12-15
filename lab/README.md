@@ -295,6 +295,22 @@ reports false contexts/switches, recovery, retention, fresh-probe accuracy, CPU 
 held state, refuses `test`, and exposes the same CLI flags as `lab.skill_noise` plus `--evidence`
 and `--changed` (`python -m lab.skill_evidence --help`).
 
+`lab.skill_meta` screens meta-learning of a strategy prior across qualitatively new task families
+(M1.5 pilot): five observation-only generic strategies (`random`, `cyclic`, `win_stay`,
+`count_greedy`, `recent_greedy`) with a UCB count prior learned on train families `fixed`,
+`switch`, `noisy` (constant observation, 4 actions, 24 ticks) and evaluated on held-out families
+`context` and `context_change` (observable context selects hidden action; mapping changes once).
+Arms: `fresh`, `experienced`, `reset`, `random` (random strategy per episode), `memory` (fixed
+strong `count_greedy`), `knowledge` (memorized train consequences only) and marked `oracle`
+ceiling; `evaluate`/CLI refuse `test`. Rows report per world/seed experiences, replays=0,
+`meta_updates`/`value_updates`, first-success and threshold experiences, returns, strategy plays,
+knowledge hits/facts/bytes, `pre_life_*` train accounting (reset charges the same prior train
+experiences/updates/CPU/bytes then discards state, so it is behaviourally equal to fresh by
+construction), prior/state bytes and CPU; summary pairs seeded worlds and reports the pre-fixed
+strategy/knowledge transfer criteria. Results and manifest:
+[screening-meta.md](../docs/experiments/screening-meta.md),
+[meta-val-manifest.txt](../docs/results/skill/meta-val-manifest.txt).
+
 `lab.skill_prior` screens a generic pre-life prior over rule structure (U3 mechanics screen).
 `family_world` gives hidden regularity families `regular`, `uniform` and `shifted` (train KEEP=6,
 val held-out KEEP=4); `learn_prior` reads only `train` worlds and stores generic ordered
