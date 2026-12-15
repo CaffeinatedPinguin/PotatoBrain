@@ -220,6 +220,7 @@ and keeps `.prev`; `load` falls back to the previous complete save on a corrupt/
 file. `skill_model` adds schema 2 (legacy 8 bits + `sensor` with `UNAVAILABLE=-1` distinct from
 `0`); `migrate_sensor`/observing a schema-2 item keeps old results, change examples and trees. See
 [screening-save1.md](../docs/experiments/screening-save1.md).
+`lab.skill_sf` is the successor-feature pilot on the same N1 needs world at the pre-registered harder level 3: three simple observable level features (both needs alive, need 0/1 alive) are explicitly provided and valued by non-negative weights (`alive`, `need0`, `need1` sanity/alignment checks; held-out transfer weights `mix`, `even`); a frozen `FeatureModelAgent` seed 0 learns consequences from the shared 96-pair practice stream, exact discounted successor features are solved once per world for base need policies (`need0`, `need1`, `greedy`, `plan`), and GPI revalues them for new weights without new experiences or a successor solve. Controls are current `fixed`/`greedy`/`plan`/`random`, tabular Q-learning from scratch per weight (`value_scratch`, fixed TD budget), `sf_plan`/`sf_greedy` policy-dependence arms, shifted-dynamics (reversed operation labels, same 96 pairs re-observed; adapted, `sf_tables_stale` new model + old SF tables, and `sf_stale` old model + old tables), and marked true-rule `oracle` (N1 constrained optimum for `alive`). `--rollout-seeds` are rollout seeds (deterministic arms repeat across them, no model-seed variance). The JSON reports per-world-rollout-seed rows and summary with separate experiences, total interactions, replays, updates, shared SF updates, memory cells and solve/act/shared CPU; `test` is refused. The 2026-12-15 `val` results (not citable) are recorded in [screening-successor-features.md](../docs/experiments/screening-successor-features.md).
 
 `lab.skill_analogy` screens transfer to a renamed B. U2a adds `--sources`, `--replaced`, `certain`
 and `find_partial_renaming`/`PartialTransferAgent` (the rest is learned from B): results in
@@ -245,6 +246,9 @@ of the same count and lengths, true-rules oracle (evaluation only); `test` is re
 
 ## E5a2 free acquisition (step 2)
 `lab.e5a_learn` evaluates `E5a(delivered=False)` with identical worlds, need schedule and cost. `LearnedProbeAgent` uses one Bernoulli pre-need probe policy with a single effective REINFORCE scalar update per episode (2 persistent scalars, no exploration bonus); its update CPU is timed only inside the update branch; `reset_each=True` is the reset-each-episode control (0 effective updates). `ScriptedProbeAgent` (marked `scripted`) probes unknown appearances before the need; `FreePrivilegedAgent` is the marked oracle ceiling. `evaluate_free`/`run` report success, ticks, trial-free out-of-view use, probes before/after need, updates, learning-curve blocks, CPU/memory and per-world rows; rows include `worlds`, `weight`, `baseline` and `curve`; `lives` repeats the same worlds, `block` groups episodes, and helpers `spread`, `curve_medians` and `paired_ci` reproduce per-world spread, block medians and paired bootstrap CIs. See [screening-e5a2.md](../docs/experiments/screening-e5a2.md).
+
+## E5a3 uncertainty-driven acquisition (step 3)
+`lab.e5a_acquire` evaluates `E5a(delivered=False)` with `AcquireAgent`: no delivered probe schedule or global probe mode; before the need it chooses the information action (`MANIPULATE`) per still-unprobed appearance from a Bernoulli policy indexed by its property-uncertainty bucket (eligible unprobed appearances 1, 2, >=3 -> buckets 0, 1, 2), with per-appearance declined/pending/probed status. Built-in parts are the E3a view, map/planner, feature memory, binary property schema, status filtering and bucket definition; learned in life are one policy logit per bucket, baseline and counters from the terminal task reward, persisted across episodes without reset of the whole state (only the episodic map/features/status clear). `acquire_reset` clears logits/baseline per episode (0 effective updates); existing E5a2 controls (`learner`, `learner_reset`, `retry_planner`, `cheap_automaton`, `random`, marked scripted `probe_reference`, marked oracle `privileged`) run on the same worlds. `run`/`evaluate`/`medians` and the CLI (`python -m lab.e5a_acquire --split val --out ...`) report success, ticks, out-of-view use, probes before/after need, real experiences, replays (0), policy updates, decisions/probes per bucket, learning-curve blocks, paired per-world CIs, CPU, memory, `lives` and per-seed rows; `test` is refused. Val results recorded in [screening-e5a3.md](../docs/experiments/screening-e5a3.md) (acquire ties acquire_reset and shows no >= 0.2 gain over the current learner; marked scripted/oracle ceilings reported).
 
 `lab.skill_context` runs A -> B -> A without a change label; `lab.skill_noise` compares last,
 majority, window, W1 context and ideal under noisy no-op actions. `lab.skill_evidence` adds
@@ -277,6 +281,29 @@ time; no replay vs at most 32 replays; B checked before/after replay; frozen che
 scratch below 0.8 makes failure to learn inconclusive. See
 [screening-lab008.md](../docs/experiments/screening-lab008.md). E4 recovery is N/A where the pre-event action
 already matches the new rule; new-skill reports threshold brackets/fractions and never drops unreached runs.
+## Selective consolidation pilot (p23)
+`lab.skill_consolidation` runs the W3 retention setup with a bounded observed archive (capacity 96,
+binding eviction) and equal-budget replay selection: `none`, `uniform` (existing W3 source-only random
+replay, same `w3-replay` seed), `newest`, `error` (encoding-time prediction error/uncertainty),
+`utility` (weak binary changed-bit proxy with newest tie-break) and marked `ceiling` (all surviving
+source archive, not equal-budget); only observed facts are replayed (no hypothetical samples).
+Situation loss, recovery from `old_post_situation`, net loss, interference, archive capacity, B
+scratch guard (`< 0.8` inconclusive), CPU and per-seed rows are reported; `test` is refused. The
+`val` pilot results (all arms tied, no recovery) are in
+[screening-consolidation.md](../docs/experiments/screening-consolidation.md).
+
+## Belief-currency pilot (p20)
+`lab.skill_belief` runs a noisy two-phase stream over 32 practice pairs on `val` (`steady`: A -> A;
+`change`: A -> B with 2 partially changed rules; noise 0.2; each phase's full order shuffled), comparing
+`overwrite` (`ModelAgent`), `context` (W1 `ContextAgent`), `evidence` (W2 `MajorityAgent` evidence
+counts), `window` (W2 `WindowAgent` three-result change window), `belief` and a marked `ceiling`
+(`IdealAgent`). `lab/skill_evidence.py` is not present in this tree. `BeliefAgent` keeps a per-pair
+confidence (capacity 4, start 2): confirmations refresh it, contradictions subtract 1 (2 when the
+belief has not been supported for more than `stale_age = 64` ticks), and the old value is decayed and
+replaced only at confidence zero. The default run uses one model seed (0) because observe/predict are
+deterministic; rows report `experiences`, updates, context replays, false decays, 0-based detection lag
+(checked at B start and after each B experience), retention/adoption/prediction, window resets, CPU and
+memory; `test` is refused. See [screening-belief-currency.md](../docs/experiments/screening-belief-currency.md).
 
 ## Few-shot pilot (fs1)
 
@@ -345,6 +372,23 @@ and `--out FILE` writes a standalone offline page (use `--network none` there; n
 Unknown versions are refused; measurements, real-E3a run commands and limits are in
 [screening-obs003.md](../docs/experiments/screening-obs003.md). `python -m lab.trace_adapters
 --e3a-out FILE` writes a real E3a trace through `GridTrace`.
+
+## Observation analyst (OBS-005)
+
+`lab.obs_analyst` is a stdlib-only, non-AI analyst over schema v1 traces. `extract_evidence`
+reads resident events only, ignores all evaluator records (including evaluator `unavailable`),
+and lists missing-data markers/gaps as `unavailable`. `detect_changes` compares fixed windows
+against a baseline over four signals (`environment`, `action_distribution`,
+`prediction_quality`, `skill_success`) with effect `>= 0.2` and persistence;
+`count_window_control` is the simple count/window control over the same evidence with the same
+threshold and persistence. Alerts carry evidence seqs, seq/tick ranges, alternative explanations,
+confidence, uncertainty and limitations; they do not infer intention. `synthetic_trace` builds
+controlled synthetic scenarios (variable onset/magnitude/noise/rare/missing) and `pilot_report`
+(or `python -m lab.obs_analyst [--trace path] [--out file]`) reports false alarms, misses, delay,
+uncertainty, CPU/RSS and real `val` fixture evidence. The 2026-12-15 pilot manifest reports on 16
+synthetic scenarios: effect detector 0 false alarms/0 misses, count/window control 0 false
+alarms/1 miss, and real fixtures evidence-only/unavailable (too few samples). See
+[screening-obs005.md](../docs/experiments/screening-obs005.md).
 
 ## Manifest
 
