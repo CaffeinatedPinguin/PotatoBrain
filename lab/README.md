@@ -291,6 +291,11 @@ Situation loss, recovery from `old_post_situation`, net loss, interference, arch
 scratch guard (`< 0.8` inconclusive), CPU and per-seed rows are reported; `test` is refused. The
 `val` pilot results (all arms tied, no recovery) are in
 [screening-consolidation.md](../docs/experiments/screening-consolidation.md).
+The p23b repeat adds `--capacities 160,256` (no eviction in the 160-entry stream), one shared lived
+pool per world/seed/situation, per-run `needed_facts`/removed/available/replayed counters, and
+`--orders fixed,shuffled,reversed` for equal-budget arms; the new `val` results and manifest are in
+the same document and
+[consolidation2-val-manifest.txt](../docs/results/skill/consolidation2-val-manifest.txt).
 
 ## Belief-currency pilot (p20)
 `lab.skill_belief` runs a noisy two-phase stream over 32 practice pairs on `val` (`steady`: A -> A;
