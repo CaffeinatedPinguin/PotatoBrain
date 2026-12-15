@@ -191,6 +191,19 @@ leaving and re-reaching it. `--practice` builds one frozen feature model shared 
 need; `oracle` plans with the true rules. The report is JSON; `test` is refused. See
 [screening-n1-needs.md](../docs/experiments/screening-n1-needs.md).
 
+## I0 screening (one stream)
+`lab.skill_i0` runs one stream (learning, tasks, A -> B -> A, fixed needs); variants
+`i0_context`, `i0_overwrite`, `random`, `ceiling` (true rules, evaluation only). A live plan/search
+is invalidated when an observation contradicts stored knowledge or switches context
+(`invalidations`, only for live plan/search; new pairs do not count); one shared node budget per
+tick covers the Thinker direct, resumed and new planning paths, and rows/summary report per-path
+CPU mean/max and node counts (`cpu_{direct,resumed,new,needs}_us_*`, `nodes_*`,
+`nodes_max_per_tick`; unplanned `random` has zeros). The needs `PlanCache` is measured in the
+`needs` bucket and in `nodes_max_per_tick`, but its shared cap is not enforced because the frozen
+`lab/skill_needs.py` lacks a limit/deferral argument (needed: `refill_plan(predict, item, bit,
+limit=PLAN_NODES)` and `PlanCache.path(self, item, position, limit=None)`).
+See [screening-i0.md](../docs/experiments/screening-i0.md).
+
 `lab.skill_analogy` screens transfer to a renamed B. U2a adds `--sources`, `--replaced`, `certain`
 and `find_partial_renaming`/`PartialTransferAgent` (the rest is learned from B): results in
 `docs/experiments/screening-u2a-analogy.md`.
