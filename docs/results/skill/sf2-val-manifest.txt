@@ -1,0 +1,25 @@
+# Successor-feature SF2 val screening (not citable)
+status: run 2026-12-15
+commit: local (not published)
+dirty: yes
+image: python:3.13.18-slim
+python: 3.13.18
+split: val
+worlds: 10
+rollout_seeds: 0,1,2
+practice: 96
+ticks: 120
+max_level: 3
+gamma: 0.95
+features: both_alive,need0_alive,need1_alive (simple observable indicators, provided)
+weights: alive=1,0,0 (sanity); bias0=0.5,4,1; bias1=0.5,1,4 (held-out changed weights)
+bases: need0,need1,greedy,plan (frozen FeatureModelAgent seed 0, shared 96-pair practice)
+strategies: fixed,greedy,plan,random,need0,need1,weighted_plan,value_scratch,sf_plan,sf_greedy,sf_gpi,sf_stale,sf_tables_stale,oracle
+changed_structure: every operation keeps its index but targets a different bit and condition (cyclic retarget shift, task needs refillable); same 96 (item,op) pairs re-observed under changed rules; adapted model fit from 96 new local observations (192 total interactions); sf_stale=old model+old tables, sf_tables_stale=new model+old tables
+value_baseline: tabular Q-learning from scratch per weight on real task interactions in the current environment; TD_EPISODES=30, alpha=0.2, epsilon=0.1, gamma=0.95; own 30*ticks transitions/weight reported
+oracle: true-rule exact constrained DP, marked privileged
+cost_fields: experiences,total_interactions,replays,updates,shared_updates,memory_cells,model_cpu_us,solve_cpu_us,shared_cpu_us,act_cpu_us,peak_rss_kib
+cost_semantics: experiences/per-phase shared_updates/shared_cpu_us/model_cpu_us/memory_cells per phase; total_interactions cumulative; peak_rss_kib process high-water (single process, not per-arm)
+results: recorded in docs/experiments/screening-successor-features.md; raw JSON report line and per-world/rollout-seed rows in git-ignored lab/runs/sf2-final.out (not archived); timings not citable (parallel load)
+command: docker run --rm --network none -v "$PWD:/w" -w /w python:3.13.18-slim python -m lab.skill_sf --experiment sf2 --split val --worlds 10 --rollout-seeds 0,1,2 --practice 96 --ticks 120 --max-level 3 --out lab/runs/sf2-val.json
+output: lab/runs/sf2-final.out (git-ignored, report JSON line; not archived)
