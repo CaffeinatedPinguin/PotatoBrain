@@ -241,6 +241,25 @@ oracle ceiling; results are in
 `lab.skill_analogy` screens transfer to a renamed B. U2a adds `--sources`, `--replaced`, `certain`
 and `find_partial_renaming`/`PartialTransferAgent` (the rest is learned from B): results in
 `docs/experiments/screening-u2a-analogy.md`.
+
+## Behavioural object abstraction (ab1)
+
+`lab.skill_abstraction` runs one independent resident life per world: four objects with
+hidden material classes have 2-bit reactions to two probe actions; needs are abstract codes
+learned from reward; the resident builds online behaviour-signature prototypes (ignoring
+appearance) and transfers to unseen objects (`same_look`, `new_look`, and `trap` where an
+experienced appearance has a different material). Experienced appearance IDs are fixed;
+every non-experienced transfer appearance ID is fresh and appears in one transfer episode
+only. Controls are a no-prototype-set ablation (`no_prototypes`), appearance-keyed
+property memory (`appearance_memory`, current E5a-style solution), appearance lookup
+without behaviour transfer (`no_transfer`), random grouping (`random_grouping`) and a
+marked provided-property `ceiling`. Per-world/per-seed rows report success per kind, wrong
+generalizations, experiences, replays (0), update components (prototype/need/appearance),
+prototypes, memory entries, decision and update CPU; `test` is refused in
+`episodes`/`evaluate`/CLI. Run:
+`python -m lab.skill_abstraction --split val --out lab/runs/abstraction-val.json`; see
+[screening-abstraction.md](../docs/experiments/screening-abstraction.md) and
+`docs/results/skill/abstraction-val-manifest.txt`.
 ## Plan fragments (P3/U1)
 
 `lab.skill_fragments` trains the feature model on practice pairs, solves seeded tasks over practice

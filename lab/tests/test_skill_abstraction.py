@@ -1,0 +1,263 @@
+"""Acceptance tests for ab1: behavioural material abstraction, controls and refusal."""
+from __future__ import annotations
+import contextlib
+import io
+import json
+import tempfile
+import unittest
+from pathlib import Path
+
+from lab import skill_abstraction as sa
+
+
+class FirstRng:
+    """Deterministic tie-break: always take the first option."""
+    def choice(self, options):
+        return options[0]
+
+    def randrange(self, stop):
+        return 0
+
+
+def run_episode(agent, episode):
+    """Drive one episode and return (reward, steps)."""
+    agent.reset()
+    session = episode.begin()
+    if getattr(agent, "privileged", False) and hasattr(agent, "set_episode"):
+        agent.set_episode(episode)
+    done, reward, steps = False, 0, 0
+    while not done:
+        observation = session.observation()
+        action = agent.act(observation)
+        reward, done = session.step(action)
+        agent.observe(reward, done)
+        steps += 1
+    return reward, steps
+
+
+def prime(agent, need=0, material=0, appearance=None):
+    agent.reset_life()
+    agent.prototypes = set(sa.SIGNATURES)
+    agent.need_sig = {need: sa.SIGNATURES[material]}
+    if appearance is not None and hasattr(agent, "appearance_sig"):
+        agent.appearance_sig = {appearance: sa.SIGNATURES[material]}
+    agent.reset()
+
+
+class AbstractionEnvironmentTest(unittest.TestCase):
+    def test_test_split_is_refused_everywhere_and_cli_writes_nothing(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            refused = Path(tmp) / "refused.json"
+            with contextlib.redirect_stderr(io.StringIO()):
+                code = sa.main(["--split", "test", "--out", str(refused)])
+            self.assertEqual(code, 2)
+            self.assertFalse(refused.exists())
+            with self.assertRaises(ValueError):
+                sa.evaluate("test", worlds=1, seeds=(0,))
+            with self.assertRaises(ValueError):
+                sa.episodes("test", 0)
+            accepted = Path(tmp) / "val.json"
+            code = sa.main(["--split", "val", "--worlds", "1", "--seeds", "0",
+                            "--agents", "prototypes,ceiling", "--experience", "1",
+                            "--transfer", "1", "--out", str(accepted)])
+            self.assertEqual(code, 0)
+            report = json.loads(accepted.read_text(encoding="utf-8"))
+            self.assertEqual((report["split"], report["agents"]), ("val", ["prototypes", "ceiling"]))
+            self.assertEqual(len(report["rows"]), 2)
+            self.assertEqual(len(report["by_seed"]), 2)
+
+    def test_world_determinism_session_observation_and_budget(self):
+        for split in ("val", "train"):
+            self.assertEqual(sa.episodes(split, 0), sa.episodes(split, 0))
+        experience, transfer = sa.episodes("val", 0)
+        self.assertEqual(len(experience), sa.EXPERIENCE)
+        self.assertEqual(len(transfer), len(sa.KINDS) * sa.TRANSFER)
+        self.assertEqual(sorted(ep.kind for ep in transfer),
+                         sorted(k for k in sa.KINDS for _ in range(sa.TRANSFER)))
+        self.assertTrue(all(ep.kind == "experience" for ep in experience))
+        first = experience[0]
+        session = first.begin()
+        observation = session.observation()
+        self.assertEqual(len(observation), sa.OBSERVATION_SIZE)
+        self.assertEqual(observation[:sa.OBJECTS], first.appearances)
+        self.assertEqual(observation[sa.OBJECTS], first.need)
+        self.assertEqual(observation[sa.OBJECTS + 1: sa.OBJECTS + 4], (-1, -1, -1))
+        self.assertEqual(observation[-1], sa.BUDGET)
+        probe_object, probe_action = 0, 1
+        action = probe_object * sa.PROBES + probe_action
+        self.assertEqual(session.step(action)[0], 0)
+        reaction = session.observation()[sa.OBJECTS + 3]
+        self.assertEqual(reaction, sa.SIGNATURES[first.materials[0]][1])
+        with self.assertRaises(ValueError):
+            session.step(99)
+        while True:
+            reward, done = session.step(action)
+            if done:
+                break
+        self.assertEqual((reward, session._done), (0, True))
+        with self.assertRaises(RuntimeError):
+            session.step(0)
+        target = first.materials.index(first.target_material)
+        fresh = first.begin()
+        self.assertEqual(fresh.step(sa.CHOOSE_BASE + target), (1, True))
+        wrong = next(i for i, m in enumerate(first.materials) if m != first.target_material)
+        self.assertEqual(first.begin().step(sa.CHOOSE_BASE + wrong), (0, True))
+        with self.assertRaises(ValueError):
+            sa.episodes("foo", 0)
+        with self.assertRaises(ValueError):
+            sa.episodes("val", -1)
+
+    def test_transfer_categories_and_appearance_trap(self):
+        experience, transfer = sa.episodes("val", 0)
+        seen = {}
+        for episode in experience:
+            for appearance, material in zip(episode.appearances, episode.materials):
+                seen.setdefault(appearance, material)
+        fresh_seen = set()
+        for episode in transfer:
+            for appearance in episode.appearances:
+                if appearance not in seen:
+                    self.assertNotIn(appearance, fresh_seen)
+                    fresh_seen.add(appearance)
+        for kind in sa.KINDS:
+            group = [episode for episode in transfer if episode.kind == kind]
+            self.assertEqual(len(group), sa.TRANSFER)
+            for episode in group:
+                self.assertIn(episode.target_material, episode.materials)
+                if kind == "new_look":
+                    self.assertTrue(all(a not in seen for a in episode.appearances))
+                elif kind == "trap":
+                    stale = [a for a, m in zip(episode.appearances, episode.materials)
+                             if a in seen and seen[a] != m]
+                    self.assertTrue(stale)
+                elif kind == "same_look":
+                    self.assertTrue(any(a in seen for a in episode.appearances))
+        # trap object really has an experienced appearance with another material
+        traps = [episode for episode in transfer if episode.kind == "trap"]
+        self.assertTrue(any(a in seen and seen[a] != m
+                            for episode in traps
+                            for a, m in zip(episode.appearances, episode.materials)))
+
+
+class MechanismTest(unittest.TestCase):
+    def test_prototype_agent_builds_behaviour_clusters_and_need_map(self):
+        agent = sa.PrototypeAgent(0)
+        agent.reset_life()
+        for signature in sa.SIGNATURES:
+            agent.reset()
+            agent._appearances = (-1,) * sa.OBJECTS
+            agent._record_reaction(0, 0, signature[0])
+            agent._record_reaction(0, 1, signature[1])
+        self.assertEqual(agent.prototypes, set(sa.SIGNATURES))
+        self.assertEqual(agent.prototype_updates, 4)
+        for episode in sa.episodes("val", 0)[0]:
+            run_episode(agent, episode)
+        expected = {ep.need: sa.SIGNATURES[ep.target_material]
+                    for ep in sa.episodes("val", 0)[0]}
+        self.assertGreater(agent.updates, 0)
+        self.assertGreater(agent.train_ns, 0)
+        self.assertTrue(agent.need_sig)
+        for need, signature in agent.need_sig.items():
+            self.assertEqual(signature, expected[need])
+
+    def test_behaviour_clusters_pick_by_observed_signature_not_appearance(self):
+        # object 0 looks like the previously rewarding appearance but has a different
+        # material; object 1 is a new look with the right material.
+        episode = sa.Episode("trap", 0, (8, 9, 10, 11), (1, 0, 2, 3), 0, 0)
+        behaviour = sa.PrototypeAgent(0)
+        prime(behaviour, need=0, material=0)
+        behaviour._rng = FirstRng()
+        self.assertEqual(run_episode(behaviour, episode)[0], 1)
+        appearance = sa.AppearanceMemoryAgent(0)
+        prime(appearance, need=0, material=0, appearance=8)
+        # trust stale appearance: 8 is remembered as material 0 (target), so it picks
+        # object 0 although object 0 actually has material 1 (wrong).
+        self.assertEqual(run_episode(appearance, episode)[0], 0)
+        self.assertIn(8, appearance.appearance_sig)
+
+    def test_random_grouping_ignores_reactions_and_no_oracle_in_residents(self):
+        grouping = sa.RandomGroupingAgent(0)
+        prime(grouping, need=0, material=0)
+        grouping._rng = FirstRng()
+        observation = (0, 1, 2, 3, 0, -1, -1, -1, sa.BUDGET)
+        grouping._ingest(observation)
+        # observed reaction (0,0) is replaced by the random group label (0,0);
+        # a second observation with the opposite reaction gives the same label.
+        grouping._record_reaction(0, 0, 0)
+        grouping._record_reaction(0, 1, 0)
+        self.assertEqual((grouping._partial[0][0], grouping._partial[0][1]), (0, 0))
+        grouping.reset()
+        grouping.prototypes = set()
+        grouping._ingest(observation)
+        grouping._record_reaction(0, 0, 1)
+        grouping._record_reaction(0, 1, 1)
+        self.assertIn((grouping._partial[0][0], grouping._partial[0][1]),
+                      grouping.prototypes)
+        for name in ("prototypes", "no_prototypes", "appearance_memory",
+                     "no_transfer", "random_grouping"):
+            agent = sa.AGENT_FACTORIES[name](0)
+            self.assertFalse(getattr(agent, "privileged", False))
+            self.assertFalse(getattr(agent, "provided", False))
+            self.assertFalse(hasattr(agent, "set_episode"))
+        ceiling = sa.AGENT_FACTORIES["ceiling"](0)
+        self.assertTrue(ceiling.privileged and ceiling.provided)
+
+    def test_controls_learning_costs_and_per_seed_rows(self):
+        report = sa.evaluate("val", worlds=10, seeds=(0, 1, 2))
+        summary = {s["agent"]: s for s in report["summary"]}
+        self.assertEqual(len(report["rows"]), 180)
+        self.assertEqual(set(summary), set(sa.AGENT_NAMES))
+        self.assertTrue(summary["ceiling"]["provided"])
+        self.assertEqual(summary["ceiling"]["transfer_success"], 1.0)
+        self.assertEqual(summary["ceiling"]["updates"], 0)
+        self.assertGreaterEqual(summary["prototypes"]["prototypes"], 3)
+        self.assertEqual(summary["no_prototypes"]["prototypes"], 0)
+        self.assertEqual(summary["no_prototypes"]["prototype_updates"], 0)
+        self.assertGreater(summary["no_prototypes"]["need_updates"], 0)
+        self.assertGreater(summary["prototypes"]["experiences"],
+                           summary["no_transfer"]["experiences"])
+        self.assertGreater(summary["prototypes"]["updates"], 0)
+        for entry in report["summary"]:
+            self.assertEqual(entry["updates"], entry["prototype_updates"]
+                             + entry["need_updates"] + entry["appearance_updates"])
+        for row in report["rows"]:
+            self.assertEqual(row["replays"], 0)
+            self.assertEqual(row["updates"], row["prototype_updates"]
+                             + row["need_updates"] + row["appearance_updates"])
+            self.assertGreaterEqual(row["experiences"], 0)
+            self.assertGreater(row["cpu_us_per_step"], 0)
+        self.assertGreaterEqual(summary["prototypes"]["new_look"]
+                                - summary["no_transfer"]["new_look"], 0.2)
+        self.assertGreaterEqual(summary["prototypes"]["trap"]
+                                - summary["appearance_memory"]["trap"], 0.2)
+        self.assertGreaterEqual(summary["prototypes"]["transfer_success"]
+                                - summary["random_grouping"]["transfer_success"], 0.2)
+        keys = ("experience_success", *sa.KINDS, "transfer_success",
+                "wrong_generalizations", "experiences", "transfer_experiences",
+                "updates", "prototype_updates", "need_updates", "appearance_updates",
+                "prototypes", "appearance_entries", "memory_entries",
+                "cpu_us_per_step", "update_cpu_us")
+        for entry in report["summary"]:
+            print("AB1-S", entry["agent"], entry["provided"],
+                  " | ".join(str(round(entry[key], 4)) if isinstance(entry[key], float)
+                             else str(entry[key]) for key in keys))
+        for entry in report["by_seed"]:
+            print("AB1-B", entry["agent"], entry["seed"],
+                  " | ".join(str(round(entry[key], 4)) if isinstance(entry[key], float)
+                             else str(entry[key]) for key in
+                             ("same_look", "new_look", "trap", "transfer_success",
+                              "wrong_generalizations", "experiences", "updates",
+                              "prototype_updates", "need_updates", "appearance_updates",
+                              "prototypes", "memory_entries", "cpu_us_per_step",
+                              "update_cpu_us")))
+        print("AB1-M", json.dumps(report["manifest"], sort_keys=True))
+        repeat = sa.evaluate("val", worlds=1, seeds=(0,), agents=("prototypes", "ceiling"),
+                             experience=4, transfer=1)
+        again = sa.evaluate("val", worlds=1, seeds=(0,), agents=("prototypes", "ceiling"),
+                            experience=4, transfer=1)
+        self.assertEqual([r["trace_sha256"] for r in repeat["rows"]],
+                         [r["trace_sha256"] for r in again["rows"]])
+
+
+if __name__ == "__main__":
+    unittest.main()
