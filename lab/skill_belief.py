@@ -20,7 +20,7 @@ import time
 from pathlib import Path
 
 from lab.env import SPLITS, derive_seed
-from lab.skill import Item, world
+from lab.skill import Item, practice_items, world
 from lab.skill_agents import IdealAgent, ModelAgent
 from lab.skill_context import ContextAgent, memory
 from lab.skill_eval import _median
@@ -47,9 +47,11 @@ class BeliefAgent(ModelAgent):
     """
 
     def __init__(self, seed: int = 0, capacity: int = CAPACITY, start: int = START,
-                 stale_age: int = STALE_AGE) -> None:
+                 stale_age: int = STALE_AGE, confidence: bool = True,
+                 age: bool = True) -> None:
         super().__init__(seed)
         self.capacity, self.start, self.stale_age = capacity, start, stale_age
+        self.use_confidence, self.use_age = confidence, age
         self.beliefs: dict[tuple[int, Item], list] = {}
         self.tick = self.decays = self.rejected = 0
 
@@ -58,22 +60,32 @@ class BeliefAgent(ModelAgent):
         key = (op, item)
         entry = self.beliefs.get(key)
         if entry is None:
-            self.beliefs[key] = [result, self.start, self.tick]
+            self.beliefs[key] = [result, self.start if self.use_confidence else 0, self.tick]
             chosen = result
         else:
             value, confidence, last = entry
             if result == value:
-                entry[1], entry[2] = min(self.capacity, confidence + 1), self.tick
+                entry[2] = self.tick
+                if self.use_confidence:
+                    entry[1] = min(self.capacity, confidence + 1)
                 chosen = value
             else:
-                penalty = 1 + int(self.tick - last > self.stale_age)
-                confidence -= penalty
-                if confidence <= 0:
+                stale = self.tick - last > self.stale_age
+                if not self.use_confidence and not self.use_age:
+                    replace = True
+                elif not self.use_confidence:
+                    replace = stale  # age only: a stale contradiction replaces
+                else:
+                    penalty = 1 + int(self.use_age and stale)
+                    confidence -= penalty
+                    entry[1] = confidence
+                    replace = confidence <= 0
+                if replace:
                     self.decays += 1
-                    self.beliefs[key] = [result, self.start, self.tick]
+                    self.beliefs[key] = [result, self.start if self.use_confidence else 0,
+                                         self.tick]
                     chosen = result
                 else:
-                    entry[1] = confidence
                     self.rejected += 1
                     chosen = value
         ModelAgent.observe(self, item, op, chosen)
@@ -265,34 +277,285 @@ def evaluate(split: str, worlds: int = 30, seeds=SEEDS, scenarios=SCENARIOS, noi
             "rows": rows, "summary": summary}
 
 
+V2_AGENTS = ("overwrite", "context", "evidence", "window", "belief_both",
+             "belief_conf", "belief_age", "belief_none", "ceiling")
+V2_CONFIG = {
+    "steady_hard": {"phases": ("A", "A"), "noise": 0.4, "rare": False},
+    "rare": {"phases": ("A", "B"), "noise": 0.2, "rare": True},
+    "rare_noisy": {"phases": ("A", "B"), "noise": 0.4, "rare": True},
+    "return": {"phases": ("A", "B", "A"), "noise": 0.35, "rare": False},
+}
+_BELIEF_ABLATIONS = {"both": (True, True), "conf": (True, False),
+                     "age": (False, True), "none": (False, False)}
+
+
+def _new_agent2(name: str, seed: int, env):
+    if name.startswith("belief_"):
+        confidence, age = _BELIEF_ABLATIONS[name[7:]]
+        return BeliefAgent(seed, confidence=confidence, age=age)
+    return _new_agent(name, seed, env)
+
+
+def _v2_order(base, env_a, env_b, position, count, rare):
+    if not (rare and position == 1):
+        return [base[step % len(base)] for step in range(count)]
+    affected = [pair for pair in base if env_a.apply(*pair) != env_b.apply(*pair)]
+    safe = [pair for pair in base if pair not in set(affected)]
+    order = list(affected)  # rare contradictions: affected pairs appear once in B
+    if safe:
+        order.extend(safe[step % len(safe)] for step in range(max(0, count - len(order))))
+    return order[:count]
+
+
+def stream2(split: str, index: int, scenario: str, noise: float | None = None,
+            pairs: int = PAIRS, phase_a: int = A_EXPERIENCES,
+            phase_b: int = B_EXPERIENCES, changed: int = CHANGED
+            ) -> tuple[list[list[tuple[Item, int, Item]]], object, object]:
+    """Shared v2 observations: steady_hard, rare, rare_noisy or A->B->A return."""
+    if scenario not in V2_CONFIG:
+        raise ValueError(f"unknown v2 scenario; available: {', '.join(V2_CONFIG)}")
+    config = V2_CONFIG[scenario]
+    noise = config["noise"] if noise is None else noise
+    base = practice(split, index, pairs)
+    env_a = world(split, index)
+    env_b = env_a if scenario == "steady_hard" else target_world(split, index, changed)
+    phases = []
+    for position, tag in enumerate(config["phases"]):
+        env = env_b if tag == "B" else env_a
+        count = phase_b if tag == "B" else phase_a
+        order = _v2_order(base, env_a, env_b, position, count, config["rare"])
+        random.Random(derive_seed("skill-belief2-order", split, index, scenario,
+                                  position)).shuffle(order)
+        rng = random.Random(derive_seed("skill-belief2-noise", split, index, scenario,
+                                        noise, position))
+        phases.append([(item, op, item if rng.random() < noise else env.apply(item, op))
+                       for item, op in order])
+    return phases, env_a, env_b
+
+
+def unseen_pairs(split: str, index: int, base, count: int = PAIRS
+                 ) -> list[tuple[Item, int]]:
+    """Probes on a seeded sample of practice items absent from every training pair."""
+    seen = {item for item, _ in base}
+    unseen = sorted(practice_items(split, index) - seen)
+    if not unseen:
+        return []
+    random.Random(derive_seed("skill-belief2-unseen", split, index, count)).shuffle(unseen)
+    per_item = max(1, (count + 7) // 8)
+    found = [(item, op) for item in unseen[:per_item] for op in range(8)]
+    return found[:count]
+
+
+def _hits(agent, truth, found, step) -> None:
+    for pair, target in truth.items():
+        if pair not in found and agent.predict(*pair) == target:
+            found[pair] = step
+
+
+def _lag(found, affected, default) -> float | None:
+    if not affected:
+        return None
+    return sum(found.get(pair, default) for pair in affected) / len(affected)
+
+
+def evaluate_v2(split: str, worlds: int = 30, seeds=SEEDS, scenarios=tuple(V2_CONFIG),
+                pairs: int = PAIRS, phase_a: int = A_EXPERIENCES,
+                phase_b: int = B_EXPERIENCES, changed: int = CHANGED,
+                agents=V2_AGENTS, commit: str = UNKNOWN, dirty: str = UNKNOWN,
+                image: str = UNKNOWN) -> dict:
+    """Run the p20b scenarios: confidence/age ablation, rare/noisy change, A->B->A return."""
+    if split not in SPLITS or split == "test":
+        raise ValueError("only train or val are allowed; the test split is refused")
+    seeds, scenarios, agents = tuple(seeds), tuple(scenarios), tuple(agents)
+    if (worlds < 1 or pairs < 1 or phase_a < 1 or phase_b < 1
+            or not seeds or any(not isinstance(seed, int) for seed in seeds)):
+        raise ValueError("worlds, pairs and phases must be positive; seeds must be integers")
+    if changed not in TRANSFER_CHANGED:
+        raise ValueError(f"changed must be one of {TRANSFER_CHANGED}")
+    if not scenarios or any(name not in V2_CONFIG for name in scenarios):
+        raise ValueError(f"unknown v2 scenario; available: {', '.join(V2_CONFIG)}")
+    if not agents or any(name not in V2_AGENTS for name in agents):
+        raise ValueError(f"unknown v2 agent; available: {', '.join(V2_AGENTS)}")
+    rows = []
+    for scenario in scenarios:
+        tags = V2_CONFIG[scenario]["phases"]
+        for index in range(worlds):
+            base = practice(split, index, pairs)
+            phases, env_a, env_b = stream2(split, index, scenario, None, pairs,
+                                           phase_a, phase_b, changed)
+            env_cur = env_b if tags[-1] == "B" else env_a
+            probe_pairs = unseen_pairs(split, index, base, pairs)
+            affected = {pair for pair in base if env_a.apply(*pair) != env_b.apply(*pair)}
+            unaffected = [pair for pair in base if pair not in affected]
+            truth_b = {pair: env_b.apply(*pair) for pair in affected}
+            truth_a = {pair: env_a.apply(*pair) for pair in affected}
+            has_b = "B" in tags
+            is_return = tags == ("A", "B", "A")
+            for seed in seeds:
+                for name in agents:
+                    agent = _new_agent2(name, seed, env_cur)
+                    cpu, updates, false_decays = [], 0, 0
+                    b_hit, return_hit = {}, {}
+                    for position, observations in enumerate(phases):
+                        tag = tags[position]
+                        if tag == "B":
+                            _hits(agent, truth_b, b_hit, 0)
+                        if is_return and position == 2:
+                            _hits(agent, truth_a, return_hit, 0)
+                        for step, (item, op, result) in enumerate(observations, 1):
+                            before = agent.predict(item, op)
+                            started = time.process_time_ns()
+                            agent.observe(item, op, result)
+                            cpu.append(time.process_time_ns() - started)
+                            after = agent.predict(item, op)
+                            updates += int(before != after)
+                            if tag == "B":
+                                truth = env_b.apply(item, op)
+                                false_decays += int(before == truth and after != truth)
+                                _hits(agent, truth_b, b_hit, step)
+                            if is_return and position == 2:
+                                _hits(agent, truth_a, return_hit, step)
+                    scratch = None
+                    scratch_lag = scratch_returned = None
+                    if is_return:
+                        fresh = _new_agent2(name, seed, env_a)
+                        f_cpu, f_updates, f_hit = [], 0, {}
+                        _hits(fresh, truth_a, f_hit, 0)
+                        for step, (item, op, result) in enumerate(phases[2], 1):
+                            before = fresh.predict(item, op)
+                            started = time.process_time_ns()
+                            fresh.observe(item, op, result)
+                            f_cpu.append(time.process_time_ns() - started)
+                            after = fresh.predict(item, op)
+                            f_updates += int(before != after)
+                            _hits(fresh, truth_a, f_hit, step)
+                        scratch_lag = _lag(f_hit, affected, len(phases[2]))
+                        scratch_returned = sum(pair in f_hit for pair in affected)
+                        scratch = {
+                            "experiences": len(phases[2]), "updates": f_updates,
+                            "replays": getattr(fresh, "replays", 0),
+                            "cpu_us_mean": sum(f_cpu) / len(f_cpu) / 1000.0 if f_cpu else 0.0,
+                            "cpu_us_max": max(f_cpu) / 1000.0 if f_cpu else 0.0,
+                            "memory": _memory(fresh)}
+                    rows.append({
+                        "scenario": scenario, "world": index, "seed": seed, "agent": name,
+                        "experiences": sum(len(obs) for obs in phases),
+                        "updates": updates, "replays": getattr(agent, "replays", 0),
+                        "false_decays": false_decays if has_b else None,
+                        "decays": getattr(agent, "decays", 0),
+                        "rejected": getattr(agent, "rejected", 0),
+                        "switches": getattr(agent, "switches", 0),
+                        "window_resets": getattr(agent, "changes", 0),
+                        "retention": _accuracy(agent, env_cur, unaffected),
+                        "adoption": _accuracy(agent, env_cur, list(affected)),
+                        "prediction": _accuracy(agent, env_cur, base),
+                        "unseen": _accuracy(agent, env_cur, probe_pairs),
+                        "detection_lag": (_lag(b_hit, affected, phase_b)
+                                          if has_b else None),
+                        "detected": sum(pair in b_hit for pair in affected),
+                        "affected_pairs": len(affected),
+                        "unaffected_pairs": len(unaffected),
+                        "return_lag": _lag(return_hit, affected, phase_a)
+                        if is_return else None,
+                        "returned": sum(pair in return_hit for pair in affected)
+                        if is_return else None,
+                        "scratch_lag": scratch_lag, "scratch_returned": scratch_returned,
+                        "scratch": scratch,
+                        "cpu_us_mean": sum(cpu) / len(cpu) / 1000.0 if cpu else 0.0,
+                        "cpu_us_max": max(cpu) / 1000.0 if cpu else 0.0,
+                        "memory": _memory(agent)})
+    summary = []
+    for scenario in scenarios:
+        for name in agents:
+            selected = [row for row in rows
+                        if row["scenario"] == scenario and row["agent"] == name]
+            def med(key, selected=selected):
+                values = [row[key] for row in selected if row.get(key) is not None]
+                return _median(values)
+            def mem(key, selected=selected):
+                values = [row["memory"].get(key) for row in selected
+                          if row["memory"].get(key) is not None]
+                return _median(values)
+            def scratch_med(key, selected=selected):
+                values = [row["scratch"][key] for row in selected
+                          if row.get("scratch") and row["scratch"].get(key) is not None]
+                return _median(values)
+            summary.append({
+                "scenario": scenario, "agent": name, "runs": len(selected),
+                "experiences": med("experiences"),
+                "retention": med("retention"), "adoption": med("adoption"),
+                "prediction": med("prediction"), "unseen": med("unseen"),
+                "false_decays": med("false_decays"),
+                "detection_lag": med("detection_lag"), "detected": med("detected"),
+                "return_lag": med("return_lag"), "returned": med("returned"),
+                "scratch_lag": med("scratch_lag"), "scratch_returned": med("scratch_returned"),
+                "updates": med("updates"), "replays": med("replays"),
+                "decays": med("decays"), "rejected": med("rejected"),
+                "window_resets": med("window_resets"),
+                "cpu_us_mean": med("cpu_us_mean"), "cpu_us_max": med("cpu_us_max"),
+                "scratch_updates": scratch_med("updates"),
+                "scratch_cpu_us_mean": scratch_med("cpu_us_mean"),
+                "memory_contexts": mem("contexts"), "memory_observations": mem("observations"),
+                "memory_log": mem("log"), "memory_beliefs": mem("beliefs")})
+    return {"split": split, "worlds": worlds, "seeds": list(seeds),
+            "scenarios": list(scenarios), "agents": list(agents),
+            "pairs": pairs, "phase_a": phase_a, "phase_b": phase_b, "changed": changed,
+            "capacity": CAPACITY, "start": START, "stale_age": STALE_AGE,
+            "scenario_config": {name: dict(V2_CONFIG[name]) for name in scenarios},
+            "manifest": {"commit": commit, "dirty": dirty, "image": image,
+                         "python": platform.python_version()},
+            "rows": rows, "summary": summary}
+
+
 def main(argv=None):
     """Run the CLI and return an exit code; refusals never write the output file."""
     parser = argparse.ArgumentParser(prog="python -m lab.skill_belief")
+    parser.add_argument("--suite", choices=("currency", "currency2"), default="currency")
     parser.add_argument("--split", choices=SPLITS, default="val")
     parser.add_argument("--worlds", type=int, default=30)
     parser.add_argument("--seeds", default=",".join(str(seed) for seed in SEEDS))
-    parser.add_argument("--scenarios", default=",".join(SCENARIOS))
+    parser.add_argument("--scenarios", default=None)
     parser.add_argument("--noise", type=float, default=NOISE)
     parser.add_argument("--pairs", type=int, default=PAIRS)
     parser.add_argument("--phase-a", type=int, default=A_EXPERIENCES)
     parser.add_argument("--phase-b", type=int, default=B_EXPERIENCES)
     parser.add_argument("--changed", type=int, default=CHANGED)
-    parser.add_argument("--agents", default=",".join(AGENTS))
+    parser.add_argument("--agents", default=None)
     for flag in ("--commit", "--dirty", "--image"):
         parser.add_argument(flag, default=UNKNOWN)
     parser.add_argument("--out", required=True, help="output JSON report")
     args = parser.parse_args(argv)
-    try:
-        report = evaluate(
-            args.split, args.worlds,
-            [int(part) for part in args.seeds.split(",") if part.strip()],
-            [part.strip() for part in args.scenarios.split(",") if part.strip()],
-            args.noise, args.pairs, args.phase_a, args.phase_b, args.changed,
-            [part.strip() for part in args.agents.split(",") if part.strip()],
-            args.commit, args.dirty, args.image)
-    except ValueError as error:
-        print(f"lab.skill_belief: {error}", file=sys.stderr)
-        return 2
+    if args.suite == "currency2":
+        scenarios = (tuple(V2_CONFIG) if args.scenarios is None
+                     else tuple(part.strip() for part in args.scenarios.split(",")
+                                if part.strip()))
+        agents = (V2_AGENTS if args.agents is None
+                  else tuple(part.strip() for part in args.agents.split(",") if part.strip()))
+        try:
+            if args.noise != NOISE:
+                raise ValueError("--noise is per-scenario in currency2; omit it")
+            report = evaluate_v2(
+                args.split, args.worlds,
+                [int(part) for part in args.seeds.split(",") if part.strip()],
+                scenarios, args.pairs, args.phase_a, args.phase_b, args.changed,
+                agents, args.commit, args.dirty, args.image)
+        except ValueError as error:
+            print(f"lab.skill_belief: {error}", file=sys.stderr)
+            return 2
+    else:
+        scenarios = (SCENARIOS if args.scenarios is None
+                     else [part.strip() for part in args.scenarios.split(",") if part.strip()])
+        agents = (AGENTS if args.agents is None
+                  else [part.strip() for part in args.agents.split(",") if part.strip()])
+        try:
+            report = evaluate(
+                args.split, args.worlds,
+                [int(part) for part in args.seeds.split(",") if part.strip()],
+                scenarios, args.noise, args.pairs, args.phase_a, args.phase_b, args.changed,
+                agents, args.commit, args.dirty, args.image)
+        except ValueError as error:
+            print(f"lab.skill_belief: {error}", file=sys.stderr)
+            return 2
     output = Path(args.out)
     output.parent.mkdir(parents=True, exist_ok=True)
     output.write_text(json.dumps(report, indent=2, sort_keys=True) + "\n", encoding="utf-8")
