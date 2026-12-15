@@ -222,6 +222,17 @@ file. `skill_model` adds schema 2 (legacy 8 bits + `sensor` with `UNAVAILABLE=-1
 [screening-save1.md](../docs/experiments/screening-save1.md).
 `lab.skill_sf` is the successor-feature pilot on the same N1 needs world at the pre-registered harder level 3: three simple observable level features (both needs alive, need 0/1 alive) are explicitly provided and valued by non-negative weights (`alive`, `need0`, `need1` sanity/alignment checks; held-out transfer weights `mix`, `even`); a frozen `FeatureModelAgent` seed 0 learns consequences from the shared 96-pair practice stream, exact discounted successor features are solved once per world for base need policies (`need0`, `need1`, `greedy`, `plan`), and GPI revalues them for new weights without new experiences or a successor solve. Controls are current `fixed`/`greedy`/`plan`/`random`, tabular Q-learning from scratch per weight (`value_scratch`, fixed TD budget), `sf_plan`/`sf_greedy` policy-dependence arms, shifted-dynamics (reversed operation labels, same 96 pairs re-observed; adapted, `sf_tables_stale` new model + old SF tables, and `sf_stale` old model + old tables), and marked true-rule `oracle` (N1 constrained optimum for `alive`). `--rollout-seeds` are rollout seeds (deterministic arms repeat across them, no model-seed variance). The JSON reports per-world-rollout-seed rows and summary with separate experiences, total interactions, replays, updates, shared SF updates, memory cells and solve/act/shared CPU; `test` is refused. The 2026-12-15 `val` results (not citable) are recorded in [screening-successor-features.md](../docs/experiments/screening-successor-features.md).
 
+`lab.skill_sf_integration` runs four small SF integration ablations on the same N1 needs
+world (val only, `test` refused): model-plan vs SF source of truth on disagreement plus
+exact-observation state arbitration (a), contextual vs overwrite memory before/after
+reversed-rule change (b), belief confidence/age trust and gating/refresh of old vs
+refreshed SF tables (c), and SF need choice under the shared I0 per-tick `BUDGET=16`
+against split-budget plan and single-need full-budget greedy controls (d). It reports
+per-seed rows separately for experiences, replays, updates/shared updates, memory cells,
+solve/act CPU, plan nodes/tick, max nodes/tick, fresh per-arm process peak RSS and marked
+oracle ceiling; results are in
+[screening-sf-integration.md](../docs/experiments/screening-sf-integration.md).
+
 `lab.skill_analogy` screens transfer to a renamed B. U2a adds `--sources`, `--replaced`, `certain`
 and `find_partial_renaming`/`PartialTransferAgent` (the rest is learned from B): results in
 `docs/experiments/screening-u2a-analogy.md`.
