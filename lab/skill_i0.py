@@ -20,12 +20,8 @@ DEPTH, BUDGET, LEARN, TASKS, CHECK = 4, 16, 32, 2, 4
 TASK_ACTIONS, TASK_TICKS = 2 * DEPTH, 4 * DEPTH
 CHANGED, NEW_LEARN, NEW_TASKS = 2, 96, 2
 VARIANTS = ("i0_context", "i0_overwrite", "random", "ceiling")
+PATHS = ("direct", "resumed", "new", "needs")
 UNKNOWN = "unknown"
-
-class TrueRules(Rules):
-    """Perfect predictor for the ceiling control; it never observes or learns."""
-    def observe(self, item, op, result):
-        pass
 
 class _Counted:
     """Count every model prediction made by the planner without changing behaviour."""
@@ -36,24 +32,125 @@ class _Counted:
         self.stats["predictions"] += 1
         return self.model.predict(item, op)
 
+class _PathMeter:
+    """CPU/nodes per planning path (direct/resumed/new/needs); never reads world rules."""
+    def __init__(self):
+        self.cpu_ns = {path: [] for path in PATHS}
+        self.ticks = {path: 0 for path in PATHS}
+        self.nodes = {path: 0 for path in PATHS}
+        self.nodes_max = {path: 0 for path in PATHS}
+        self.nodes_max_per_tick = 0
+    def add(self, path, elapsed_ns, per_path_nodes):
+        path = path if path in self.cpu_ns else "direct"
+        self.cpu_ns[path].append(elapsed_ns)
+        self.ticks[path] += 1
+        total = 0
+        for name in PATHS:
+            value = int(per_path_nodes.get(name, 0))
+            self.nodes[name] += value
+            self.nodes_max[name] = max(self.nodes_max[name], value)
+            total += value
+        self.nodes_max_per_tick = max(self.nodes_max_per_tick, total)
+    def fields(self):
+        out = {"nodes_max_per_tick": self.nodes_max_per_tick}
+        for path in PATHS:
+            values = self.cpu_ns[path]
+            out[f"cpu_{path}_us_mean"] = (sum(values) / len(values) / 1000.0
+                                          if values else 0.0)
+            out[f"cpu_{path}_us_max"] = max(values) / 1000.0 if values else 0.0
+            out[f"ticks_{path}"] = self.ticks[path]
+            out[f"nodes_{path}"] = self.nodes[path]
+            out[f"nodes_{path}_max"] = self.nodes_max[path]
+        return out
+
+class TrueRules(Rules):
+    """Perfect predictor for the ceiling control; it never observes or learns."""
+    def observe(self, item, op, result):
+        pass
+
 class I0Agent:
     """Memory model plus resumable planning with a fixed node budget per tick."""
     def __init__(self, model, seed=0, budget=BUDGET):
         self.model, self.seed, self.budget = model, seed, budget
         self.rng, self.thinker = random.Random(seed), None
+        self.last_path, self.last_nodes = "direct", 0
+        self.last_path_nodes = {path: 0 for path in PATHS}
+        self.invalidations = 0
         self.stats = {"lived": 0, "delivered": 0, "updates": 0, "predictions": 0}
     def start_task(self):
         self.thinker = Thinker(_Counted(self.model, self.stats), self.budget, "resume",
                                self.seed)
         self.thinker.rng = self.rng  # persistent, no phase-dependent seed
+        self.last_path, self.last_nodes = "direct", 0
+        self.last_path_nodes = {path: 0 for path in PATHS}
+    def end_task(self):
+        self.thinker = None
+        self.last_path, self.last_nodes = "direct", 0
+        self.last_path_nodes = {path: 0 for path in PATHS}
+    def _knowledge(self, item, op):
+        model = self.model
+        current = getattr(model, "current", None)
+        models = getattr(model, "models", ())
+        selected = (models[current] if isinstance(current, int)
+                    and 0 <= current < len(models) else model)
+        results = getattr(selected, "_results", None)
+        old = results.get(op, {}).get(item) if isinstance(results, dict) else None
+        return current, len(models), old
+    def _invalidate(self):
+        thinker = self.thinker
+        if thinker is None:
+            return
+        search = thinker.search
+        live = bool(thinker.plan or (search is not None and
+                                     (search.plan is not None or search.queue)))
+        if live:
+            self.invalidations += 1
+        thinker.plan, thinker.expected, thinker.search = (), None, None
     def decide(self, item, goal):
-        op = self.thinker.decide(item, goal)
-        search = self.thinker.search
-        if op is None and search is not None and search.plan is None and not search.queue:
-            op = self.thinker._explore(item)  # only when the model leaves no plan possible
-        return op
+        if self.thinker is None:
+            self.start_task()
+        thinker = self.thinker
+        thinker.last_nodes = 0
+        self.last_path_nodes = {path: 0 for path in PATHS}
+        if thinker.plan and item == thinker.expected:
+            self.last_path, self.last_nodes = "direct", 0
+            return thinker._act(item)
+        if thinker.plan:
+            thinker.mismatches += 1
+            thinker._restart(item, goal)
+            path = "new"
+        elif thinker.search is None:
+            thinker._restart(item, goal)
+            path = "new"
+        elif thinker.search.root != item:
+            thinker.mismatches += 1
+            thinker._restart(item, goal)
+            path = "new"
+        else:
+            path = "resumed"
+        remaining = self.budget
+        if thinker.search.plan is None and remaining > 0:
+            thinker.search.step(remaining)  # every path spends from the same tick budget
+            used = thinker.search.last_nodes
+            thinker.last_nodes = used
+            self.last_path_nodes[path] += used
+            remaining -= used
+        self.last_path = path
+        self.last_nodes = sum(self.last_path_nodes.values())
+        search = thinker.search
+        if search is None or search.plan is None:
+            if search is not None and not search.queue:
+                return thinker._explore(item)  # only when the model leaves no plan possible
+            return None
+        thinker.plan, thinker.expected = search.plan, item
+        return thinker._act(item)
     def observe(self, item, op, result):
+        before_current, before_models, old = self._knowledge(item, op)
         self.model.observe(item, op, result)
+        after_current, after_models, _ = self._knowledge(item, op)
+        if (before_current != after_current or before_models != after_models
+                or (old is not None and old != result)):
+            self._invalidate()
     def predict(self, item, op):
         self.stats["predictions"] += 1
         return self.model.predict(item, op)
@@ -135,7 +232,7 @@ def _distances(pred, goal):
                 queue.append(prev)
     return dist
 
-def _play_task(agent, env, task, reverse, learn, meter):
+def _play_task(agent, env, task, reverse, learn, meter, path_meter=None):
     agent.start_task()
     item, dist = task.start, _distances(reverse, task.goal)
     actions = ticks = experiences = 0
@@ -144,6 +241,7 @@ def _play_task(agent, env, task, reverse, learn, meter):
     while not solved and actions < TASK_ACTIONS and ticks < TASK_TICKS:
         started = time.process_time_ns()
         op = agent.decide(item, task.goal)
+        decided = time.process_time_ns()
         if op is not None:
             result = env.apply(item, op)
             stats = getattr(agent, "stats", None)
@@ -157,16 +255,24 @@ def _play_task(agent, env, task, reverse, learn, meter):
             item, actions = result, actions + 1
         if meter is not None:
             meter.append(time.process_time_ns() - started)
+        if path_meter is not None and hasattr(agent, "last_path"):
+            path = agent.last_path
+            nodes = getattr(agent, "last_path_nodes",
+                            {path: getattr(agent, "last_nodes", 0)})
+            path_meter.add(path, decided - started, nodes)
         ticks += 1
         solved = item == task.goal
+    end = getattr(agent, "end_task", None)
+    if end is not None:
+        end()
     return {"solved": solved, "ticks": ticks, "actions": actions, "experiences": experiences,
             "first_drop": first_drop}
 
-def _play_tasks(agent, env, task_list, reverse, learn, meter):
+def _play_tasks(agent, env, task_list, reverse, learn, meter, path_meter=None):
     out = {"tasks": len(task_list), "solved": 0, "experiences": 0, "ticks": 0,
            "first_drops": [], "solve_ticks": []}
     for task in task_list:
-        one = _play_task(agent, env, task, reverse, learn, meter)
+        one = _play_task(agent, env, task, reverse, learn, meter, path_meter)
         out["solved"] += int(one["solved"])
         out["experiences"] += one["experiences"]
         out["ticks"] += one["ticks"]
@@ -197,8 +303,11 @@ def _checkpoint(agent, env, held, reverse):
                  for task in held)
     return solved / len(held) if held else None
 
-def _needs_phase(agent, env, split, index, seed, meter):
+def _needs_phase(agent, env, split, index, seed, meter, path_meter=None):
     task = needs_task(split, index)
+    # Frozen N1 refill planner (PlanCache/PLAN_NODES): measured in the needs path bucket, but
+    # PlanCache.path/refill_plan expose no node limit, so the shared per-tick cap is not
+    # enforceable inside p81's allowed files without changing frozen N1 behaviour.
     cache = PlanCache(agent.predict, task.bits)
     item, turn, rng = task.start, 0, random.Random(seed)
     levels, failed, satisfied = [MAX_LEVEL] * 2, [False] * 2, [
@@ -215,7 +324,10 @@ def _needs_phase(agent, env, split, index, seed, meter):
         stats = getattr(agent, "stats", None)
         if stats is not None:
             stats["lived"] += 1
+        nodes_before = cache.nodes
+        planning = time.process_time_ns()
         paths = [cache.path(item, i) for i in range(2)]
+        planning = time.process_time_ns() - planning
         target = select_need("fixed", levels, [None if p is None else len(p) for p in paths],
                              rng, turn)
         unknown += int(paths[target] is None)
@@ -228,6 +340,8 @@ def _needs_phase(agent, env, split, index, seed, meter):
             satisfied[i] = on
         refills, turn = refills + sum(refilled), _turn(turn, target, refilled)
         meter.append(time.process_time_ns() - started)
+        if path_meter is not None:
+            path_meter.add("needs", planning, {"needs": cache.nodes - nodes_before})
     return {"alive": alive / NEEDS_TICKS, "failures": failures, "refills": refills,
             "unknown": unknown}
 
@@ -278,6 +392,7 @@ def evaluate(split, worlds, seeds=(0, 1, 2), variants=VARIANTS,
         for seed in seeds:
             for name in variants:
                 agent, meter = _new_model(name, env_a, seed), []
+                path_meter = _PathMeter()
                 _set_env(agent, env_a)
                 accounting = {}
                 mark = _phase_start(agent, meter)
@@ -285,7 +400,8 @@ def evaluate(split, worlds, seeds=(0, 1, 2), variants=VARIANTS,
                 accounting["learn_A"] = _phase_done(agent, meter, mark)
                 checks = {"A_after_learn": _checkpoint(agent, env_a, held_a, rev_a)}
                 mark = _phase_start(agent, meter)
-                phases = {"A1": _play_tasks(agent, env_a, a_tasks, rev_a, True, meter)}
+                phases = {"A1": _play_tasks(agent, env_a, a_tasks, rev_a, True, meter,
+                                            path_meter)}
                 accounting["A1"] = _phase_done(agent, meter, mark)
                 checks["before_B"] = _checkpoint(agent, env_a, held_a, rev_a)
                 _set_env(agent, env_b)
@@ -293,7 +409,8 @@ def evaluate(split, worlds, seeds=(0, 1, 2), variants=VARIANTS,
                 _observe_stream(agent, env_b, streams[index][1], meter)
                 accounting["learn_B"] = _phase_done(agent, meter, mark)
                 mark = _phase_start(agent, meter)
-                phases["B"] = _play_tasks(agent, env_b, b_tasks, rev_b, True, meter)
+                phases["B"] = _play_tasks(agent, env_b, b_tasks, rev_b, True, meter,
+                                          path_meter)
                 accounting["B"] = _phase_done(agent, meter, mark)
                 checks["after_B"] = _checkpoint(agent, env_b, held_b, rev_b)
                 checks["A_after_B"] = _checkpoint(agent, env_a, held_a, rev_a)
@@ -302,11 +419,12 @@ def evaluate(split, worlds, seeds=(0, 1, 2), variants=VARIANTS,
                 _observe_stream(agent, env_a, streams[index][2], meter)
                 accounting["learn_A2"] = _phase_done(agent, meter, mark)
                 mark = _phase_start(agent, meter)
-                phases["A2"] = _play_tasks(agent, env_a, a2_tasks, rev_a, True, meter)
+                phases["A2"] = _play_tasks(agent, env_a, a2_tasks, rev_a, True, meter,
+                                           path_meter)
                 accounting["A2"] = _phase_done(agent, meter, mark)
                 checks["A_after_return"] = _checkpoint(agent, env_a, held_a, rev_a)
                 mark = _phase_start(agent, meter)
-                needs = _needs_phase(agent, env_a, split, index, seed, meter)
+                needs = _needs_phase(agent, env_a, split, index, seed, meter, path_meter)
                 accounting["needs"] = _phase_done(agent, meter, mark)
                 checks["A_after_needs"] = _checkpoint(agent, env_a, held_a, rev_a)
                 further = _further(agent, name, seed, new_env, new_pairs, new_tasks, new_rev)
@@ -316,9 +434,11 @@ def evaluate(split, worlds, seeds=(0, 1, 2), variants=VARIANTS,
                     "checkpoints": checks, "needs": needs, "further": further,
                     "accounting": accounting,
                     "memory": _memory_stats(agent), "ticks": len(cpu),
+                    "invalidations": getattr(agent, "invalidations", 0),
                     "real_experiences": 3 * LEARN + sum(p["experiences"] for p in phases.values()),
                     "cpu_us_mean": sum(cpu) / len(cpu) / 1000.0 if cpu else 0.0,
-                    "cpu_us_max": max(cpu) / 1000.0 if cpu else 0.0})
+                    "cpu_us_max": max(cpu) / 1000.0 if cpu else 0.0,
+                    **path_meter.fields()})
     summary = []
     for name in variants:
         data = [row for row in rows if row["variant"] == name]
@@ -330,7 +450,7 @@ def evaluate(split, worlds, seeds=(0, 1, 2), variants=VARIANTS,
         def field(group, k):
             return med(lambda r: r[group][k] if group != "further"
                        or (r[group] and r[group].get("tasks")) else None)
-        summary.append({
+        summary_row = {
             "variant": name, "runs": len(data),
             "solved_A1": med(lambda r: r["phases"]["A1"]["solved_rate"]),
             "solved_B": med(lambda r: r["phases"]["B"]["solved_rate"]),
@@ -349,11 +469,19 @@ def evaluate(split, worlds, seeds=(0, 1, 2), variants=VARIANTS,
             "cpu_us_mean": med(lambda r: r["cpu_us_mean"]), "cpu_us_max": med(lambda r: r["cpu_us_max"]),
             "memory_contexts": field("memory", "contexts"), "memory_observations": field("memory", "observations"),
             "memory_log": field("memory", "log"),
-            "accounting": {phase: {key: med(lambda r, p=phase, k=key:
-                                            r["accounting"][p][k])
-                                   for key in (*STAT_KEYS, "cpu_us")}
-                           for phase in (data[0]["accounting"] if data else {})}})
+            "invalidations": med(lambda r: r["invalidations"])}
+        for path in PATHS:
+            for key in (f"cpu_{path}_us_mean", f"cpu_{path}_us_max",
+                        f"ticks_{path}", f"nodes_{path}", f"nodes_{path}_max"):
+                summary_row[key] = med(lambda r, key=key: r[key])
+        summary_row["nodes_max_per_tick"] = med(lambda r: r["nodes_max_per_tick"])
+        summary_row["accounting"] = {
+            phase: {key: med(lambda r, p=phase, k=key: r["accounting"][p][k])
+                    for key in (*STAT_KEYS, "cpu_us")}
+            for phase in (data[0]["accounting"] if data else {})}
+        summary.append(summary_row)
     return {"split": split, "worlds": worlds, "seeds": list(seeds), "variants": list(variants),
+            "paths": list(PATHS),
             "depth": DEPTH, "budget": BUDGET, "learn": LEARN, "tasks": TASKS,
             "check_tasks": CHECK, "task_actions": TASK_ACTIONS, "task_ticks": TASK_TICKS,
             "needs_ticks": NEEDS_TICKS, "changed": CHANGED, "new_learn": NEW_LEARN,

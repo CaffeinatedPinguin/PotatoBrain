@@ -1,0 +1,184 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>OBS-003 read-only trace viewer</title>
+<style>
+:root{font-family:system-ui,sans-serif;color:#17212b;background:#f4f6f8}body{margin:0;padding:16px;line-height:1.35}
+h1{font-size:20px;margin:0 0 4px}h2{font-size:14px;margin:0 0 8px;text-transform:uppercase;letter-spacing:.04em}
+.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(310px,1fr));gap:12px}.panel{background:#fff;border:1px solid #d6dde4;border-radius:6px;padding:12px;min-width:0}
+.evaluator{border:2px solid #b3261e;background:#fff5f4}.badge{display:inline-block;background:#b3261e;color:#fff;padding:2px 6px;border-radius:4px;font-size:11px;font-weight:700}.resident-badge{background:#1f5f99}
+.kv{display:grid;grid-template-columns:120px 1fr;gap:4px 8px;font-size:13px}.kv dt{color:#52606d}.kv dd{margin:0;white-space:pre-wrap;overflow-wrap:anywhere}
+.banner{background:#8c1d18;color:#fff;padding:6px 10px;border-radius:4px;margin:8px 0;font-weight:600}.status{font-size:13px;color:#52606d;margin:6px 0}
+.controls{display:flex;gap:8px;align-items:center;flex-wrap:wrap;background:#fff;border:1px solid #d6dde4;border-radius:6px;padding:10px;margin-bottom:12px}button{font:inherit;padding:4px 10px;cursor:pointer}input[type=range]{flex:1;min-width:180px}
+.views{display:flex;flex-direction:column;gap:3px;align-items:center}.viewrow{display:flex;gap:3px}.cell{width:24px;height:24px;border:1px solid #aeb8c2;display:flex;align-items:center;justify-content:center;font-size:11px;border-radius:3px}
+.c0{background:#dfe3e8}.c1{background:#fff}.c2{background:#263238;color:#fff}.c3{background:#2e7d32;color:#fff}
+canvas{border:1px solid #b3261e;display:block;max-width:100%;height:auto;image-rendering:pixelated;background:#fff}
+.legend{display:flex;gap:12px;flex-wrap:wrap;font-size:12px;margin:6px 0}.sw{display:inline-block;width:10px;height:10px;border:1px solid #777;margin-right:4px;vertical-align:middle}
+#nav{display:flex;gap:14px;flex-wrap:wrap;margin:4px 0}#nav a{font-size:13px}#nav a.current{font-weight:700;text-decoration:underline}
+.unavailable{color:#8c1d18;font-weight:700}
+</style></head>
+<body>
+<header><h1>OBS-003 read-only Live Viewer</h1><nav id="nav" aria-label="Demo traces"></nav><div id="source" class="status"></div></header>
+<div class="controls"><button id="play">Play</button><button id="prev">Prev</button><button id="next">Next</button>
+<input id="scrub" type="range" min="0" max="0" value="0" aria-label="timeline scrub"><span id="timeline" class="status"></span></div>
+<div id="gaps"></div><div id="live-status" class="status"></div>
+<div class="grid">
+<section class="panel"><h2>Resident view <span class="badge resident-badge">RESIDENT ONLY</span></h2>
+<p class="status">Events replayed in order; evaluator truth is never copied here.</p><div id="resident"></div></section>
+<section class="panel evaluator"><h2>Evaluator view <span class="badge">EVALUATOR ONLY</span></h2>
+<p class="status">Hidden truth kept separate; never fed to the resident or mixed into its panel.</p><div id="evaluator"></div></section>
+<section class="panel"><h2>Latest snapshot</h2>
+<p class="status">Selected by trace.latest_snapshot (ignores events); its view is marked below.</p><div id="latest"></div></section>
+</div><footer class="status">Read-only: GET-only server, no control can change the simulation. Playback and scrubbing only change the local view.</footer>
+<script id="view-data" type="application/json">__VIEW_JSON__</script>
+<script>
+const data = JSON.parse(document.getElementById("view-data").textContent), frames = data.frames || [];
+const $ = id => document.getElementById(id);
+function el(tag, cls, text) {
+  const node = document.createElement(tag); if (cls) node.className = cls;
+  if (text !== undefined && text !== null) node.textContent = String(text); return node;
+}
+function isUnavailable(v) { return v && typeof v === "object" && v.unavailable; }
+function fmt(v) {
+  if (v === null || v === undefined) return "unavailable (no value)";
+  if (isUnavailable(v)) {
+    const parts = [];
+    for (const key of ["what", "reason", "missing"]) if (v[key] !== undefined) parts.push(key + "=" + v[key]);
+    return "UNAVAILABLE" + (parts.length ? " (" + parts.join(", ") + ")" : "");
+  }
+  return typeof v === "string" ? v : JSON.stringify(v);
+}
+function kv(parent, label, value) {
+  const dl = el("dl", "kv"), dd = el("dd");
+  if (isUnavailable(value)) dd.className = "unavailable";
+  dd.textContent = fmt(value); dl.append(el("dt", null, label), dd); parent.append(dl);
+}
+function clear(node) { while (node.firstChild) node.removeChild(node.firstChild); }
+function badge(text, cls) { return el("span", "badge" + (cls ? " " + cls : ""), text); }
+function renderViewCone(obs) {
+  const wrap = el("div", "views"); let at = 0;
+  for (const count of [2, 3, 5, 7]) {
+    const row = el("div", "viewrow");
+    for (let i = 0; i < count && at < 17; i++, at++) {
+      const code = obs[at], cell = el("div", "cell c" + (code >= 0 && code <= 3 ? code : 0), code);
+      cell.title = "view cell " + at + " code " + code; row.append(cell);
+    }
+    wrap.append(row);
+  }
+  wrap.append(el("div", "status", "query=" + fmt(obs[17]) + " last=" + fmt(obs[18]) + " bumped=" + fmt(obs[19])));
+  return wrap;
+}
+function drawEpisode(canvas, ep) {
+  const side = Math.max(320, Math.min(ep.size, 512)), scale = side / ep.size;
+  canvas.width = canvas.height = side;
+  const ctx = canvas.getContext("2d");
+  ctx.fillStyle = "#f4f6f8"; ctx.fillRect(0, 0, side, side);
+  ctx.fillStyle = "#263238";
+  const wallSize = Math.max(1, scale);
+  for (const wall of (ep.walls || [])) ctx.fillRect(wall[1] * scale, wall[0] * scale, wallSize, wallSize);
+  const mark = (cell, color) => {
+    if (!cell) return;
+    const size = Math.max(4, Math.min(scale, 24));
+    ctx.fillStyle = color;
+    ctx.fillRect(cell[1] * scale + (scale - size) / 2, cell[0] * scale + (scale - size) / 2, size, size);
+  };
+  mark(ep.start, "#2e7d32"); mark(ep.target, "#b3261e"); mark(ep.query_pos, "#1f5f99");
+}
+function renderResident(r) {
+  const node = $("resident"); clear(node); node.append(el("div", "status", r.state_label));
+  const spatial = r.state_kind === "spatial" && Array.isArray(r.state);
+  if (spatial) {
+    node.append(el("div", "status", "State: local 17-cell view cone (0 unknown, 1 free, 2 wall, 3 target)"));
+    node.append(renderViewCone(r.state));
+  } else kv(node, "State", r.state);
+  const rawObs = r.observation && r.observation.data ? r.observation.data : r.observation;
+  const obs = spatial && rawObs && Array.isArray(rawObs.observation)
+    ? {seq: r.observation.seq, tick: r.observation.tick, codes: rawObs.observation.length + " (cone above + meta)"} : rawObs;
+  for (const [name, value] of [["Local observation", obs],
+    ["Action", r.action && r.action.data ? r.action.data : r.action], ["Outcome", r.outcome && r.outcome.data ? r.outcome.data : r.outcome],
+    ["Plan", r.plan && r.plan.plan !== undefined ? r.plan.plan : r.plan],
+    ["Prediction", r.prediction && r.prediction.data ? r.prediction.data : r.prediction], ["Goal", r.goal],
+    ["Observed change", r.observed_change], ["Learning changes", r.learning], ["Unavailable", r.unavailable],
+    ["Resident snapshot", r.snapshot && r.snapshot.data ? r.snapshot.data : r.snapshot]]) kv(node, name, value);
+}
+function renderEvaluator(ev) {
+  const node = $("evaluator"); clear(node);
+  if (!ev) { node.append(el("div", "status", "No evaluator record in this trace.")); return; }
+  node.append(badge(ev.label || "EVALUATOR ONLY"), el("div", "status", "kind=" + ev.kind + " seq=" + ev.seq + " tick=" + ev.tick));
+  if (ev.unavailable) kv(node, "Unavailable", ev.unavailable);
+  if (ev.kind === "rules") { kv(node, "Hidden rules", ev.rules); return; }
+  const ep = data.episodes && data.episodes[String(ev.episode_ref)];
+  if (!ep) { kv(node, "Episode truth", ev.episode_ref); return; }
+  const canvas = el("canvas"); canvas.setAttribute("aria-label", "Evaluator-only E3 map");
+  node.append(canvas); drawEpisode(canvas, ep);
+  const legend = el("div", "legend");
+  for (const [name, color] of [["wall", "#263238"], ["start", "#2e7d32"], ["target", "#b3261e"], ["query", "#1f5f99"]]) {
+    const item = el("span"), sw = el("span", "sw"); sw.style.background = color;
+    item.append(sw, el("span", null, name)); legend.append(item);
+  }
+  node.append(legend);
+  kv(node, "Episode", {index: ep.index, size: ep.size, start: ep.start, target: ep.target,
+    query_pos: ep.query_pos, optimal: ep.optimal, budget: ep.budget, walls: ep.walls.length});
+  node.append(el("div", "status", "Canvas draws evaluator-only walls/start/target/query in O(walls); resident view stays separate."));
+}
+function renderLatest() {
+  const node = $("latest"), snap = data.latest_snapshot; clear(node);
+  if (!snap) { node.append(el("div", "status", "No snapshot record.")); return; }
+  node.append(badge(snap.label, snap.view === "evaluator" ? "" : "resident-badge"));
+  kv(node, "Snapshot", {seq: snap.seq, tick: snap.tick, view: snap.view, data: snap.data});
+}
+let idx = frames.length ? frames.length - 1 : 0, playing = false, timer = null, lastSeq = data.last_seq;
+function render() {
+  const frame = frames[idx];
+  $("scrub").max = String(Math.max(0, frames.length - 1)); $("scrub").value = String(idx);
+  if (!frame) { $("timeline").textContent = "no frames"; $("source").textContent = "Empty trace"; return; }
+  const src = data.source; $("source").textContent = src ? "run=" + fmt(src.run) + " world=" + fmt(src.world) +
+    " resident=" + fmt(src.resident) + " models=" + fmt(src.models) : "Empty trace";
+  $("timeline").textContent = "frame " + (idx + 1) + "/" + frames.length + " | seq " + frame.seq +
+    " | tick " + frame.tick + " | " + frame.kind + "/" + frame.type + " | view " + frame.view +
+    (frame.model ? " | model " + frame.model : "");
+  const gapBox = $("gaps"); clear(gapBox);
+  if (frame.gap_before) gapBox.append(el("div", "banner",
+    "GAP: sequences " + frame.gap_before[0] + ".." + frame.gap_before[1] + " missing (unavailable)"));
+  renderResident(frame.resident || {}); renderEvaluator(frame.evaluator);
+}
+function setIndex(next) { idx = Math.max(0, Math.min(frames.length - 1, next)); render(); }
+function stop() { playing = false; $("play").textContent = "Play"; if (timer) clearInterval(timer); timer = null; }
+$("play").onclick = () => {
+  if (playing) { stop(); return; }
+  if (idx >= frames.length - 1) setIndex(0);
+  playing = true; $("play").textContent = "Pause";
+  timer = setInterval(() => { if (idx >= frames.length - 1) stop(); else setIndex(idx + 1); }, 500);
+};
+$("prev").onclick = () => { stop(); setIndex(idx - 1); };
+$("next").onclick = () => { stop(); setIndex(idx + 1); };
+$("scrub").oninput = event => { stop(); setIndex(Number(event.target.value)); };
+function renderNav() {
+  const nav = $("nav"), page = data.page || {};
+  (page.traces || []).forEach((name, i) => {
+    const link = el("a", i === page.trace ? "current" : null, name || ("trace " + i));
+    link.href = "?trace=" + i; nav.append(link);
+  });
+}
+renderNav(); renderLatest(); render();
+if (data.page && data.page.live) {
+  const page = data.page;
+  setInterval(async () => {
+    const status = $("live-status");
+    try {
+      const response = await fetch("/api/tail?trace=" + encodeURIComponent(page.trace) +
+        "&after_seq=" + (lastSeq === null ? -1 : lastSeq));
+      if (!response.ok) throw new Error("HTTP " + response.status);
+      const tail = await response.json();
+      const fresh = (tail.frames || []).filter(f => lastSeq === null || f.seq > lastSeq);
+      for (const frame of fresh) { frame.index = frames.length; frames.push(frame); }
+      if (tail.episodes) Object.assign(data.episodes, tail.episodes);
+      if ("latest_snapshot" in tail) data.latest_snapshot = tail.latest_snapshot; if (tail.source) data.source = tail.source;
+      if (tail.last_seq !== null && tail.last_seq !== undefined) lastSeq = tail.last_seq; renderLatest();
+      if (fresh.length) { status.textContent = "live: +" + fresh.length + " frame(s)"; render(); }
+      else if (tail.stale) status.textContent = "stale trace: no records after seq " + lastSeq + " (retrying)";
+    } catch (error) {
+      status.textContent = "disconnected: " + error.message + " (reconnecting after seq " + lastSeq + ")";
+    }
+  }, 1000);
+} else $("live-status").textContent = "offline replay (no polling)";
+</script></body></html>

@@ -1,0 +1,8 @@
+# OBS-002 Event Recorder pilot (not citable), run 2026-12-14
+status: pilot; commit: local (not published); dirty: yes; image: python:3.13.18-slim (Python 3.13.18)
+scope: synthetic 20@10/20 Hz, 60@10, 120@20, overloaded capacity-8; I0/E3a v1 fixtures; no test split
+settings: normal capacity>=events, overloaded capacity 8 throttled 1ms/write; chunk_size 32; snapshots 1/s/resident; per-config RSS isolated child
+limits: bounded eid window 4096 marks eid_evicted/complete=false; refs validated by seq; restart requires same run/world/resident
+command: python -m lab.recorder_bench --pilot
+timing: noisy loaded-machine pilot; bytes/hour derived from bytes/event; day/month/year estimates only
+output: stdout JSON (not archived); summary in docs/experiments/screening-obs002.md

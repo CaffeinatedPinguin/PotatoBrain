@@ -1,7 +1,7 @@
-# I0 val screening (not citable), run 2026-12-14
-status: run 2026-12-14; commit: local (not published); dirty: yes; image: python:3.13.18-slim (Python 3.13.18)
+# I0 val screening (not citable), run 2026-12-15
+status: run 2026-12-15; commit: local (not published); dirty: yes; image: python:3.13.18-slim (Python 3.13.18); p81 plan invalidation/shared Thinker budget/per-path CPU+nodes (needs measured; needs cap not enforced: lab/skill_needs.py refill_plan/PlanCache lack limit argument), wall time 13.7 s idle machine
 split: val; worlds: 10; seeds: 0,1,2; variants: i0_context,i0_overwrite,random,ceiling
-settings: depth 4; budget 16; learn 32; tasks 2; check_tasks 4; task_actions 8; task_ticks 16; changed 2; needs MAX_LEVEL 4, ticks 120, strategy fixed; detour depth 4, new_learn 96, new_tasks 2; first_drop/solve_ticks penalized 16
-cpu: 8.7 s process time (measured under full-suite load)
+settings: depth 4; budget 16 shared direct/resumed/new; needs PlanCache measured in needs bucket but outside enforced cap (needs refill_plan(predict,item,bit,limit=PLAN_NODES)/PlanCache.path(item,position,limit=None) needed); learn 32; tasks 2; check_tasks 4; task_actions 8; task_ticks 16; changed 2; needs MAX_LEVEL 4, ticks 120, strategy fixed; detour depth 4, new_learn 96, new_tasks 2; first_drop/solve_ticks penalized 16; invalidations counted; CPU per planning path direct/resumed/new/needs
+cpu: 13.7 s wall time on an idle machine (p81 rerun 2026-12-15); prior 2026-12-14 run: 8.7 s process CPU under full-suite load; different measure and load, not directly comparable
 command: python -m lab.skill_i0 --split val --worlds 10 --seeds 0,1,2 --variants i0_context,i0_overwrite,random,ceiling --commit local --dirty yes --image python:3.13.18-slim --out lab/runs/i0-val.json
 output: lab/runs/i0-val.json (git-ignored, not archived)

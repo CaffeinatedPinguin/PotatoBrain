@@ -1,0 +1,19 @@
+# LAB-008 protocol screening val run (not citable; no experiment registered)
+commit: local; dirty: yes; image: python:3.13.18-slim; python: 3.13.18; split: val
+e4: episodes=200 seed=0 segments=500,1000,1000 k=8 target=0.8 window=25 agents=learning,frozen,reference,from_scratch
+new_skill: worlds=6 seeds=0,1,2 tasks=2 depth=4 source=128 chunks=8,16,32,64 target=0.8; threshold reported as bracket plus fraction at target, unreached=>budget
+w3: worlds=5 seeds=0,1,2 tasks=2 depth=4 source=128 times=0,64,256 experiences=0,8,16,32,64 interference=0,2,4,8 replays=0,32 cap=32; time=runner sanity only; loss=median>=0.2; B checked before/after replay; scratch<0.8=>inconclusive
+e4_results: learning acc=0.9932 chg=26 rev=25 app=200/200 never=0/0 na=0/0; frozen acc=0.5986 chg=none rev=n/a app=200/0 never=200/0 na=0/200; reference acc=0.9954 chg=25 rev=25 app=200/200 never=0/0 na=0/0; from_scratch acc=0.9956 chg=25 rev=25 app=200/200 never=0/0 na=0/0; peak_kib=36960
+new_skill_results: experienced A_before=1.0[1,1] A_after=0.25[0,0.5] B_end=0[0,0] brackets={>64:18} frac>=0.8=0/0/0/0 never=18 failure=18 state_bytes=15316; fresh A_before=0[0,0] A_after=0[0,0] B_end=1[1,1] brackets={(16,32]:9,(32,64]:9} frac>=0.8=0/0/0.5/1.0 never=0 failure=0 state_bytes=7678
+new_skill_spread: per-seed fresh each seed=6 runs brackets (16,32]:3,(32,64]:3 reached=6/6; experienced each seed=6 runs >64:6 reached=0/6; per-world fresh 3 worlds all (16,32] and 3 all (32,64]; experienced A_after .5 in 3 worlds, 0 in 3 worlds
+w3_results: per cell 15 runs=5 worlds x 3 seeds; A_after median[min,max] r0 | r32; loss rows/15 r0 | r32; B pre->post median r0 | r32; failure/inconclusive; state ~11.4-15.4kB; peak_kib=37600
+w3_time: 1.0[1,1]|1.0[1,1] loss 0|0 lived=128 updates=128|160 replays=0|32 runner=sanity_only
+w3_exp: 8: .5[0,1]|.5[0,1] loss 9|9 B 0->0|0->0 fail/incl 0/15; 16: .5[.5,1]|.5[.5,1] loss 9|9 B 0->0|0->0 0/15; 32: .5[0,.5]|.5[0,.5] loss 15|15 B 0->0|0->0 6/9 scratch_med=.5; 64: .5[0,.5]|.5[0,.5] loss 15|15 B 0->0|0->0 15/0 scratch_med=1.0
+w3_int: 0: 1.0[1,1]|1.0[1,1] loss 0|0; 2: .5[.5,1]|.5[.5,1] loss 9|8 B 1->1|1->.5 0/6; 4: .5[0,1]|.5[0,1] loss 8|8 B .5->.5|.5->.5 0/9; 8: 0[0,1]|.5[0,.5] loss 12|15 B 0->0|0->0 4/11 scratch_med=.5
+w3_spread: per-seed loss rows [s0,s1,s2] each 5 worlds: exp8/16 [3,3,3], exp32/64 [5,5,5]; int2 r0 [3,3,3] r32 [3,3,2]; int4 r0/r32 [3,3,2]; int8 r0 [4,4,4] r32 [5,5,5]; losing-world fractions r0|r32: exp8/16 3/5|3/5, exp32/64 5/5|5/5, int2 3/5|3/5, int4 3/5|3/5, int8 4/5|5/5; time 0/5
+w3_conclusion: loss_shown=true via median loss; consolidation_justified=true only because loss shown; replay32 never improves B medians and lowers interference2 B pre 1.0 -> post .5; A restored partially only interference8 .0->.5 with loss fraction .8->1.0; no consistent restoration, consolidation not demonstrated
+commands:
+docker run --rm --network none -v "$PWD:/w" -w /w python:3.13.18-slim python -m lab.e4_protocol --split val --episodes 200 --seed 0 --commit local --dirty yes --image python:3.13.18-slim --out lab/runs/lab-008/e4.json
+docker run --rm --network none -v "$PWD:/w" -w /w python:3.13.18-slim python -m lab.protocols --split val --worlds 6 --tasks 2 --seeds 0,1,2 --source 128 --chunks 8,16,32,64 --depth 4 --commit local --dirty yes --image python:3.13.18-slim --out lab/runs/lab-008/new-skill.json
+docker run --rm --network none -v "$PWD:/w" -w /w python:3.13.18-slim python -m lab.skill_retention --split val --worlds 5 --seeds 0,1,2 --source 128 --tasks 2 --depth 4 --commit local --dirty yes --image python:3.13.18-slim --out lab/runs/lab-008/w3.json
+output: lab/runs/lab-008/*.json (git-ignored, not archived)

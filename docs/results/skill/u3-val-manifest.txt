@@ -1,0 +1,11 @@
+# U3 meta-learning mechanics screen val run (not citable)
+run: 2026-12-14, commit local (uncommitted), dirty yes, image python:3.13.18-slim, python 3.13.18
+gate: full tests; screening via lab/tests/test_skill_prior.py manifest call, about 58 s CPU, peak RSS 36,012 KiB
+split: val; worlds: 16; seed: 0; families: regular,uniform,shifted; train worlds: 64 per source
+regularity: train KEEP=6, val held-out KEEP=4; prior = generic 8x8 ordered (condition,target) pair counts + values, 528 bytes, no offset feature
+thresholds: accuracy 0.9 on 128 held-out pairs; experience effect pre-fixed median relative reduction >=0.25 and shorter worlds share >=0.75; 0.2 only for normalized task score
+checkpoints: 0,8,16,32,64,128,256; max experiences: 256; task depths: 2,4,8; 2 tasks per depth per world; protocol _run_tasks(learn=True), same agent observes/learns during test, budget 2*depth, test observations counted
+agents: prior,no_prior,wrong_prior,history,random,oracle; wrong_prior regular<-shifted, shifted/uniform<-regular; oracle marked ceiling
+counters: experiences, updates (candidate changes), updates-to-threshold, removed candidates, candidates, life CPU, pre-life CPU/bytes, paired per-world spread, break-even; no replay pass
+command: python -m lab.skill_prior --split val --worlds 16 --seeds 0 --families regular,uniform,shifted --train-worlds 64 --max-experiences 256 --commit local --dirty yes --image python:3.13.18-slim --out lab/runs/u3-val.json
+output: lab/runs/u3-val.json with 288 per-world rows and 18 summary cells (git-ignored)
