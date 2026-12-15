@@ -159,6 +159,9 @@ class ExpRunProtocolTest(unittest.TestCase):
             folder = pathlib.Path(name)
             (folder / "training").mkdir()
             shutil.copy(SCRIPT, folder / "training" / "exp_run.sh")
+            (folder / "scripts").mkdir()
+            shutil.copy(SCRIPT.parents[1] / "scripts" / "test_ledger.sh",
+                        folder / "scripts" / "test_ledger.sh")
             environment = {**os.environ, "PATH": "/usr/bin:/bin", "METHOD": "supervised",
                            "SPLIT": "test", "EXPERIMENT": "EXP-001", "JOBS": "1",
                            "NAME": "refused", **PROTOCOL, **overrides}

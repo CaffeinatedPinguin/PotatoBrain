@@ -2,7 +2,7 @@
 # LAB-006: run one official EXP-003 evaluation matrix into training/runs/<NAME>.
 # Environment: VARIANT=5a|5b, SPLIT=val|test, SEEDS="0 1 2", EXPERIMENT (test only),
 # DELAYS/UNSEEN default to "5 20 60"/"10 40 90", or "60"/"" for SPLIT=test,
-# UPDATES=2000, EPISODES=2000, JOBS=8, NAME.
+# UPDATES=2000, EPISODES=2000, JOBS=8, NAME, LEDGER, TEST_BLOCK_KIND=test|parity|paired.
 set -euo pipefail
 
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
@@ -24,6 +24,8 @@ EPISODES=${EPISODES:-2000}
 JOBS=${JOBS:-8}
 
 die() { echo "training/mem_exp_run.sh: $*" >&2; exit 1; }
+[ -f "$ROOT/scripts/test_ledger.sh" ] || die "scripts/test_ledger.sh is missing"
+. "$ROOT/scripts/test_ledger.sh"
 
 case "$VARIANT" in 5a|5b) ;; *) die "VARIANT must be 5a or 5b" ;; esac
 case "$SPLIT" in val|test) ;; *) die "SPLIT must be val or test" ;; esac
@@ -38,6 +40,9 @@ fi
 STAMP=$(date -u +%Y%m%dT%H%M%SZ)
 NAME=${NAME:-"$VARIANT-$SPLIT-$STAMP"}
 OUT_REL="training/runs/$NAME"
+LEDGER=${LEDGER:-"$ROOT/docs/experiments/test-ledger.tsv"}
+KIND=${TEST_BLOCK_KIND:-test}
+shared=""
 
 # A result directory that already holds results is never reused, for either split.
 if [ -d "$ROOT/$OUT_REL" ] \
@@ -64,6 +69,12 @@ if [ "$SPLIT" = test ]; then
   [ "$DELAYS" = "60" ] || die 'SPLIT=test requires DELAYS="60"'
   [ "$UNSEEN" = "" ] || die 'SPLIT=test requires UNSEEN=""'
   [ -n "$EXPERIMENT" ] || die "SPLIT=test requires EXPERIMENT=EXP-NNN"
+  case "$KIND" in test|parity|paired) ;; *) die "TEST_BLOCK_KIND must be test, parity or paired" ;; esac
+  test_ledger_check "$LEDGER" "$EXPERIMENT" "$DELAYS" "$UNSEEN" "$EPISODES" "$KIND" \
+    || die "$TEST_LEDGER_ERROR"
+  shared=$TEST_LEDGER_SHARED
+  [ -z "$shared" ] || echo "training/mem_exp_run.sh: WARNING $shared already used the test block" \
+    "(delays $DELAYS, $EPISODES episodes)" >&2
   git -C "$ROOT" rev-parse --git-dir >/dev/null 2>&1 \
     || die "SPLIT=test requires a git work tree"
   [ -z "$(git -C "$ROOT" status --porcelain)" ] || die "SPLIT=test requires a clean tree"
@@ -74,13 +85,29 @@ fi
 
 COMMIT=$(git -C "$ROOT" rev-parse HEAD 2>/dev/null || echo unknown)
 if [ -n "$(git -C "$ROOT" status --porcelain 2>/dev/null)" ]; then DIRTY=yes; else DIRTY=no; fi
+if [ "$SPLIT" = test ]; then
+  # The row is written after every check and before the first container, so an interrupted run
+  # still consumes its block.
+  test_ledger_record "$LEDGER" "$EXPERIMENT" "$DELAYS" "$UNSEEN" "$EPISODES" "$SEEDS" \
+    "$COMMIT" "$KIND" "$shared"
+  LEDGER_UTC=$TEST_LEDGER_UTC
+fi
 TRAIN_ID=$(docker image inspect --format '{{.Id}}' ala-bench:train)
 MOUNT=$(cd "$ROOT" && pwd -W 2>/dev/null || printf '%s' "$ROOT")
 mkdir -p "$ROOT/$OUT_REL"
+if [ -n "$shared" ]; then
+  printf '%s\n' "$shared" > "$ROOT/$OUT_REL/test-block-shared-with.txt"
+fi
 
 EXPERIMENT_ARG=()
 if [ -n "$EXPERIMENT" ]; then
   EXPERIMENT_ARG=(--experiment "$EXPERIMENT")
+fi
+TEST_BLOCK_ARG=()
+if [ "$SPLIT" = test ]; then
+  test_ledger_token "$ROOT/$OUT_REL/test-block.json" "$EXPERIMENT" "$COMMIT" \
+    "$LEDGER_UTC" "$DELAYS" "$UNSEEN" "$EPISODES" 0 "$KIND"
+  TEST_BLOCK_ARG=(--test-block "$OUT_REL/test-block.json")
 fi
 
 run_container() {  # run_container IMAGE ARGS...
@@ -100,14 +127,23 @@ run_one() {  # run_one DELAY SEED
     --commit "$COMMIT" --dirty "$DIRTY" --image "$TRAIN_ID" --out "$rel"
   run_container ala-bench:train python -m training.mem_e1_eval "$rel/checkpoint.npz" \
     --delay "$delay" --split "$SPLIT" --episodes "$EPISODES" "${EXPERIMENT_ARG[@]}" \
-    --commit "$COMMIT" --dirty "$DIRTY" --image "$TRAIN_ID" --out "$rel/eval-d$delay.json"
+    "${TEST_BLOCK_ARG[@]}" --commit "$COMMIT" --dirty "$DIRTY" --image "$TRAIN_ID" \
+    --out "$rel/eval-d$delay.json"
+  run_container ala-bench:train python -m training.decisions "$rel/checkpoint.npz" \
+    --delay "$delay" --split "$SPLIT" --episodes "$EPISODES" "${EXPERIMENT_ARG[@]}" \
+    "${TEST_BLOCK_ARG[@]}" --commit "$COMMIT" --dirty "$DIRTY" --image "$TRAIN_ID" \
+    --out "$rel/decisions.json"
   if [ "$delay" = 20 ]; then
     local unseen
     for unseen in $UNSEEN; do
       run_container ala-bench:train python -m training.mem_e1_eval "$rel/checkpoint.npz" \
         --delay "$unseen" --split "$SPLIT" --episodes "$EPISODES" "${EXPERIMENT_ARG[@]}" \
-        --commit "$COMMIT" --dirty "$DIRTY" --image "$TRAIN_ID" \
+        "${TEST_BLOCK_ARG[@]}" --commit "$COMMIT" --dirty "$DIRTY" --image "$TRAIN_ID" \
         --out "$rel/eval-d$unseen.json"
+      run_container ala-bench:train python -m training.decisions "$rel/checkpoint.npz" \
+        --delay "$unseen" --split "$SPLIT" --episodes "$EPISODES" "${EXPERIMENT_ARG[@]}" \
+        "${TEST_BLOCK_ARG[@]}" --commit "$COMMIT" --dirty "$DIRTY" --image "$TRAIN_ID" \
+        --out "$rel/decisions-d$unseen.json"
     done
   fi
 }
