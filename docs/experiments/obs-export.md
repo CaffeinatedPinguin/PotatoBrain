@@ -127,3 +127,11 @@ real `val` trace export reviewed independently with evidence-id citations.
 **Keep** the deterministic export package and its CLI for human/external-AI analysis; **defer**
 long real-trace export and external-consumer usability review; **reject** local LLM integration,
 API calls, autonomous experiment execution and interpreting analyst confidence as probability.
+
+## Long real-trace package (p89b)
+
+`lab.obs_package` now traces the real I0 `val` stream (10 worlds x 3 seeds, 4431 ticks) and
+wraps this exporter with conversation limits, an index and a short owner instruction for
+external ChatGPT/human analysis; see [obs-package.md](obs-package.md) and its
+[manifest](../results/obs-package-manifest.txt). This exporter's contract, tests and the
+results above are unchanged.
