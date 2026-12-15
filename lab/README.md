@@ -212,6 +212,24 @@ with disjoint/overlapping later pairs, trace learning curves for fresh vs after-
 measure retention before/after B with an A->A->A control, and clean stale exact entries on an
 isolated copy. See [screening-i0r.md](../docs/experiments/screening-i0r.md).
 
+## I1 integrated life protocol (stages 1-3)
+`lab.i1_env` defines the controlled I1 family: an unknown hidden-rule transition world plus a
+hidden-property probe world (2 objects, 4 channels, public costs, hidden reliabilities), skill A
+transition tasks, skill B episodes, partial rule change (`CHANGED=2`), a new detour family and
+composite task C requiring object choice and transition planning. `lab.i1_life` runs one
+`Resident` object (both components carried through stages 1-3 without reset) using existing
+components (`skill_i0.I0Agent`, `skill_belief.TrackedContext`/`ModelAgent`,
+`e5a_voi.LearnedVoiAgent`/`NeverAgent`/`AlwaysAgent`/`ThresholdAgent`/`CheapestOnceAgent`/
+`ScriptedVoiAgent`/`PrivilegedVoiAgent`) with variants `resident`, `overwrite`, `scratch`, `no_voi`,
+`always`, `threshold`, `cheapest_once`, marked `scripted`, `random` and marked `ceiling`; it
+reports per stage lived/delivered/updates/predictions/measured replays/timeouts, CPU, separate
+transition/VOI memory, 5-episode learning curves, per-world task counts and per-seed medians,
+refuses `test`, and `render_report` renders tables from the JSON. Composite C uses balanced hidden
+episodes and is explicitly a conjunction. Stages 4-6 are registered only in
+[i1-protocol.md](../docs/experiments/i1-protocol.md); manifest
+[i1-val-manifest.txt](../docs/results/i1-val-manifest.txt). CLI:
+`python -m lab.i1_life --split val --worlds 5 --seeds 0,1,2 --out lab/runs/i1-val.json`.
+
 ## Save/resume and sensor schema (SAVE-1)
 `lab.skill_save` wraps an `I0Agent` from outside (`Resident(agent, env, needs, task)`): `save`
 writes a checksummed, versioned JSON state (models, exact memory, contexts, suspended
