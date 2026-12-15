@@ -1,4 +1,5 @@
 """LL1 long-life pilot: mechanism, continuity, ceiling and ``test`` refusal."""
+import copy
 import json
 import tempfile
 import unittest
@@ -54,8 +55,10 @@ class LongLifeTest(unittest.TestCase):
                          idle["curves"][1]["memory"]["observations"])
         self.assertGreater(context["curves"][-1]["memory"]["log"],
                            context["curves"][1]["memory"]["log"])
+        # Total serialized Resident includes live planner search predictions (after #114),
+        # which can shrink between checkpoints; persistent memory is covered by log/observations.
         self.assertGreater(context["curves"][-1]["memory"]["state_bytes"],
-                           context["curves"][1]["memory"]["state_bytes"])
+                           context["curves"][0]["memory"]["state_bytes"])
         self.assertEqual(idle["curves"][-1]["interference"]["old_pair_accuracy"], 1.0)
         self.assertEqual(context["curves"][0]["interference"]["old_pair_accuracy"], 0.0)
         self.assertEqual(context["curves"][-1]["retention"].keys(), {"A", "B"})
@@ -77,6 +80,30 @@ class LongLifeTest(unittest.TestCase):
         for variant in long_life.VARIANTS:
             self.assertNotIsInstance(long_life._new_runner("val", 0, 0, variant).agent.model,
                                      TrueRules)
+
+    def test_state_bytes_serialize_live_planner_and_knowledge(self):
+        plan = long_life._make_plan("val", 0, 1, 8, 1)
+        resident = long_life._new_runner("val", 0, 0, "context")
+        for _ in range(long_life.LEARN):
+            long_life._tick(resident, plan, True)
+        quiet = copy.deepcopy(resident)
+        quiet.agent.end_task()
+        quiet.task = None
+        before = long_life._state_bytes(quiet)
+        for _ in range(120 - long_life.LEARN):
+            long_life._tick(resident, plan, True)
+        after_resident = copy.deepcopy(resident)
+        after_resident.agent.end_task()
+        after_resident.task = None
+        self.assertGreater(len(resident.agent.model.log), long_life.LEARN)
+        self.assertGreater(long_life._state_bytes(after_resident), before)
+        live = copy.deepcopy(resident)
+        live.agent.start_task()
+        task = plan["life"]["A"][0]
+        live.agent.decide(task.start, task.goal)
+        bare = copy.deepcopy(live)
+        bare.agent.end_task()
+        self.assertGreater(long_life._state_bytes(live), long_life._state_bytes(bare))
 
     def test_interference_responds_to_contradictory_experience(self):
         plan = long_life._make_plan("val", 0, 1, 8, 1)

@@ -256,3 +256,166 @@ updates/replays, CPU and memory are separate; timings are sequential container m
 not isolated benchmark. 9: next smallest test is a below-ceiling further-learning task (depth 8
 or a family where fresh stays <1 after 96 pairs), or a scheduled 100k single-variant
 cost/memory check.
+
+## After merge rerun (post-#114) on `val`
+
+The pre-merge tables above are kept unchanged. After merging main (#114, #133, #135-#138) into
+PR #132, the same 10 000-tick `val` screening was rerun from the recorded JSON. #114 shares the
+per-tick node budget, adds prediction verification/invalidation, and serializes live planner
+search prediction state (`Searcher.predictions`, `verify_cursor`, `verify_phase`,
+`Thinker.plan_predictions`, `pending_verify`, plus new counters), so both numbers and the
+meaning of total `state_bytes` need this after-merge record. Manifest command/output are
+appended to [long-life-val-manifest.txt](../results/skill/long-life-val-manifest.txt).
+
+### Research validity (before)
+
+| # | Answer |
+|---|---|
+| 0 | Value: check whether the accepted LL1 curves and conclusions still hold after the merged #114 changes; worth one 10k `val` run (~98 s + 13 s continuity), not a sweep. |
+| 1 | Supports only statements about these I0 agents, worlds, task families, 10 000 ticks, post-merge code and `val`; not general intelligence, architecture choice or `test`. |
+| 2 | No phase/world label, oracle or privileged field reaches a resident; task starts are outside practice; environments/pairs are evaluator-only; ceiling and per-context retrieval diagnostic are marked privileged; idle is the time-only control. |
+| 3 | Strong controls: overwrite shares model/planner; idle shares ticks/schedule without new observations; fresh twin shares new further experiences; marked true-rules ceiling; 32 early pairs give interference; privileged stored-context diagnostic separates storage from retrieval. |
+| 4 | Ceiling solves all task sets (1.0); fresh further twin is at the known ceiling, so only below-ceiling gaps/deficits are informative; report all per-seed curves/rows, no ranking on saturated cells. |
+| 5 | Same ticks, phase/task schedule, action/tick limits, node budget, seeds and tuning; variants differ only in memory policy or observation delivery; experiences, replays(0)/updates, CPU and memory reported apart. |
+| 6 | Held out: `val`, disjoint held checkpoint pools, never-lived further world, seeds 0,1,2; no new task families or `test`. |
+| 7 | Per-world/per-seed rows and per-checkpoint curves in JSON; medians asserted from per-seed rows; retention null rejected for seen families; failures/timeouts explicit. |
+| 8 | One continuous resident without episode resets; per-tick CPU mean/p99/max per interval and total process time reported separately from checkpoint work; memory contexts/observations/log/state bytes; timings measured in the gate container are not citable. |
+| 9 | Next smallest test unchanged: only if a below-ceiling gap appears, harder depth-8/new family where fresh stays <1 at 96 pairs, or a separately scheduled 100k cost/memory check; no extra sweep if conclusions reproduce. |
+
+### Results on `val` after merge
+
+Run 2026-12-15, commit `51a79ae` (merged main into PR branch), `dirty: yes`, image
+`python:3.13.18-slim` (Python 3.13.18), world 0, seeds 0,1,2, three variants, 10 000 ticks,
+checkpoint 1000, phase 1000, new learning 96 pairs / 2 tasks, 4 held tasks per family. Wall
+time 97.5 s for `evaluate` and 13.0 s for continuity, sequential in the gate container (533 lab
+tests 477.9 s; no parallel job inside the container, but timings are not an isolated benchmark
+and not citable). Tables, prose medians and the manifest block were generated from the JSON by
+a script that asserts summary medians against per-seed rows and rejects null retention for
+seen families. Marked ceiling (`privileged: true`): A/B/detour/further all 1.0. Fresh twin on
+further learning is 1.0 at every checkpoint (ceiling), so only deficits below it are
+informative.
+
+Curves at every checkpoint (medians of 3 seeds; `f_mean/p99/max` is interval CPU in us,
+checkpoints excluded; `state` in bytes; `acc` = active current-context prediction on early A
+pairs without observations; `diag acc/retA` = privileged best stored-context old-pair accuracy /
+A-task access; `ret` = current-context held-task access A/B/detour without observations;
+`after` = further tasks after 96 new pairs, fresh is 1.0 throughout).
+
+Context:
+
+| tick | exp | upd | ctx/obs/log | state | acc | diag acc/retA | ret A/B/D | after | f_mean/p99/max |
+|---|---|---|---|---|---|---|---|---|---|
+| 0 | 0 | 0 | 1/0/0 | 22330 | 0.0 | 0.0/0.0 | -/-/- | 1.0 | 0.0/0.0/0.0 |
+| 1000 | 791 | 85 | 1/85/791 | 161716 | 1.0 | 1.0/1.0 | 1.0/-/- | 1.0 | 603.2/2829.3/2986.0 |
+| 2000 | 1560 | 195 | 2/195/1560 | 287303 | 0.844 | 1.0/1.0 | 0.5/1.0/- | 0.0 | 656.7/3185.0/3524.8 |
+| 3000 | 2484 | 341 | 3/341/2484 | 413776 | 0.375 | 1.0/1.0 | 0.0/0.0/1.0 | 1.0 | 482.3/4373.0/8699.1 |
+| 4000 | 3232 | 466 | 4/466/3232 | 558171 | 1.0 | 1.0/1.0 | 1.0/0.75/0.0 | 1.0 | 649.9/3101.6/4895.6 |
+| 5000 | 3969 | 590 | 5/590/3969 | 670709 | 0.75 | 1.0/0.75 | 0.25/1.0/0.0 | 1.0 | 694.2/3298.2/4665.8 |
+| 6000 | 4895 | 738 | 5/660/4895 | 751122 | 0.375 | 1.0/0.75 | 0.0/0.25/1.0 | 1.0 | 462.8/4078.7/7683.4 |
+| 7000 | 5572 | 866 | 6/787/5572 | 878979 | 0.938 | 1.0/0.75 | 1.0/0.75/0.0 | 0.5 | 678.0/3314.4/4646.7 |
+| 8000 | 6371 | 893 | 6/791/6371 | 982558 | 0.656 | 1.0/0.75 | 0.25/0.5/0.0 | 1.0 | 999.6/5598.0/5985.7 |
+| 9000 | 7355 | 894 | 6/791/7355 | 1045603 | 0.656 | 1.0/0.75 | 0.0/0.0/0.0 | 1.0 | 1315.9/6170.9/12102.0 |
+| 10000 | 8093 | 1012 | 7/909/8093 | 1179554 | 1.0 | 1.0/0.75 | 1.0/0.75/0.0 | 0.0 | 721.4/3692.5/9370.7 |
+
+Overwrite:
+
+| tick | exp | upd | ctx/obs/log | state | acc | diag acc/retA | ret A/B/D | after | f_mean/p99/max |
+|---|---|---|---|---|---|---|---|---|---|
+| 0 | 0 | 0 | 1/0/0 | 15323 | 0.0 | -/- | -/-/- | 1.0 | 0.0/0.0/0.0 |
+| 1000 | 791 | 85 | 1/85/0 | 72190 | 1.0 | -/- | 1.0/-/- | 1.0 | 594.3/2817.5/2835.2 |
+| 2000 | 1437 | 171 | 1/167/0 | 124079 | 0.969 | -/- | 1.0/0.75/- | 0.0 | 801.2/5804.6/6469.0 |
+| 3000 | 1703 | 234 | 1/224/0 | 199957 | 0.938 | -/- | 0.75/0.5/0.0 | 0.0 | 1069.3/9680.3/12565.7 |
+| 4000 | 2416 | 250 | 1/238/0 | 133023 | 0.938 | -/- | 0.75/0.75/0.0 | 0.0 | 1660.3/11744.6/11824.0 |
+| 5000 | 3084 | 250 | 1/238/0 | 116743 | 0.938 | -/- | 0.75/0.75/0.0 | 0.0 | 1668.9/15545.7/15742.5 |
+| 6000 | 3372 | 250 | 1/238/0 | 205960 | 0.938 | -/- | 0.75/0.75/0.0 | 0.0 | 1110.2/10928.3/13930.6 |
+| 7000 | 4067 | 250 | 1/238/0 | 121566 | 0.938 | -/- | 0.75/0.75/0.0 | 0.0 | 1688.2/12086.5/12481.9 |
+| 8000 | 4733 | 250 | 1/238/0 | 116757 | 0.938 | -/- | 0.75/0.75/0.0 | 0.0 | 1648.2/13943.0/15707.9 |
+| 9000 | 5028 | 250 | 1/238/0 | 205943 | 0.938 | -/- | 0.75/0.75/0.0 | 0.0 | 1079.9/10250.5/14997.4 |
+| 10000 | 5706 | 250 | 1/238/0 | 101199 | 0.938 | -/- | 0.75/0.75/0.0 | 0.0 | 1687.3/12130.7/12182.6 |
+
+Idle:
+
+| tick | exp | upd | ctx/obs/log | state | acc | diag acc/retA | ret A/B/D | after | f_mean/p99/max |
+|---|---|---|---|---|---|---|---|---|---|
+| 0 | 0 | 0 | 1/0/0 | 22330 | 0.0 | 0.0/0.0 | -/-/- | 1.0 | 0.0/0.0/0.0 |
+| 1000 | 32 | 32 | 1/32/32 | 62223 | 1.0 | 1.0/0.25 | 0.25/-/- | 0.5 | 258.1/838.4/2506.9 |
+| 2000 | 32 | 32 | 1/32/32 | 67127 | 1.0 | 1.0/0.25 | 0.25/0.25/- | 0.5 | 300.4/835.3/893.6 |
+| 3000 | 32 | 32 | 1/32/32 | 50248 | 1.0 | 1.0/0.25 | 0.25/0.25/0.0 | 0.5 | 267.9/827.3/905.2 |
+| 4000 | 32 | 32 | 1/32/32 | 62870 | 1.0 | 1.0/0.25 | 0.25/0.25/0.0 | 0.5 | 266.0/831.8/843.4 |
+| 5000 | 32 | 32 | 1/32/32 | 136396 | 1.0 | 1.0/0.25 | 0.25/0.25/0.0 | 0.5 | 304.9/838.2/904.6 |
+| 6000 | 32 | 32 | 1/32/32 | 50255 | 1.0 | 1.0/0.25 | 0.25/0.25/0.0 | 0.5 | 263.3/829.1/897.1 |
+| 7000 | 32 | 32 | 1/32/32 | 62061 | 1.0 | 1.0/0.25 | 0.25/0.25/0.0 | 0.5 | 263.3/833.8/840.7 |
+| 8000 | 32 | 32 | 1/32/32 | 53229 | 1.0 | 1.0/0.25 | 0.25/0.25/0.0 | 0.5 | 297.2/836.8/902.2 |
+| 9000 | 32 | 32 | 1/32/32 | 50343 | 1.0 | 1.0/0.25 | 0.25/0.25/0.0 | 0.5 | 251.1/831.8/909.3 |
+| 10000 | 32 | 32 | 1/32/32 | 62050 | 1.0 | 1.0/0.25 | 0.25/0.25/0.0 | 0.5 | 265.9/833.6/887.4 |
+
+Per-seed final rows (10 000 ticks; `new` = new experiences after shared 32; replays are 0 in
+every row; `sol/start` = solved/started tasks including phase-boundary/final goals; CPU in us
+per tick except `ms` total):
+
+| variant | seed | exp/new | upd | lived | predictions | sol/start | inv | CPU mean/p99/max | ms |
+|---|---|---|---|---|---|---|---|---|---|
+| context | 0 | 8255/8223 | 733 | 8255 | 347303 | 1929/1986 | 13 | 745.5/5297.6/12836.5 | 7454.8 |
+| overwrite | 0 | 5761/5729 | 212 | 5761 | 625444 | 1086/1287 | 6 | 1033.7/9011.4/12560.4 | 10336.7 |
+| idle | 0 | 32/0 | 32 | 7998 | 413427 | 385/860 | 0 | 274.2/838.3/2506.9 | 2741.7 |
+| context | 1 | 8093/8061 | 1012 | 8093 | 373403 | 1728/1831 | 21 | 828.2/8185.2/12628.8 | 8282.2 |
+| overwrite | 1 | 5706/5674 | 250 | 5706 | 618431 | 1033/1221 | 14 | 1344.7/13492.2/16590.1 | 13446.6 |
+| idle | 1 | 32/0 | 32 | 8031 | 408035 | 372/849 | 0 | 270.0/834.1/2517.2 | 2700.3 |
+| context | 2 | 7908/7876 | 1035 | 7908 | 392392 | 1726/1839 | 11 | 702.2/6132.1/11988.4 | 7021.9 |
+| overwrite | 2 | 5669/5637 | 265 | 5669 | 627296 | 1040/1244 | 15 | 1302.7/12278.7/15742.5 | 13026.9 |
+| idle | 2 | 32/0 | 32 | 7974 | 416167 | 375/852 | 0 | 274.9/834.2/2501.9 | 2748.6 |
+
+Per-seed final state:
+
+| variant | seed | ctx | obs | log | state bytes | acc | diag acc/retA | ret A/B/D | further fresh/after |
+|---|---|---|---|---|---|---|---|---|---|
+| context | 0 | 6 | 688 | 8255 | 1111331 | 1.0 | 1.0/0.75 | 1.0/0.75/0.0 | 1.0/0.5 |
+| overwrite | 0 | 1 | 207 | 0 | 101199 | 0.969 | - | 0.75/0.75/0.0 | 1.0/0.0 |
+| idle | 0 | 1 | 32 | 32 | 76587 | 1.0 | 1.0/0.25 | 0.25/0.25/0.0 | 1.0/0.5 |
+| context | 1 | 7 | 909 | 8093 | 1179554 | 1.0 | 1.0/0.75 | 1.0/0.75/0.0 | 1.0/0.0 |
+| overwrite | 1 | 1 | 238 | 0 | 94890 | 0.938 | - | 0.5/0.75/0.0 | 1.0/0.0 |
+| idle | 1 | 1 | 32 | 32 | 46273 | 1.0 | 1.0/0.25 | 0.25/0.25/0.0 | 1.0/0.5 |
+| context | 2 | 8 | 981 | 7908 | 1209083 | 0.938 | 1.0/1.0 | 1.0/0.75/0.0 | 1.0/0.0 |
+| overwrite | 2 | 1 | 255 | 0 | 116405 | 0.938 | - | 0.75/0.5/0.0 | 1.0/0.0 |
+| idle | 2 | 1 | 32 | 32 | 62050 | 1.0 | 1.0/0.25 | 0.25/0.25/0.0 | 1.0/0.5 |
+
+Continuity (`context`, seed 0, 10 000 ticks, save at 5000, `load_exact`): save state hash equals
+loaded hash; 5000/5000 compared ticks have identical actions; full `state_hash` matches at the
+save and at 5 checkpoint/final points (0 action mismatches, 0 hash mismatches; mid hash
+`1d4e47b68b90704c7af100e0fedf87ec6555d4e3bf322e83aa0a0f3e4fe08054`).
+
+### Why the post-merge test failed and the minimal fix
+
+The failing assertion compared total serialized `state_bytes` at ticks 60 and 120 of the small
+test (context: 91 760 -> 71 793, so not increasing). Cause: total `Resident` serialization now
+includes live planner state after #114 — `Searcher.predictions`, `verify_cursor`, `verify_phase`,
+`Thinker.plan_predictions`, `pending_verify` and new counters — whose tree/dict size depends on
+the current task search and can shrink between checkpoints even while persistent knowledge grows.
+The after-merge `idle` curve proves this independently: log/observations/experiences/updates stay
+fixed at 32, yet `state_bytes` ranges 50 248-136 396 across checkpoints; overwrite swings
+72 190-205 960. The state serialization is not buggy (live planner state is required for exact
+save/resume; continuity is still exact), so the test assumption of monotone total state was
+wrong. Minimal fix: the test compares context final `state_bytes` with the tick-0 baseline (no
+live planner, only the empty model/rng) and keeps the persistent `log` growth assertion; a new
+regression test checks that live planner state contributes to `state_bytes` while quiesced
+persistent knowledge grows with experiences. The old phrase "idle state ~48 kB flat" applies
+only to the pre-merge run; post-merge total state bytes fluctuate with transient planner state
+while the stored knowledge fields remain flat.
+
+### Research validity (after)
+
+0-1: these post-merge numbers support only this toy `val` world/schedule/seeds and code; no
+mechanism or architecture choice. 2-3: no oracle or phase label reaches a resident; ceiling and
+per-context diagnostic are marked privileged on copies; strong controls overwrite, idle, fresh
+twin and ceiling were run. 4-5: fresh further twin and ceiling are saturated at 1.0, so positive
+after-life gains are inconclusive; clear negative gaps remain (overwrite final median after 0.0
+vs fresh 1.0; context final median after 0.0 from seeds 0.5/0.0/0.0 vs fresh 1.0, while its curve
+stays 1.0 at ticks 0/1000/3000-6000/8000-9000); 4-task access step 0.25 and one-task caveats are
+kept; same ticks/limits, idle task-attempt counts differ and are reported. 6-7: `val`, seeds
+0-2, disjoint held pools and never-lived further world; per-seed rows and curves recorded, tables
+and medians generated and asserted from JSON. 8: experiences, updates/replays, CPU and memory are
+separate; `state_bytes` includes live planner transient and is not monotone (see idle above);
+timings are sequential gate-container measurements, not isolated benchmark and not citable.
+9: next smallest test is unchanged: a below-ceiling further-learning task (depth 8 or a family
+where fresh stays <1 after 96 pairs), or a separately scheduled 100k single-variant cost/memory
+check. Differences below 0.2 are inconclusive.
