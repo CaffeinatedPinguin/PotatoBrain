@@ -1,0 +1,421 @@
+"""LL1 long-life pilot: one I0 resident for many ticks on ``val`` (not citable).
+
+One uninterrupted I0 stream alternates three worlds (A, changed B, detour) in fixed phases.
+Checkpoints every N ticks measure retention of held-out tasks from earlier phases, interference
+on the early observed pairs, further learning on a new held-out world against a fresh twin,
+memory/state growth and per-tick CPU (mean/p99/max).  All variants share the first 32 practice
+observations; ``idle`` then gets no new observations for the same number of ticks as ``context``
+and ``overwrite`` (time vs experience control).  No phase/world label reaches the agent; the
+true-rules ceiling is an evaluation-only privilege.  ``test`` is refused.
+"""
+from __future__ import annotations
+import argparse, copy, json, math, platform, sys, tempfile, time
+from pathlib import Path
+from lab.env import SPLITS
+from lab.skill import detour_world, world
+from lab.skill_eval import _median as _raw_median
+from lab.skill_i0 import (CHANGED, DEPTH, I0Agent, NEW_LEARN, NEW_TASKS, TASK_TICKS, UNKNOWN,
+                          _checkpoint, _memory_stats, _new_model, _observe, _play_tasks,
+                          _reverse, _set_env)
+from lab.skill_save import (Resident, TaskState, _canonical, _encode_state, load_exact,
+                            save, state_hash)
+from lab.skill_tasks import detour_tasks, practice, tasks
+from lab.skill_transfer import target_world
+
+LEARN = 32
+TICKS = 10000
+CHECKPOINT = 1000
+PHASE_TICKS = 1000
+CHECK_TASKS = 4
+LIFE_TASKS = 12
+FURTHER_CHANGED = 4
+SCHEDULE = ("A", "B", "detour", "A", "B", "detour", "A", "B", "detour", "A")
+VARIANTS = ("context", "overwrite", "idle")
+MODEL_NAMES = {"context": "i0_context", "overwrite": "i0_overwrite", "idle": "i0_context"}
+FAMILIES = ("A", "B", "detour")
+
+
+def _median(values):
+    values = [value for value in values if value is not None]
+    return _raw_median(values) if values else None
+
+
+def _make_plan(split, index, check_tasks, new_learn, new_tasks):
+    envs = {"A": world(split, index), "B": target_world(split, index, CHANGED),
+            "detour": detour_world(split, index, DEPTH)}
+    life, held, revs = {}, {}, {}
+    for family, env in envs.items():
+        if family == "detour":
+            pool = detour_tasks(split, index, DEPTH, LIFE_TASKS + check_tasks)
+        else:
+            pool = tasks(split, index, DEPTH, LIFE_TASKS + check_tasks, env=env)
+        if len(pool) > check_tasks:
+            life[family], held[family] = pool[:-check_tasks], pool[-check_tasks:]
+        else:
+            life[family], held[family] = pool, pool
+        revs[family] = _reverse(env)
+    env_f = target_world(split, index, FURTHER_CHANGED)
+    return {"envs": envs, "life": life, "held": held, "revs": revs,
+            "pairs_a": practice(split, index, LEARN),
+            "further": {
+                "env": env_f, "rev": _reverse(env_f),
+                "pairs": practice(split, index, LEARN + new_learn)[LEARN:],
+                "tasks": tasks(split, index, DEPTH, new_tasks, env=env_f)}}
+
+
+def _new_runner(split, index, seed, variant):
+    env = world(split, index)
+    resident = Resident(_new_model(MODEL_NAMES[variant], env, seed), env)
+    resident.ll_state = {"tick": 0, "phase": None, "task_seq": 0,
+                         "tasks_started": 0, "tasks_solved": 0}
+    return resident
+
+
+def _finish_task(resident):
+    """Count and end the current task exactly once (goal reached before reset)."""
+    task_state = resident.task
+    if task_state is None:
+        return
+    if task_state.item == task_state.goal:
+        resident.ll_state["tasks_solved"] += 1
+    resident.agent.end_task()
+    resident.task = None
+
+
+def _tick(resident, plan, learn, phase_ticks=PHASE_TICKS):
+    state, agent, tick = resident.ll_state, resident.agent, resident.ll_state["tick"]
+    if tick < LEARN:
+        item, op = plan["pairs_a"][tick]
+        agent.stats["lived"] += 1
+        _observe(agent, item, op, plan["envs"]["A"].apply(item, op))
+        state["tick"] = tick + 1
+        return op
+    phase = (tick - LEARN) // phase_ticks
+    family = SCHEDULE[phase % len(SCHEDULE)]
+    if state["phase"] != phase:
+        _finish_task(resident)
+        env = plan["envs"][family]
+        resident.env = env
+        _set_env(agent, env)
+        state["phase"] = phase
+    task_state = resident.task
+    if (task_state is None or task_state.age >= TASK_TICKS
+            or task_state.item == task_state.goal):
+        _finish_task(resident)
+        pool = plan["life"][family]
+        chosen = pool[state["task_seq"] % len(pool)]
+        state["task_seq"] += 1
+        state["tasks_started"] += 1
+        agent.start_task()
+        task_state = TaskState(state["task_seq"] - 1, chosen.start, chosen.goal, 0,
+                               state["tasks_started"], 0)
+        resident.task = task_state
+    op = agent.decide(task_state.item, task_state.goal)
+    if op is not None:
+        result = resident.env.apply(task_state.item, op)
+        agent.stats["lived"] += 1
+        if learn:
+            _observe(agent, task_state.item, op, result)
+        task_state.item, task_state.actions = result, task_state.actions + 1
+    task_state.age += 1
+    state["tick"] = tick + 1
+    return op
+
+
+def _pair_acc(agent, pairs, env):
+    snap = copy.deepcopy(agent)
+    model = snap.model
+    prepare = getattr(model, "prepare", None)
+    if prepare is not None:
+        prepare()
+    return sum(int(model.predict(item, op) == env.apply(item, op))
+               for item, op in pairs) / len(pairs)
+
+
+def _state_bytes(resident):
+    return len(_canonical(_encode_state(resident)))
+
+
+def _cpu_stats(values):
+    if not values:
+        return {"mean_us": 0.0, "p99_us": 0.0, "max_us": 0.0, "ticks": 0}
+    ordered = sorted(values)
+    p99 = ordered[max(0, math.ceil(0.99 * len(ordered)) - 1)]
+    return {"mean_us": sum(values) / len(values) / 1000.0,
+            "p99_us": p99 / 1000.0, "max_us": max(values) / 1000.0,
+            "ticks": len(values)}
+
+
+def _further_eval(agent, variant, seed, further):
+    env, pairs, task_list = further["env"], further["pairs"], further["tasks"]
+    fresh = _new_model(MODEL_NAMES[variant], env, seed)
+    after = I0Agent(copy.deepcopy(agent.model), seed)
+    for model in (fresh, after):
+        for item, op in pairs:
+            model.observe(item, op, env.apply(item, op))
+    if not task_list:
+        return {"tasks": 0, "fresh": None, "after": None, "delta": None,
+                "new_experiences": len(pairs)}
+    rates = [_play_tasks(model, env, task_list, further["rev"], False, None)["solved_rate"]
+             for model in (fresh, after)]
+    return {"tasks": len(task_list), "fresh": rates[0], "after": rates[1],
+            "delta": rates[1] - rates[0], "new_experiences": len(pairs)}
+
+
+def _stored_context_diagnostic(agent, plan):
+    """Privileged evaluator-only read of every stored context; never resident input."""
+    model = getattr(agent, "model", None)
+    if not hasattr(model, "models"):
+        return None
+    snap = copy.deepcopy(agent)
+    pairs, env_a = plan["pairs_a"], plan["envs"]["A"]
+    best = None
+    for index in range(len(snap.model.models)):
+        snap.model.current = index
+        prepare = getattr(snap.model, "prepare", None)
+        if prepare is not None:
+            prepare()
+        accuracy = sum(int(snap.model.predict(item, op) == env_a.apply(item, op))
+                       for item, op in pairs) / len(pairs)
+        if best is None or accuracy > best[0]:
+            best = accuracy, index
+    accuracy, index = best
+    snapshot = copy.deepcopy(agent)
+    snapshot.model.current = index
+    retention = _checkpoint(snapshot, env_a, plan["held"]["A"], plan["revs"]["A"])
+    return {"best_context": index, "old_pair_accuracy": accuracy,
+            "retention_A": retention, "privileged": True}
+
+
+def _checkpoint_eval(resident, plan, tick, variant, seed, interval_ns, check_tasks,
+                     phase_ticks):
+    agent = resident.agent
+    phases = 0 if tick <= LEARN else (tick - LEARN + phase_ticks - 1) // phase_ticks
+    seen = []
+    for number in range(phases):
+        family = SCHEDULE[number % len(SCHEDULE)]
+        if family not in seen:
+            seen.append(family)
+    retention = {family: _checkpoint(agent, plan["envs"][family], plan["held"][family],
+                                     plan["revs"][family]) for family in seen}
+    memory = _memory_stats(agent)
+    return {
+        "tick": tick,
+        "retention": retention,
+        "seen_families": seen,
+        "interference": {"old_pair_accuracy":
+                         _pair_acc(agent, plan["pairs_a"], plan["envs"]["A"])},
+        "retrieval_diagnostic": _stored_context_diagnostic(agent, plan),
+        "further": _further_eval(agent, variant, seed, plan["further"]),
+        "memory": {**memory, "state_bytes": _state_bytes(resident)},
+        "cpu_interval": _cpu_stats(interval_ns),
+        "experiences": agent.stats["delivered"],
+        "updates": agent.stats["updates"]}
+
+
+def _ceiling_world(plan, index, check_tasks):
+    families = {}
+    for family in FAMILIES:
+        if plan["held"][family]:
+            agent = _new_model("ceiling", plan["envs"][family], 0)
+            families[family] = _play_tasks(agent, plan["envs"][family], plan["held"][family],
+                                           plan["revs"][family], False, None)["solved_rate"]
+    further = plan["further"]
+    rate = None
+    if further["tasks"]:
+        agent = _new_model("ceiling", further["env"], 0)
+        rate = _play_tasks(agent, further["env"], further["tasks"], further["rev"],
+                           False, None)["solved_rate"]
+    return {"world": index, "families": families, "further": rate, "privileged": True}
+
+
+def _summarize(rows, variants, ticks):
+    summary = []
+    for name in variants:
+        data = [row for row in rows if row["variant"] == name]
+        if not data:
+            continue
+        curve_ticks = sorted({entry["tick"] for row in data for entry in row["curves"]})
+        curves = {}
+        for tick in curve_ticks:
+            entries = [next(e for e in row["curves"] if e["tick"] == tick) for row in data]
+            curves[str(tick)] = {
+                "retention": {family: _median([e["retention"].get(family)
+                                               for e in entries])
+                              for family in FAMILIES},
+                "old_pair_accuracy": _median([e["interference"]["old_pair_accuracy"]
+                                              for e in entries]),
+                "stored_old_pair_accuracy": _median([
+                    (e["retrieval_diagnostic"] or {}).get("old_pair_accuracy")
+                    for e in entries]),
+                "stored_retention_A": _median([
+                    (e["retrieval_diagnostic"] or {}).get("retention_A")
+                    for e in entries]),
+                "further_fresh": _median([e["further"]["fresh"] for e in entries]),
+                "further_after": _median([e["further"]["after"] for e in entries]),
+                "further_delta": _median([e["further"]["delta"] for e in entries]),
+                "contexts": _median([e["memory"]["contexts"] for e in entries]),
+                "observations": _median([e["memory"]["observations"] for e in entries]),
+                "log": _median([e["memory"]["log"] for e in entries]),
+                "state_bytes": _median([e["memory"]["state_bytes"] for e in entries]),
+                "cpu_mean_us": _median([e["cpu_interval"]["mean_us"] for e in entries]),
+                "cpu_p99_us": _median([e["cpu_interval"]["p99_us"] for e in entries]),
+                "cpu_max_us": _median([e["cpu_interval"]["max_us"] for e in entries]),
+                "experiences": _median([e["experiences"] for e in entries]),
+                "updates": _median([e["updates"] for e in entries])}
+        final = curves.get(str(ticks), {})
+        summary.append({
+            "variant": name, "runs": len(data),
+            "experiences": _median([row["experiences"] for row in data]),
+            "new_experiences": _median([row["new_experiences"] for row in data]),
+            "updates": _median([row["updates"] for row in data]),
+            "replays": 0,
+            "cpu_us_mean": _median([row["cpu_us_mean"] for row in data]),
+            "cpu_us_p99": _median([row["cpu_us_p99"] for row in data]),
+            "cpu_us_max": _median([row["cpu_us_max"] for row in data]),
+            "final": final, "curves": curves})
+    return summary
+
+
+def evaluate(split, worlds=1, seeds=(0, 1, 2), variants=VARIANTS, ticks=TICKS,
+             checkpoint=CHECKPOINT, phase_ticks=PHASE_TICKS, new_learn=NEW_LEARN,
+             new_tasks=NEW_TASKS, check_tasks=CHECK_TASKS, commit=UNKNOWN,
+             dirty=UNKNOWN, image=UNKNOWN):
+    if split != "val":
+        raise ValueError("only val is allowed; train and test are refused")
+    seeds, variants = tuple(seeds), tuple(variants)
+    if (worlds < 1 or not seeds or any(not isinstance(seed, int) for seed in seeds)
+            or not variants or any(name not in VARIANTS for name in variants)
+            or ticks < 1 or checkpoint < 1 or phase_ticks < 1 or check_tasks < 1
+            or new_learn < 0 or new_tasks < 0):
+        raise ValueError("invalid dimensions, seeds or variants")
+    rows, ceilings = [], []
+    for index in range(worlds):
+        plan = _make_plan(split, index, check_tasks, new_learn, new_tasks)
+        ceilings.append(_ceiling_world(plan, index, check_tasks))
+        for seed in seeds:
+            for name in variants:
+                resident = _new_runner(split, index, seed, name)
+                learn, interval, all_ns, curves = name != "idle", [], [], []
+                for tick in range(ticks + 1):
+                    if tick % checkpoint == 0 or tick == ticks:
+                        curves.append(_checkpoint_eval(
+                            resident, plan, tick, name, seed, interval, check_tasks,
+                            phase_ticks))
+                        interval = []
+                    if tick == ticks:
+                        break
+                    started = time.process_time_ns()
+                    _tick(resident, plan, learn, phase_ticks)
+                    elapsed = time.process_time_ns() - started
+                    interval.append(elapsed)
+                    all_ns.append(elapsed)
+                _finish_task(resident)
+                agent = resident.agent
+                cpu = _cpu_stats(all_ns)
+                initial = min(LEARN, ticks)
+                rows.append({
+                    "world": index, "seed": seed, "variant": name, "ticks": ticks,
+                    "initial_experiences": initial,
+                    "experiences": agent.stats["delivered"],
+                    "new_experiences": agent.stats["delivered"] - initial,
+                    "updates": agent.stats["updates"], "replays": 0,
+                    "lived": agent.stats["lived"],
+                    "predictions": agent.stats["predictions"],
+                    "tasks_started": resident.ll_state["tasks_started"],
+                    "tasks_solved": resident.ll_state["tasks_solved"],
+                    "invalidations": getattr(agent, "invalidations", 0),
+                    "cpu_us_mean": cpu["mean_us"], "cpu_us_p99": cpu["p99_us"],
+                    "cpu_us_max": cpu["max_us"], "cpu_total_ms": sum(all_ns) / 1e6,
+                    "curves": curves, "privileged": False})
+    return {
+        "split": split, "worlds": worlds, "seeds": list(seeds),
+        "variants": list(variants), "ticks": ticks, "checkpoint": checkpoint,
+        "phase_ticks": phase_ticks, "learn": LEARN, "depth": DEPTH,
+        "task_ticks": TASK_TICKS, "check_tasks": check_tasks,
+        "further_changed": FURTHER_CHANGED, "new_learn": new_learn,
+        "new_tasks": new_tasks, "schedule": list(SCHEDULE), "families": list(FAMILIES),
+        "privileged": ["ceiling_true_rules", "per_context_retrieval_diagnostic"],
+        "manifest": {"commit": commit, "dirty": dirty, "image": image,
+                     "python": platform.python_version()},
+        "ceiling": ceilings, "rows": rows,
+        "summary": _summarize(rows, variants, ticks)}
+
+
+def continuity(split="val", index=0, seed=0, variant="context", ticks=TICKS,
+               checkpoint=CHECKPOINT, phase_ticks=PHASE_TICKS, new_learn=NEW_LEARN,
+               new_tasks=NEW_TASKS, check_tasks=CHECK_TASKS):
+    if split != "val":
+        raise ValueError("only val is allowed; train and test are refused")
+    if variant not in VARIANTS or ticks < 1 or checkpoint < 1 or phase_ticks < 1:
+        raise ValueError("unknown variant or non-positive tick/checkpoint")
+    plan = _make_plan(split, index, check_tasks, new_learn, new_tasks)
+    learn = variant != "idle"
+    resident = _new_runner(split, index, seed, variant)
+    mid = ticks // 2
+    for _ in range(mid):
+        _tick(resident, plan, learn, phase_ticks)
+    with tempfile.TemporaryDirectory() as tmp:
+        path = Path(tmp) / "resident.json"
+        save(path, resident)
+        restored = load_exact(path)
+        saved_equal = state_hash(resident) == state_hash(restored)
+        mid_hash = state_hash(resident)
+        action_mismatches = hash_mismatches = compared = points = 0
+        for _ in range(ticks - mid):
+            left = _tick(resident, plan, learn, phase_ticks)
+            right = _tick(restored, plan, learn, phase_ticks)
+            compared += 1
+            action_mismatches += int(left != right)
+            now = resident.ll_state["tick"]
+            if now % checkpoint == 0 or now == ticks:
+                points += 1
+                hash_mismatches += int(state_hash(resident) != state_hash(restored))
+    return {"split": split, "world": index, "seed": seed, "variant": variant,
+            "ticks": ticks, "mid_tick": mid, "compared_ticks": compared,
+            "hash_points": points, "save_hash_equal": saved_equal,
+            "action_mismatches": action_mismatches,
+            "state_hash_mismatches": hash_mismatches, "state_hash_mid": mid_hash}
+
+
+def main(argv=None):
+    parser = argparse.ArgumentParser(prog="python -m lab.long_life")
+    parser.add_argument("--split", choices=SPLITS, default="val")
+    parser.add_argument("--worlds", type=int, default=1)
+    parser.add_argument("--seeds", default="0,1,2")
+    parser.add_argument("--variants", default=",".join(VARIANTS))
+    parser.add_argument("--ticks", type=int, default=TICKS)
+    parser.add_argument("--checkpoint", type=int, default=CHECKPOINT)
+    parser.add_argument("--phase-ticks", type=int, default=PHASE_TICKS)
+    parser.add_argument("--new-learn", type=int, default=NEW_LEARN)
+    parser.add_argument("--new-tasks", type=int, default=NEW_TASKS)
+    parser.add_argument("--check-tasks", type=int, default=CHECK_TASKS)
+    parser.add_argument("--continuity", action="store_true")
+    for flag in ("--commit", "--dirty", "--image"):
+        parser.add_argument(flag, default=UNKNOWN)
+    parser.add_argument("--out", required=True, help="output JSON report")
+    args = parser.parse_args(argv)
+    try:
+        seeds = [int(part) for part in args.seeds.split(",") if part.strip()]
+        variants = [part.strip() for part in args.variants.split(",") if part.strip()]
+        report = evaluate(args.split, args.worlds, seeds, variants, args.ticks,
+                          args.checkpoint, args.phase_ticks, args.new_learn,
+                          args.new_tasks, args.check_tasks, args.commit, args.dirty,
+                          args.image)
+        if args.continuity:
+            variant = "context" if "context" in variants else variants[0]
+            report["continuity"] = continuity(
+                args.split, 0, seeds[0] if seeds else 0, variant, args.ticks,
+                args.checkpoint, args.phase_ticks, args.new_learn, args.new_tasks,
+                args.check_tasks)
+    except ValueError as error:
+        print(f"lab.long_life: {error}", file=sys.stderr)
+        return 2
+    output = Path(args.out)
+    output.parent.mkdir(parents=True, exist_ok=True)
+    output.write_text(json.dumps(report, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
