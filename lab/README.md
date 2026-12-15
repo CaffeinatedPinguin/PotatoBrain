@@ -347,6 +347,23 @@ Unknown versions are refused; measurements, real-E3a run commands and limits are
 [screening-obs003.md](../docs/experiments/screening-obs003.md). `python -m lab.trace_adapters
 --e3a-out FILE` writes a real E3a trace through `GridTrace`.
 
+## Observation analyst (OBS-005)
+
+`lab.obs_analyst` is a stdlib-only, non-AI analyst over schema v1 traces. `extract_evidence`
+reads resident events only, ignores all evaluator records (including evaluator `unavailable`),
+and lists missing-data markers/gaps as `unavailable`. `detect_changes` compares fixed windows
+against a baseline over four signals (`environment`, `action_distribution`,
+`prediction_quality`, `skill_success`) with effect `>= 0.2` and persistence;
+`count_window_control` is the simple count/window control over the same evidence with the same
+threshold and persistence. Alerts carry evidence seqs, seq/tick ranges, alternative explanations,
+confidence, uncertainty and limitations; they do not infer intention. `synthetic_trace` builds
+controlled synthetic scenarios (variable onset/magnitude/noise/rare/missing) and `pilot_report`
+(or `python -m lab.obs_analyst [--trace path] [--out file]`) reports false alarms, misses, delay,
+uncertainty, CPU/RSS and real `val` fixture evidence. The 2026-12-15 pilot manifest reports on 16
+synthetic scenarios: effect detector 0 false alarms/0 misses, count/window control 0 false
+alarms/1 miss, and real fixtures evidence-only/unavailable (too few samples). See
+[screening-obs005.md](../docs/experiments/screening-obs005.md).
+
 ## Manifest
 
 The output JSON has exactly these fields: `commit`, `dirty`, `image`, `experiment`, `python`,
