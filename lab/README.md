@@ -255,6 +255,23 @@ Oracle actions count as experienced steps but not observations. Controls: scratc
 of the same count and lengths, true-rules oracle (evaluation only); `test` is refused. See
 `docs/experiments/screening-u1-fragments.md` and `lab/skill_fragments.py --help`.
 
+## Skill discovery options (SK1)
+
+`lab.skill_options` runs a 16-bit, 12-operation world with three seeded four-flip chains A, B, C
+(A enables B, B enables C; C unused). A resident learns operation rules from practice observations,
+executes depth-4 A and B training tasks, and clusters its own successful trajectories into options
+with learned initiation literals (constant across observed starts) and effect literals (consistent
+changed bits). A macro is one BFS transition only when its initiation set matches, jumping to its
+effect state; held-out depth-8 A-then-B tasks are balanced between training context and an unseen
+context bit. Fair controls share the learned model, observations, tasks and budget: `scratch`
+(primitives), `random` fragments of the same count/lengths, `u1` (existing
+`skill_fragments.discover`, lengths 2/3, min support 2) and `ungated` (U1 with lengths 4, no
+initiation/effect gate); `given` is a separate privileged ceiling (true rules and two true options
+supplied, 0 learned experiences). Test is frozen; practice and discovery experiences, replays,
+updates, experience memory, option memory, nodes and CPU are reported separately, with
+per-world/seed rows and `test` refused. See `docs/experiments/screening-skill-discovery.md` and
+`lab/skill_options.py --help`.
+
 ## Context and evidence screening (W1/W2/W12)
 
 ## E5a material information (step 1)

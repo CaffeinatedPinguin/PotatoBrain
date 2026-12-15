@@ -85,6 +85,8 @@
 | [results/skill/p1c-thinking-val-manifest.txt](results/skill/p1c-thinking-val-manifest.txt) | p1c thinking `val` reuse vs restart: commit, image, commands, seeds (no archive) |
 | [experiments/screening-u1-fragments.md](experiments/screening-u1-fragments.md) | P3/U1 screening: plan fragments from own successful practice plans used as search steps, planned vs experienced counters and separate memory (not citable) |
 | [results/skill/u1-fragments-val-manifest.txt](results/skill/u1-fragments-val-manifest.txt) | P3/U1 fragments `val` run: commit, image, command, seeds (no archive) |
+| [experiments/screening-skill-discovery.md](experiments/screening-skill-discovery.md) | SK1 skill discovery screening: options learned from own trajectories, initiation/effect, composition, ungated length-4 control and unseen context (not citable) |
+| [results/skill/skill-discovery-val-manifest.txt](results/skill/skill-discovery-val-manifest.txt) | SK1 skill discovery `val` run: commit, image, command, seeds, controls, counters (no archive) |
 | [experiments/screening-n1-optimum.md](experiments/screening-n1-optimum.md) | N1 optimum: exact need-choice ceiling, order/model decomposition (not citable) |
 | [results/skill/n1-optimum-val-manifest.txt](results/skill/n1-optimum-val-manifest.txt) | N1 optimum `val` run: commit, image, command, seeds (no archive) |
 | [experiments/screening-successor-features.md](experiments/screening-successor-features.md) | Successor-feature pilot and SF2 screening on N1 needs: transfer weights, changed dynamics/structure, controls and cost (not citable) |
