@@ -88,10 +88,14 @@
 | [results/skill/u1-fragments-val-manifest.txt](results/skill/u1-fragments-val-manifest.txt) | P3/U1 fragments `val` run: commit, image, command, seeds (no archive) |
 | [experiments/screening-n1-optimum.md](experiments/screening-n1-optimum.md) | N1 optimum: exact need-choice ceiling, order/model decomposition (not citable) |
 | [results/skill/n1-optimum-val-manifest.txt](results/skill/n1-optimum-val-manifest.txt) | N1 optimum `val` run: commit, image, command, seeds (no archive) |
+| [experiments/screening-successor-features.md](experiments/screening-successor-features.md) | Successor-feature pilot on N1 needs: transfer weights, changed dynamics, controls and cost (not citable) |
+| [results/skill/sf-val-manifest.txt](results/skill/sf-val-manifest.txt) | Successor-feature pilot `val` run 2026-12-15: image, command, rollout seeds, weights, Q baseline (no archive) |
 | [results/lab-007-grid-controls.md](results/lab-007-grid-controls.md) | grid environments, controls, EXP-004 and EXP-005 |
 | [experiments/e4-environment.md](experiments/e4-environment.md) | E4 environment and `val` controls (not citable) |
 | [experiments/screening-lab008.md](experiments/screening-lab008.md) | LAB-008 protocol screening on val: E4 adaptation, new skill, W3 retention (not citable) |
 | [results/lab-008/protocols-val-manifest.txt](results/lab-008/protocols-val-manifest.txt) | LAB-008 protocol val run: commands, seeds, results (no archive) |
+| [experiments/screening-consolidation.md](experiments/screening-consolidation.md) | p23 selective consolidation pilot on val: equal-budget replay strategies, controls and results (not citable) |
+| [results/skill/consolidation-val-manifest.txt](results/skill/consolidation-val-manifest.txt) | p23 selective consolidation val run: command, fixed settings, results summary (no archive) |
 | [results/lab-005-rl-pilot.md](results/lab-005-rl-pilot.md) | RL training cost pilot |
 | [results/lab-005-rl-exp002.md](results/lab-005-rl-exp002.md) | EXP-002: RL from random weights on E1 |
 | [results/lab-005-e2b-pilot.md](results/lab-005-e2b-pilot.md) | E2b pilot: many decisions against one delayed decision |
@@ -105,3 +109,5 @@
 | [results/e5a2-val-manifest.txt](results/e5a2-val-manifest.txt) | E5a2 `val` run: commit, image, command, seeds, variants, lives check (no archive) |
 | [research/observatory-methods.md](research/observatory-methods.md) | OBS-004: behavior discovery methods, synthetic/real trace protocol and OBS-005 decision |
 | [research/ai-scientist-methods.md](research/ai-scientist-methods.md) | AI-scientist methods review, analyst baseline, offline benchmark and read-only OBS-007 protocol (#85) |
+| [experiments/screening-obs005.md](experiments/screening-obs005.md) | OBS-005 screening: simple non-AI behavior-change analyst and alerts (not citable) |
+| [results/obs005-manifest.txt](results/obs005-manifest.txt) | OBS-005 pilot `val`/synthetic run: results, commit, image, command, seeds (no archive) |

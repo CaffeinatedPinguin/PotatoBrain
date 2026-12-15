@@ -1,0 +1,432 @@
+"""Successor-feature pilot on the N1 needs world (val only, not citable).
+
+Learned consequence prediction (feature model from practice observations) and valuation
+(non-negative weights over observable need features: both alive, need 0 alive, need 1
+alive) are separate. Successor features are solved once from the learned model for a few
+base policies; new weights are valued by recombination/GPI without new experiences or a
+new successor solve. Controls: current skill_needs strategies, value-from-scratch DP per
+weight, marked true-rule ceiling (N1 constrained optimum for alive). ``test`` is refused.
+"""
+from __future__ import annotations
+import argparse, json, random, sys, time
+from pathlib import Path
+from statistics import median
+from lab.env import SPLITS
+from lab.skill import BITS, OPS, Item, World, world
+from lab.skill_model import FeatureModelAgent
+from lab.skill_needs import MAX_LEVEL, PRACTICE, TICKS, PlanCache, needs_task, select_need
+from lab.skill_tasks import practice
+
+GAMMA, FEATURES, PILOT_MAX_LEVEL = 0.95, 3, 3
+TD_EPISODES, TD_ALPHA, TD_EPS, TD_GAMMA = 30, 0.2, 0.1, 0.95
+WEIGHTS = (("alive", (1.0, 0.0, 0.0)), ("need0", (0.0, 1.0, 0.0)),
+           ("need1", (0.0, 0.0, 1.0)), ("mix", (0.5, 1.0, 2.0)),
+           ("even", (0.0, 1.0, 1.0)))
+SANITY_WEIGHTS = ("alive", "need0", "need1")
+TRANSFER_WEIGHTS = ("mix", "even")
+BASES = ("need0", "need1", "greedy", "plan")
+CURRENT = ("fixed", "greedy", "plan", "random")
+STRATEGIES = CURRENT + ("value_scratch", "sf_plan", "sf_greedy", "sf_gpi", "oracle")
+SHIFTED = ("sf_stale", "sf_tables_stale")
+METRICS = ("score", "alive", "experiences", "total_interactions", "replays", "updates",
+           "shared_updates", "memory_cells", "solve_cpu_us", "act_cpu_us", "shared_cpu_us")
+
+
+
+def _check(split: str, index: int = 0) -> None:
+    if split not in SPLITS:
+        raise ValueError(f"unknown split {split!r}")
+    if split == "test":
+        raise ValueError("the test split is refused; only val is screened")
+    if not isinstance(index, int) or index < 0:
+        raise ValueError("world index must be a non-negative integer")
+
+
+def _code(item: Item) -> int:
+    return sum(bit << position for position, bit in enumerate(item))
+
+def _item(code: int) -> Item:
+    return tuple((code >> bit) & 1 for bit in range(BITS))
+
+
+def model_transitions(predict, task):
+    """Item transitions of the two need choices under ``predict`` and their plan cache."""
+    cache, rows = PlanCache(predict, task.bits), []
+    for code in range(1 << BITS):
+        item, row = _item(code), []
+        for need in range(2):
+            path = cache.path(item, need)
+            nxt = predict(item, path[0] if path else 0)
+            row.append(code if nxt is None else _code(nxt))
+        rows.append(tuple(row))
+    return rows, cache
+
+
+def state_tables(item_next, task, max_level=MAX_LEVEL):
+    """Constrained need-transition table and observable feature vectors per state."""
+    count, level2 = max_level + 1, (max_level + 1) ** 2
+    total = (1 << BITS) * level2
+    nexts, features = [None] * total, [None] * total
+    first, second = task.bits
+    for code in range(1 << BITS):
+        for l0 in range(count):
+            d0 = max(l0 - 1, 0)
+            for l1 in range(count):
+                d1, state = max(l1 - 1, 0), code * level2 + l0 * count + l1
+                features[state] = (int(d0 > 0 and d1 > 0), int(d0 > 0), int(d1 > 0))
+                row = []
+                for ncode in item_next[code]:
+                    n0 = max_level if ((code >> first) & 1) == 0 and ((ncode >> first) & 1) else d0
+                    n1 = max_level if ((code >> second) & 1) == 0 and ((ncode >> second) & 1) else d1
+                    row.append(ncode * level2 + n0 * count + n1)
+                nexts[state] = tuple(row)
+    return nexts, features
+
+
+def base_actions(nexts, cache, max_level=MAX_LEVEL):
+    """State -> need choices of the four stationary base policies."""
+    count, level2 = max_level + 1, (max_level + 1) ** 2
+    lengths = [[None if (p := cache.path(_item(code), i)) is None else len(p) for i in range(2)]
+               for code in range(1 << BITS)]
+    actions = {name: bytearray(len(nexts)) for name in BASES}
+    for code in range(1 << BITS):
+        for l0 in range(count):
+            for l1 in range(count):
+                pair = [max(l0 - 1, 0), max(l1 - 1, 0)]
+                state = code * level2 + l0 * count + l1
+                actions["need0"][state], actions["need1"][state] = 0, 1
+                actions["greedy"][state] = select_need("greedy", pair, lengths[code], None, 0)
+                actions["plan"][state] = select_need("plan", pair, lengths[code], None, 0)
+    return actions
+
+
+def _successor_table(nxt, features, dim=FEATURES, gamma=GAMMA):
+    """Exact psi(s) = phi(s) + gamma psi(nxt(s)) on a functional graph."""
+    psi = [None] * len(nxt)
+    for start in range(len(nxt)):
+        if psi[start] is not None:
+            continue
+        path, pos, s = [], {}, start
+        while psi[s] is None and s not in pos:
+            pos[s] = len(path)
+            path.append(s)
+            s = nxt[s]
+        if psi[s] is None:  # new cycle
+            cycle, size = path[pos[s]:], len(path) - pos[s]
+            total, factor = [float(v) for v in features[cycle[0]]], gamma
+            for node in cycle[1:]:
+                for d in range(dim):
+                    total[d] += factor * features[node][d]
+                factor *= gamma
+            psi[cycle[0]] = [v / (1.0 - gamma ** size) for v in total]
+            for i in range(size - 1, 0, -1):
+                node, nxt_node = cycle[i], cycle[(i + 1) % size]
+                psi[node] = [features[node][d] + gamma * psi[nxt_node][d] for d in range(dim)]
+            prefix = path[:pos[s]]
+        else:
+            prefix = path
+        for node in reversed(prefix):
+            other = psi[nxt[node]]
+            psi[node] = [features[node][d] + gamma * other[d] for d in range(dim)]
+    return psi
+
+
+def successors(nexts, actions, features, bases=BASES):
+    """Solve weight-independent SF tables of the base policies, timing each base."""
+    result, times = {}, {}
+    for name in bases:
+        nxt = [nexts[s][actions[name][s]] for s in range(len(nexts))]
+        started = time.process_time()
+        result[name] = _successor_table(nxt, features)
+        times[name] = time.process_time() - started
+    return result, times
+
+
+def gpi_policy(nexts, table, bases, weights):
+    """GPI need choice per state from SF tables and one new weight vector."""
+    w0, w1, w2 = weights
+    action, tables = bytearray(len(nexts)), [table[name] for name in bases]
+    for state, (n0, n1) in enumerate(nexts):
+        best, choice = None, 0
+        for psi in tables:
+            for need, nxt in ((0, n0), (1, n1)):
+                value = psi[nxt]
+                score = value[0] * w0 + value[1] * w1 + value[2] * w2
+                if best is None or score > best:
+                    best, choice = score, need
+        action[state] = choice
+    return action
+
+
+def value_layers(nexts, features, weights, ticks=TICKS):
+    """Finite-horizon scalar DP from scratch for one weight; one action layer per tick."""
+    w0, w1, w2 = weights
+    reward = [f[0] * w0 + f[1] * w1 + f[2] * w2 for f in features]
+    old, layers = [0.0] * len(nexts), []
+    for _ in range(ticks):
+        new, act = [0.0] * len(nexts), bytearray(len(nexts))
+        for state, (a, b) in enumerate(nexts):
+            v0, v1 = old[a], old[b]
+            best, choice = (v1, 1) if v1 > v0 else (v0, 0)
+            new[state], act[state] = reward[state] + best, choice
+        old = new
+        layers.append(act)
+    return layers
+
+
+def q_learning(env, task, cache, weights, training_seed, ticks=TICKS,
+               max_level=MAX_LEVEL, episodes=TD_EPISODES):
+    """Tabular Q-learning from scratch per weight on real task interactions."""
+    count, level2 = max_level + 1, (max_level + 1) ** 2
+    states, total = (1 << BITS) * level2, sum(weights)
+    w0, w1, w2, q = weights[0], weights[1], weights[2], [[0.0] * states, [0.0] * states]
+    rng, updates = random.Random(training_seed), 0
+    for _ in range(episodes):
+        item, code, levels = task.start, _code(task.start), [max_level, max_level]
+        for step in range(ticks):
+            state = code * level2 + levels[0] * count + levels[1]
+            levels[0], levels[1] = max(levels[0] - 1, 0), max(levels[1] - 1, 0)
+            d0, d1 = levels
+            reward = (w0 * int(d0 > 0 and d1 > 0) + w1 * int(d0 > 0)
+                      + w2 * int(d1 > 0)) / total
+            if rng.random() < TD_EPS:
+                target = rng.randrange(2)
+            else:
+                target = 1 if q[1][state] > q[0][state] else 0
+            path = cache.path(item, target)
+            new_item = env.apply(item, path[0] if path else 0)
+            ncode = _code(new_item)
+            for i, bit in enumerate(task.bits):
+                if ((code >> bit) & 1) == 0 and ((ncode >> bit) & 1) == 1:
+                    levels[i] = max_level
+            next_state = ncode * level2 + levels[0] * count + levels[1]
+            future = 0.0 if step == ticks - 1 else max(q[0][next_state], q[1][next_state])
+            q[target][state] += TD_ALPHA * (reward + TD_GAMMA * future - q[target][state])
+            updates, item, code = updates + 1, new_item, ncode
+    policy = bytearray(1 if q[1][s] > q[0][s] else 0 for s in range(states))
+    return policy, updates
+
+
+def rollout(env, task, cache, weights=(1.0, 0.0, 0.0), strategy=None, action_map=None,
+            layers=None, seed=0, ticks=TICKS, max_level=MAX_LEVEL):
+    """Execute a need policy in the real world; returns weighted score and alive share."""
+    count, level2 = max_level + 1, (max_level + 1) ** 2
+    item, code = task.start, _code(task.start)
+    levels, rng, turn = [max_level, max_level], random.Random(seed), 0
+    sums = [0, 0, 0]
+    for remaining in range(ticks, 0, -1):
+        state = code * level2 + levels[0] * count + levels[1]
+        levels[0], levels[1] = max(levels[0] - 1, 0), max(levels[1] - 1, 0)
+        d0, d1 = levels
+        sums[0] += int(d0 > 0 and d1 > 0)
+        sums[1], sums[2] = sums[1] + int(d0 > 0), sums[2] + int(d1 > 0)
+        if action_map is not None:
+            target = action_map[state]
+        elif layers is not None:
+            target = layers[remaining - 1][state]
+        else:
+            lengths = [None if (p := cache.path(item, i)) is None else len(p) for i in range(2)]
+            target = select_need(strategy, [d0, d1], lengths, rng, turn)
+        path = cache.path(item, target)
+        if path:
+            op = path[0]
+        else:
+            op = rng.randrange(OPS) if strategy is not None else 0
+        new_item = env.apply(item, op)
+        ncode, refilled = _code(new_item), [False, False]
+        for i, bit in enumerate(task.bits):
+            if ((code >> bit) & 1) == 0 and ((ncode >> bit) & 1) == 1:
+                levels[i], refilled[i] = max_level, True
+        if refilled[target]:
+            turn = 1 - turn
+        item, code = new_item, ncode
+    w0, w1, w2 = weights
+    total = (w0 * sums[0] + w1 * sums[1] + w2 * sums[2]) / (ticks * sum(weights))
+    return {"score": total, "alive": sums[0] / ticks}
+
+
+def _metrics(name, states, ticks, phase_exp, prior_exp, times, bases, stale=None):
+    """Separate experience, update, memory and CPU fields for one arm."""
+    total = prior_exp + phase_exp
+    if name.startswith("sf_"):
+        exp = total if stale == "tables" else (prior_exp if stale == "model" else phase_exp)
+        interactions = prior_exp if stale == "model" else total
+        return {"experiences": exp, "total_interactions": interactions,
+                "updates": states, "shared_updates": len(bases) * states * FEATURES,
+                "memory_cells": len(bases) * states * FEATURES + states,
+                "shared_cpu_us": sum(times[b] for b in bases) * 1e6}
+    if name == "value_scratch":
+        steps = TD_EPISODES * ticks
+        return {"experiences": phase_exp + steps,
+                "total_interactions": prior_exp + phase_exp + steps,
+                "updates": steps, "shared_updates": 0, "memory_cells": 2 * states,
+                "shared_cpu_us": 0.0}
+    if name == "oracle":
+        return {"experiences": 0, "total_interactions": 0, "updates": ticks * states,
+                "shared_updates": 0, "memory_cells": ticks * states, "shared_cpu_us": 0.0}
+    return {"experiences": phase_exp, "total_interactions": total, "updates": 0,
+            "shared_updates": 0, "memory_cells": 0, "shared_cpu_us": 0.0}
+
+
+def evaluate(split, worlds, rollout_seeds=(0, 1, 2), practice_pairs=PRACTICE, ticks=TICKS,
+             max_level=PILOT_MAX_LEVEL):
+    """Evaluate SF transfer, changed dynamics (operation permutation) and controls."""
+    _check(split)
+    if worlds < 1 or ticks < 1 or practice_pairs < 0 or max_level < 1:
+        raise ValueError("need positive worlds/ticks/level and non-negative practice")
+    rollout_seeds = tuple(rollout_seeds)
+    if not rollout_seeds or any(not isinstance(seed, int) for seed in rollout_seeds):
+        raise ValueError("rollout_seeds must be a non-empty list of integers")
+    for _, weights in WEIGHTS:
+        if len(weights) != FEATURES or any(v < 0 for v in weights) or sum(weights) <= 0:
+            raise ValueError("weights must be non-negative with a positive sum")
+    started, rows, model_cpu = time.process_time(), [], 0.0
+    for index in range(worlds):
+        env_a, task = world(split, index), needs_task(split, index)
+        env_b = World(tuple(reversed(env_a.rules)))
+        stream = practice(split, index, practice_pairs)
+        t0, models = time.process_time(), []
+        for env in (env_a, env_b):
+            model = FeatureModelAgent(0)
+            for item, op in stream:
+                model.observe(item, op, env.apply(item, op))
+            models.append(model.prepare() or model)
+        model_cpu += time.process_time() - t0
+        stale = None
+        for dynamics, env, model, prior_exp, shifted in (
+                ("standard", env_a, models[0], 0, False),
+                ("shifted", env_b, models[1], practice_pairs, True)):
+            item_next, cache = model_transitions(model.predict, task)
+            nexts, features = state_tables(item_next, task, max_level)
+            table, psi_times = successors(nexts, base_actions(nexts, cache, max_level), features)
+            true_next, true_cache = model_transitions(env.apply, task)
+            true_nexts, _ = state_tables(true_next, task, max_level)
+            if not shifted:
+                stale = (nexts, table, cache, psi_times)
+            for weight_index, (weight_name, weights) in enumerate(WEIGHTS):
+                plans = {n: {"strategy": n, "cache": cache} for n in CURRENT}
+                solve = {}
+                for name, bases in (("sf_plan", ("plan",)), ("sf_greedy", ("greedy",)),
+                                    ("sf_gpi", BASES)):
+                    t0 = time.process_time()
+                    amap = gpi_policy(nexts, table, bases, weights)
+                    solve[name] = time.process_time() - t0
+                    plans[name] = {"action_map": amap, "cache": cache, "bases": bases}
+                t0 = time.process_time()
+                oracle_layers = value_layers(true_nexts, features, weights, ticks)
+                solve["oracle"] = time.process_time() - t0
+                plans["oracle"] = {"layers": oracle_layers, "cache": true_cache,
+                                   "privileged": True}
+                t0 = time.process_time()
+                training_seed = index * 1009 + weight_index * 17 + (5000 if shifted else 0)
+                q_policy, _ = q_learning(env, task, cache, weights, training_seed, ticks,
+                                         max_level)
+                solve["value_scratch"] = time.process_time() - t0
+                plans["value_scratch"] = {"action_map": q_policy, "cache": cache}
+                if shifted and stale is not None:
+                    s_nexts, s_table, s_cache, s_times = stale
+                    t0 = time.process_time()
+                    amap = gpi_policy(s_nexts, s_table, BASES, weights)
+                    solve["sf_stale"] = time.process_time() - t0
+                    plans["sf_stale"] = {"action_map": amap, "cache": s_cache, "bases": BASES,
+                                         "psi_times": s_times, "stale": "model"}
+                    t0 = time.process_time()
+                    amap = gpi_policy(nexts, s_table, BASES, weights)
+                    solve["sf_tables_stale"] = time.process_time() - t0
+                    plans["sf_tables_stale"] = {"action_map": amap, "cache": cache,
+                                                "bases": BASES, "psi_times": s_times,
+                                                "stale": "tables"}
+                for seed in rollout_seeds:
+                    for name, spec in plans.items():
+                        t0 = time.process_time()
+                        out = rollout(env, task, spec["cache"], weights,
+                                      strategy=spec.get("strategy"),
+                                      action_map=spec.get("action_map"),
+                                      layers=spec.get("layers"), seed=seed,
+                                      ticks=ticks, max_level=max_level)
+                        rows.append({
+                            "world": index, "rollout_seed": seed, "dynamics": dynamics,
+                            "weight": weight_name, "strategy": name, **out,
+                            "privileged": bool(spec.get("privileged")), "replays": 0,
+                            "solve_cpu_us": solve.get(name, 0.0) * 1e6,
+                            "act_cpu_us": (time.process_time() - t0) * 1e6,
+                            **_metrics(name, len(nexts), ticks, practice_pairs, prior_exp,
+                                       spec.get("psi_times", psi_times),
+                                       spec.get("bases", ()), spec.get("stale"))})
+    summary = summarize(rows, rollout_seeds)
+    calibration = {}
+    for dynamics in ("standard", "shifted"):
+        for weight_name, _ in WEIGHTS:
+            cell = {r["strategy"]: r["score"] for r in summary
+                    if r["dynamics"] == dynamics and r["weight"] == weight_name}
+            if "oracle" not in cell:
+                continue
+            entry = {"oracle": cell["oracle"], "oracle_below_one": cell["oracle"] < 1.0,
+                     "transfer_weight": weight_name in TRANSFER_WEIGHTS,
+                     "sf_gpi": cell.get("sf_gpi"), "plan": cell.get("plan"),
+                     "value_scratch": cell.get("value_scratch"), "random": cell.get("random")}
+            for left, right in (("sf_gpi", "plan"), ("sf_gpi", "value_scratch")):
+                if cell.get(left) is not None and cell.get(right) is not None:
+                    gap = cell[left] - cell[right]
+                    entry[f"{left}_minus_{right}"] = gap
+                    entry[f"inconclusive_{left}_vs_{right}"] = abs(gap) < 0.2
+            calibration[f"{dynamics}/{weight_name}"] = entry
+    return {"split": split, "worlds": worlds, "rollout_seeds": list(rollout_seeds),
+            "practice": practice_pairs, "ticks": ticks, "max_level": max_level,
+            "gamma": GAMMA, "weights": {n: list(w) for n, w in WEIGHTS},
+            "transfer_weights": list(TRANSFER_WEIGHTS),
+            "sanity_weights": list(SANITY_WEIGHTS), "bases": list(BASES),
+            "strategies": list(STRATEGIES), "replays": 0,
+            "model_experiences": practice_pairs, "model_cpu_us": model_cpu * 1e6,
+            "cpu_s": time.process_time() - started, "results": rows,
+            "summary": summary, "calibration": calibration}
+
+
+def summarize(rows, rollout_seeds):
+    """Per-rollout-seed mean over worlds, then the median over seeds."""
+    groups = {}
+    for row in rows:
+        groups.setdefault((row["dynamics"], row["weight"], row["strategy"]), []).append(row)
+    summary = []
+    for dynamics in ("standard", "shifted"):
+        for weight_name, _ in WEIGHTS:
+            for name in [n for n in STRATEGIES + SHIFTED
+                         if (dynamics, weight_name, n) in groups]:
+                data = groups[(dynamics, weight_name, name)]
+                per_seed = [{key: sum(r[key] for r in runs) / len(runs) for key in METRICS}
+                            for seed in rollout_seeds
+                            if (runs := [r for r in data if r["rollout_seed"] == seed])]
+                entry = {"dynamics": dynamics, "weight": weight_name, "strategy": name,
+                         "runs": len(data), "privileged": name == "oracle"}
+                entry.update({key: median([p[key] for p in per_seed]) for key in METRICS})
+                summary.append(entry)
+    return summary
+
+
+def main(argv=None) -> int:
+    parser = argparse.ArgumentParser(prog="python -m lab.skill_sf", description=__doc__)
+    parser.add_argument("--split", choices=SPLITS, default="val")
+    parser.add_argument("--worlds", type=int, default=10)
+    parser.add_argument("--rollout-seeds", "--seeds", dest="rollout_seeds", default="0,1,2")
+    parser.add_argument("--practice", type=int, default=PRACTICE)
+    parser.add_argument("--ticks", type=int, default=TICKS)
+    parser.add_argument("--max-level", type=int, default=PILOT_MAX_LEVEL)
+    parser.add_argument("--out", required=True)
+    try:
+        args = parser.parse_args(argv)
+    except SystemExit as exit_code:
+        return int(exit_code.code)
+    try:
+        seeds = [int(part) for part in args.rollout_seeds.split(",") if part.strip()]
+        report = evaluate(args.split, args.worlds, seeds, args.practice, args.ticks, args.max_level)
+    except ValueError as error:
+        print(f"lab.skill_sf: {error}", file=sys.stderr)
+        return 2
+    output = Path(args.out)
+    output.parent.mkdir(parents=True, exist_ok=True)
+    output.write_text(json.dumps(report, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
