@@ -504,6 +504,26 @@ per-signal false-alarm counts and missed signals. `write_i0_long_trace` and
 without evaluator truth; `test` splits are refused. Results and per-seed rows are in
 [screening-obs005.md](../docs/experiments/screening-obs005.md) and
 [obs005-long-manifest.txt](../docs/results/obs005-long-manifest.txt).
+
+The detector-comparison follow-up adds `gtest_control` (two-sample homogeneity G/log-likelihood
+ratio, default threshold 16), `cusum_detect` (two-sided standardized tabular CUSUM, Page 1954,
+default threshold 4.0), `aggregate_alerts` (same-signal alerts within a fixed 20-tick gap merge
+into one event), `rate_per_1000` (approximate Wilson helper) and `bootstrap_rate_per_1000`
+(run-level bootstrap over unique trajectories), `write_i0_change_free_trace` (fixed-rule I0
+`train`/`val` trace; refuses `test`) and `--detectors` / `detector_report`: 12 distinct
+change-free `train` runs select one threshold per method (target 2 aggregated events/1000 ticks),
+12 `val` change-free rows (10 unique trajectories; duplicates marked `duplicate_of`) report
+false-alarm rates per signal and method, and three changed `val` runs report misses/delay; every
+run is analyzed independently and CPU covers `extract_evidence + detector` like `_long_analysis`.
+The online baselines missed the changed traces; PELT is deferred as offline penalized
+segmentation with a different target/penalty and proposed as the next test if wider
+CUSUM/stable-baseline work fails. After merging #139, `effect`, `count`, `gtest` and `cusum`
+all analyse each `(run, world, resident)` separately (per-run rows/summary, run-scoped alert
+aggregation) with one G-test and one CUSUM implementation; the `val` rerun and discrepancies
+with the old manifests are recorded in
+[obs-merge-manifest.txt](../docs/results/obs-merge-manifest.txt). Results and manifest:
+[screening-obs005.md](../docs/experiments/screening-obs005.md),
+[obs005-detectors-manifest.txt](../docs/results/obs005-detectors-manifest.txt).
 ## Observation export (#89)
 
 `lab.obs_export` writes a deterministic read-only package for human or external-AI analysis:
