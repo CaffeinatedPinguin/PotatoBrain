@@ -323,7 +323,11 @@ belief has not been supported for more than `stale_age = 64` ticks), and the old
 replaced only at confidence zero. The default run uses one model seed (0) because observe/predict are
 deterministic; rows report `experiences`, updates, context replays, false decays, 0-based detection lag
 (checked at B start and after each B experience), retention/adoption/prediction, window resets, CPU and
-memory; `test` is refused. See [screening-belief-currency.md](../docs/experiments/screening-belief-currency.md).
+memory; `test` is refused. `--suite currency2` adds the p20b ablations (`belief_both`, `belief_conf`,
+`belief_age`, `belief_none`) and scenarios `steady_hard`, `rare`, `rare_noisy` and `return` (A -> B ->
+A), reporting unseen-item probes and return lag versus a fresh same-kind scratch reference; see the
+same document and the `belief-currency2` manifest. See
+[screening-belief-currency.md](../docs/experiments/screening-belief-currency.md).
 
 ## Few-shot pilot (fs1)
 
