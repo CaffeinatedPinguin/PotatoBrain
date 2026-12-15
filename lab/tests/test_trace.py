@@ -1,8 +1,9 @@
 """Tests for the versioned observation trace contract, fixtures and lab adapters."""
 from __future__ import annotations
-import io, json, time, unittest
+import io, json, tempfile, time, unittest
 from pathlib import Path
-from lab import grid, grid_agents, grid_eval, skill_i0, trace, trace_adapters
+from lab import (e5a, e5a_agents, e5a_eval, grid, grid_agents, grid_eval, skill_i0,
+                 trace, trace_adapters)
 from lab.e3a import E3a, view
 from lab.skill import world
 from lab.skill_context import ContextAgent
@@ -286,6 +287,43 @@ class AdapterTest(unittest.TestCase):
                 print("manifest", json.dumps(manifest, sort_keys=True))
             else:
                 self.assertTrue(any(r["data"].get("forced") for r in actions))
+    def test_e5a_adapter_parity_real_events_and_test_refusal(self):
+        off = e5a_eval.evaluate(e5a.E5a(5), e5a_agents.RandomAgent(0), "val", 2)
+        buffer = io.StringIO()
+        writer = trace.TraceWriter(buffer, "e5a-demo", "e5a:5:val", "random-0",
+                                   clock=None, model="random-v1")
+        tracer = trace_adapters.E5aTrace(writer)
+        environment = tracer.wrap_environment(e5a.E5a(5))
+        agent = tracer.wrap_agent(e5a_agents.RandomAgent(0))
+        on = e5a_eval.evaluate(environment, agent, "val", 2)
+        self.assertEqual((off.trace_sha256, off.success, off.ticks),
+                         (on.trace_sha256, on.success, on.ticks))
+        records = trace.read_jsonl(buffer.getvalue().splitlines())
+        self.assertEqual(trace.validate(records), [])
+        self.assertEqual({record["view"] for record in records}, {"resident"})
+        types = [record["type"] for record in records]
+        self.assertEqual(types.count("observed"), types.count("action"))
+        self.assertEqual(types.count("action"), types.count("outcome"))
+        self.assertTrue(any(record["data"].get("forced") for record in records
+                            if record["type"] == "action"))
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "e5a.jsonl"
+            written = trace_adapters.write_e5a_trace(
+                path, size=5, split="val", episodes=2, agent="random", seed=0)
+            self.assertEqual(written.trace_sha256, off.trace_sha256)
+            written_records = trace.load_jsonl(path)
+            self.assertEqual(trace.validate(written_records), [])
+            for split in ("test",):
+                for call in (
+                        lambda: trace_adapters.write_e5a_trace(
+                            Path(folder) / "bad.jsonl", split=split),
+                        lambda: trace_adapters.write_i0_long_trace(
+                            Path(folder) / "bad-i0.jsonl", split=split)):
+                    with self.assertRaises(ValueError):
+                        call()
+                self.assertFalse((Path(folder) / "bad-i0.jsonl").exists())
+                self.assertFalse((Path(folder) / "bad.jsonl").exists())
+
     def test_e3_bump_invalidates_plan_before_consumption(self):
         def obs(codes, query=0, last=2, bumped=0):
             values = [0] * grid.VIEW_SIZE

@@ -1,0 +1,30 @@
+# Learned-feature SF pilot val manifest (not citable; no experiment registered)
+date: 2026-12-15
+split: val
+commit: local (not published)
+dirty: yes
+image: python:3.13.18-slim
+python: 3.13.18
+worlds: 5 (val worlds 0-4)
+model_seeds: 0,1,2 (vary feature exploration stream, random projection and Q training)
+rollout_seeds: 0,1,2 (rollout seeds only; deterministic arms repeat)
+practice: 96 (shared frozen FeatureModelAgent(0) per world)
+ticks: 120
+max_level: 3 (pre-registered harder level from the existing SF pilot)
+gamma: 0.95
+feature_dim: 3
+feature_budgets: 32,128,512 observed reward-free transitions for learned_features
+raw_observation: 8 item bits + one-hot joint (need0 level, need1 level); no hand-made level indicator given to learned_features
+stream_generator: environment-simulator code (observe_stream) applies the known N1 refill rule and task.bits to produce observed (state,next_state) pairs; task-mechanics knowledge reported as a limit; learn_predictive_features itself consumes only those pairs
+features_provided: both_alive,need0_alive,need1_alive (existing N1 features; marked feature ceiling, weights known)
+features_random: seeded Gaussian projection of raw observation to 3 dimensions
+features_learned: centered linear predictive autoencoder of one-step observed consequences (x'-mean') ~ D W^T (x-mean) (closed-form whitened PCA of centered covariance/cross-covariance); only observed (state,next_state) pairs, no reward/weight/alive feature; encoder+mean parameters reported
+goal_readout: non-provided feature arms fit linear weights to the new goal reward r(s)=provided_features(s).w by least squares with intercept over all 4096 states; this full-state reward readout is marked as provided-knowledge supervision per row (provided_knowledge=full_state_reward_readout, supervision=true, supervision_states=4096, separate readout_cpu_us) and counts no environment experiences; reward_r2 and feature_r2 are centered/intercept R^2
+weights: alive=1,0,0; need0=0,1,0; need1=0,0,1 (sanity/aligned); mix=0.5,1,2; even=0,1,1 (held-out transfer)
+arms: provided,random_features,learned_features,table_value,needs_plan,needs_fixed,oracle
+controls: needs_plan/needs_fixed = current skill_needs plan/fixed strategies (skill_i0 needs phase uses fixed); table_value = tabular Q-learning from scratch per weight (lab.skill_sf.q_learning, TD_EPISODES=30, alpha=0.2, epsilon=0.1, gamma=0.95, own 30*ticks transitions per weight); oracle = marked privileged true-rule exact constrained DP (evaluation only)
+oracle: true-rule exact constrained DP, marked privileged (N1 optimum for alive)
+cost_fields: practice_experiences, feature_experiences, experiences, total_interactions, replays, updates, shared_updates, memory_cells, feature_params_cells, supervision_states, feature_learn_cpu_us, feature_prepare_cpu_us, readout_cpu_us, solve_cpu_us, shared_cpu_us, act_cpu_us, provided_knowledge, supervision; peak RSS per arm measured in a separate fork child process (arm_peak_rss_kib, includes shared precomputed setup baseline)
+results: recorded in docs/experiments/screening-sf-features.md (from JSON rendered by script in the read-only gate container; raw JSON not archived/committed); centered learned features remain negative/weak: centered feature/reward R^2 0.043-0.300 (none reaches 0.9 within 512 experiences), held-out mix score 0.351 vs provided 0.573 (gap 0.221 > 0.2); negative result is under privileged full-state reward readout; timings not citable (shared container load)
+command: docker run --rm --network none -v "$PWD:/w" -w /w python:3.13.18-slim python -m lab.skill_sf_features --split val --worlds 5 --model-seeds 0,1,2 --rollout-seeds 0,1,2 --practice 96 --ticks 120 --max-level 3 --feature-budgets 32,128,512 --arms provided,random_features,learned_features,table_value,needs_plan,needs_fixed,oracle --out lab/runs/sf-features/val.json
+output: lab/runs/sf-features/val.json (git-ignored, not archived)
