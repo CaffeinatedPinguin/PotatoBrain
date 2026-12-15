@@ -326,6 +326,19 @@ updates, experience memory, option memory, nodes and CPU are reported separately
 per-world/seed rows and `test` refused. See `docs/experiments/screening-skill-discovery.md` and
 `lab/skill_options.py --help`.
 
+`--experiment discovery2` runs the SK2 screening in the same module: it refines the learned
+initiation set with one-literal counterexample executions from a synthetic test-state reset
+(drop a literal only when reversing it still gives the learned effect), observes every test,
+verification and relearn step into the feature model, and marks `refined`/`reverify` as
+`harness_reset` (privileged synthetic reset, excluded from fair-information claims like `given`).
+It evaluates held-out composition and discrimination tasks against fair `options`/`ungated` and
+other controls (real CPU ms per task reported next to nodes), then applies an actual rule change
+(last B rule targets a spare bit) and compares `stale` with `reverify` (one execution per option,
+invalidate and relearn on contradiction); `given` is the marked privileged supplied-conditions
+ceiling and `test` is refused. Results are recorded in the SK2 section of
+`docs/experiments/screening-skill-discovery.md` with manifest
+`docs/results/skill/skill-discovery2-val-manifest.txt`.
+
 ## Context and evidence screening (W1/W2/W12)
 
 ## E5a material information (step 1)
