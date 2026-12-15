@@ -447,6 +447,18 @@ strings and keys, bounds the whole evidence file plus metrics/report/results lis
 [obs-export.md](../docs/experiments/obs-export.md) and
 [obs-export-manifest.txt](../docs/results/obs-export-manifest.txt).
 
+## Long real-trace observation package (p89b)
+
+`lab.obs_package` runs the real I0 `i0_context` `val` stream (default 10 worlds x seeds 0-2,
+A/B/A learning and task phases, 4431 ticks) through the read-only trace adapter and wraps
+`lab.obs_export` with conversation limits (6 files, <= 192 KiB total, bounded evidence with
+explicit truncation), an `index.md` and a per-seed summary. Command:
+`python -m lab.obs_package --split val --worlds 10 --seeds 0,1,2 --out lab/runs/obs-package --summary lab/runs/obs-package-val.json`.
+It refuses `test` before creating output, writes no raw trace to Git, adds zero resident
+experiences/replays/updates and builds twice to check byte-identical determinism. See
+[obs-package.md](../docs/experiments/obs-package.md) and
+[obs-package-manifest.txt](../docs/results/obs-package-manifest.txt).
+
 ## Manifest
 
 The output JSON has exactly these fields: `commit`, `dirty`, `image`, `experiment`, `python`,
