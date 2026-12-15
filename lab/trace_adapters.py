@@ -126,6 +126,111 @@ def wrap_grid(environment, agent, writer):
     trace = GridTrace(writer)
     return trace.wrap_environment(environment), trace.wrap_agent(agent)
 
+class E5aTrace:
+    """Shared writer/tick for wrapping an E5a environment and agent (resident events only)."""
+    def __init__(self, writer): self.writer, self.tick, self.observation_ref = writer, 0, None
+    def wrap_environment(self, environment): return TracedE5aEnvironment(environment, self)
+    def wrap_agent(self, agent): return TracedGridAgent(agent, self)
+
+class TracedE5aEnvironment:
+    def __init__(self, environment, trace): self.environment, self._trace = environment, trace
+    def episode(self, split, index):
+        return TracedE5aEpisode(self.environment.episode(split, index), self._trace)
+    def __getattr__(self, name): return getattr(self.environment, name)
+
+class TracedE5aEpisode:
+    def __init__(self, episode, trace): self.episode, self._trace = episode, trace
+    def begin(self): return TracedE5aSession(self.episode.begin(), self._trace)
+    def __getattr__(self, name): return getattr(self.episode, name)
+
+class TracedE5aSession:
+    """Records the action executed by the E5a session (forced prologue override included)."""
+    def __init__(self, session, trace): self.session, self._trace = session, trace
+    def observation(self): return self.session.observation()
+    @property
+    def forced(self): return self.session.forced
+    def step(self, action):
+        trace, forced = self._trace, self.session.forced
+        executed = (self.session._episode.prologue[self.session._index]
+                    if forced else action)
+        seq = trace.writer.event("action", trace.tick,
+            {"action": int(executed), "proposed": int(action), "forced": bool(forced)},
+            ref=trace.observation_ref)
+        reward, done = self.session.step(action)
+        trace.writer.event("outcome", trace.tick,
+                           {"reward": int(reward), "done": bool(done)}, ref=seq)
+        trace.tick += 1
+        return reward, done
+    def __getattr__(self, name): return getattr(self.session, name)
+
+def write_e5a_trace(path, *, size=9, split="val", index=0, episodes=1,
+                    agent="feature_planner", seed=0):
+    """Run real E5a episodes through E5aTrace and write their resident trace JSONL."""
+    from pathlib import Path
+    from . import e5a, e5a_eval, trace
+    if split not in ("train", "val"):
+        raise ValueError("split must be 'train' or 'val'")
+    if agent not in e5a_eval.AGENT_FACTORIES:
+        raise ValueError(f"unknown E5a agent: {agent!r}")
+    path = Path(path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with path.open("w", encoding="utf-8") as stream:
+        writer = trace.TraceWriter(stream, f"e5a-{agent}-{seed}", f"e5a:{size}:{split}",
+                                   f"{agent}-{seed}", clock=None, model=f"{agent}-v1")
+        tracer = E5aTrace(writer)
+        environment = tracer.wrap_environment(e5a.E5a(size))
+        wrapped = tracer.wrap_agent(e5a_eval.AGENT_FACTORIES[agent](seed))
+        return e5a_eval.evaluate(environment, wrapped, split, episodes)
+
+def write_i0_long_trace(path, *, split="val", index=0, seed=0, learn=32,
+                        task_counts=(120, 120, 160)):
+    """Run one real I0 resident across learn/tasks, rule change B and return A2."""
+    from pathlib import Path
+    from . import skill, skill_context, skill_i0, skill_tasks, skill_transfer, trace
+    if split not in ("train", "val"):
+        raise ValueError("split must be 'train' or 'val'")
+    a_count, b_count, a2_count = task_counts
+    env_a = skill.world(split, index)
+    env_b = skill_transfer.target_world(split, index, skill_i0.CHANGED)
+    streams = skill_context._streams(split, index, learn, 3)
+    all_a = skill_tasks.tasks(split, index, skill_i0.DEPTH, a_count + a2_count, env=env_a)
+    a_tasks, a2_tasks = all_a[:a_count], all_a[a_count:a_count + a2_count]
+    b_tasks = skill_tasks.tasks(split, index, skill_i0.DEPTH, b_count, env=env_b)
+    rev_a, rev_b = skill_i0._reverse(env_a), skill_i0._reverse(env_b)
+    path = Path(path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with path.open("w", encoding="utf-8") as stream:
+        writer = trace.TraceWriter(stream, f"i0-long-{seed}", f"{split}:{index}",
+                                   "i0-context", clock=None, model="i0-context")
+        trace_i0_world(env_a, writer, tick=0)
+        tracer = I0Trace(writer)
+        raw = skill_i0.I0Agent(tracer.wrap_model(skill_context.ContextAgent(seed)),
+                               seed=seed, budget=skill_i0.BUDGET)
+        agent, meter, change_ticks = tracer.wrap_agent(raw), [], []
+        solved = {}
+        def tasks_phase(name, task_list, env, reverse):
+            solved[name] = 0
+            for task in task_list:
+                solved[name] += int(skill_i0._play_task(
+                    agent, env, task, reverse, True, meter)["solved"])
+        skill_i0._observe_stream(agent, env_a, streams[0], meter)
+        tasks_phase("A", a_tasks, env_a, rev_a)
+        change_ticks.append(tracer.tick)
+        trace_i0_world(env_b, writer, tick=tracer.tick)
+        skill_i0._observe_stream(agent, env_b, streams[1], meter)
+        tasks_phase("B", b_tasks, env_b, rev_b)
+        change_ticks.append(tracer.tick)
+        trace_i0_world(env_a, writer, tick=tracer.tick)
+        skill_i0._observe_stream(agent, env_a, streams[2], meter)
+        tasks_phase("A2", a2_tasks, env_a, rev_a)
+    return {"split": split, "world": index, "seed": seed, "ticks": tracer.tick,
+            "change_ticks": change_ticks,
+            "affected_signals": ["prediction_quality", "skill_success"],
+            "artifact_signals": ["environment"],
+            "stats": dict(raw.stats),
+            "task_counts": {"A": len(a_tasks), "B": len(b_tasks), "A2": len(a2_tasks)},
+            "solved": solved, "memory": skill_context.memory(raw.model.model)}
+
 def trace_i0_world(env, writer, tick=0):
     """Evaluator-only snapshot of hidden skill rules (never fed to the resident)."""
     rules = [{"condition": r.condition, "value": r.value, "target": r.target} for r in env.rules]

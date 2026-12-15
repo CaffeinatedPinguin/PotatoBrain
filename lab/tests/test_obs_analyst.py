@@ -1,6 +1,6 @@
 """Tests for the simple non-AI observation analyst (OBS-005)."""
 from __future__ import annotations
-import json, tempfile, unittest
+import io, json, tempfile, unittest
 from pathlib import Path
 from lab import obs_analyst, trace
 
@@ -198,6 +198,232 @@ class AnalystTest(unittest.TestCase):
                      for name, value in pilot["real"].items()},
         }
         print("manifest", json.dumps(summary, sort_keys=True))
+
+    def test_prediction_pairing_repeated_actions_and_gaps(self):
+        buffer = io.StringIO()
+        writer = trace.TraceWriter(buffer, "pair", "val:0", "r", clock=None)
+        item = [1, 0]
+        writer.event("prediction", 0, {"item": item, "op": 0, "prediction": [1]})
+        latest = writer.event("prediction", 0, {"item": item, "op": 0,
+                                                "prediction": [0]})
+        writer.event("outcome", 0, {"item": item, "op": 0, "result": [1]})
+        second = writer.event("prediction", 1, {"item": item, "op": 0,
+                                                "prediction": [0]})
+        writer.event("action", 1, {"item": item, "goal": [1, 1], "action": 0,
+                                   "proposed": 0, "forced": False})
+        writer.event("outcome", 1, {"item": item, "op": 0, "result": [0]})
+        writer.event("prediction", 2, {"item": item, "op": 0, "prediction": [1]})
+        writer.gap(2, "dropped", missing=2, view="resident")
+        writer.event("outcome", 2, {"item": item, "op": 0, "result": [1]})
+        fresh = writer.event("prediction", 3, {"item": item, "op": 0,
+                                               "prediction": [1]})
+        writer.event("outcome", 3, {"item": item, "op": 0, "result": [1]})
+        records = trace.read_jsonl(buffer.getvalue().splitlines())
+        self.assertEqual(trace.validate(records), [(7, 8)])
+        extracted = obs_analyst.extract_evidence(records)
+        scores = extracted["signals"]["prediction_quality"]
+        self.assertEqual([entry["value"] for entry in scores], [0.0, 1.0, 1.0])
+        self.assertEqual([entry["prediction_seq"] for entry in scores],
+                         [latest, second, fresh])
+        self.assertEqual(extracted["pairing"], {
+            "predictions": 5, "matched": 3, "superseded": 1, "gap_cleared": 1,
+            "unmatched_outcomes": 1, "unconsumed": 0})
+        self.assertTrue(any("sequence gap" in item["reason"]
+                            for item in extracted["missing"]))
+        self.assertTrue(any(item["signal"] == "prediction_quality"
+                            for item in extracted["missing"]))
+        review = obs_analyst.evidence_review(records)
+        self.assertEqual(review["pairing"]["matched"], 3)
+        report = obs_analyst.detect_changes(records, window=2, baseline_windows=1,
+                                            persist=1)
+        self.assertTrue(any(entry["status"] == "unavailable"
+                            for entry in report["unavailable"]))
+
+    def test_unavailable_prediction_and_result_block_keys(self):
+        buffer = io.StringIO()
+        writer = trace.TraceWriter(buffer, "block", "val:0", "r", clock=None)
+        item_a, item_b, item_c = [1, 0], [2, 0], [3, 0]
+        writer.event("unavailable", 0, {"item": item_a, "op": 0, "what": "prediction"})
+        writer.event("outcome", 0, {"item": item_a, "op": 0, "result": [1]})
+        writer.event("prediction", 1, {"item": item_b, "op": 0, "prediction": [1]})
+        writer.event("unavailable", 1, {"item": item_b, "op": 0, "what": "result"})
+        writer.event("outcome", 1, {"item": item_b, "op": 0, "result": [1]})
+        writer.event("unavailable", 2, {"item": item_c, "op": 0, "what": "result"})
+        writer.event("outcome", 2, {"item": item_c, "op": 0, "result": [1]})
+        writer.event("prediction", 3, {"item": [4, 0], "op": 0, "prediction": [1]})
+        good = writer.event("outcome", 3, {"item": [4, 0], "op": 0, "result": [1]})
+        records = trace.read_jsonl(buffer.getvalue().splitlines())
+        extracted = obs_analyst.extract_evidence(records)
+        self.assertEqual([(entry["seq"], entry["value"]) for entry in
+                          extracted["signals"]["prediction_quality"]],
+                         [(good, 1.0)])
+        self.assertEqual(extracted["pairing"]["predictions"], 2)
+        self.assertEqual(extracted["pairing"]["matched"], 1)
+        self.assertEqual(extracted["pairing"]["unmatched_outcomes"], 3)
+        blocked = [item for item in extracted["missing"]
+                   if item["reason"] == "prediction unavailable or broke at sequence gap"
+                   and item["signal"] == "prediction_quality"]
+        self.assertEqual(len(blocked), 3)
+
+    def test_i0_wait_is_action_category_not_missing(self):
+        buffer = io.StringIO()
+        writer = trace.TraceWriter(buffer, "wait", "val:0", "i0", clock=None)
+        item = [0, 1]
+        writer.event("action", 0, {"item": item, "goal": [1, 0], "action": 0,
+                                   "proposed": 0, "forced": False})
+        writer.event("unavailable", 1, {"item": item, "goal": [1, 0], "what": "action"})
+        writer.event("action", 2, {"item": item, "goal": [1, 0], "action": 1,
+                                   "proposed": 1, "forced": False})
+        records = trace.read_jsonl(buffer.getvalue().splitlines())
+        extracted = obs_analyst.extract_evidence(records)
+        self.assertEqual([entry["value"] for entry in
+                          extracted["signals"]["action_distribution"]],
+                         [0, "wait", 1])
+        self.assertEqual(extracted["missing"], [])
+
+    def test_windows_split_on_long_tick_gaps(self):
+        buffer = io.StringIO()
+        writer = trace.TraceWriter(buffer, "runs", "val:0", "r", clock=None)
+        for tick in range(11):
+            writer.event("action", tick, {"action": 0})
+        for tick in range(100, 113):
+            writer.event("action", tick, {"action": 1})
+        records = trace.read_jsonl(buffer.getvalue().splitlines())
+        samples = obs_analyst.extract_evidence(records)["signals"]["action_distribution"]
+        windows = obs_analyst._sample_windows(samples, 4)
+        self.assertEqual(len(windows), 5)
+        for win in windows:
+            ticks = [item["tick"] for item in win]
+            self.assertLess(ticks[-1] - ticks[0], 4)
+        report = obs_analyst.detect_changes(
+            records, window=4, baseline_windows=1, threshold=0.2, persist=1)
+        alert = report["alerts"][0]
+        self.assertEqual(alert["signal"], "action_distribution")
+        self.assertEqual(alert["tick_range"], [100, 103])
+
+    def test_detector_can_continue_after_first_alert(self):
+        buffer = io.StringIO()
+        writer = trace.TraceWriter(buffer, "multi", "val:0", "r", clock=None)
+        values = [0] * 5 + [1] * 5 + [0] * 5 + [1] * 5
+        for tick, value in enumerate(values):
+            writer.event("action", tick, {"action": value})
+        records = trace.read_jsonl(buffer.getvalue().splitlines())
+        stopping = obs_analyst.detect_changes(
+            records, window=5, baseline_windows=1, threshold=0.2, persist=1)
+        self.assertEqual(len(stopping["alerts"]), 1)
+        continued = obs_analyst._detect(
+            records, method="effect", window=5, baseline_windows=1, threshold=0.2,
+            persist=1, all_alerts=True)
+        self.assertEqual([alert["tick_range"] for alert in continued["alerts"]],
+                         [[5, 9], [15, 19]])
+        self.assertEqual(continued["signals"]["action_distribution"]["alerts"], 2)
+
+    def test_score_calibration_table_is_not_a_probability(self):
+        report = obs_analyst.detect_changes(
+            obs_analyst.synthetic_trace("action", changed=True, seed=1),
+            window=10, baseline_windows=1, persist=2)
+        alert = report["alerts"][0]
+        self.assertEqual(alert["score"], alert["statistic"])
+        self.assertIs(alert["score_is_probability"], False)
+        self.assertIn("not a probability", " ".join(alert["limitations"]))
+        table = obs_analyst.calibration_table(
+            [(0.05, False), (0.3, True), (0.3, False), (0.85, True)])
+        self.assertEqual([row["count"] for row in table["bins"]], [1, 2, 0, 0, 1])
+        self.assertEqual([row["actual_frequency"] for row in table["bins"]],
+                         [0.0, 0.5, None, None, 1.0])
+        self.assertIn("not a probability", table["validity"])
+        pilot = obs_analyst.pilot_report()
+        for method in ("effect", "count"):
+            calibration = pilot["methods"][method]["metrics"]["score_calibration"]
+            self.assertEqual(sum(row["count"] for row in calibration["bins"]),
+                             calibration["total"])
+            self.assertGreater(calibration["total"], 0)
+            self.assertTrue(any(row["count"] for row in calibration["bins"]))
+            self.assertIn("not a probability", calibration["validity"])
+        effect_calibration = pilot["methods"]["effect"]["metrics"]["score_calibration"]
+        count_calibration = pilot["methods"]["count"]["metrics"]["score_calibration"]
+        self.assertEqual(effect_calibration["total"], 356)
+        self.assertEqual(count_calibration["total"], 356)
+        self.assertEqual([row["count"] for row in effect_calibration["bins"]],
+                         [327, 4, 9, 0, 16])
+        self.assertEqual([row["actual_changed"] for row in effect_calibration["bins"]],
+                         [4, 4, 9, 0, 16])
+        self.assertEqual([row["count"] for row in count_calibration["bins"]],
+                         [331, 4, 5, 0, 16])
+        self.assertEqual([row["actual_changed"] for row in count_calibration["bins"]],
+                         [8, 4, 5, 0, 16])
+
+    def test_long_report_real_traces_rows_and_controls(self):
+        with tempfile.TemporaryDirectory() as folder:
+            report = obs_analyst.long_report(
+                runs_dir=folder, seeds=(0,), e5a_seeds=(0,),
+                i0_task_counts=(2, 1, 2), e5a_episodes=1, i0_learn=8)
+            rows = {row["trace"]: row for row in report["rows"]}
+            self.assertIn("not a probability", report["calibration"]["effect"]["validity"])
+            i0, e5a = rows["i0_long"], rows["e5a_long"]
+            self.assertEqual((i0["seed"], e5a["seed"]), (0, 0))
+            self.assertEqual(len(i0["change_ticks"]), 2)
+            self.assertGreater(i0["ticks"], 0)
+            self.assertGreater(i0["pairing"]["matched"], 0)
+            self.assertEqual(i0["experiences"]["replays"], 0)
+            self.assertIn("lived", i0["experiences"])
+            self.assertGreaterEqual(i0["updates"], 0)
+            self.assertGreater(i0["generation_cpu_us"], 0)
+            self.assertGreater(i0["memory"]["trace_bytes"], 0)
+            for method in ("effect", "count"):
+                for trace in ("i0_long", "e5a_long"):
+                    analysis = rows[trace]["analysis"][method]
+                    for key in ("false_alarms", "missed", "delay_ticks",
+                                "alerts", "unavailable", "cpu_us",
+                                "boundary_crossing_alerts", "detected_signals",
+                                "relevant_signals", "artifact_signals",
+                                "missed_signals", "false_alarm_counts",
+                                "second_change_signals"):
+                        self.assertIn(key, analysis)
+                    self.assertGreater(analysis["cpu_us"], 0)
+                    self.assertEqual(analysis["boundary_crossing_alerts"], 0)
+            for method in ("effect", "count"):
+                analysis = i0["analysis"][method]
+                self.assertEqual(analysis["relevant_signals"],
+                                 ["prediction_quality", "skill_success"])
+                self.assertEqual(analysis["artifact_signals"], ["environment"])
+                self.assertEqual(set(analysis["missed_signals"])
+                                 | set(analysis["detected_signals"]),
+                                 set(analysis["relevant_signals"]))
+                self.assertNotIn("environment", analysis["detected_signals"])
+            self.assertEqual(e5a["evidence_samples"]["prediction_quality"], 0)
+            self.assertEqual(e5a["pairing"]["predictions"], 0)
+            self.assertTrue(
+                any("no prediction_quality" in reason
+                    for reason in e5a["analysis"]["effect"]["unavailable_reasons"]))
+            for name in ("obs005-long-i0-seed0.jsonl",
+                         "obs005-long-e5a-seed0.jsonl"):
+                self.assertTrue((Path(folder) / name).exists())
+
+    def test_long_analysis_relevant_signals_artifact_and_false_alarm_counts(self):
+        metadata = {"change_ticks": [20], "affected_signals":
+                    ["prediction_quality", "skill_success"],
+                    "artifact_signals": ["environment"]}
+        env_trace = obs_analyst.synthetic_trace("environment", changed=True, seed=0)
+        env = obs_analyst._long_analysis(env_trace, metadata, "effect")
+        self.assertEqual(env["detected_signals"], [])
+        self.assertTrue(env["missed"])
+        self.assertEqual(env["missed_signals"],
+                         ["prediction_quality", "skill_success"])
+        self.assertEqual(env["artifact_signals"], ["environment"])
+        self.assertEqual(env["false_alarm_counts"], {})
+        self.assertEqual(env["alerts"][0]["signal"], "environment")
+        success_trace = obs_analyst.synthetic_trace("success", changed=True, seed=3)
+        success = obs_analyst._long_analysis(success_trace, metadata, "effect")
+        self.assertEqual(success["detected_signals"], ["skill_success"])
+        self.assertFalse(success["missed"])
+        self.assertEqual(success["missed_signals"], ["prediction_quality"])
+        before_meta = dict(metadata, change_ticks=[50])
+        before = obs_analyst._long_analysis(success_trace, before_meta, "effect")
+        self.assertEqual(before["false_alarm_counts"], {"skill_success": 1})
+        self.assertEqual(before["detected_signals"], [])
+        self.assertEqual(before["missed_signals"],
+                         ["prediction_quality", "skill_success"])
 
     def test_cli_refuses_test_split(self):
         records = obs_analyst.synthetic_trace("environment", changed=False, seed=0)
