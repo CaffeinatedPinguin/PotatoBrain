@@ -196,6 +196,91 @@ badawczych, metryk, dowodów i fragmentów historii do analizy przez człowieka 
 [#105](https://github.com/CaffeinatedPinguin/PotatoBrain/pull/105)); [#91](https://github.com/CaffeinatedPinguin/PotatoBrain/issues/91)
 pozostaje odłożone (bez lokalnego LLM, integracji API i autonomicznego wykonywania eksperymentów).
 
+## Dowód samodzielnego zdobywania i komponowania wiedzy (decyzja właściciela, 2026-12-15)
+
+M1.5 wymaga nie tylko uczenia się na dostarczonych parach doświadczeń, ale **samodzielnego zdobywania wiedzy**
+(wybór własnych działań informacyjnych i odkrywanie konsekwencji) oraz **komponowania jej** (łączenie poznanych
+konsekwencji i umiejętności w nowe plany). Oba dowody są warunkami ukończenia M1.5 (wiersze tabeli poniżej).
+Wspólne liczniki raportowane osobno, z obserwowalnego śladu mieszkańca (`view=resident`) i bez prawdy ewaluatora:
+`delivered_exp` (obserwacje/pary dostarczone przez środowisko lub skrypt), `own_info_actions` (własne akcje
+informacyjne mieszkańca, np. `MANIPULATE`/sondy przed i po potrzebie), `own_exp` (obserwacje skutków własnych
+akcji), `replays`, `updates`, CPU, pamięć i ticki. Braki danych są `unavailable`, nie zerem ani domysłem.
+
+### Samodzielne zdobywanie wiedzy
+
+- **Co mierzymy:** czy mieszkaniec bez dostarczonej historii sam wybiera akcje informacyjne (zanim staną się
+  potrzebne lub gdy mają wartość), odkrywa z nich konsekwencje własnych działań, zachowuje je i używa bez prób
+  (`out`) w nowej potrzebie lub na odłożonej geometrii; osobno doświadczenia do celu i koszt.
+- **Dostarczone vs zdobyte:** ramię dowodowe ma `delivered_exp = 0` i `own_info_actions > 0` (np. E5a
+  `delivered=False` z licznikami `pre`/`post` i decyzjami per bucket niepewności); kontrola „uczenie na
+  dostarczonych parach” dostaje skryptowaną historię sond albo pary konsekwencji (E5a `delivered=True`:
+  jedna sonda na wygląd) przy tym samym planerze, pamięci, akcjach i budżecie. Raportujemy osobno, ile
+  informacji było dostarczone, a ile zdobyte i przez jakie akcje.
+- **Kontrole:** uczenie na dostarczonych parach (E5a `delivered=True`, `feature_planner`, #96), skrypt
+  (`probe_reference`, `scripted`), oznaczony sufit (`privileged` oracle), proste bazy (`retry_planner` prób i
+  błędów, `cheap_automaton`, `random`, `learner_reset`/`acquire_reset`), nazwana ablacja bez zdolności
+  (mieszkaniec bez własnych akcji informacyjnych albo ignorujący ich skutki) oraz kontrola przyczynowa
+  (reakcje niezależne od późniejszej użyteczności przy tych samych marginalnych). Obecne rozwiązania darmowego
+  zdobywania (`delivered=False`): `learner` (`LearnedProbeAgent`, E5a2) i `acquire` (E5a3); nie są kontrolą
+  dostarczonej historii.
+- **Próg:** dla #25 E5a/E5a3 jak w wierszu #25: ≥ 0,2 ponad obecny `learner` i kontrole na skuteczności lub
+  `out`, koszt w budżecie z [practical-limits.md](practical-limits.md); dla bogatszej geometrii/akcji **próg do
+  zarejestrowania przed uruchomieniem** (proponuje planista, zatwierdza właściciel). Dowód własnego zdobywania
+  wymaga przy `delivered_exp = 0`: `out` ≥ 0,2 ponad nazwaną kontrolę/ablację bez zdolności oraz niezerowych
+  własnych akcji informacyjnych przed potrzebą; sama skuteczność bez progu na `out` nie wystarcza. Kontrola
+  przyczynowa musi obniżyć `out` albo skuteczność o ≥ 0,2, albo odsetek akcji informacyjnych przed potrzebą o
+  ≥ 0,2 (ta sama para światów i seedów); różnica < 0,2 jest nierozstrzygająca, a sufit/podłoga nie liczą się.
+- **Stan w repo:** E5a ([#96](../experiments/screening-e5a.md)) ma dostarczoną historię w suficie 0,970;
+  E5a2 ([#104](../experiments/screening-e5a2.md)) daje darmowe zdobywanie (`learner` 0,55/`out` 0,22 vs
+  reset 0,48/0,14, skrypt 0,65/0,34), sparowaną różnicę wskaźnika sond w transferze (+0,367) i spadek tego
+  wskaźnika w kontroli przyczynowej (sparowana różnica -0,047), przy spadku skuteczności o 0,220 (≥ 0,2) i
+  `out` o 0,170 (< 0,2), ale bez ≥ 0,2 nad resetem na wyniku; E5a3
+  ([#111](../experiments/screening-e5a3.md)) ma `acquire` 0,620 vs `learner` 0,550 (sparowana różnica +0,070)
+  i `acquire_reset` 0,620, transfer 0,840 vs 0,760 (różnica median 0,080; sparowana per-world +0,067),
+  bez korzyści z przenoszenia między epizodami; P5 ([#70](../experiments/screening-p5-uncertainty.md))
+  weryfikuje mechanizm akcji informacyjnej na skonstruowanej rodzinie, nie dowodzi samodzielnego zdobywania.
+  **Dowód w zintegrowanym mieszkańcu i ≥ 0,2 nad kontrolami: do uzyskania.**
+
+### Komponowanie wiedzy
+
+- **Co mierzymy:** czy mieszkaniec łączy poznane wcześniej z własnych obserwacji/akcji konsekwencje lub
+  umiejętności (reguły, podcele, fragmenty planów, tabele następstw) w nowy plan dla zadania, którego nie ma
+  w praktyce i którego części są znane osobno; wynik na zamrożonym mieszkańcu bez nowych doświadczeń,
+  doświadczenia do progu oraz węzły/CPU/pamięć.
+- **Dostarczone vs zdobyte:** liczniki `delivered_exp` (pary praktyki lub dostarczona lista umiejętności) vs
+  `own_exp`/`own_info_actions` w życiu; nowe zadanie i kombinacja nie występują w praktyce, a mieszkaniec nie
+  dostaje makr, receptur ani podziału zadania. Osobno raportujemy `practice_steps`/`experienced_steps`,
+  planowane vs doświadczone kroki, pamięć doświadczeń vs pamięć fragmentów (`experience_memory` vs
+  `memory_fragments`/`planned_steps`) oraz `experiences`/`total_interactions` vs `updates`/`shared_updates`.
+- **Kontrole:** ta sama wersja bez wcześniejszych umiejętności przy tym samym doświadczeniu, informacji,
+  akcjach i budżecie (`scratch`/`from_scratch`/płaski planer), aktualne proste rozwiązanie (`plan`, `greedy`,
+  `random`, `retry`), losowe fragmenty o tym samym rozmiarze, skrypt oraz oznaczony sufit `oracle` (prawdziwe
+  reguły/podcele tylko do oceny).
+- **Próg:** dla #22 SF: ≥ 0,2 ponad obecny `plan` na odłożonej wadze (lub inny próg do zarejestrowania przed
+  uruchomieniem) i kara za nieaktualne tabele ≥ 0,2 przy prawdziwej zmianie struktury konsekwencji; dla
+  umiejętności próg z [practical-limits.md](practical-limits.md) (nowa umiejętność wieloetapowa 100 prób) i
+  ≥ 0,2 ponad mieszkaniec bez wcześniejszych składników na nowym zadaniu; dla nowej rodziny/kompozycji z
+  interakcją **próg do zarejestrowania przed uruchomieniem** (proponuje planista, zatwierdza właściciel).
+  Wynik w suficie/podłodze i różnica < 0,2 są nierozstrzygające.
+- **Stan w repo:** SF ([#107](../experiments/screening-successor-features.md)): `sf_gpi` = oznaczony oracle na
+  wszystkich wagach, `mix` +0,139 vs `plan` (poniżej 0,2, nierozstrzygające), `even` podłoga, permutacja nie
+  izoluje nieaktualnych tabel — **integracja/transfer na odłożonych wagach z ≥ 0,2 ponad `plan` i test
+  prawdziwej zmiany konsekwencji: do uzyskania**. Umiejętności i kompozycja: S3
+  ([#58](../experiments/screening-s3-composition.md)) daje dwie niezależne reguły łańcuchowe (przy 128 praktyki
+  sufit, poniżej za mało reguł), S5 ([#61](../experiments/screening-s5-dependencies.md)) pokazuje, że przy
+  współdzielonym zasobie kolejność to koszt planowania, a nauka reguł osobne wąskie gardło; S6
+  ([#63](../experiments/screening-s6-transfer.md)): wspólne reguły pomagają, nieaktualne szkodzą; S8/U2a
+  ([#64](../experiments/screening-s8-analogy.md), [#69](../experiments/screening-u2a-analogy.md)): analogia
+  działa przy jednoznacznym przemianowaniu, częściowa jest negatywna; U1/P3
+  ([#77](../experiments/screening-u1-fragments.md), [#73](../experiments/screening-p3-hierarchy.md)): fragmenty
+  własnych planów i odkryte podcele nie mają ≥ 0,2 (0,497 vs 0,461 vs losowe 0,486; 35,4 % vs 32,1 % przy
+  podziale celu, nierozstrzygające); I0 ([#81](../experiments/screening-i0.md)) składa mechanizmy w jeden
+  strumień, ale nie ma jeszcze dowodu komponowania nowych planów z wcześniejszych umiejętności.
+  **Dowód komponowania nowych planów z własnych zdobytych konsekwencji/umiejętności: do uzyskania.**
+
+Samo formalne zakończenie M1 **nie wystarcza** do wejścia do M2-0; M2-0 pozostaje **niezaakceptowane do
+rozpoczęcia**, a oba powyższe dowody są wymagane do ukończenia M1.5.
+
 ## Kryteria ukończenia M1.5 (mierzalne)
 
 M1.5 kończy się, gdy **każda linia ma zapisaną decyzję** (wsparta, negatywna albo odłożona z issue i powodem),
@@ -213,6 +298,8 @@ powtórzeń.
 | bramka naukowa (każda linia) | twierdzenie, granice, kontrole, krzywe, porażki, koszt | R1–R3 i checklista [research-validity](../experiments/research-validity.md); wynik znormalizowany `(agent − losowy) / (najlepszy − losowy)`, cel ≥ 0,8; `najlepszy − losowy < 0,2` lub różnica < 0,2 = nierozstrzygające; silne kontrole: automat stanowy, jawna pamięć, podążanie wzdłuż ściany/zachłanny, przeszukiwanie z limitem, najlepszy z tą samą historią i losowy; koszty (doświadczenia, powtórki, aktualizacje, CPU, pamięć) osobno | [acceptance.md](acceptance.md), [limit-experiments.md](limit-experiments.md), [practical-limits.md](practical-limits.md); dla każdej linii do uzyskania |
 | mieszkaniec zintegrowany (I0) | jeden strumień bez resetu: nauka → nowe zadania → A → B → A → inny rodzaj problemu; ablacja: wersja bez każdego mechanizmu przy tym samym budżecie i doświadczeniu; wynik per faza, doświadczenia do celu, retencja, dalsza nauka, koszt, potrzeby względem osiągalnego optimum | mechanizm zostaje tylko, gdy wersja bez niego wypada gorzej o ≥ 0,2 lub nie spełnia progu, a z nim próg jest spełniony; inaczej odrzucony/odłożony; progi z [practical-limits.md](practical-limits.md): nowe zadanie ≥ 0,8, strata wiedzy nadal aktualnej ≤ 0,1 po A → B → A (etap pomiaru z practical-limits.md), zmiana prostej reguły ≤ 8 doświadczeń do powrotu, średnio ≤ 0,4 ms CPU/tick i ≤ 32 powtórki na doświadczenie; dalsza nauka i potrzeby: **próg do zarejestrowania przed uruchomieniem** (proponuje planista, zatwierdza właściciel), prosta strategia spełniająca próg potrzeb wystarcza | [#81](../experiments/screening-i0.md), [#99](../experiments/screening-i0r.md), [#94](../experiments/screening-save1.md), [practical-limits.md](practical-limits.md); dla I0 na progu **do uzyskania** |
 | tożsamość i uczciwość | zapis/odtworzenie w środku planowania, brak ukrytego stanu, makr i receptur | identyczny dalszy przebieg po zapisie/odtworzeniu (10000/10000 ticków w [#94](../experiments/screening-save1.md)); testy przecieku bez prawdy ewaluatora i pól uprzywilejowanych | [#94](../experiments/screening-save1.md), [#98](../architecture/observation-contract.md); dla zintegrowanego mieszkańca **do uzyskania** |
+| dowód: samodzielne zdobywanie wiedzy | w ramieniu z `delivered_exp = 0`: własne akcje informacyjne przed/po potrzebie (`own_info_actions`), odkryte konsekwencje (`own_exp`), użycie bez prób (`out`), doświadczenia do celu i koszt; osobno liczniki dostarczone vs zdobyte, `replays`, `updates`, CPU, pamięć | `out` ≥ 0,2 ponad nazwaną ablację bez zdolności (bez własnych akcji informacyjnych lub ignorującą ich skutki) i kontrole z wiersza #25, przy `own_info_actions > 0` przed potrzebą; sama skuteczność nie wystarcza; kontrola przyczynowa musi obniżyć `out`/skuteczność o ≥ 0,2 albo odsetek akcji informacyjnych przed potrzebą o ≥ 0,2; koszt w [practical-limits.md](practical-limits.md); bogatsza geometria/akcje: **próg do zarejestrowania przed uruchomieniem** (planista proponuje, właściciel zatwierdza); < 0,2 nierozstrzygające | [#96](../experiments/screening-e5a.md), [#104](../experiments/screening-e5a2.md), [#111](../experiments/screening-e5a3.md), [#70](../experiments/screening-p5-uncertainty.md); dowód w zintegrowanym mieszkańcu **do uzyskania** (sekcja „Dowód samodzielnego zdobywania i komponowania wiedzy”) |
+| dowód: komponowanie wiedzy | nowe zadanie (nie w praktyce), które łączy wcześniej poznane konsekwencje/umiejętności z własnych obserwacji; wynik na zamrożonym mieszkańcu bez nowych doświadczeń, doświadczenia do progu, węzły/CPU/pamięć; `delivered_exp` vs `own_exp`/`own_info_actions`, kroki planowane vs doświadczone, pamięć doświadczeń vs fragmentów, `updates`/`shared_updates` | ≥ 0,2 ponad tę samą wersję bez wcześniejszych składników przy tym samym budżecie/informacji i kontrole proste (płaski planer, `plan`/aktualne rozwiązanie, `greedy`, `random`, losowe fragmenty, skrypt, oznaczony sufit `oracle`); #22: ≥ 0,2 ponad `plan` na odłożonej wadze i kara za nieaktualne tabele ≥ 0,2 przy prawdziwej zmianie konsekwencji; nowa rodzina/kompozycja z interakcją: **próg do zarejestrowania przed uruchomieniem**; < 0,2 nierozstrzygające | [#107](../experiments/screening-successor-features.md), [#58](../experiments/screening-s3-composition.md), [#61](../experiments/screening-s5-dependencies.md), [#63](../experiments/screening-s6-transfer.md), [#77](../experiments/screening-u1-fragments.md), [#73](../experiments/screening-p3-hierarchy.md), [#64](../experiments/screening-s8-analogy.md), [#69](../experiments/screening-u2a-analogy.md), [#81](../experiments/screening-i0.md); dowód komponowania **do uzyskania** |
 | [#18](https://github.com/CaffeinatedPinguin/PotatoBrain/issues/18) Stream-X | uczenie online: końcowy wynik, stabilność między seedami, koszt na aktualizację, doświadczenia | pilot feedforward zamknięty negatywnie (0,264 vs 1,000, [#112](../experiments/screening-stream-x.md)); dalsza praca tylko po zapisaniu nowego pytania i progu; online GRU/POMDP wymaga osobnego testu z progiem (planista proponuje, właściciel zatwierdza) | [#112](../experiments/screening-stream-x.md); ewentualny następny test **do uzyskania** |
 | [#20](https://github.com/CaffeinatedPinguin/PotatoBrain/issues/20) przekonania | fałszywe zmiany, retencja wiedzy nadal aktualnej, czas i odsetek wykrycia zmiany, adopcja nowej reguły, powrót reguł, uogólnienie na niewidziane pary, koszt; znany konflikt miar z [#110](../experiments/screening-belief-currency.md): mniej fałszywych zmian niż `overwrite`, ale późniejsze wykrycie i remis z `window` | główną miarę/endpoint (jedną lub zestaw, które muszą spełnić próg) zapisuje się **przed uruchomieniem**; pozostałe miary raportuje się osobno, bez wyboru po wynikach; dla zapisanej głównej miary różnica ≥ 0,2 od najsilniejszej prostej kontroli (`overwrite`, `context`, `evidence`, `window`); równolegle raportować fałszywe zmiany, wykrycie i retencję; progi [practical-limits.md](practical-limits.md): strata wiedzy nadal aktualnej ≤ 0,1, powrót prostej reguły ≤ 8 doświadczeń; dla uogólnienia na niewidziane pary i rzadszej zmiany **próg do zarejestrowania przed uruchomieniem** (proponuje planista, zatwierdza właściciel) | [#110](../experiments/screening-belief-currency.md); nowy test poza sufitem **do uzyskania** |
 | [#22](https://github.com/CaffeinatedPinguin/PotatoBrain/issues/22) Successor Features | wynik na wagach odłożonych bez pasującej polityki bazowej, kara za nieaktualne tabele przy prawdziwej zmianie struktury konsekwencji, koszt rozwiązań i pamięci | ≥ 0,2 ponad obecny `plan` na odłożonej wadze (lub inny próg do zarejestrowania przed uruchomieniem, proponuje planista, zatwierdza właściciel); test zmiany struktury konsekwencji musi pokazać karę za nieaktualne tabele ≥ 0,2 albo linię uznaje się za nieudowodnioną; wyniki w suficie/podłodze nie liczą się | [#107](../experiments/screening-successor-features.md); test prawdziwej zmiany konsekwencji **do uzyskania** |
