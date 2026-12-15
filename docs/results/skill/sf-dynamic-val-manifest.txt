@@ -1,0 +1,24 @@
+# SF dynamic priorities val screening (not citable)
+status: run 2026-12-15
+commit: local (not published)
+dirty: yes
+image: python:3.13.18-slim
+python: 3.13.18
+split: val
+worlds: 10
+rollout_seeds: 0,1,2
+practice: 96
+ticks: 120
+max_level: 3
+change_jitter: 20 (hidden change tick random in T/2 +/- min(jitter, T/2-1); observed 41-80 of 120)
+gamma: 0.95
+features: both_alive,need0_alive,need1_alive (provided, same as prior SF pilot)
+priorities: before=need0=(0,1,0); after=need1=(0,0,1); hidden mid-episode change; agent observes only scalar reward and needs (no change flag/tick)
+tracker: initial weight provided; new weight inferred only from reward when exactly one need is alive (both-alive/both-dead uninformative)
+strategies: sf_dynamic,replan,ignore,plan,value_scratch,oracle
+models: frozen FeatureModelAgent seed 0, shared 96-pair practice; successor tables solved once for bases need0,need1,greedy,plan; replan=from-scratch scalar DP on detected change; ignore=constant old GPI policy; plan=N1 plan strategy; value_scratch=tabular Q from scratch per weight (initial + retrain on detected change); oracle=true-rule schedule DP marked privileged
+oracle: true-rule constrained DP with known weight schedule, marked privileged
+cost_fields: practice_experiences,initial_experiences,new_experiences,replays,learning_updates,post_change_learning_updates,successor_cells,revalue_cells,replan_cells,memory_cells,solve_cpu_us,shared_cpu_us,revalue_cpu_us,act_cpu_us,peak_rss_kib (separate worker process per arm)
+results: recorded in docs/experiments/screening-sf-dynamic.md; raw JSON lab/runs/sf-dynamic-val.json (git-ignored); timings local not citable
+command: docker run --rm --network none -e PYTHONDONTWRITEBYTECODE=1 -v "$PWD:/w" -w /w python:3.13.18-slim python -m lab.skill_sf_dynamic --split val --worlds 10 --rollout-seeds 0,1,2 --practice 96 --ticks 120 --max-level 3 --change-jitter 20 --out lab/runs/sf-dynamic-val.json
+output: lab/runs/sf-dynamic-val.json (git-ignored, not archived)
