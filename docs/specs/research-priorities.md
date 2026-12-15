@@ -1,8 +1,12 @@
 # Priorytety badań
 
-Stan 2026-12-14. Wizja i ogólny plan bez zmian. To **propozycja** dla eksperymentów, które nie są zarejestrowane;
+Stan 2026-12-15. Wizja i ogólny plan bez zmian. To **propozycja** dla eksperymentów, które nie są zarejestrowane;
 zarejestrowanych protokołów (H1–H3) i obowiązkowych kryteriów M1 nie zmienia. Reguły: `AGENTS.md`
 („Information value first”, „Keep research code small”). Badania mają kończyć się decyzją architektoniczną.
+
+Decyzja właściciela (2026-12-15): M2-0 nie jest jeszcze zaakceptowane do rozpoczęcia; następny etap to M1.5
+(rozwój zintegrowanej inteligencji w laboratorium). M1 można formalnie zakończyć po spełnieniu kryteriów
+akceptacji i udokumentowaniu rzeczywistych N/A oraz odroczeń; zakończenie M1 nie oznacza końca badań laboratoryjnych.
 
 ## Co wiemy po przesiewach (do [#66](https://github.com/CaffeinatedPinguin/PotatoBrain/pull/66))
 
@@ -100,11 +104,12 @@ na W1, N1, P3–P5 i pozostałe pomysły M1.5; kolejne mechanizmy dochodzą poje
 | LAB-009 [#12](https://github.com/CaffeinatedPinguin/PotatoBrain/issues/12): E3 / A10 | szczebel 6 (pamięć i planer) na E3; koszt dla rosnącej długości i liczby planów. Agenci deterministyczni: bez macierzy seedów |
 | LAB-010 [#13](https://github.com/CaffeinatedPinguin/PotatoBrain/issues/13) | ADR; komórki w suficie „nie dotyczy”, bez powtórek EXP-001–003 |
 
-Nowych architektur GRU, RL i Jev/Laya ([#18](https://github.com/CaffeinatedPinguin/PotatoBrain/issues/18),
-[#19](https://github.com/CaffeinatedPinguin/PotatoBrain/issues/19),
+Nowych architektur GRU, RL i Jev/Laya ([#19](https://github.com/CaffeinatedPinguin/PotatoBrain/issues/19),
 [#31](https://github.com/CaffeinatedPinguin/PotatoBrain/issues/31)) nie rozwijamy bez nazwanego problemu, którego
-prostszy mechanizm nie rozwiązuje. [#21](https://github.com/CaffeinatedPinguin/PotatoBrain/issues/21) tylko, jeśli
-pomiar dalszego uczenia pokaże utratę plastyczności; [#26](https://github.com/CaffeinatedPinguin/PotatoBrain/issues/26),
+prostszy mechanizm nie rozwiązuje. W M1.5 rozwijamy własne mechanizmy z konkretnych rozwiązań z literatury
+(oryginalne publikacje i kod referencyjny, bez wdrażania całych frameworków), porównując je z obecnymi rozwiązaniami.
+[#21](https://github.com/CaffeinatedPinguin/PotatoBrain/issues/21) tylko, jeśli pomiar dalszego uczenia pokaże
+utratę plastyczności; [#26](https://github.com/CaffeinatedPinguin/PotatoBrain/issues/26),
 [#27](https://github.com/CaffeinatedPinguin/PotatoBrain/issues/27) odłożone.
 
 Drabina G-1–G-4 ([#38](https://github.com/CaffeinatedPinguin/PotatoBrain/issues/38)–[#41](https://github.com/CaffeinatedPinguin/PotatoBrain/issues/41))
@@ -121,22 +126,54 @@ pierwszej fali mierzymy w W1 i W3 tam, gdzie to ten sam pomiar.
 | 4 | P5, U1, U2b | wyniki P3 i I0 |
 | 5 | W3, U3 | W3 po W1 i W2; zasila LAB-008, więc nie czeka na M1 |
 | 6 | LAB-010 | LAB-006, LAB-008 (z retencją z W3) i LAB-009 zakończone; to ono kończy M1 |
-| 7 | przegląd M2-0 | M1 kompletne |
+| 7 | M1.5: #18 (mały pilot uczenia online), #20, #23 | M1 formalnie zakończone (kryteria akceptacji, udokumentowane N/A i odroczenia) |
+| 8 | M1.5: #22, #25, #21 (tylko gdy pomiary uzasadnią) | po pilocie #18; adaptowane metody porównane z obecnymi rozwiązaniami |
+| 9 | przegląd M2-0 | M1 kompletne; M2-0 nie zaakceptowane do rozpoczęcia |
 
 Przesiew kończy się decyzją. Jeśli wszystkie warianty są w suficie albo na podłodze, trudność zmieniamy raz, potem
 zapisujemy „nie rozstrzyga” i idziemy dalej.
 
-## Kryteria wejścia do M2-0 (propozycja do akceptacji właściciela)
+## M1.5: zintegrowana inteligencja w laboratorium (decyzja właściciela, 2026-12-15)
 
-M2-0 to pierwszy świat badawczy, który może być resetowany; teraz go nie budujemy. Wejście, gdy:
+Cel: mieszkaniec, którego obserwowanie ma rzeczywistą wartość badawczą; rozwijamy zintegrowaną inteligencję
+w laboratorium, nie budując jeszcze właściwego świata.
+
+Zakres: dalsze badania z własnymi mechanizmami i konkretnymi rozwiązaniami z literatury (oryginalne publikacje
+i kod referencyjny, bez wdrażania całych frameworków); adaptowane metody porównujemy z naszymi aktualnymi
+rozwiązaniami. Linie i ich warunki:
+
+- [#18](https://github.com/CaffeinatedPinguin/PotatoBrain/issues/18) Stream-X: najpierw mały pilot uczenia online.
+- [#20](https://github.com/CaffeinatedPinguin/PotatoBrain/issues/20) wnioskowanie o ukrytych przyczynach,
+  wiarygodność i aktualność przekonań.
+- [#23](https://github.com/CaffeinatedPinguin/PotatoBrain/issues/23) selektywna konsolidacja zamiast prostego powtarzania.
+- [#22](https://github.com/CaffeinatedPinguin/PotatoBrain/issues/22) Successor Features i transfer między potrzebami.
+- [#25](https://github.com/CaffeinatedPinguin/PotatoBrain/issues/25) E5a: mniej dostarczonych strategii, samodzielne
+  zdobywanie wiedzy.
+- [#21](https://github.com/CaffeinatedPinguin/PotatoBrain/issues/21) mechanizmy zachowania plastyczności, tylko jeśli
+  pomiary uzasadnią.
+
+Co **nie** wchodzi do M1.5: właściwy świat (to M2) oraz powtarzanie nasyconych eksperymentów. Dotychczasowe
+kryteria naukowe pozostają w mocy.
+
+Obserwacja: kontynuujemy [#88](https://github.com/CaffeinatedPinguin/PotatoBrain/issues/88); zamiast własnego
+AI Scientist w [#89](https://github.com/CaffeinatedPinguin/PotatoBrain/issues/89) przygotowujemy eksport raportów
+badawczych, metryk, dowodów i fragmentów historii do analizy przez człowieka lub zewnętrzne AI;
+[#91](https://github.com/CaffeinatedPinguin/PotatoBrain/issues/91) pozostaje odłożone (bez lokalnego LLM,
+integracji API i autonomicznego wykonywania eksperymentów).
+
+## Kryteria wejścia do M2-0 (nie zaakceptowane do rozpoczęcia; kryteria wejścia pozostają propozycją)
+
+M2-0 **nie jest zaakceptowane do rozpoczęcia** (decyzja właściciela 2026-12-15); kryteria wejścia pozostają
+propozycją. M2-0 to pierwszy świat badawczy, który może być resetowany; teraz go nie budujemy. Wejście, gdy:
 
 1. **M1 zakończone** wg [kryteriów akceptacji](acceptance.md): A1–A10, R1–R3, agenci 1–6 z zarejestrowanymi wynikami
    na E1–E4 (z jawnym „nie dotyczy”), koszt na Ryzenie, ADR LAB-010; eksport LAB-006 rozstrzygnięty.
 2. **Przegląd architektury przez właściciela:** ADR architektury pierwszego mieszkańca — co zostaje, co odpada,
    co odkładamy i dlaczego.
 
-AI Scientist, Gateway i mechanizmy społeczne **nie blokują** wejścia do M2-0. Nie wymaga się doskonałej inteligencji
-ani spełnienia kryteriów trwałej linii poniżej.
+Eksport do analizy zewnętrznej ([#89](https://github.com/CaffeinatedPinguin/PotatoBrain/issues/89)), Gateway
+i mechanizmy społeczne **nie blokują** wejścia do M2-0. Nie wymaga się doskonałej inteligencji ani spełnienia
+kryteriów trwałej linii poniżej.
 
 ## Kryteria trwałej linii mieszkańców (propozycja do akceptacji właściciela)
 
