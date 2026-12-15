@@ -1,0 +1,593 @@
+"""Deterministic read-only export of an OBS-001 trace for human/external-AI analysis.
+
+Package: report.md (goal, method, results, limits), metrics.json, evidence.json (bounded
+fragments around analyst alerts with event ids/refs, resident/evaluator separated and explicit
+unavailable markers), manifest.json (versions, command, seed, input hashes) and questions.md.
+Stdlib only; no LLM, API, network or autonomous experiment execution.
+"""
+from __future__ import annotations
+import argparse, hashlib, json, re, time
+from collections import Counter
+from pathlib import Path
+from . import obs_analyst, trace
+
+EXPORT_VERSION = 1
+DEFAULT_LIMITS = {"max_fragments": 8, "max_records_per_fragment": 160,
+                  "max_evidence_bytes": 262144, "padding_ticks": 5,
+                  "max_evaluator_records": 32, "max_alerts": 64,
+                  "max_metric_entries": 256, "max_report_alerts": 20,
+                  "max_results_bytes": 65536}
+FILES = ("report.md", "metrics.json", "evidence.json", "manifest.json", "questions.md")
+DATA_KEYS = {
+    "observed": ("item", "op", "result", "observation"),
+    "prediction": ("item", "op", "prediction"),
+    "hypothesis": ("plan",),
+    "action": ("action", "proposed", "forced", "item", "goal"),
+    "outcome": ("item", "op", "result", "reward", "done"),
+    "episode": ("index", "size", "walls", "start", "heading", "query_pos",
+                "query_heading", "tour", "target", "optimal", "budget", "seed"),
+    "unavailable": ("what", "reason", "missing"),
+}
+ENVELOPE = ("v", "kind", "run", "world", "resident", "tick", "seq", "type", "view", "ref", "model")
+_PATH_RE = re.compile(r"(?<![\w])/(?:[^\s\"'<>]+)|[A-Za-z]:\\[^\s\"'<>]+")
+_EMAIL_RE = re.compile(r"[\w.+-]+@[\w-]+\.[\w.-]+")
+
+
+def _sanitize(value):
+    if isinstance(value, str):
+        return _EMAIL_RE.sub("<email>", _PATH_RE.sub("<path>", value))
+    if isinstance(value, list):
+        return [_sanitize(item) for item in value]
+    if isinstance(value, dict):
+        return {_sanitize(key): _sanitize(item) for key, item in value.items()}
+    return value
+
+
+def _dumps(data):
+    return json.dumps(_sanitize(data), indent=2, sort_keys=True) + "\n"
+
+
+def _limits(overrides=None):
+    limits = dict(DEFAULT_LIMITS)
+    if overrides:
+        unknown = set(overrides) - set(limits)
+        if unknown:
+            raise ValueError(f"unknown export limit(s): {sorted(unknown)}")
+        limits.update(overrides)
+    if (limits["max_fragments"] < 0 or limits["max_records_per_fragment"] < 1
+            or limits["max_evidence_bytes"] < 1 or limits["padding_ticks"] < 0
+            or any(limits[key] < 1 for key in (
+                "max_evaluator_records", "max_alerts", "max_metric_entries",
+                "max_report_alerts", "max_results_bytes"))):
+        raise ValueError("export limits are out of range")
+    return limits
+
+
+def _public_record(record, evaluator=False):
+    out = {key: record[key] for key in ENVELOPE if key in record}
+    data = record["data"]
+    if record["type"] == "snapshot":
+        if not evaluator:
+            return None
+        out["data"] = data
+    else:
+        allowed = DATA_KEYS.get(record["type"])
+        out["data"] = ({k: data[k] for k in allowed if k in data}
+                       if allowed else dict(data))
+    out["event_id"] = f"{record['run']}:{record['seq']}"
+    out["status"] = "unavailable" if record["type"] == "unavailable" else "available"
+    if evaluator:
+        out["evaluator_only"] = True
+    return _sanitize(out)
+
+
+def _fragment(records, alert, alert_id, gaps, limits):
+    by_seq = {record["seq"]: record for record in records}
+    evidence_seqs = [seq for seq in (alert.get("evidence_seqs") or []) if seq in by_seq]
+    baseline_seqs = [seq for seq in (alert.get("baseline_seqs") or []) if seq in by_seq]
+    tick_range = alert.get("tick_range") or [0, 0]
+    lo_tick, hi_tick = tick_range[0] - limits["padding_ticks"], tick_range[-1] + limits["padding_ticks"]
+    selected = set(evidence_seqs) | set(baseline_seqs)
+    for record in records:
+        if record["view"] == "resident" and record["kind"] == "snapshot":
+            continue
+        if lo_tick <= record["tick"] <= hi_tick:
+            selected.add(record["seq"])
+    queue = list(selected)
+    while queue:
+        record = by_seq.get(queue.pop())
+        if record and "ref" in record and record["ref"] in by_seq:
+            if record["ref"] not in selected:
+                selected.add(record["ref"])
+                queue.append(record["ref"])
+    ordered = []
+    for seq in evidence_seqs + baseline_seqs:
+        if seq in selected and seq not in ordered:
+            ordered.append(seq)
+    seq_range = alert.get("seq_range") or [min(selected, default=0), max(selected, default=0)]
+    center = sum(seq_range) / 2.0
+    ordered += sorted((seq for seq in selected if seq not in ordered),
+                      key=lambda seq: (abs(seq - center), seq))
+    limit = limits["max_records_per_fragment"]
+    truncated = len(ordered) > limit
+    chosen = sorted(ordered[:limit])
+    resident, evaluator = [], []
+    for seq in chosen:
+        record = by_seq[seq]
+        public = _public_record(record, evaluator=record["view"] == "evaluator")
+        if public is None:
+            continue
+        (evaluator if record["view"] == "evaluator" else resident).append(public)
+    chosen_set = set(chosen)
+    fragment_gaps = [{"seq_range": [lo, hi], "status": "unavailable",
+                      "reason": f"sequence gap {lo}-{hi}"}
+                     for lo, hi in gaps if lo <= max(chosen_set, default=-1)
+                     and hi >= min(chosen_set, default=0)]
+    unavailable_seqs = [seq for seq in chosen if by_seq[seq]["type"] == "unavailable"]
+    return {
+        "alert_id": alert_id,
+        "alert": alert,
+        "resident": resident,
+        "evaluator": evaluator,
+        "evaluator_note": "evaluator view only: evaluator-only truth, never resident evidence",
+        "unavailable_seqs": unavailable_seqs,
+        "gaps": fragment_gaps,
+        "truncated": truncated,
+        "record_count": len(resident) + len(evaluator),
+    }
+
+
+def _evaluator_section(records, limit):
+    selected = [record for record in records
+                if record["view"] == "evaluator" and record["type"] != "unavailable"]
+    kept = [_public_record(record, evaluator=True) for record in selected[:limit]]
+    return {
+        "note": "evaluator view only: evaluator-only truth, never resident evidence",
+        "records": kept,
+        "total_records": len(selected),
+        "omitted": len(selected) - len(kept),
+        "truncated": len(selected) > len(kept),
+    }
+
+
+def _unavailable_markers(records, gaps):
+    markers = {"resident": [], "evaluator": []}
+    for record in records:
+        if record["kind"] != "event" or record["type"] != "unavailable":
+            continue
+        markers[record["view"]].append({
+            "event_id": f"{record['run']}:{record['seq']}", "seq": record["seq"],
+            "tick": record["tick"], "view": record["view"], "type": "unavailable",
+            "status": "unavailable",
+            "data": {k: record["data"][k] for k in DATA_KEYS["unavailable"]
+                     if k in record["data"]},
+        })
+    return {
+        "resident": _sanitize(markers["resident"]),
+        "evaluator": _sanitize(markers["evaluator"]),
+        "gaps": [{"seq_range": [lo, hi], "status": "unavailable",
+                  "reason": f"sequence gap {lo}-{hi}"} for lo, hi in gaps],
+        "truncated": False,
+        "omitted": {"resident": 0, "evaluator": 0, "gaps": 0},
+    }
+
+
+def _report(metrics, evidence_summary, limits):
+    counts, analyst = metrics["counts"], metrics["analyst"]
+    alerts = analyst["alerts"]
+    total_alerts = analyst.get("alerts_total", len(alerts))
+    supplied = analyst["source"] == "provided"
+    unavailable = evidence_summary["unavailable"]
+    omitted = unavailable["omitted"]
+    lines = [
+        "# Observation export report", "",
+        "## Goal",
+        "Deterministic read-only export of a schema v1 observation trace for analysis by a human "
+        "or an external AI; no local model, API, network or autonomous experiment execution.", "",
+        "## Method",
+        f"- Validated trace schema v{trace.SCHEMA_VERSION}: {counts['records']} records "
+        f"({counts['events']} events, {counts['snapshots']} snapshots).",
+        "- Resident records and evaluator-only truth are kept in separate marked sections; "
+        "evaluator records are never resident evidence.",
+    ]
+    if supplied:
+        lines.append(
+            f"- Non-AI analyst (`{analyst['method']}`) baseline ran on resident events only; "
+            f"the {len(alerts)} listed alert(s) were provided by the caller and are unverified "
+            "by the analyst.")
+    else:
+        lines.append(
+            f"- Non-AI analyst (`{analyst['method']}`) read resident events only and produced "
+            f"{len(alerts)} alert(s).")
+    lines += [
+        f"- Evidence is cut around alerts in bounded fragments (max {limits['max_fragments']} "
+        f"fragments, {limits['max_records_per_fragment']} records each, "
+        f"{limits['max_evidence_bytes']} bytes) with event ids and refs; bounds also cap "
+        "evaluator truth records, metric lists, result payloads and listed alerts.",
+        "- Missing records, `unavailable` events and sequence gaps are explicit; absence of "
+        "evidence is not evidence of no change.", "",
+        "## Results",
+        f"- Records: {counts['records']} total; resident={counts['resident_records']}, "
+        f"evaluator={counts['evaluator_records']}; evaluator truth exported separately: "
+        f"{evidence_summary['evaluator_truth_records']}.",
+        f"- Alerts: {len(alerts)} listed, {total_alerts} total; unavailable markers: "
+        f"resident={len(unavailable['resident'])} (+{omitted['resident']} omitted), "
+        f"evaluator={len(unavailable['evaluator'])} (+{omitted['evaluator']} omitted), "
+        f"sequence gaps={len(unavailable['gaps'])} (+{omitted['gaps']} omitted).",
+        f"- Evidence fragments: {evidence_summary['fragment_count']} "
+        f"(records={evidence_summary['fragment_records']}, "
+        f"truncated={str(evidence_summary['truncated']).lower()}, "
+        f"bytes={evidence_summary['evidence_bytes']}).",
+    ]
+    if alerts:
+        provenance = " (caller-provided, unverified by analyst)" if supplied else ""
+        for alert in alerts[:limits["max_report_alerts"]]:
+            lines.append(
+                f"- {alert.get('alert_id', 'alert')}: signal={alert.get('signal')}, "
+                f"seq_range={alert.get('seq_range')}, tick_range={alert.get('tick_range')}, "
+                f"effect={alert.get('effect')}, confidence={alert.get('confidence')!r} "
+                f"(uncalibrated label, not a probability), "
+                f"evidence_seqs={len(alert.get('evidence_seqs') or [])}{provenance}.")
+        if len(alerts) > limits["max_report_alerts"]:
+            lines.append(
+                f"- ... {len(alerts) - limits['max_report_alerts']} more alert(s) omitted from "
+                "report; see metrics.json.")
+        if total_alerts > len(alerts):
+            lines.append(
+                f"- ... {total_alerts - len(alerts)} alert(s) omitted by "
+                f"max_alerts={limits['max_alerts']}; see manifest limits.")
+    else:
+        lines.append("- No alerts were produced; this trace does not support a change claim at "
+                     "the analyst's window/threshold settings.")
+    if metrics.get("experiment_results_truncated"):
+        lines.append("- Experiment result JSON input omitted by max_results_bytes="
+                     f"{limits['max_results_bytes']} (see metrics.json and manifest hash).")
+    elif metrics.get("experiment_results"):
+        lines.append(f"- Experiment result JSON inputs included: "
+                     f"{len(metrics['experiment_results'])} (see metrics.json and manifest.json).")
+    lines += [
+        "", "## Limitations",
+        "- Alerts are window-statistic correlation evidence; they do not establish cause, "
+        "intention, skill novelty or general intelligence.",
+        "- Analyst confidence is an uncalibrated heuristic label, not a probability.",
+        "- Fragments are a bounded sample around alerts, not full history; truncation is flagged. "
+        "All evidence lists, metric lists, results payloads and report alert lines are bounded.",
+        "- Only the supplied trace is analysed; no `test` split is accepted and no resident "
+        "experiences, learning updates or replays are added by this read-only export.",
+        "- Evaluator truth is separated and marked; it is not resident evidence and cannot be "
+        "fed back to a resident.", "", "## Questions for reviewer",
+        "See questions.md for what these data do not settle.", "",
+    ]
+    return "\n".join(lines)
+
+
+def _questions(alerts, evidence_summary, has_experiment_results):
+    items = [
+        "Which alert(s), if any, reflect a real behavior change rather than sampling noise, "
+        "a rare event, missing data or an environment/task change? Alerts are correlation only.",
+        "Analyst confidence labels are not calibrated probabilities; what evidence would be "
+        "needed to calibrate them, and which claims require abstention?",
+        "Evaluator truth is separated and marked; can it explain a resident change only as a "
+        "hypothesis that still needs a resident-visible test?",
+        "Missing records and `unavailable` entries are explicit; the data do not show whether "
+        "absence of an alert means no change or insufficient/missing samples.",
+        "Fragments are bounded around alerts, not full history; what records outside the "
+        "fragments would change the conclusion?",
+        "Generalization beyond the supplied trace/split is untested; no `test` split is used.",
+        "This export is read-only instrumentation: it measures no resident learning, replay, "
+        "memory update or general intelligence.",
+    ]
+    if not alerts:
+        items.insert(0, "No alerts were produced; is the window/baseline/sample size "
+                     "sufficient, and would a different window discriminate?")
+    if evidence_summary["truncated"]:
+        items.insert(0, "Evidence was truncated by export limits (fragments, evaluator truth or "
+                     "unavailable lists); which omitted records would a reviewer need to test "
+                     "the alert explanation?")
+    if has_experiment_results:
+        items.append("Experiment result files are summaries supplied by the caller; check "
+                     "their manifest/hash and whether their raw data are available separately.")
+    lines = ["# Questions for reviewer", "",
+             "Questions these data do not settle (answer with evidence ids or abstain):", ""]
+    lines += [f"{index}. {item}" for index, item in enumerate(items, 1)]
+    return "\n".join(lines) + "\n"
+
+
+def _command(seed, has_alerts, has_results):
+    text = "python -m lab.obs_export --trace <trace> --out <dir>"
+    if seed is not None:
+        text += f" --seed {seed}"
+    if has_alerts:
+        text += " --alerts <alerts.json>"
+    if has_results:
+        text += " --results <results.json>"
+    return text
+
+
+def build_package(records, *, raw_bytes, alerts=None, results=None, seed=None,
+                  limits=None, aux_hashes=None, command=None):
+    """Build deterministic package contents (dict of file name -> text)."""
+    if any("test" in str(record.get("world", "")).split(":") for record in records):
+        raise ValueError("test split is refused; use val or synthetic traces")
+    gaps = trace.validate(records)
+    limits = _limits(limits)
+    analyst_report = obs_analyst.detect_changes(records)
+    review = obs_analyst.evidence_review(records)
+    metric_cap = limits["max_metric_entries"]
+    for item in review["evidence"].values():
+        seqs = item.get("seqs", [])
+        if len(seqs) > metric_cap:
+            item["seqs"] = seqs[:metric_cap]
+            item["seqs_total"] = len(seqs)
+            item["seqs_truncated"] = True
+    for key in ("missing", "gaps"):
+        values = review.get(key, [])
+        if len(values) > metric_cap:
+            review[key] = values[:metric_cap]
+            review[key + "_total"] = len(values)
+            review[key + "_truncated"] = True
+    analyst_unavailable = analyst_report["unavailable"]
+    unavailable_total = len(analyst_unavailable)
+    if unavailable_total > metric_cap:
+        analyst_unavailable = analyst_unavailable[:metric_cap]
+    if alerts is None:
+        alert_list, alerts_source = analyst_report["alerts"], "obs_analyst.detect_changes"
+    else:
+        if isinstance(alerts, dict):
+            alerts = [alerts]
+        if not isinstance(alerts, list):
+            raise ValueError("alerts must be a JSON object or list")
+        alert_list, alerts_source = [], "provided"
+        for alert in alerts:
+            if not isinstance(alert, dict) or not {"signal", "evidence_seqs",
+                                                   "seq_range", "tick_range"} <= set(alert):
+                raise ValueError("alert needs signal, evidence_seqs, seq_range and tick_range")
+            alert_list.append(dict(alert))
+    total_alerts = len(alert_list)
+    alert_list = alert_list[:limits["max_alerts"]]
+    alerts_out = []
+    for index, alert in enumerate(alert_list, 1):
+        item = dict(alert, alert_id=f"alert-{index:03d}")
+        for key in ("evidence_seqs", "baseline_seqs"):
+            if isinstance(item.get(key), list) and len(item[key]) > metric_cap:
+                item[key] = item[key][:metric_cap]
+                item[key + "_truncated"] = True
+        alerts_out.append(_sanitize(item))
+    fragments, truncated = [], False
+    for alert in alerts_out:
+        if len(fragments) >= limits["max_fragments"]:
+            truncated = True
+            break
+        fragments.append(_fragment(records, alert, alert["alert_id"], gaps, limits))
+    evaluator_section = _evaluator_section(records, limits["max_evaluator_records"])
+    unavailable = _unavailable_markers(records, gaps)
+    evidence = {
+        "export_version": EXPORT_VERSION, "schema_version": trace.SCHEMA_VERSION,
+        "view_policy": "resident and evaluator sections are separated; evaluator records are "
+                       "evaluator-only truth and never resident evidence",
+        "limits": limits, "fragments": fragments, "evaluator": evaluator_section,
+        "unavailable": unavailable,
+        "truncated": truncated or evaluator_section["truncated"] or unavailable["truncated"],
+        "alerts_not_fragmented": max(0, total_alerts - len(fragments)),
+    }
+    while True:
+        evidence_text = _dumps(evidence)
+        if len(evidence_text.encode("utf-8")) <= limits["max_evidence_bytes"]:
+            break
+        if evidence["unavailable"]["resident"]:
+            evidence["unavailable"]["resident"].pop()
+            evidence["unavailable"]["truncated"] = True
+            evidence["unavailable"]["omitted"]["resident"] += 1
+        elif evidence["unavailable"]["evaluator"]:
+            evidence["unavailable"]["evaluator"].pop()
+            evidence["unavailable"]["truncated"] = True
+            evidence["unavailable"]["omitted"]["evaluator"] += 1
+        elif evidence["unavailable"]["gaps"]:
+            evidence["unavailable"]["gaps"].pop()
+            evidence["unavailable"]["truncated"] = True
+            evidence["unavailable"]["omitted"]["gaps"] += 1
+        elif evidence["fragments"]:
+            evidence["fragments"].pop()
+            evidence["alerts_not_fragmented"] += 1
+        elif evidence["evaluator"]["records"]:
+            evidence["evaluator"]["records"].pop()
+            evidence["evaluator"]["truncated"] = True
+            evidence["evaluator"]["omitted"] += 1
+        else:
+            raise ValueError(
+                f"max_evidence_bytes {limits['max_evidence_bytes']} is too small for "
+                "evidence metadata")
+        evidence["truncated"] = True
+    evidence_summary = {
+        "fragment_count": len(evidence["fragments"]),
+        "fragment_records": sum(item["record_count"] for item in evidence["fragments"]),
+        "evaluator_truth_records": len(evidence["evaluator"]["records"]),
+        "truncated": evidence["truncated"],
+        "evidence_bytes": len(evidence_text.encode("utf-8")),
+        "unavailable": evidence["unavailable"],
+    }
+    by_view_type = {view: dict(sorted(Counter(
+        record["type"] for record in records if record["view"] == view).items()))
+        for view in trace.VIEWS}
+    counts = {
+        "records": len(records),
+        "events": sum(1 for record in records if record["kind"] == "event"),
+        "snapshots": sum(1 for record in records if record["kind"] == "snapshot"),
+        "resident_records": sum(1 for record in records if record["view"] == "resident"),
+        "evaluator_records": sum(1 for record in records if record["view"] == "evaluator"),
+        "resident_snapshots_omitted": sum(
+            1 for record in records
+            if record["view"] == "resident" and record["kind"] == "snapshot"),
+        "by_view_type": by_view_type, "gaps": [list(gap) for gap in gaps],
+    }
+    result_list = [] if results is None else (results if isinstance(results, list) else [results])
+    result_bytes = len(json.dumps(_sanitize(result_list), sort_keys=True,
+                                  separators=(",", ":")).encode("utf-8"))
+    results_truncated = None
+    if result_list and result_bytes > limits["max_results_bytes"]:
+        results_truncated = {"truncated": True, "items": len(result_list),
+                             "original_bytes": result_bytes,
+                             "limit": limits["max_results_bytes"]}
+        result_list = []
+    metrics = {
+        "export_version": EXPORT_VERSION, "schema_version": trace.SCHEMA_VERSION,
+        "seed": seed, "counts": counts,
+        "analyst": {
+            "source": alerts_source, "method": analyst_report["method"],
+            "alerts": alerts_out, "alerts_total": total_alerts,
+            "alerts_truncated": total_alerts > len(alerts_out),
+            "signal_summary": analyst_report["signals"],
+            "unavailable": analyst_unavailable,
+            "unavailable_total": unavailable_total,
+            "unavailable_truncated": unavailable_total > len(analyst_unavailable),
+            "review": review, "evaluator_ignored": review["evaluator_ignored"],
+        },
+        "evidence": {
+            "fragments": evidence_summary["fragment_count"],
+            "fragment_records": evidence_summary["fragment_records"],
+            "evaluator_truth_records": evidence_summary["evaluator_truth_records"],
+            "truncated": evidence_summary["truncated"],
+            "bytes": evidence_summary["evidence_bytes"], "limits": limits,
+        },
+        "experiment_results": result_list,
+        "experiment_results_truncated": results_truncated,
+        "aux_inputs": aux_hashes or {},
+    }
+    report_text = _report(metrics, evidence_summary, limits)
+    questions_text = _questions(alerts_out, evidence_summary,
+                                bool(metrics["experiment_results"]))
+    metrics_text = _dumps(metrics)
+    versions = {
+        "export": EXPORT_VERSION, "schema": trace.SCHEMA_VERSION,
+        "models": sorted({record["model"] for record in records if "model" in record}),
+    }
+    manifest = {
+        "export_version": EXPORT_VERSION, "schema_version": trace.SCHEMA_VERSION,
+        "versions": versions,
+        "command": command or _command(seed, bool(aux_hashes and "alerts_sha256" in aux_hashes),
+                                       bool(aux_hashes and "results_sha256" in aux_hashes)),
+        "seed": seed,
+        "input": {"sha256": hashlib.sha256(raw_bytes).hexdigest(),
+                  "bytes": len(raw_bytes), "records": len(records)},
+        "aux_inputs": aux_hashes or {}, "limits": limits,
+    }
+    preliminary = {"report.md": report_text, "metrics.json": metrics_text,
+                   "evidence.json": evidence_text, "questions.md": questions_text}
+    manifest["files"] = {
+        name: {"sha256": hashlib.sha256(text.encode("utf-8")).hexdigest(),
+               "bytes": len(text.encode("utf-8"))}
+        for name, text in sorted(preliminary.items())
+    }
+    return {**preliminary, "manifest.json": _dumps(manifest)}
+
+
+def write_package(out_dir, files):
+    out = Path(out_dir)
+    out.mkdir(parents=True, exist_ok=True)
+    for name in sorted(files):
+        (out / name).write_text(files[name], encoding="utf-8")
+
+
+def export_records(records, raw_bytes, out_dir, *, alerts=None, results=None, seed=None,
+                   limits=None, aux_hashes=None, command=None):
+    files = build_package(records, raw_bytes=raw_bytes, alerts=alerts, results=results,
+                          seed=seed, limits=limits, aux_hashes=aux_hashes, command=command)
+    write_package(out_dir, files)
+    return files
+
+
+def export_file(trace_path, out_dir, *, alerts_path=None, results_path=None, seed=None,
+                limits=None):
+    raw = Path(trace_path).read_bytes()
+    records = trace.read_jsonl(raw.decode("utf-8").splitlines())
+    alerts = results = None
+    aux_hashes = {}
+    if alerts_path is not None:
+        alerts_raw = Path(alerts_path).read_bytes()
+        alerts = json.loads(alerts_raw.decode("utf-8"))
+        aux_hashes["alerts_sha256"] = hashlib.sha256(alerts_raw).hexdigest()
+    if results_path is not None:
+        results_raw = Path(results_path).read_bytes()
+        results = json.loads(results_raw.decode("utf-8"))
+        if not isinstance(results, (dict, list)):
+            raise ValueError("results JSON must be an object or list")
+        aux_hashes["results_sha256"] = hashlib.sha256(results_raw).hexdigest()
+    command = _command(seed, alerts_path is not None, results_path is not None)
+    return export_records(records, raw, out_dir, alerts=alerts, results=results,
+                          seed=seed, limits=limits, aux_hashes=aux_hashes, command=command)
+
+
+def _peak_rss_kib():
+    import resource
+    return int(resource.getrusage(resource.RUSAGE_SELF).ru_maxrss)
+
+
+def pilot_report():
+    """Export synthetic traces (seeds 0, 1) and the real val I0 fixture; measure size/cost."""
+    fixtures = Path(__file__).resolve().parent / "tests" / "fixtures" / "trace"
+    scenarios = [
+        ("synthetic_environment_seed0", "synthetic",
+         obs_analyst.synthetic_trace("environment", changed=True, seed=0), 0),
+        ("synthetic_action_seed1", "synthetic",
+         obs_analyst.synthetic_trace("action", changed=True, seed=1), 1),
+        ("i0_val_fixture_seed0", "val", trace.load_jsonl(fixtures / "i0_demo.jsonl"), 0),
+    ]
+    import tempfile
+    rows = {}
+    for name, split, records, seed in scenarios:
+        raw = "".join(json.dumps(record, sort_keys=True, separators=(",", ":")) + "\n"
+                      for record in records).encode("utf-8")
+        outputs, cpu_ns = [], 0
+        for _ in range(2):
+            with tempfile.TemporaryDirectory() as folder:
+                started = time.process_time_ns()
+                files = export_records(records, raw, Path(folder) / "export", seed=seed)
+                cpu_ns += time.process_time_ns() - started
+                outputs.append(files)
+        metrics = json.loads(outputs[0]["metrics.json"])
+        evidence = json.loads(outputs[0]["evidence.json"])
+        rows[name] = {
+            "split": split, "seed": seed, "records": metrics["counts"]["records"],
+            "resident_records": metrics["counts"]["resident_records"],
+            "evaluator_records": metrics["counts"]["evaluator_records"],
+            "alerts": metrics["analyst"]["alerts_total"],
+            "fragments": len(evidence["fragments"]),
+            "evaluator_truth_records": len(evidence["evaluator"]["records"]),
+            "unavailable_markers": len(evidence["unavailable"]["resident"])
+                                  + len(evidence["unavailable"]["evaluator"]),
+            "package_bytes": sum(len(text.encode("utf-8")) for text in outputs[0].values()),
+            "evidence_bytes": len(outputs[0]["evidence.json"].encode("utf-8")),
+            "repeats": 2, "deterministic": outputs[0] == outputs[1],
+            "cpu_us_per_export": round(cpu_ns / 2000.0, 2),
+            "peak_rss_kib": _peak_rss_kib(),
+            "experiences": 0, "replays": 0, "updates": 0,
+        }
+    return {"export_version": EXPORT_VERSION, "schema_version": trace.SCHEMA_VERSION,
+            "timing_note": "Docker one-run timings; not citable under parallel load",
+            "limits": DEFAULT_LIMITS, "rows": rows}
+
+
+def main(argv=None):
+    parser = argparse.ArgumentParser(description="OBS export package for human/external-AI analysis")
+    parser.add_argument("--trace", type=Path, help="schema v1 trace JSONL")
+    parser.add_argument("--out", type=Path, help="output package directory")
+    parser.add_argument("--alerts", type=Path, help="optional analyst alerts JSON")
+    parser.add_argument("--results", type=Path, help="optional experiment results JSON")
+    parser.add_argument("--seed", type=int, help="optional recorded seed (not used for sampling)")
+    parser.add_argument("--pilot", action="store_true", help="print pilot metrics JSON")
+    args = parser.parse_args(argv)
+    try:
+        if args.pilot:
+            print(json.dumps(pilot_report(), indent=2, sort_keys=True))
+            return 0
+        if args.trace is None or args.out is None:
+            parser.error("--trace and --out are required")
+        export_file(args.trace, args.out, alerts_path=args.alerts,
+                    results_path=args.results, seed=args.seed)
+    except (ValueError, OSError) as error:
+        raise SystemExit(str(error)) from error
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

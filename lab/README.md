@@ -229,6 +229,24 @@ with disjoint/overlapping later pairs, trace learning curves for fresh vs after-
 measure retention before/after B with an A->A->A control, and clean stale exact entries on an
 isolated copy. See [screening-i0r.md](../docs/experiments/screening-i0r.md).
 
+## I1 integrated life protocol (stages 1-3)
+`lab.i1_env` defines the controlled I1 family: an unknown hidden-rule transition world plus a
+hidden-property probe world (2 objects, 4 channels, public costs, hidden reliabilities), skill A
+transition tasks, skill B episodes, partial rule change (`CHANGED=2`), a new detour family and
+composite task C requiring object choice and transition planning. `lab.i1_life` runs one
+`Resident` object (both components carried through stages 1-3 without reset) using existing
+components (`skill_i0.I0Agent`, `skill_belief.TrackedContext`/`ModelAgent`,
+`e5a_voi.LearnedVoiAgent`/`NeverAgent`/`AlwaysAgent`/`ThresholdAgent`/`CheapestOnceAgent`/
+`ScriptedVoiAgent`/`PrivilegedVoiAgent`) with variants `resident`, `overwrite`, `scratch`, `no_voi`,
+`always`, `threshold`, `cheapest_once`, marked `scripted`, `random` and marked `ceiling`; it
+reports per stage lived/delivered/updates/predictions/measured replays/timeouts, CPU, separate
+transition/VOI memory, 5-episode learning curves, per-world task counts and per-seed medians,
+refuses `test`, and `render_report` renders tables from the JSON. Composite C uses balanced hidden
+episodes and is explicitly a conjunction. Stages 4-6 are registered only in
+[i1-protocol.md](../docs/experiments/i1-protocol.md); manifest
+[i1-val-manifest.txt](../docs/results/i1-val-manifest.txt). CLI:
+`python -m lab.i1_life --split val --worlds 5 --seeds 0,1,2 --out lab/runs/i1-val.json`.
+
 ## Save/resume and sensor schema (SAVE-1)
 `lab.skill_save` wraps an `I0Agent` from outside (`Resident(agent, env, needs, task)`): `save`
 writes a checksummed, versioned JSON state (models, exact memory, contexts, suspended
@@ -253,6 +271,7 @@ solve/act CPU, plan nodes/tick, max nodes/tick, fresh per-arm process peak RSS a
 oracle ceiling; results are in
 [screening-sf-integration.md](../docs/experiments/screening-sf-integration.md).
 `lab.skill_sf_dynamic` extends that SF pilot with a hidden mid-episode change of need priorities (`need0` to `need1`) at a seeded random tick near the middle (`--change-jitter`, default 20 ticks) and records the hidden `change_tick` per row. Resident arms see only the observable need features and scalar per-tick reward, never a change tick or flag: `PriorityTracker` keeps the provided initial weight and infers a new weight only from reward on single-need-alive ticks. Arms: `sf_dynamic` (one frozen successor solve, GPI revaluation on detected change, 0 new experiences/learning updates), `replan` (from-scratch scalar DP on change), `ignore` (constant old GPI policy), `plan` (current weight-independent N1 strategy from `skill_needs`), `value_scratch` (Q-learning from scratch per weight, initial and post-change transitions counted) and marked privileged `oracle` (true-rule constrained DP with the known schedule). It reports `reaction_steps`/`reacted`, `preferred_share_after`, `success_after`/`score`, separate practice/initial/new experiences, `replays`, learning updates (including `post_change_learning_updates`), successor/revalue/replan cells, memory cells, CPU fields, per-arm process peak RSS (separate worker process per arm by default; `--no-isolate-rss` for in-process tests), sensitivity by change phase and calibration gaps (`test` is refused). Results: [screening-sf-dynamic.md](../docs/experiments/screening-sf-dynamic.md).
+`lab.skill_sf_features` is the learned-feature SF pilot on the same N1 needs world (`val` only, `test` refused): the same SF/GPI base policies and weights as `lab.skill_sf` but the 3 features are `provided` (hand-made alive indicators, marked feature ceiling), `random_features` (seeded Gaussian projection of raw observation), or `learned_features` (centered linear predictive autoencoder of one-step reward-free observed consequences at feature budgets 32/128/512), with controls `table_value` (tabular Q-learning from scratch per weight), current `needs_plan`/`needs_fixed` strategies and marked privileged true-rule `oracle`. Raw observation is 8 item bits plus one-hot joint need levels; non-provided arms fit task readout weights by least squares with intercept over all 4096 states, marked as provided-knowledge supervision (`provided_knowledge`, `supervision_states`, separate CPU, no environment interactions); `reward_r2`/`feature_r2` are centered/intercept R^2; the report separates practice/feature/TD experiences, replays, updates/shared updates, memory cells/encoder params, feature learn/prepare/readout/SF/act CPU, per-arm peak RSS (`arm_peak_rss_kib` from fork child processes) and per-seed rows. The 2026-12-15 `val` pilot is negative/weak for the centered linear learner and recorded in [screening-sf-features.md](../docs/experiments/screening-sf-features.md).
 
 `lab.skill_analogy` screens transfer to a renamed B. U2a adds `--sources`, `--replaced`, `certain`
 and `find_partial_renaming`/`PartialTransferAgent` (the rest is learned from B): results in
@@ -270,6 +289,23 @@ to the agent (practice plus test, 0 for oracle), independent of `memory_fragment
 Oracle actions count as experienced steps but not observations. Controls: scratch, random fragments
 of the same count and lengths, true-rules oracle (evaluation only); `test` is refused. See
 `docs/experiments/screening-u1-fragments.md` and `lab/skill_fragments.py --help`.
+
+## Skill discovery options (SK1)
+
+`lab.skill_options` runs a 16-bit, 12-operation world with three seeded four-flip chains A, B, C
+(A enables B, B enables C; C unused). A resident learns operation rules from practice observations,
+executes depth-4 A and B training tasks, and clusters its own successful trajectories into options
+with learned initiation literals (constant across observed starts) and effect literals (consistent
+changed bits). A macro is one BFS transition only when its initiation set matches, jumping to its
+effect state; held-out depth-8 A-then-B tasks are balanced between training context and an unseen
+context bit. Fair controls share the learned model, observations, tasks and budget: `scratch`
+(primitives), `random` fragments of the same count/lengths, `u1` (existing
+`skill_fragments.discover`, lengths 2/3, min support 2) and `ungated` (U1 with lengths 4, no
+initiation/effect gate); `given` is a separate privileged ceiling (true rules and two true options
+supplied, 0 learned experiences). Test is frozen; practice and discovery experiences, replays,
+updates, experience memory, option memory, nodes and CPU are reported separately, with
+per-world/seed rows and `test` refused. See `docs/experiments/screening-skill-discovery.md` and
+`lab/skill_options.py --help`.
 
 ## Context and evidence screening (W1/W2/W12)
 
@@ -348,6 +384,25 @@ memory; `test` is refused. `--suite currency2` adds the p20b ablations (`belief_
 A), reporting unseen-item probes and return lag versus a fresh same-kind scratch reference; see the
 same document and the `belief-currency2` manifest. See
 [screening-belief-currency.md](../docs/experiments/screening-belief-currency.md).
+
+## Latent-cause pilot (p20c)
+`lab.skill_latent` tests whether old A beliefs survive and recover after A -> B -> A without a
+costly full-log replay, using a bounded-capacity Chinese Restaurant Process latent-cause agent
+(`LatentCauseAgent`: at most 4 compact per-cause `ModelAgent` tables, no log, no replay; mismatch
+evidence and CRP/likelihood odds with `alpha=4`, noise prior 0.1, decision odds 9, min evidence 2
+switch to a stored cause or open a new one; literature grounding in Gershman/Blei/Niv 2010,
+Gershman/Blei 2011 tutorial and Adams/MacKay 2007 is in the screening doc). Shared streams:
+`steady` A -> A -> A and `return` A -> B -> A, 32 pairs, 128 experiences per phase, noise 0.2,
+changed 2, 12 `val` worlds x 3 seeds in the recorded manifest. Controls: existing
+`overwrite`, W1 `context` (switch/replay tracking), W12 `evidence` (tracked replay cost), W2
+`window`, p20b `belief`, bounded-archive uniform replay (`replay_uniform`: archive 160, existing
+W3 `select("uniform")`, budget 32 every 64 lived observations, no phase labels) and marked
+`ceiling` (`IdealAgent`, evaluation only). Rows report experiences, replays, updates, false
+changes, detection/recovery lags, retention/recovery rates, unseen probes, CPU mean/max and
+replay CPU, memory entries/state bytes/archive bytes, and per-seed medians; `test` is refused.
+Results are in
+[screening-latent-cause.md](../docs/experiments/screening-latent-cause.md) and
+[latent-cause-val-manifest.txt](../docs/results/skill/latent-cause-val-manifest.txt).
 
 ## Few-shot pilot (fs1)
 
@@ -433,6 +488,47 @@ uncertainty, CPU/RSS and real `val` fixture evidence. The 2026-12-15 pilot manif
 synthetic scenarios: effect detector 0 false alarms/0 misses, count/window control 0 false
 alarms/1 miss, and real fixtures evidence-only/unavailable (too few samples). See
 [screening-obs005.md](../docs/experiments/screening-obs005.md).
+
+The long real-trace follow-up adds `--long` (writes real I0 and E5a `val` traces through the
+adapters into git-ignored `lab/runs/`), explicit pairing counters and gap/unavailable handling
+(including unavailable prediction/result keys), numeric `score` alerts
+(`score_is_probability: false`; legacy `confidence` is ordinal only), and a score-bin calibration
+table valid only for the frozen synthetic scenarios. Windows are chunked inside tick runs (wait
+ticks are an explicit action category and may fill gaps), and the long analysis continues after
+early alerts while the default pilot command still stops after the first alert per signal; on the
+I0 long traces `environment` is marked as a sampling-artifact/ceiling signal (excluded from
+detection labels because it alarms on the same-rules A2 reshuffle), and long rows carry
+per-signal false-alarm counts and missed signals. `write_i0_long_trace` and
+`E5aTrace`/`write_e5a_trace` cover long I0 and E5a resident traces
+without evaluator truth; `test` splits are refused. Results and per-seed rows are in
+[screening-obs005.md](../docs/experiments/screening-obs005.md) and
+[obs005-long-manifest.txt](../docs/results/obs005-long-manifest.txt).
+## Observation export (#89)
+
+`lab.obs_export` writes a deterministic read-only package for human or external-AI analysis:
+`report.md` (goal, method, results, limitations), `metrics.json`, `evidence.json` (bounded
+fragments around analyst alerts with event ids/refs, top-level marked bounded evaluator truth
+section, separated resident/evaluator views and explicit `unavailable`/gaps), `manifest.json`
+(versions, command, seed, input hashes) and `questions.md`. Command:
+`python -m lab.obs_export --trace TRACE.jsonl --out DIR`; optional `--alerts FILE` (labelled as
+caller-provided/unverified), `--results FILE` and `--seed N` (`--pilot` prints pilot JSON). It
+runs the OBS-005 analyst over resident-only events, omits resident snapshots, redacts path/e-mail
+strings and keys, bounds the whole evidence file plus metrics/report/results lists and refuses
+`test` splits before creating output. See
+[obs-export.md](../docs/experiments/obs-export.md) and
+[obs-export-manifest.txt](../docs/results/obs-export-manifest.txt).
+
+## Long real-trace observation package (p89b)
+
+`lab.obs_package` runs the real I0 `i0_context` `val` stream (default 10 worlds x seeds 0-2,
+A/B/A learning and task phases, 4431 ticks) through the read-only trace adapter and wraps
+`lab.obs_export` with conversation limits (6 files, <= 192 KiB total, bounded evidence with
+explicit truncation), an `index.md` and a per-seed summary. Command:
+`python -m lab.obs_package --split val --worlds 10 --seeds 0,1,2 --out lab/runs/obs-package --summary lab/runs/obs-package-val.json`.
+It refuses `test` before creating output, writes no raw trace to Git, adds zero resident
+experiences/replays/updates and builds twice to check byte-identical determinism. See
+[obs-package.md](../docs/experiments/obs-package.md) and
+[obs-package-manifest.txt](../docs/results/obs-package-manifest.txt).
 
 ## Manifest
 
