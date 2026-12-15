@@ -317,6 +317,25 @@ gap markers and measures gap-structure sizes and restart/replay time: rerun
 `python -m lab.recorder_growth`; see
 [recorder-gaps-and-resume.md](../docs/architecture/recorder-gaps-and-resume.md) and the
 one-run manifest [obs002-gaps-manifest.txt](../docs/results/obs002-gaps-manifest.txt).
+## Live Viewer (OBS-003)
+
+Read-only offline-first replay of `lab.trace` v1 JSON Lines. Open the demo with one command:
+
+```sh
+docker run --rm -p 127.0.0.1:8000:8000 -v "$PWD:/w:ro" -w /w \
+  python:3.13.18-slim python -m lab.viewer --demo --host 0.0.0.0 --port 8000
+```
+
+Browse `http://127.0.0.1:8000/` (I0 symbolic fixture; `?trace=1` for the E3a grid). The GET-only
+server embeds validated frames in a plain HTML/JS/CSS page: state, tick, action, outcome, local
+observation, plan, observed changes, learning changes (only from explicit learning events; otherwise
+unavailable with a reason), unavailable markers and gaps, a pause/scrub timeline, a 17-cell
+resident view and a separate evaluator-only E3 canvas. Resident and evaluator data never mix.
+`--trace PATH` (repeatable) selects traces, `--follow` polls for appended records via `/api/tail`,
+and `--out FILE` writes a standalone offline page (use `--network none` there; no port is needed).
+Unknown versions are refused; measurements, real-E3a run commands and limits are in
+[screening-obs003.md](../docs/experiments/screening-obs003.md). `python -m lab.trace_adapters
+--e3a-out FILE` writes a real E3a trace through `GridTrace`.
 
 ## Manifest
 
