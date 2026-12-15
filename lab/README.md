@@ -234,11 +234,14 @@ docker run --rm -p 127.0.0.1:8000:8000 -v "$PWD:/w:ro" -w /w \
 
 Browse `http://127.0.0.1:8000/` (I0 symbolic fixture; `?trace=1` for the E3a grid). The GET-only
 server embeds validated frames in a plain HTML/JS/CSS page: state, tick, action, outcome, local
-observation, plan, learning changes, unavailable markers and gaps, a pause/scrub timeline, a 17-cell
+observation, plan, observed changes, learning changes (only from explicit learning events; otherwise
+unavailable with a reason), unavailable markers and gaps, a pause/scrub timeline, a 17-cell
 resident view and a separate evaluator-only E3 canvas. Resident and evaluator data never mix.
 `--trace PATH` (repeatable) selects traces, `--follow` polls for appended records via `/api/tail`,
 and `--out FILE` writes a standalone offline page (use `--network none` there; no port is needed).
-Unknown versions are refused; measurements and limits are in [screening-obs003.md](../docs/experiments/screening-obs003.md).
+Unknown versions are refused; measurements, real-E3a run commands and limits are in
+[screening-obs003.md](../docs/experiments/screening-obs003.md). `python -m lab.trace_adapters
+--e3a-out FILE` writes a real E3a trace through `GridTrace`.
 
 ## Manifest
 

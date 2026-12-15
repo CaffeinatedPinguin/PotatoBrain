@@ -97,7 +97,7 @@ function renderResident(r) {
     ["Action", r.action && r.action.data ? r.action.data : r.action], ["Outcome", r.outcome && r.outcome.data ? r.outcome.data : r.outcome],
     ["Plan", r.plan && r.plan.plan !== undefined ? r.plan.plan : r.plan],
     ["Prediction", r.prediction && r.prediction.data ? r.prediction.data : r.prediction], ["Goal", r.goal],
-    ["Learning changes", r.learning], ["Unavailable", r.unavailable],
+    ["Observed change", r.observed_change], ["Learning changes", r.learning], ["Unavailable", r.unavailable],
     ["Resident snapshot", r.snapshot && r.snapshot.data ? r.snapshot.data : r.snapshot]]) kv(node, name, value);
 }
 function renderEvaluator(ev) {

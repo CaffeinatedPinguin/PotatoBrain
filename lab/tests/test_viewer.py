@@ -51,15 +51,18 @@ class ReplayTest(unittest.TestCase):
         observed = view["frames"][1]["resident"]
         self.assertEqual(observed["state_kind"], "symbolic")
         self.assertIn("Symbolic I0", observed["state_label"])
-        self.assertEqual(observed["learning"]["changed"], [{"index": 6, "from": 0, "to": 1}])
+        self.assertEqual(observed["observed_change"]["changed"], [{"index": 6, "from": 0, "to": 1}])
+        self.assertTrue(observed["learning"]["unavailable"])
+        self.assertIn("no explicit learning events", observed["learning"]["reason"])
         self.assertIsNotNone(view["frames"][2]["resident"]["prediction"])
         action = view["frames"][4]["resident"]
         self.assertEqual((action["action"]["data"]["action"], action["action"]["data"]["forced"]), (0, False))
         self.assertEqual((action["goal"], action["state"]),
                          ([0, 1, 0, 0, 1, 1, 1, 0], [0, 1, 0, 0, 1, 1, 0, 0]))
         outcome = view["frames"][5]["resident"]
-        self.assertEqual((outcome["state"], outcome["learning"]["after"]),
+        self.assertEqual((outcome["state"], outcome["observed_change"]["after"]),
                          ([0, 1, 0, 0, 1, 1, 1, 0], [0, 1, 0, 0, 1, 1, 1, 0]))
+        self.assertTrue(outcome["learning"]["unavailable"])
         for frame in view["frames"]:
             self.assertFalse({"rules", "walls", "target"} & set(frame["resident"]))
         self.assertEqual(view["latest_snapshot"]["view"], "evaluator")
@@ -73,6 +76,57 @@ class ReplayTest(unittest.TestCase):
         act_marker = special["frames"][4]["resident"]["action"]
         self.assertEqual((pred_marker["unavailable"], pred_marker["what"]), (True, "prediction"))
         self.assertEqual((act_marker["unavailable"], act_marker["what"]), (True, "action"))
+
+    def test_learning_unavailable_without_events_and_explicit_event_fills_it(self):
+        # Observation/state changes must never be reported as learning (regression for OBS-003).
+        for records in (fixture("i0_demo.jsonl"), fixture("e3a_demo.jsonl")):
+            view = viewer.build_view(records)
+            for frame in view["frames"]:
+                learning = frame["resident"]["learning"]
+                self.assertTrue(learning["unavailable"])
+                self.assertEqual(learning["reason"], "no explicit learning events in this trace")
+            self.assertTrue(any(f["resident"]["observed_change"] for f in view["frames"]))
+        buffer = io.StringIO()
+        writer = trace.TraceWriter(buffer, "run-learn", "val:0", "res", clock=None, model="m")
+        writer.event("observed", 0, {"item": [0, 1], "op": 0, "result": [1, 1]})
+        writer.event("observed", 1, {"item": [1, 1], "op": 1, "result": [1, 0],
+                                     "learning": {"update": "memory", "changed": 1}})
+        records = trace.read_jsonl(buffer.getvalue().splitlines())
+        view = viewer.build_view(records)
+        self.assertTrue(view["frames"][0]["resident"]["learning"]["unavailable"])
+        learned = view["frames"][1]["resident"]["learning"]
+        self.assertFalse(learned.get("unavailable", False))
+        self.assertEqual((learned["event"], learned["seq"], learned["update"]), ("learning", 1, "memory"))
+        self.assertEqual(view["frames"][1]["resident"]["observed_change"]["changed"],
+                         [{"index": 1, "from": 1, "to": 0}])
+        extra = copy.deepcopy(records[0])
+        extra["learning"] = {"update": "model"}
+        top = viewer.build_view([extra])
+        self.assertEqual((top["frames"][0]["resident"]["learning"]["update"],
+                          top["frames"][0]["resident"]["learning"]["event"]), ("model", "learning"))
+        page = viewer.render_page(records)
+        self.assertIn("Observed change", page)
+        self.assertIn("Learning changes", page)
+
+    def test_generated_real_e3a_trace_cli_and_viewer_learning_unavailable(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "e3a-live.jsonl"
+            code = trace_adapters.main(["--e3a-out", str(path), "--agent", "memory",
+                                        "--size", "5", "--split", "val", "--index", "0"])
+            self.assertEqual(code, 0)
+            records = trace.load_jsonl(path)
+            self.assertEqual(trace.validate(records), [])
+            self.assertTrue(any(r["type"] == "episode" and r["view"] == "evaluator" for r in records))
+            self.assertTrue(any(r["type"] == "observed" and r["view"] == "resident" for r in records))
+            view = viewer.build_view(records)
+            last = view["frames"][-1]["resident"]
+            self.assertTrue(last["learning"]["unavailable"])
+            self.assertIn("no explicit learning events", last["learning"]["reason"])
+            self.assertIsNotNone(last["observed_change"])
+            match = re.search(r'<script id="view-data" type="application/json">(.*?)</script>',
+                              viewer.render_page(records), re.DOTALL)
+            decoded = json.loads(match.group(1))
+            self.assertTrue(decoded["frames"][-1]["resident"]["learning"]["unavailable"])
 
     def test_e3_grid_separation_and_spatial_label(self):
         records = fixture("e3a_demo.jsonl")

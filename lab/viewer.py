@@ -32,7 +32,7 @@ def _unavailable(data):
     return {"unavailable": True, **{k: data[k] for k in ("what", "reason", "missing") if k in data}}
 
 
-def _learning(event, data, previous_state):
+def _observed_change(event, data, previous_state):
     if "item" in data and "result" in data:
         return {"event": event, "op": data.get("op"), "before": list(data["item"]),
                 "after": list(data["result"]), "changed": _diff(data["item"], data["result"])}
@@ -41,10 +41,26 @@ def _learning(event, data, previous_state):
     return None
 
 
-def _new_resident():
+def _explicit_learning(record):
+    """Return an explicit learning payload if the contract-compatible record carries one."""
+    if record["kind"] != "event": return None
+    payload = record.get("learning")
+    if payload is None: payload = record["data"].get("learning")
+    if payload is None or payload == {} or payload == []: return None
+    extra = payload if isinstance(payload, dict) else {"data": payload}
+    return {**extra, "event": "learning", "seq": record["seq"], "tick": record["tick"]}
+
+
+def _unavailable_learning(has_events):
+    reason = "no explicit learning event yet" if has_events else "no explicit learning events in this trace"
+    return {"unavailable": True, "what": "learning", "reason": reason}
+
+
+def _new_resident(has_learning=False):
     return {"state": None, "state_kind": None, "state_label": "No resident state observed yet",
             "observation": None, "goal": None, "action": None, "outcome": None,
-            "plan": None, "prediction": None, "learning": None, "unavailable": None, "snapshot": None}
+            "plan": None, "prediction": None, "observed_change": None,
+            "learning": _unavailable_learning(has_learning), "unavailable": None, "snapshot": None}
 
 
 def _apply_resident(resident, record):
@@ -53,6 +69,9 @@ def _apply_resident(resident, record):
     if record["kind"] == "snapshot":
         resident["snapshot"] = {"seq": record["seq"], "tick": record["tick"], "data": copy.deepcopy(data)}
         return
+    explicit = _explicit_learning(record)
+    if explicit is not None:
+        resident["learning"] = explicit
     if type_ == "observed":
         previous = resident["state"]
         if "item" in data:
@@ -60,7 +79,7 @@ def _apply_resident(resident, record):
         elif "observation" in data:
             resident["state"], resident["state_kind"], resident["state_label"] = list(data["observation"]), "spatial", SPATIAL_LABEL
         resident["observation"] = {"seq": record["seq"], "tick": record["tick"], "data": copy.deepcopy(data)}
-        resident["learning"] = _learning("observed", data, previous)
+        resident["observed_change"] = _observed_change("observed", data, previous)
     elif type_ == "prediction":
         resident["prediction"] = {"seq": record["seq"], "tick": record["tick"], "data": copy.deepcopy(data)}
     elif type_ == "hypothesis":
@@ -75,7 +94,7 @@ def _apply_resident(resident, record):
         previous = resident["state"]
         if "result" in data:
             resident["state"], resident["state_kind"], resident["state_label"] = list(data["result"]), "symbolic", SYMBOLIC_LABEL
-        resident["learning"] = _learning("outcome", data, previous)
+        resident["observed_change"] = _observed_change("outcome", data, previous)
     elif type_ == "unavailable":
         marker = _unavailable(data)
         resident["unavailable"] = dict(marker, seq=record["seq"], tick=record["tick"])
@@ -110,7 +129,8 @@ def build_view(records) -> dict:
                                             and "walls" in record["data"] and "rules" not in record["data"])):
             episodes[str(record["seq"])] = record["data"]
     gap_by_next = {last + 1: [first, last] for first, last in gaps}
-    resident, evaluator, frames = _new_resident(), None, []
+    has_learning = any(_explicit_learning(r) is not None for r in records if r["view"] == "resident")
+    resident, evaluator, frames = _new_resident(has_learning), None, []
     for index, record in enumerate(records):
         if record["view"] == "resident": _apply_resident(resident, record)
         else: evaluator = _apply_evaluator(evaluator, record, episodes)

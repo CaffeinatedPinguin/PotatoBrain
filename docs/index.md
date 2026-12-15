@@ -74,5 +74,5 @@
 | [results/lab-005-rl-pilot.md](results/lab-005-rl-pilot.md) | RL training cost pilot |
 | [results/lab-005-rl-exp002.md](results/lab-005-rl-exp002.md) | EXP-002: RL from random weights on E1 |
 | [results/lab-005-e2b-pilot.md](results/lab-005-e2b-pilot.md) | E2b pilot: many decisions against one delayed decision |
-| [experiments/screening-obs003.md](experiments/screening-obs003.md) | OBS-003 minimal read-only Live Viewer: design, measurements and limits (instrumentation, not citable) |
+| [experiments/screening-obs003.md](experiments/screening-obs003.md) | OBS-003 minimal read-only Live Viewer: design, owner E3a run, measurements and limits (instrumentation, not citable) |
 | [results/obs003-manifest.txt](results/obs003-manifest.txt) | OBS-003 viewer payload/render measurement manifest |
