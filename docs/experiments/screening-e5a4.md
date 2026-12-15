@@ -230,3 +230,311 @@ ceiling 1.00/1.00; transfer learned 0.96/0.83, scripted 0.97/0.97; noise learned
 | 4-5 | No non-privileged ceiling (max scripted 0.98/0.97; ceiling 1.00 marked); majority floor 0.70 and standard/transfer learned exceed never by >=0.2 success (+0.213/+0.207), so those comparisons are not floor-limited; noise is deliberately floor-limited on success. Matched worlds/actions/costs/prior/seeds, same feedback; experiences 2.38 vs threshold 2.95, replays 0, updates 1.38 vs 0, memory 12.76 vs 5.50 (scripted), action CPU 19.95 vs 16.01 us/tick and update CPU 2.29 us/episode (shared host, not citable). Learned vs scripted differences are below 0.2 (inconclusive, learned slightly below); learned vs threshold success +0.103/+0.097 and net rate +0.20/+0.198 are at/below the 0.2 boundary (inconclusive), while learned uses 1.93/2.03 less information cost and 1.33/1.55 fewer unnecessary probes; learned vs never success >=0.2 but net rate +0.15 <0.2 and extra cost 1.34/1.15, so no net-utility win over never is claimed; learned vs always net +0.31/+0.32 >=0.2 and lower cost by 5.66/5.85, success <0.2 inconclusive. |
 | 6-7 | Held-out transfer changes informative index/costs/values and works (learned p2 estimate ~0.89, success 0.90); noise causal control lowers learned probing to 0 cost in later blocks; learned model seeds 0-2 produce distinct rows/traces while deterministic controls repeat; per-seed rows, probe histograms/continuation counts, block curves and paired bootstrap 95% CIs reported; no timeouts; differences <0.2 marked inconclusive. |
 | 8-9 | No lifelong residents; cost of cross-episode reliability counts is ~12 memory entries, 1.12-1.38 updates/episode (standard/transfer), 0 replays, ~2.2-2.3 us update CPU and 2.1-2.4 experiences/episode; carry of a small learned utility table is supported in this toy task. Next smallest discriminator: non-stationary property roles or a multi-object/multi-property conjunction with changed costs, or a cheaper-exploration variant that samples the expensive informative channel; otherwise stop this line rather than tuning `val`. |
+
+---
+
+# E5a5 follow-up: retention, non-stationary sources, strong simple control and VOI cooperation (`val`, not citable)
+
+This is a new section on the same `lab.e5a_voi` world; the E5a4 registered design, results and
+manifest above are left unchanged. Run commands, seeds and outputs are in
+[e5a5-val-manifest.txt](../results/e5a5-val-manifest.txt); raw JSON stays git-ignored under
+`lab/runs/`. No curiosity or exploration reward is given: every episode reward is only
+`PAYOFF * success - information_cost`.
+
+## Design (planned)
+
+Questions: (1) does the learned VOI benefit from retaining reliability/utility estimates across
+episodes vs the same agent reset between episodes (`learned_reset`)? (2) what happens in one
+uninterrupted run when which channel is reliable and its cost change mid-life with no change flag
+(`change` variant: phase A = `standard` worlds 0..49, phase B = `transfer` worlds 50..99; costs are
+public in the observation, reliabilities are not signalled; adaptation is the 1-based post-change
+episode containing any probe of a channel informative in phase B, p2/p3, with pre/post success, cost,
+unnecessary probes and probes)? (3) a strong simple control (`simple_rule`) using only recency-window
+averages (last 8 outcomes per channel) with a fixed cost/benefit rule
+`q_hat - 0.5 >= cost / PAYOFF`, best `(q_hat - 0.5) / cost`, uncertainty stop at 0.85, no UCB and no
+full Bayesian VOI formula, compared on identical worlds/budgets; (4) small separate ablation after
+(1)-(3): `model_voi` uses an explicit learned consequence model predicting each probe's bit under
+both hidden hypotheses (per-action counts, no shared-factorisation shortcut), and `sf_voi` values
+two need consequences (task success and resource cost) with one-step successor features and linear
+weights/GPI over the two choice base policies, reusing the learned reliability counts. The
+ablation is deliberately small and not a new framework; on a one-step task SF valuation is expected
+to coincide algebraically with scalar expected utility, which is tested and reported honestly.
+Marked `scripted` (true `q_p`) and `ceiling` (oracle, knows hidden object) remain marked
+references. `test` is refused by `run`/`evaluate`/`evaluate_agent`/CLI for all variants including
+`change`.
+
+## Research validity (before)
+
+| # | Answer |
+|---|---|
+| 0 | Value: closes three open checks on the E5a4 VOI result (causal role of retained reliability, adaptation after hidden source/cost change, whether a strong simple recency/cost control matches it) and adds a tiny feasibility ablation with a consequence model and SF need consequences; one small `val` screen, not an architecture decision. |
+| 1 | Claim: supports only this two-object/four-channel binary decision task: whether retaining reliability counts helps vs reset, how fast each arm recovers after a mid-run reliability/cost change, and how a simple rule compares; not navigation parity, residents, general intelligence or an SF/architecture verdict. |
+| 2 | Shortcuts/leakage: agents receive only last action/result, public costs and task reward; hidden object, true reliabilities, phase/change flag, episode/seed/split are never passed to non-privileged agents; `learned_reset` shares the same observation/action interface; `model_voi` predicts from its own observed outcomes; `scripted`/`ceiling` marked; no reward for information or novelty; `test` refused. Fixed cheapest/index shortcuts remain controlled by `never`/`always`/`threshold`/`cheapest_once` and the informative channel moves at change and in transfer. |
+| 3 | Controls: `learned` persistent, `learned_reset` (same agent with reliability counts cleared between episodes), `simple_rule` (strong simple recency window + fixed cost/benefit + uncertainty stop), existing `never`/`always`/`threshold`/`cheapest_once`, marked `scripted` true-VOI and marked oracle `ceiling`; noise variant exposes utility-free probing; `sf_voi`/`model_voi` are ablation arms, not privileged. |
+| 4 | Discriminating difficulty: majority floor 0.70 (`never`), marked ceiling 1.0; standard/transfer/noise span informative/noisy channels and differing costs; `change` switches between two informative mappings at episode 50 so stale counts can be separated from fresh learning; `simple_rule` uses a fixed rule and window so it is not a strawman; ceiling/floor reported rather than hidden, and differences < 0.2 are inconclusive. |
+| 5 | Fair comparison: identical worlds, action set, costs, prior, max 9 actions and per-world episodes; same outcome-only feedback; experiences/ticks, replays (0), updates, CPU and peak memory reported separately per arm/seed; no tuning run beyond the single declared rule/window; marked references labelled. |
+| 6 | Generalization: held-out `transfer` properties and new `change` schedule; `noise` causal control; new val seeds derived from variant names; `val` only, never `test`; old variants/seeds and their E5a4 results untouched. |
+| 7 | Outcomes/uncertainty: 3 model seeds per arm (tie-break randomness), 100 worlds per seed, per-seed rows, 20-episode block curves, paired per-world bootstrap 95% CIs, per-world spread, timeouts/failures, pre/post change blocks and adaptation episode; deterministic arms repeat across seeds; differences < 0.2 marked inconclusive. |
+| 8 | Lifelong/cost: no lifelong resident; measures cross-episode retention vs reset and uninterrupted mid-life adaptation, with experiences, 0 replays, updates, update/action CPU, memory entries and model table size counted apart; timings under shared host load are not citable. |
+| 9 | Next smallest discriminator: if retention beats reset on standard/transfer by >= 0.2 on success/net, and/or a simple rule matches learned within 0.2, report which mechanism suffices; if change adaptation is slow or simple loses under change, test a bounded-forgetting/re-estimation rule on the same worlds; if all arms tie, stop this toy line rather than tune `val`. For the Q4 ablation, next step only if `model_voi`/`sf_voi` shows a mechanism or cost result worth a real multi-step need world. |
+
+## Results on `val`
+
+Run 2026-12-15 in the read-only Docker gate container (`python:3.13.18-slim`, Python 3.13.18,
+shared host so CPU/train are not citable); commands, seeds and extraction note are in
+[e5a5-val-manifest.txt](../results/e5a5-val-manifest.txt). Raw JSON stays outside git; the same
+`evaluate()` reports (CLI-equivalent settings) were JSON-serialized in the container and the
+numbers below were extracted from them by the exact inline script in the manifest. Medians over
+seeds 0-2 and 100 `val` worlds per seed (300 episode evaluations per arm, lives 1). `learned_reset`
+clears reliability counts before every episode; `simple_rule` is 100% deterministic; `sf_voi` uses
+the same counts as `learned`. Columns: `net` max 20, `cost` = information cost, `probes`, `unnec` =
+unnecessary probes, `exp` = experiences/ticks per episode, `repl` = replays (0), `upd` = observed
+probe outcomes incorporated per episode, `mem` = peak memory entries counting live stored count
+cells (2 per observed property/action with total > 0, not constant table capacity) plus in-episode
+records/probes and 2, `cpu` = action us/tick, `train` = update-branch us/episode (shared host, not
+citable). `scripted` is marked scripted and `ceiling` is the marked evaluation-only oracle. The
+`change` report also records both phase schedules under `change_phases`.
+
+### Standard/transfer/noise medians (same old `val` worlds)
+
+| variant | agent | success | net | cost | probes | unnec | exp | repl | upd | mem | cpu | train |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| standard | never | 0.690 | 13.80 | 0.00 | 0.00 | 0.00 | 1.00 | 0 | 0.00 | 0.0 | 1.80 | 0.00 |
+| standard | always | 0.880 | 10.60 | 7.00 | 4.00 | 3.00 | 5.00 | 0 | 0.00 | 0.0 | 1.76 | 0.00 |
+| standard | threshold | 0.800 | 12.73 | 3.27 | 1.95 | 1.51 | 2.95 | 0 | 0.00 | 0.0 | 2.49 | 0.00 |
+| standard | cheapest_once | 0.530 | 9.60 | 1.00 | 1.00 | 1.00 | 2.00 | 0 | 0.00 | 0.0 | 3.07 | 0.00 |
+| standard | learned | 0.900 | 16.62 | 1.38 | 1.38 | 0.20 | 2.38 | 0 | 1.38 | 9.7 | 21.70 | 2.30 |
+| standard | learned_reset | 0.730 | 12.80 | 1.79 | 1.79 | 1.22 | 2.79 | 0 | 1.79 | 8.5 | 18.71 | 2.50 |
+| standard | simple_rule | 0.980 | 17.13 | 2.47 | 1.75 | 0.28 | 2.75 | 0 | 1.75 | 26.0 | 10.50 | 2.85 |
+| standard | model_voi | 0.880 | 16.57 | 1.04 | 1.04 | 0.05 | 2.04 | 0 | 1.04 | 13.9 | 20.26 | 2.38 |
+| standard | sf_voi | 0.900 | 16.62 | 1.38 | 1.38 | 0.20 | 2.38 | 0 | 1.38 | 9.7 | 51.55 | 2.36 |
+| standard | scripted (marked) | 0.980 | 17.74 | 1.86 | 1.50 | 0.00 | 2.50 | 0 | 0.00 | 5.5 | 17.92 | 0.00 |
+| standard | ceiling (oracle) | 1.000 | 20.00 | 0.00 | 0.00 | 0.00 | 1.00 | 0 | 0.00 | 1.0 | 1.91 | 0.00 |
+| transfer | never | 0.690 | 13.80 | 0.00 | 0.00 | 0.00 | 1.00 | 0 | 0.00 | 0.0 | 1.77 | 0.00 |
+| transfer | always | 0.870 | 10.40 | 7.00 | 4.00 | 3.00 | 5.00 | 0 | 0.00 | 0.0 | 1.81 | 0.00 |
+| transfer | threshold | 0.800 | 12.82 | 3.18 | 1.98 | 1.58 | 2.98 | 0 | 0.00 | 0.0 | 2.52 | 0.00 |
+| transfer | cheapest_once | 0.630 | 11.60 | 1.00 | 1.00 | 1.00 | 2.00 | 0 | 0.00 | 0.0 | 3.14 | 0.00 |
+| transfer | learned | 0.900 | 16.88 | 1.12 | 1.12 | 0.03 | 2.12 | 0 | 1.12 | 8.1 | 22.02 | 2.25 |
+| transfer | learned_reset | 0.900 | 16.26 | 1.58 | 1.58 | 0.61 | 2.58 | 0 | 1.58 | 7.9 | 18.97 | 2.45 |
+| transfer | simple_rule | 0.960 | 17.61 | 1.59 | 1.50 | 0.11 | 2.50 | 0 | 1.50 | 23.1 | 10.02 | 2.73 |
+| transfer | model_voi | 0.890 | 16.69 | 1.08 | 1.08 | 0.05 | 2.08 | 0 | 1.08 | 14.0 | 20.39 | 2.42 |
+| transfer | sf_voi | 0.900 | 16.88 | 1.12 | 1.12 | 0.03 | 2.12 | 0 | 1.12 | 8.1 | 52.60 | 2.26 |
+| transfer | scripted (marked) | 0.970 | 18.04 | 1.36 | 1.36 | 0.00 | 2.36 | 0 | 0.00 | 5.4 | 18.63 | 0.00 |
+| transfer | ceiling (oracle) | 1.000 | 20.00 | 0.00 | 0.00 | 0.00 | 1.00 | 0 | 0.00 | 1.0 | 1.98 | 0.00 |
+| noise | never | 0.740 | 14.80 | 0.00 | 0.00 | 0.00 | 1.00 | 0 | 0.00 | 0.0 | 1.77 | 0.00 |
+| noise | always | 0.610 | 6.20 | 6.00 | 4.00 | 4.00 | 5.00 | 0 | 0.00 | 0.0 | 1.78 | 0.00 |
+| noise | threshold | 0.610 | 8.16 | 4.04 | 2.66 | 2.66 | 3.66 | 0 | 0.00 | 0.0 | 2.47 | 0.00 |
+| noise | cheapest_once | 0.540 | 9.80 | 1.00 | 1.00 | 1.00 | 2.00 | 0 | 0.00 | 0.0 | 3.13 | 0.00 |
+| noise | learned | 0.730 | 14.03 | 0.57 | 0.43 | 0.43 | 1.43 | 0 | 0.43 | 10.3 | 23.18 | 1.70 |
+| noise | learned_reset | 0.610 | 10.18 | 2.02 | 1.92 | 1.92 | 2.92 | 0 | 1.92 | 8.7 | 18.66 | 2.53 |
+| noise | simple_rule | 0.740 | 14.41 | 0.39 | 0.33 | 0.33 | 1.33 | 0 | 0.33 | 18.3 | 11.49 | 1.63 |
+| noise | model_voi | 0.680 | 12.93 | 0.93 | 0.74 | 0.74 | 1.74 | 0 | 0.74 | 17.7 | 21.41 | 2.06 |
+| noise | sf_voi | 0.730 | 14.03 | 0.57 | 0.43 | 0.43 | 1.43 | 0 | 0.43 | 10.3 | 54.92 | 1.72 |
+| noise | scripted (marked) | 0.740 | 14.80 | 0.00 | 0.00 | 0.00 | 1.00 | 0 | 0.00 | 4.0 | 18.93 | 0.00 |
+| noise | ceiling (oracle) | 1.000 | 20.00 | 0.00 | 0.00 | 0.00 | 1.00 | 0 | 0.00 | 1.0 | 1.92 | 0.00 |
+
+### Paired per-world differences (mean, deterministic bootstrap 95% CI; new pairs)
+
+| variant | pair | success | net | info_cost | unnecessary_probes |
+|---|---|---|---|---|---|
+| standard | learned - learned_reset | +0.183 [+0.117,+0.250] | +4.047 [+2.690,+5.400] | -0.380 [-0.553,-0.213] | -0.993 [-1.130,-0.860] |
+| standard | learned - simple_rule | -0.077 [-0.123,-0.037] | -0.407 [-1.157,+0.297] | -1.127 [-1.567,-0.740] | -0.097 [-0.227,+0.023] |
+| standard | simple_rule - learned_reset | +0.260 [+0.190,+0.327] | +4.453 [+3.030,+5.883] | +0.747 [+0.297,+1.273] | -0.897 [-1.080,-0.733] |
+| standard | model_voi - learned | -0.037 [-0.080,+0.007] | -0.433 [-1.293,+0.407] | -0.300 [-0.420,-0.177] | -0.100 [-0.177,-0.030] |
+| standard | sf_voi - learned | +0.000 [+0.000,+0.000] | +0.000 [+0.000,+0.000] | +0.000 [+0.000,+0.000] | +0.000 [+0.000,+0.000] |
+| transfer | learned - learned_reset | +0.013 [-0.047,+0.077] | +0.733 [-0.477,+1.953] | -0.467 [-0.597,-0.343] | -0.583 [-0.690,-0.490] |
+| transfer | learned - simple_rule | -0.063 [-0.103,-0.027] | -0.827 [-1.620,-0.117] | -0.440 [-0.743,-0.207] | -0.077 [-0.150,-0.017] |
+| transfer | simple_rule - learned_reset | +0.077 [+0.020,+0.130] | +1.560 [+0.400,+2.697] | -0.027 [-0.277,+0.287] | -0.507 [-0.633,-0.387] |
+| transfer | model_voi - learned | -0.003 [-0.050,+0.047] | +0.007 [-0.943,+0.997] | -0.073 [-0.137,-0.010] | +0.013 [-0.020,+0.047] |
+| transfer | sf_voi - learned | +0.000 [+0.000,+0.000] | +0.000 [+0.000,+0.000] | +0.000 [+0.000,+0.000] | +0.000 [+0.000,+0.000] |
+| noise | learned - learned_reset | +0.127 [+0.037,+0.213] | +4.103 [+2.333,+5.907] | -1.570 [-1.910,-1.240] | -1.607 [-1.857,-1.367] |
+| noise | learned - simple_rule | -0.010 [-0.040,+0.020] | -0.343 [-1.087,+0.343] | +0.143 [-0.117,+0.373] | +0.047 [-0.113,+0.197] |
+| noise | simple_rule - learned_reset | +0.137 [+0.040,+0.230] | +4.447 [+2.487,+6.377] | -1.713 [-2.080,-1.307] | -1.653 [-1.930,-1.360] |
+| noise | model_voi - learned | -0.047 [-0.100,+0.007] | -1.323 [-2.497,-0.137] | +0.390 [+0.157,+0.643] | +0.323 [+0.180,+0.477] |
+| noise | sf_voi - learned | +0.000 [+0.000,+0.000] | +0.000 [+0.000,+0.000] | +0.000 [+0.000,+0.000] | +0.000 [+0.000,+0.000] |
+| change | learned - learned_reset | +0.103 [+0.027,+0.173] | +2.547 [+1.053,+3.940] | -0.480 [-0.670,-0.277] | -0.893 [-1.020,-0.773] |
+| change | learned - simple_rule | -0.047 [-0.093,+0.003] | +0.180 [-0.733,+1.200] | -1.113 [-1.613,-0.653] | -0.200 [-0.343,-0.070] |
+| change | simple_rule - learned_reset | +0.150 [+0.073,+0.220] | +2.367 [+0.767,+3.797] | +0.633 [+0.153,+1.177] | -0.693 [-0.850,-0.527] |
+| change | model_voi - learned | -0.057 [-0.103,-0.017] | -0.953 [-1.840,-0.130] | -0.180 [-0.337,-0.050] | +0.040 [-0.010,+0.100] |
+| change | sf_voi - learned | +0.000 [+0.000,+0.000] | +0.000 [+0.000,+0.000] | +0.000 [+0.000,+0.000] | +0.000 [+0.000,+0.000] |
+
+### Per-seed rows for new arms (old variants; `sf_voi` equals `learned` exactly)
+
+| variant | agent | seed | success | net | cost | probes | unnec | upd | mem | estimates |
+|---|---|---|---|---|---|---|---|---|---|---|
+| standard | learned | 0 | 0.900 | 16.62 | 1.38 | 1.38 | 0.20 | 1.38 | 9.7 | [0.5, 0.875, 0.5, 0.6471] |
+| standard | learned | 1 | 0.920 | 17.14 | 1.26 | 1.26 | 0.08 | 1.26 | 8.2 | [0.5, 0.8917, 0.5, 0.8] |
+| standard | learned | 2 | 0.890 | 16.41 | 1.39 | 1.39 | 0.27 | 1.39 | 10.6 | [0.6, 0.8596, 0.5, 0.7143] |
+| standard | learned_reset | 0 | 0.730 | 12.80 | 1.80 | 1.80 | 1.25 | 1.80 | 8.6 | [0.6667, 0.6667, 0.5, 0.5] |
+| standard | learned_reset | 1 | 0.690 | 12.01 | 1.79 | 1.79 | 1.22 | 1.79 | 8.5 | [0.75, 0.5, 0.5, 0.5] |
+| standard | learned_reset | 2 | 0.740 | 13.22 | 1.58 | 1.58 | 1.06 | 1.58 | 7.8 | [0.75, 0.5, 0.5, 0.5] |
+| standard | simple_rule | 0/1/2 | 0.980 | 17.13 | 2.47 | 1.75 | 0.28 | 1.75 | 26.0 | [0.5556, 0.8, 0.9, 0.5] |
+| standard | model_voi | 0 | 0.890 | 16.76 | 1.04 | 1.04 | 0.05 | 1.04 | 12.0 | [0.5, 0.8812, 0.5, 0.6667] |
+| standard | model_voi | 1 | 0.880 | 16.57 | 1.03 | 1.03 | 0.04 | 1.03 | 13.9 | [0.5, 0.8812, 0.5, 0.6667] |
+| standard | model_voi | 2 | 0.830 | 15.54 | 1.06 | 1.06 | 0.16 | 1.06 | 15.3 | [0.5, 0.8478, 0.5, 0.6364] |
+| transfer | learned | 0 | 0.890 | 16.53 | 1.27 | 1.27 | 0.04 | 1.27 | 10.5 | [0.5, 0.5, 0.8926, 0.5] |
+| transfer | learned | 1 | 0.900 | 16.88 | 1.12 | 1.12 | 0.03 | 1.12 | 6.6 | [0.5, 0.5, 0.8909, 0.6667] |
+| transfer | learned | 2 | 0.900 | 16.94 | 1.06 | 1.06 | 0.03 | 1.06 | 8.1 | [0.5, 0.5, 0.8962, 0.5] |
+| transfer | learned_reset | 0 | 0.910 | 16.62 | 1.58 | 1.58 | 0.56 | 1.58 | 7.9 | [0.75, 0.5, 0.5, 0.5] |
+| transfer | learned_reset | 1 | 0.840 | 15.27 | 1.53 | 1.53 | 0.61 | 1.53 | 7.8 | [0.5, 0.5, 0.75, 0.5] |
+| transfer | learned_reset | 2 | 0.900 | 16.26 | 1.74 | 1.74 | 0.68 | 1.74 | 8.3 | [0.5, 0.5, 0.75, 0.5] |
+| transfer | simple_rule | 0/1/2 | 0.960 | 17.61 | 1.59 | 1.50 | 0.11 | 1.50 | 23.1 | [0.5, 0.5, 0.7, 0.8] |
+| transfer | model_voi | 0 | 0.890 | 16.69 | 1.11 | 1.11 | 0.03 | 1.11 | 14.8 | [0.5, 0.5, 0.9014, 0.8095] |
+| transfer | model_voi | 1 | 0.860 | 16.12 | 1.08 | 1.08 | 0.05 | 1.08 | 14.0 | [0.5714, 0.5, 0.75, 0.8586] |
+| transfer | model_voi | 2 | 0.930 | 17.56 | 1.04 | 1.04 | 0.06 | 1.04 | 13.8 | [0.5714, 0.5, 0.9286, 0.6] |
+| noise | learned | 0 | 0.730 | 14.03 | 0.57 | 0.43 | 0.43 | 0.43 | 10.2 | [0.5385, 0.619, 0.5833, 0.5] |
+| noise | learned | 1 | 0.730 | 14.26 | 0.34 | 0.27 | 0.27 | 0.27 | 10.3 | [0.5, 0.6111, 0.5, 0.5] |
+| noise | learned | 2 | 0.730 | 13.91 | 0.69 | 0.43 | 0.43 | 0.43 | 10.8 | [0.68, 0.6, 0.5, 0.5] |
+| noise | learned_reset | 0 | 0.590 | 9.42 | 2.38 | 2.18 | 2.18 | 2.18 | 9.5 | [0.5, 0.5, 0.5, 0.5] |
+| noise | learned_reset | 1 | 0.610 | 10.18 | 2.02 | 1.92 | 1.92 | 1.92 | 8.7 | [0.5, 0.5, 0.6667, 0.5] |
+| noise | learned_reset | 2 | 0.610 | 10.29 | 1.91 | 1.85 | 1.85 | 1.85 | 8.6 | [0.5, 0.5, 0.5, 0.5] |
+| noise | simple_rule | 0/1/2 | 0.740 | 14.41 | 0.39 | 0.33 | 0.33 | 0.33 | 18.3 | [0.5, 0.5, 0.5, 0.5] |
+| noise | model_voi | 0 | 0.680 | 12.93 | 0.67 | 0.51 | 0.51 | 0.51 | 17.0 | [0.5, 0.5, 0.56, 0.5] |
+| noise | model_voi | 1 | 0.670 | 12.23 | 1.17 | 0.85 | 0.85 | 0.85 | 17.9 | [0.5, 0.6, 0.5, 0.5714] |
+| noise | model_voi | 2 | 0.700 | 13.07 | 0.93 | 0.74 | 0.74 | 0.74 | 17.7 | [0.5, 0.6216, 0.5455, 0.5] |
+
+### Mid-life change (`change`: phase A standard indices 0..49 -> phase B transfer 50..99)
+
+`adapt` = 1-based post-change episode containing any probe of a phase-B-informative channel
+(p2/p3), `None` if never; `pre/post` are means over the 50 episodes before/after change; `new
+first` is the share of post-change episodes whose first probe was p2/p3; `p1 first` is the share
+whose first probe was p1 (the phase-A channel that becomes noisy and expensive in phase B). Note
+p2 is informative in both phases ({p1,p2} phase A, {p2,p3} phase B), so `p1 first` is not an
+"old-informative" share; p1 costs 4 in phase B and all arms have 0.000 p1-first. No change flag was
+given; costs are public in the observation and reliabilities are not signalled. The JSON
+`change_phases` object records both schedules. Old `val` results above are untouched (the change
+variant has its own derived worlds).
+
+| agent | overall success | net | cost | probes | unnec | exp | repl | upd | mem | cpu | train |
+|---|---|---|---|---|---|---|---|---|---|---|---|
+| never | 0.660 | 13.20 | 0.00 | 0.00 | 0.00 | 1.00 | 0 | 0.00 | 0.0 | 1.81 | 0.00 |
+| always | 0.840 | 9.80 | 7.00 | 4.00 | 3.00 | 5.00 | 0 | 0.00 | 0.0 | 1.81 | 0.00 |
+| threshold | 0.780 | 11.58 | 4.02 | 2.31 | 1.74 | 3.31 | 0 | 0.00 | 0.0 | 2.49 | 0.00 |
+| cheapest_once | 0.510 | 9.20 | 1.00 | 1.00 | 1.00 | 2.00 | 0 | 0.00 | 0.0 | 3.15 | 0.00 |
+| learned | 0.890 | 16.60 | 1.37 | 1.28 | 0.10 | 2.28 | 0 | 1.28 | 11.5 | 22.97 | 2.29 |
+| learned_reset | 0.770 | 13.83 | 1.85 | 1.85 | 1.10 | 2.85 | 0 | 1.85 | 8.8 | 18.65 | 2.61 |
+| simple_rule | 0.930 | 16.17 | 2.43 | 1.74 | 0.30 | 2.74 | 0 | 1.74 | 24.3 | 10.34 | 2.81 |
+| model_voi | 0.820 | 15.21 | 1.14 | 1.14 | 0.14 | 2.14 | 0 | 1.14 | 18.0 | 21.63 | 2.44 |
+| sf_voi | 0.890 | 16.60 | 1.37 | 1.28 | 0.10 | 2.28 | 0 | 1.28 | 11.5 | 54.09 | 2.37 |
+| scripted (marked) | 0.940 | 17.07 | 1.73 | 1.55 | 0.00 | 2.55 | 0 | 0.00 | 5.5 | 17.78 | 0.00 |
+| ceiling (oracle) | 1.000 | 20.00 | 0.00 | 0.00 | 0.00 | 1.00 | 0 | 0.00 | 1.0 | 1.91 | 0.00 |
+
+| agent | adapted seeds | pre success | post success | post net | post cost | post unnec | post probes | new first | p1 first |
+|---|---|---|---|---|---|---|---|---|---|
+| never | 0/3 | 0.760 | 0.560 | 11.20 | 0.00 | 0.00 | 0.00 | 0.000 | 0.000 |
+| always | 3/3 | 0.840 | 0.840 | 9.80 | 7.00 | 3.00 | 4.00 | 0.000 | 0.000 |
+| threshold | 3/3 | 0.820 | 0.740 | 10.34 | 4.46 | 1.90 | 2.54 | 0.000 | 0.000 |
+| cheapest_once | 0/3 | 0.540 | 0.480 | 8.60 | 1.00 | 1.00 | 1.00 | 0.000 | 0.000 |
+| learned | 3/3 | 0.880 | 0.880 | 16.28 | 1.44 | 0.06 | 1.26 | 1.000 | 0.000 |
+| learned_reset | 3/3 | 0.780 | 0.760 | 13.30 | 1.90 | 0.84 | 1.90 | 0.660 | 0.000 |
+| simple_rule | 3/3 | 0.960 | 0.900 | 15.74 | 2.26 | 0.24 | 1.72 | 1.000 | 0.000 |
+| model_voi | 3/3 | 0.800 | 0.860 | 16.16 | 1.06 | 0.00 | 1.06 | 1.000 | 0.000 |
+| sf_voi | 3/3 | 0.880 | 0.880 | 16.28 | 1.44 | 0.06 | 1.26 | 1.000 | 0.000 |
+| scripted (marked) | 3/3 | 0.960 | 0.920 | 16.72 | 1.68 | 0.00 | 1.68 | 1.000 | 0.000 |
+| ceiling (oracle) | 0/3 | 1.000 | 1.000 | 20.00 | 0.00 | 0.00 | 0.00 | 0.000 | 0.000 |
+
+Per-seed change rows for new arms (`adapt` episode; `pre`/`post` success, net, cost, unnec, probes;
+`upd` and `mem` as above; `estimates` at end of life):
+
+| agent | seed | adapt | pre s/n/c/u/p | post s/n/c/u/p | upd | mem | estimates |
+|---|---|---|---|---|---|---|---|
+| learned | 0 | 1 | 0.88/16.28/1.32/0.20/1.32 | 0.92/16.96/1.44/0.06/1.26 | 1.29 | 11.5 | [0.5, 0.8689, 0.871, 0.5] |
+| learned | 1 | 1 | 0.84/15.60/1.20/0.14/1.20 | 0.88/16.06/1.54/0.06/1.36 | 1.28 | 11.6 | [0.5, 0.8966, 0.8507, 0.5] |
+| learned | 2 | 1 | 0.90/16.92/1.08/0.10/1.08 | 0.88/16.28/1.32/0.04/1.20 | 1.14 | 11.2 | [0.5, 0.9245, 0.8772, 0.5] |
+| learned_reset | 0 | 1 | 0.76/13.80/1.40/0.84/1.40 | 0.78/13.86/1.74/0.68/1.74 | 1.57 | 7.9 | [0.5, 0.5, 0.75, 0.5] |
+| learned_reset | 1 | 1 | 0.78/13.80/1.80/1.36/1.80 | 0.76/13.30/1.90/0.84/1.90 | 1.85 | 8.8 | [0.6667, 0.5, 0.5, 0.6667] |
+| learned_reset | 2 | 1 | 0.86/15.24/1.96/1.34/1.96 | 0.74/12.82/1.98/0.90/1.98 | 1.97 | 9.2 | [0.6667, 0.5, 0.6667, 0.5] |
+| simple_rule | 0/1/2 | 1 | 0.96/16.60/2.60/0.36/1.76 | 0.90/15.74/2.26/0.24/1.72 | 1.74 | 24.3 | [0.5, 0.6, 0.9, 0.5] |
+| model_voi | 0 | 1 | 0.76/13.96/1.24/0.26/1.24 | 0.86/16.16/1.04/0.00/1.04 | 1.14 | 18.0 | [0.5, 0.8039, 0.8491, 0.5] |
+| model_voi | 1 | 1 | 0.82/15.22/1.18/0.30/1.18 | 0.82/15.20/1.20/0.00/1.20 | 1.19 | 18.3 | [0.6154, 0.8478, 0.8361, 0.5] |
+| model_voi | 2 | 1 | 0.80/14.90/1.10/0.22/1.10 | 0.90/16.94/1.06/0.06/1.06 | 1.08 | 18.0 | [0.5, 0.8478, 0.9057, 0.5] |
+
+`sf_voi` rows equal `learned` rows exactly (same estimates/memory); `scripted` post success 0.92 and
+net 16.72; `never` post success 0.56; marked `ceiling` 1.00/20.00. All arms had 0 timeouts and 0
+replays; `exp` equals ticks; `upd` equals the observed probe outcomes per episode.
+
+### What the results show and what they do not
+
+- **Q1 retention vs reset.** Retaining counts lowers information cost and unnecessary probes on
+  all three variants: standard learned 0.900/16.62/cost 1.38/unnec 0.20 vs `learned_reset`
+  0.730/12.80/1.79/1.22 (paired success +0.183 [+0.117,+0.250], net +4.047 = rate +0.202, cost
+  -0.380, unnec -0.993); transfer 0.900/16.88/1.12/0.03 vs 0.900/16.26/1.58/0.61 (success +0.013,
+  net +0.733 = rate +0.037, cost -0.467, unnec -0.583); noise 0.730/14.03/0.57/0.43 vs
+  0.610/10.18/2.02/1.92 (success +0.127, net +4.103 = rate +0.205, cost -1.570, unnec -1.607).
+  The success differences are all below 0.2 (inconclusive by the threshold); the net-rate
+  differences are >= 0.2 only for standard (+0.202) and noise (+0.205), and transfer is below 0.2.
+  So retention is supported mainly as a cost/unnecessary-probe benefit, not as a >= 0.2 success
+  gain; reset still solves transfer (0.900) because the built-in optimistic prior finds the cheap
+  informative channel there. Live table memory is slightly higher for persistent learned than
+  reset (standard 9.7 vs 8.5, transfer 8.1 vs 7.9, noise 10.3 vs 8.7 peak entries; `mem` counts
+  live count cells, not fixed table capacity).
+- **Q2 mid-life change.** With adaptation defined as the first post-change episode containing any
+  probe of p2/p3, learned, learned_reset, simple_rule, model_voi and sf_voi all report adapt=1 on
+  all three seeds (3/3); always and threshold also probe p2/p3 in the first post-change episode
+  (adapt 3/3) but their new-first share is 0.000 because their first probe is not p2/p3;
+  never/cheapest_once/ceiling never probe p2/p3 (adapt 0/3). The p1-first share is 0.000 for all
+  arms (p1 costs 4 in phase B and is structurally avoided); p2 is informative in both phases and
+  counts in new-first, so p1-first is reported separately rather than as an "old-informative"
+  share. Learned stays at pre success 0.88 -> post 0.88, post cost 1.44, post unnecessary 0.06,
+  new-first 1.000; scripted post 0.92/16.72/0.00 and ceiling 1.00/20.00. `learned_reset` is lower
+  (post 0.76, cost 1.90, unnec 0.84, new-first share 0.660). However the learned reliability
+  estimate for p1 stays high (~0.85-0.92) at end of life because p1 is never probed after its cost
+  rises to 4: the cost change (public) protects behaviour while the reliability change is not
+  internally revised. The adaptation metric saturates at 1 for the probing arms and does not
+  separate persistent vs reset except through new-first share; this change design confounds
+  reliability and cost change (next discriminating test should change reliability with cost fixed
+  or return cost to low later).
+- **Q3 strong simple control.** `simple_rule` (recency window 8, fixed cost/benefit threshold,
+  uncertainty stop 0.85) is strong and competitive: standard 0.980/17.13/cost 2.47/unnec 0.28 vs
+  learned 0.900/16.62/1.38/0.20 (learned - simple success -0.077 [-0.123,-0.037], net -0.407 =
+  rate -0.020, cost -1.127, unnec -0.097); transfer 0.960/17.61/1.59/0.11 vs learned
+  0.900/16.88/1.12/0.03 (-0.063 success, -0.827 net = -0.041 rate, cost -0.440); noise
+  0.740/14.41/0.39/0.33 vs learned 0.730/14.03/0.57/0.43 (-0.010 success, -0.343 net, cost
+  learned +0.143); change 0.930/16.17 vs learned 0.890/16.60. Every learned-simple success/net
+  difference is below 0.2 (inconclusive), while learned uses less cost on standard/transfer and
+  simple uses less cost on noise; simple beats `learned_reset` by +0.260 success / +4.453 net
+  (rate +0.223) on standard and +4.447 net on noise, and by +0.077 success on transfer. Thus a
+  strong simple rule matches or slightly beats learned VOI within the threshold; learned VOI is
+  not shown superior to it.
+- **Q4 small cooperation ablation.** `model_voi` (explicit per-action consequence model predicting
+  each probe bit under both hidden hypotheses) works without >= 0.2 loss on standard
+  (0.880/16.57/cost 1.04/unnec 0.05 vs learned 0.900/16.62/1.38/0.20; model-learned success -0.037,
+  net -0.433 = rate -0.022, cost -0.300, unnec -0.100), transfer (0.890/16.69 vs 0.900/16.88;
+  differences -0.003/+0.007) and change (post 0.86/16.16/cost 1.06/unnec 0.00). Its generic
+  per-action table is noisier under the all-noise control: 0.680/12.93/cost 0.93/unnec 0.74 vs
+  learned 0.730/14.03/0.57/0.43 (model-learned cost +0.390 and unnec +0.323, both >= 0.2; net
+  -1.323 = rate -0.066 < 0.2; success -0.047). It uses more live memory (13.9 vs 9.7 standard,
+  14.0 vs 8.1 transfer, 17.7 vs 10.3 noise entries) and similar CPU. `sf_voi` values two need
+  consequences (task success and resource cost) with one-step SF tables and weights `(PAYOFF, 1)`
+  over choice base policies; it matches learned exactly (all paired differences 0.000, same
+  estimates/memory) because on this one-step task SF+GPI reduces algebraically to expected
+  utility. Its action CPU is higher (51.55 vs 21.70 standard, 54.09 vs 22.97 change; shared host,
+  not citable). No SF transfer or multi-step need claim is made; this is only a small
+  feasibility/equivalence ablation, not a new framework.
+- **Costs, memory, no curiosity reward.** Experiences are reported as `exp`=ticks (1.0-5.0 per
+  episode), replays 0 for all arms, updates are observed probe outcomes (0 for fixed/scripted,
+  0.27-2.18 for learned arms), peak memory ranges from 0/1 (never/ceiling) to 26.0
+  (`simple_rule`) and 18.0 (`model_voi`) entries, CPU/train are listed per arm/seed (shared host,
+  not citable). Memory counts live stored count cells (2 per observed property/action, max 8 for
+  reliability/action tables) plus in-episode records/probes; median reset memory is 7.9-8.8 while
+  persistent learned is 8.1-11.5 across variants. All arms
+  receive only terminal task reward `PAYOFF*success - info_cost` (test checks net identity; no
+  curiosity/exploration reward). Ceiling/floor: marked ceiling 1.00/20; `never` standard/transfer
+  0.69, noise 0.74, change post 0.56; no non-privileged arm reaches the ceiling, though
+  `simple_rule`/`scripted` 0.98 on standard is near it and learned vs simple differences are
+  below 0.2; standard/transfer/noise learned exceeds never by >= 0.2 success (+0.213/+0.207 in
+  old E5a4; change learned vs never +0.223) while noise remains at the 0.70 majority floor.
+- **Not shown.** Two-object binary decision, four channels, fixed one-step payoff, three seeds,
+  `val` only, no residents, no navigation/architecture verdict, scripted/ceiling marked references,
+  and `change` changes cost and reliability together so internal revision of a now-unused stale
+  channel is untested; `model_voi`/`sf_voi` are tiny one-step ablations.
+
+## Research validity (after)
+
+| # | Answer |
+|---|---|
+| 0-1 | The screen supports that retaining reliability counts reduces information cost/unnecessary probes vs per-episode reset (standard -0.380/-0.993, transfer -0.467/-0.583, noise -1.570/-1.607) at slightly higher live table memory (9.7 vs 8.5 standard, 8.1 vs 7.9 transfer, 10.3 vs 8.7 noise), with success differences below 0.2 and net-rate >= 0.2 only on standard/noise; that learned/learned_reset/simple_rule/model_voi/sf_voi all adapt=1 on all 3 seeds after the mid-life change (always/threshold probe p2/p3 in the first post-change episode too, never/cheapest_once/ceiling never do), while p1-first share is 0.000 and stale p1 estimates remain ~0.85-0.92 when p1 is priced out (cost change visible; adaptation saturated/confounded, p2 overlaps both phases); that a strong simple recency/cost rule ties or slightly beats learned within 0.2; and that the consequence-model arm works with a noise cost penalty while the one-step SF arm equals learned algebraically. It does not show a >= 0.2 learned-VOI advantage over simple_rule/scripted, general intelligence, navigation parity, or multi-step SF transfer. |
+| 2-3 | Observation-only boundary holds; `learned_reset`, `simple_rule`, `model_voi`, `sf_voi` have no `set_episode`/`set_reliabilities` and learn only from own outcomes/reward; no curiosity bonus (net identity checked); `scripted`/`ceiling` marked; `test` refused by run/evaluate/evaluate_agent/CLI including `change` variant and new arms. Strong controls: reset, simple_rule, existing never/always/threshold/cheapest_once, marked scripted and ceiling; noise control shows learned_reset over-probes (cost 2.02, unnec 1.92) while simple_rule/learned cost 0.39/0.57 here (learned final block 0 in old E5a4). |
+| 4-5 | Marked ceiling 1.00/20; `never` floor 0.69/0.74, change post 0.56; no non-privileged arm saturates ceiling, but standard simple_rule/scripted 0.98 is near-ceiling and learned-vs-simple differences are < 0.2 (inconclusive); matched worlds/actions/costs/prior/seeds; experiences=ticks, replays 0, updates, CPU/train and live memory reported separately per arm/seed; `learned_reset` success/transfer 0.900 vs learned 0.900 shows a success-floor/ceiling caveat for that variant; simple_rule uses more memory (26.0/23.1/18.3 vs learned 9.7/8.1/10.3 standard/transfer/noise) and less action CPU (not citable), model_voi more memory (13.9/14.0/17.7), sf_voi same memory but higher action CPU (51.6 vs 21.7 us/tick standard; 54.1 vs 23.0 change). |
+| 6-7 | Held-out transfer (learned 0.900/16.88; simple_rule 0.960/17.61; model_voi 0.890/16.69) and noise causal control work; change is a new derived schedule with both phase schedules recorded under `change_phases`; per-seed rows for new arms (including seed variation for learned/model_voi; deterministic simple_rule repeats), paired per-world bootstrap 95% CIs, 20-episode block curves in JSON, pre/post change means, any-probe adaptation episode, new-first share and p1-first share reported; 0 timeouts, 0 replays; differences < 0.2 marked inconclusive. |
+| 8-9 | No lifelong resident; retention live table cells (2 per observed property, max 8 slots) plus in-episode records/probes; peak memory medians persistent learned 8.1-11.5 vs reset 7.9-8.8, observed-probe updates 0.43-1.92/episode, 0 replays; mid-life change is in one uninterrupted 100-episode life and shows immediate any-probe adaptation (adapt=1 for learned/learned_reset/simple_rule/model_voi/sf_voi) but stale p1 estimate (~0.85-0.92) not revised while priced out; p1-first 0.000 and p2 is informative in both phases. Next smallest test: change reliability with costs held fixed (or restore old cost later) to separate reliability revision from cost avoidance, and test a bounded-forgetting/re-estimation rule on the same worlds; for Q4, only pursue a real multi-step need world if consequence-model/SF integration is worth it beyond this one-step equivalence (otherwise stop this toy line and do not tune `val`). |

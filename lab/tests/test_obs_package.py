@@ -2,7 +2,7 @@
 from __future__ import annotations
 import hashlib, json, tempfile, unittest
 from pathlib import Path
-from lab import obs_export, obs_package, trace
+from lab import obs_analyst, obs_export, obs_package, trace
 
 EXPECTED_FILES = set(obs_package.EXPORTED_FILES) | {"index.md"}
 
@@ -140,10 +140,127 @@ class PackageTest(unittest.TestCase):
             self.assertEqual(set(compact["package"]["files_sha256"]),
                              EXPECTED_FILES)
             print("obs-package-manifest", json.dumps(compact, sort_keys=True))
+            print("obs-package-analysis-summary",
+                  json.dumps(summary["analysis_summary"], sort_keys=True))
+            print("obs-package-analysis-table-start")
+            print("| run | world | resident | records | alerts | unavailable |")
+            print("|---|---|---|---|---|---|")
+            for row in summary["analysis_runs"]:
+                print(f"| {row['run']} | {row['world']} | {row['resident']} | "
+                      f"{row['records']} | {row['alerts']} | {row['unavailable']} |")
+            print("obs-package-analysis-table-end")
+            print("obs-package-seed-table-start")
+            print("| seed | runs | records | ticks | experiences | delivered | replays | "
+                  "updates | predictions | trace CPU us |")
+            print("|---|---|---|---|---|---|---|---|---|---|")
+            for row in summary["seed_rows"]:
+                print(f"| {row['seed']} | {row['runs']} | {row['records']} | "
+                      f"{row['ticks']} | {row['experiences']} | {row['delivered']} | "
+                      f"{row['replays']} | {row['updates']} | {row['predictions']} | "
+                      f"{row['trace_cpu_us']} |")
+            print("obs-package-seed-table-end")
             print("obs-package-sample-start")
             print((out / "report.md").read_text(encoding="utf-8")[:1400])
             print("obs-package-sample-end")
             self.assertNotIn(str(root), (out / "manifest.json").read_text(encoding="utf-8"))
+
+    def test_independent_runs_are_separate_and_order_presence_invariant(self):
+        def labeled(kind, seed, run, world, resident):
+            return [dict(record, run=run, world=world, resident=resident)
+                    for record in obs_analyst.synthetic_trace(kind, changed=True, seed=seed)]
+        run_a = labeled("environment", 0, "run-a", "val:0", "ra")
+        run_b = labeled("action", 1, "run-b", "val:1", "rb")
+        alone_b = obs_analyst.detect_changes(run_b)
+        self.assertEqual({alert["signal"] for alert in alone_b["alerts"]},
+                         {"action_distribution"})
+        combined_ab = obs_analyst.detect_changes(run_a + run_b)
+        combined_ba = obs_analyst.detect_changes(run_b + run_a)
+        self.assertEqual(combined_ab, combined_ba)
+        self.assertEqual({alert["signal"] for alert in combined_ab["alerts"]},
+                         {"environment", "action_distribution"})
+        runs = {row["run"]: row for row in combined_ab["runs"]}
+        self.assertEqual(set(runs), {"run-a", "run-b"})
+        alone_row = alone_b["runs"][0]
+        for key in ("records", "alerts", "unavailable", "signals"):
+            self.assertEqual(runs["run-b"][key], alone_row[key], key)
+        self.assertEqual([alert for alert in combined_ab["alerts"]
+                          if alert["run"] == "run-b"], alone_b["alerts"])
+        self.assertEqual(combined_ab["summary"]["runs"], 2)
+        self.assertEqual(combined_ab["summary"]["alerts"],
+                         len(combined_ab["alerts"]))
+        self.assertEqual(combined_ab["summary"]["alerts_by_signal"],
+                         {"action_distribution": 1, "environment": 1})
+        self.assertEqual(
+            sum(row["alerts"] for row in combined_ab["runs"]),
+            combined_ab["summary"]["alerts"])
+        control = obs_analyst.count_window_control(run_b + run_a)
+        self.assertEqual(control["summary"]["runs"], 2)
+        self.assertEqual([row["run"] for row in control["runs"]],
+                         ["run-a", "run-b"])
+        raw = "".join(json.dumps(record, sort_keys=True, separators=(",", ":")) + "\n"
+                      for record in run_a + run_b).encode("utf-8")
+        files = obs_export.build_package(run_a + run_b, raw_bytes=raw, seed=0)
+        metrics = json.loads(files["metrics.json"])
+        evidence = json.loads(files["evidence.json"])
+        self.assertEqual([row["run"] for row in metrics["analyst"]["runs"]],
+                         ["run-a", "run-b"])
+        self.assertEqual(metrics["analyst"]["runs_summary"]["runs"], 2)
+        self.assertIn("## Runs", files["report.md"])
+        self.assertIn("| run-b | val:1 | rb |", files["report.md"])
+        for fragment in evidence["fragments"]:
+            alert_run = fragment["alert"]["run"]
+            self.assertIn(alert_run, ("run-a", "run-b"))
+            for record in fragment["resident"]:
+                self.assertEqual(record["run"], alert_run)
+        with self.assertRaises(ValueError):
+            obs_export.build_package(
+                [dict(record, world="val:test") for record in run_a],
+                raw_bytes=raw, seed=0)
+
+    def test_gaps_are_scoped_per_run_and_boundaries_are_validated(self):
+        def labeled(kind, seed, run, world, resident):
+            return [dict(record, run=run, world=world, resident=resident)
+                    for record in obs_analyst.synthetic_trace(kind, changed=True, seed=seed)]
+        run_b = labeled("action", 1, "run-b", "val:1", "rb")
+        alone_b = obs_analyst.detect_changes(run_b)
+        alert = alone_b["alerts"][0]
+        gap_lo = min(alert["evidence_seqs"])
+        gap_hi = gap_lo + 2
+        run_a = labeled("environment", 0, "run-a", "val:0", "ra")
+        run_a_gap = [record for record in run_a
+                     if not gap_lo <= record["seq"] <= gap_hi]
+        combined = obs_analyst.detect_changes(run_a_gap + run_b)
+        runs = {row["run"]: row for row in combined["runs"]}
+        self.assertEqual(runs["run-b"], alone_b["runs"][0])
+        self.assertEqual([item for item in combined["alerts"] if item["run"] == "run-b"],
+                         alone_b["alerts"])
+        raw = "".join(json.dumps(record, sort_keys=True, separators=(",", ":")) + "\n"
+                      for record in run_a_gap + run_b).encode("utf-8")
+        files = obs_export.build_package(run_a_gap + run_b, raw_bytes=raw, seed=0)
+        evidence = json.loads(files["evidence.json"])
+        fragment = next(item for item in evidence["fragments"]
+                        if item["alert"]["run"] == "run-b")
+        self.assertEqual(fragment["gaps"], [])
+        self.assertTrue(any(gap["run"] == "run-a"
+                            and gap["seq_range"] == [gap_lo, gap_hi]
+                            for gap in evidence["unavailable"]["gaps"]))
+        base_a = labeled("action", 1, "run-a", "val:0", "ra")[:40]
+        base_b = labeled("action", 1, "run-b", "val:1", "rb")[:40]
+        contiguous_b = [dict(record, seq=record["seq"] + 40,
+                             tick=record["tick"] + 10) for record in base_b]
+        self.assertEqual(trace.validate(base_a + contiguous_b), [])
+        contiguous = obs_analyst.validate_runs(base_a + contiguous_b)
+        self.assertEqual(contiguous[("run-a", "val:0", "ra")], [])
+        self.assertEqual(contiguous[("run-b", "val:1", "rb")], [])
+        missing = [dict(record, seq=record["seq"] + 43,
+                        tick=record["tick"] + 10) for record in base_b]
+        gap_map = obs_analyst.validate_runs(base_a + missing)
+        self.assertEqual(gap_map[("run-a", "val:0", "ra")], [])
+        self.assertEqual(gap_map[("run-b", "val:1", "rb")], [(40, 42)])
+        reset_b = [dict(record, seq=record["seq"] + 5) for record in base_b]
+        reset_map = obs_analyst.validate_runs(base_a + reset_b)
+        self.assertEqual(reset_map[("run-a", "val:0", "ra")], [])
+        self.assertEqual(reset_map[("run-b", "val:1", "rb")], [(0, 4)])
 
     def test_cli_writes_summary_and_refuses_test_before_output(self):
         with tempfile.TemporaryDirectory() as folder:
