@@ -139,3 +139,41 @@ def trace_e3_episode(episode, writer, index, tick=0):
         "query_pos": list(episode.query_pos), "query_heading": episode.query_heading,
         "tour": list(episode.tour), "optimal": episode.optimal, "budget": episode.budget,
         "seed": episode.seed}, view="evaluator")
+
+
+def write_e3a_trace(path, *, size=5, split="val", index=0, agent="memory", model=None):
+    """Run one real E3a episode through GridTrace and write its trace JSONL."""
+    from pathlib import Path
+    from . import e3a, grid_agents, grid_eval, trace
+    factories = {"memory": grid_agents.MapMemoryAgent,
+                 "memoryless": grid_agents.MemorylessViewAgent,
+                 "random": lambda: grid_agents.RandomGridAgent(0)}
+    if agent not in factories: raise ValueError(f"unknown E3a agent: {agent!r}")
+    if split not in ("train", "val"): raise ValueError("split must be 'train' or 'val'")
+    path = Path(path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with path.open("w", encoding="utf-8") as stream:
+        writer = trace.TraceWriter(stream, f"e3a-{agent}", f"e3a:{size}:{split}", agent,
+                                   clock=None, model=model or f"{agent}-v1")
+        environment, wrapped = wrap_grid(e3a.E3a(size), factories[agent](), writer)
+        return grid_eval.evaluate(environment, wrapped, split, 1, start=index)
+
+
+def main(argv=None):
+    import argparse
+    parser = argparse.ArgumentParser(prog="python -m lab.trace_adapters",
+        description="Write a real observation trace from the lab adapters.")
+    parser.add_argument("--e3a-out", required=True, help="output trace JSONL path")
+    parser.add_argument("--agent", default="memory", help="memory, memoryless or random")
+    parser.add_argument("--size", type=int, default=5)
+    parser.add_argument("--split", default="val")
+    parser.add_argument("--index", type=int, default=0)
+    args = parser.parse_args(argv)
+    result = write_e3a_trace(args.e3a_out, size=args.size, split=args.split,
+                             index=args.index, agent=args.agent)
+    print(f"wrote {args.e3a_out}: success={result.success} spl={result.spl}")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
