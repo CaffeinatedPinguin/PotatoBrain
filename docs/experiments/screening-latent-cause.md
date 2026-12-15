@@ -225,3 +225,246 @@ updates 45.5, rejected 40.0). No timeouts or missing rows occurred.
 | 4-5 | Difficulty/discrimination: `steady` is saturated on retention for window, belief and ceiling (1.000) but separates false changes/updates/replays/CPU/memory and latent (.922) is below 1.0; `return` is not saturated: B adoption .486-1.000, final recovery rate .583-1.000, detection lags 10-78 and recovery lags 0-68.5, while the marked ceiling stays 1.000/0/0. Same worlds, pairs, phases, observations, noise, order, probes, seeds and evaluation for all variants; no per-variant tuning. Costs separated: experiences 384, updates, replays (latent 0, replay-uniform 192, context 1119.5, evidence 118), mechanism counters, CPU mean/max (not citable), replay CPU, entries/log/state/archive bytes. |
 | 6-7 | Held out: 12 `val` worlds, model seeds 0/1/2 (36 runs per cell), seeded unseen practice-item probes; not new task families or `test`. Per-world-seed rows and per-seed medians are in JSON and the per-seed table above; deterministic learners repeat across seeds, replay-uniform varies (final recovery .900/.900/.690 across seeds); no timeouts/missing rows; differences <0.2 are marked inconclusive (e.g. latent vs belief recovery rate .183, latent vs replay rate .200 boundary, latent retention vs belief .105). |
 | 8-9 | One continuous stream without resets or phase signals; old cause survives B and is recovered by evidence, bounded at 4 causes and no log; cost is 3 causes/84 pair entries/16,983 state bytes and 0 replays in return, versus context 9 contexts/148.5 pairs/384 log/52,336 bytes/1119.5 replays and replay-uniform 12,071 bytes/192 replays/160 stored dropping 224; latent is more expensive in bytes than single-model overwrite/window/belief but cheaper than context and avoids replay CPU. Limitation: one noise .2 / k=2 / 32-pair / 3 x 128 stream, 12 worlds, one mechanism capacity and constants, no task-level frozen checks and no scratch lane in this new pilot (prior p20b return scratch numbers are not reused as a direct comparison because the stream/scenario details differ). Smallest next discriminating test: the same fixed mechanism at harder noise/schedule and capacity/eviction stress with the same controls, or a registered task-level recovery check; do not run `test` without a registered protocol. |
+
+# p129b: integrated latent-cause life and per-context successor features (`val`, not citable)
+
+New `val` screening on 2026-12-15, `python:3.13.18-slim` (Python 3.13.18), commit `local` (not
+published), `dirty: yes`; raw JSON stays outside git (`lab/runs/latent-cause2-val.json`, not
+archived). Command and settings are in the
+[manifest](../results/skill/latent-cause2-val-manifest.txt). Existing p20c results above are
+unchanged; this round adds `lab/skill_latent_life.py` and fixes/extends `lab/skill_latent.py`
+(capacity=1 eviction fallback and optional `weight_cap`, default behaviour unchanged). The new
+module reuses existing components (`i1_life.Resident`, `I0Agent`, `skill_sf`, W1/W2/W12/W3/p20b
+agents); no algorithm is copied. No new external literature was read this round; the prior
+Gershman/Blei/Niv 2010, Gershman/Blei 2011 and Adams/MacKay 2007 grounding for the same bounded
+CRP mechanism stands.
+
+## Design (life and SF context)
+
+**Life (I1 resident interface).** One uninterrupted `i1_life.Resident` per run carries one memory
+component as `resident.transition = I0Agent(model)`; `LatentModel` exposes `current`/`models` so
+the existing I0Agent planning and knowledge invalidation code runs without changes. The VOI
+component is constructed in the resident but stages 3-6 are not evaluated here (limitation). All
+agents see `(item, operation, result)` only; phases, noise, changed rules, context labels and
+"needed" flags never reach an agent. Shared streams per `val` world and scenario, 32 practice
+pairs, `changed=2`:
+- `rare` (rare contradictions): A 96, B 96, A 96 experiences, noise 0.05 (288 total).
+- `long` (long life >= 10,000 ticks, rare contradictions): A 10,000, B 256, A 256, noise 0.02
+  (10,512 total).
+- `contexts` (more contexts than capacity): A, C1..C5, A each 96 experiences, each C_k changes 2
+  rules from A, noise 0.05; 6 contexts > cap 4/2/1 (672 total).
+Arms: `overwrite` (ModelAgent), `context` (TrackedContext, replays counted), `belief`
+(BeliefAgent), `window` (WindowAgent), `replay_uniform` (existing bounded archive 160, budget 32
+every 64 lived observations), `latent` (default bounded CRP: alpha 4, noise_prior 0.1, odds 9,
+min_evidence 2, cap 4), `latent_capped` (same, `weight_cap=32`), `latent_cap2` (cap 2),
+`latent_cap1` (cap 1), and marked `ceiling` (`TrueRules`, true rules supplied by evaluator only).
+`fresh` is the same component with zero life observations, assessed frozen on the same held-out
+depth-4 A tasks; task success is the frozen solved rate of 4 A tasks after life versus fresh (and
+4 B tasks at end of B for `rare`/`long`). Evicted cause labels and `stored_old_rule` are computed
+post-hoc by the evaluator from the cause's stored predictions only; LRU excludes the active cause.
+
+**Successor features per latent context.** On the N1 needs world (`lab/skill_needs`,
+`lab/skill_sf`) a shared stream goes A1 -> B (`skill_sf.changed_world`) -> A2 with 64 practice
+pairs and 192 observations per phase (3 shuffled cycles per pair; clean observations) so a pair
+gets the 3 contradictions needed for a new cause at weight 192, and returning to A switches back
+to the stored A cause. `latent_sf` stores one SF bundle per latent cause (keyed by cause identity
+and exact-result version) and switches/reuses it when the active cause changes; `stale_sf` keeps
+the first A bundle forever; `refresh_sf` rebuilds from the active cause every checkpoint;
+`overwrite_sf` and `context_sf` are the existing overwrite and W1 context models; `fresh_sf` has
+zero observations; marked `ceiling` is true-rule finite-horizon DP on the same `mix=(0.5,1,2)`
+weight. Task success is the weighted needs rollout score/alive (120 ticks, max_level 3, gamma
+0.95); prediction is exact accuracy of the active model on the 64 pairs; SF builds, reuses,
+switches, active/source context, replays, cells, state bytes and CPU are separate fields.
+
+## Research validity (before)
+
+| # | Answer |
+|---|---|
+| 0 | Value: directly answers the owner questions — latent cause as one resident memory under I1 tasks, per-context SF switching versus stale/refresh, rare contradictions, >=10,000-tick life, >capacity contexts and eviction harm, growing CRP prior vs adaptation, capacity=1, and task success beside fresh/strong controls. Worth one small `val` run (life 4 worlds x 3 seeds x 3 scenarios x 10 arms = 360 rows; SF 2 worlds x 3 seeds x 7 arms x 3 phases = 126 rows; ~70 s CPU on the shared host). |
+| 1 | Claim only for these controlled 8-bit I1/N1 `val` worlds, schedules, noise and small task block; not architecture selection, general lifelong intelligence, `test` or publication. SF `mix` scores are near the marked oracle ceiling (0.579), so learned arms are ceiling-saturated there; only stale-vs-switched SF is a discriminating contrast. |
+| 2 | Observation-only boundary: every learner gets items/ops/results (or levels/actions/results in N1) only; no phase, noise, changed list, context label, hidden rules or "needed" flag. No learner has an environment; only marked `TrueRules` ceiling does. Evicted-cause labels are evaluator post-hoc diagnostics, never given to any agent. `fresh` gets no life observations; `test` refused by `evaluate` and CLI. |
+| 3 | Strong controls: overwrite, W1 context with replay count, p20b belief, W2 window, bounded observed-archive uniform replay, fresh individual, marked true-rule ceiling; latent ablations cap 2/1 and capped CRP weight; SF stale/refresh/overwrite/context/fresh and marked ceiling. |
+| 4 | Difficulty: rare noise .05 with 2 changed rules; long 10,512 ticks with noise .02; contexts 6 > cap 4/2/1 forces LRU eviction; task block is coarse (4 depth-4 tasks, 0.25 steps), so task success is floor-like and reported honestly; SF `mix` task score is saturated at the marked ceiling for all learned adapters, while stale B .295 vs switched .579 is >0.2. |
+| 5 | Fair comparison: same shared streams/environments/seeds/phases/probes/tasks for every variant, no per-variant tuning; experiences, replays, updates, switches/creates/evictions/rejected, CPU mean/max (shared host, not citable), causes/contexts/pairs/log/state/archive bytes, SF builds/reuses/cells are reported separately; fresh is frozen with 0 life experiences; ceiling experiences 0. |
+| 6 | Generalization: 4 `val` worlds (life) and 2 `val` worlds (SF), seeds 0/1/2, unseen probe pairs and task starts outside practice; harder schedules/contexts only, no new task family and no `test` split. |
+| 7 | Outcomes: per-world-seed-agent rows in JSON, per-seed medians in the per-seed table and JSON; deterministic learners repeat across model seeds except replay-uniform and world-level task/eviction variation; small worlds/task block flagged; differences <0.2 inconclusive. |
+| 8 | Lifelong cost: one resident object across all phases without reset; transition memory/tasks are adapted in I1, VOI stage not evaluated; replays/log/state bytes/CPU separated; latent keeps 0 replays/log in life while context replays 331/120449/2591 times in rare/long/contexts. |
+| 9 | Next smallest discriminator: if capped weight helps long-life adaptation but costs noise robustness, test a registered schedule/noise point; if per-cause SF switching matters, test >capacity latent contexts with SF tables and more held-out weights; task-level claim needs more/held-out tasks (current block floor-like); do not run `test` without a registered protocol. |
+
+## Results on `val`
+
+Values are medians from the JSON summary (4 worlds x 3 seeds = 12 runs per scenario/agent for
+life; 2 worlds x 3 seeds = 6 runs per arm/phase for SF); per-seed medians are below and in JSON.
+CPU microseconds are from a shared loaded machine and are **not citable**. Differences <0.2 are
+inconclusive. Memory is `causes/contexts / pairs / log / state bytes` (archive stored/dropped/bytes
+reported for replay_uniform).
+
+### `rare` (noise .05, A96 -> B96 -> A96, 288 experiences; 4.5 affected / 27.5 unaffected pairs)
+
+| agent | repl | upd | false | det lag (det) | rec lag (rec) | b_adopt | rec_rate | ret | pred/unseen | task a/f/b | memory | cpu us mean/max |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| overwrite | 0 | 40.0 | 7.5 | 17.50 (4.5) | 15.17 (4.5) | 1.000 | 1.000 | .982 | .984/.656 | 0/0/.25 | 1/32/0/6214 | 10.76/19.71 |
+| context | 331 | 97.0 | 4.0 | 11.00 (4.5) | 4.38 (4.5) | .900 | 1.000 | .981 | .984/.672 | 0/0/.25 | 5/104.5/288/33169 | 20.36/498.49 |
+| belief | 0 | 26.5 | 0.0 | 79.33 (3.5) | 37.83 (4.5) | .775 | 1.000 | 1.000 | 1.000/.688 | 0/0/.25 | 1/32/0/6872 | 12.10/22.03 |
+| window | 0 | 27.0 | 0.5 | 79.80 (3.5) | 61.27 (4.5) | .900 | 1.000 | 1.000 | 1.000/.688 | 0/0/.25 | 1/32/0/8866 | 18.27/34.35 |
+| replay_uniform | 128 | 43.5 | 7.0 | 17.50 (4.5) | 12.67 (4.5) | .800 | 1.000 | .982 | .984/.625 | 0/0/.25 | 1/32/0/12177; arch 160/128/6644.5 | 15.95/198.48 |
+| latent | 0 | 37.5 | 1.0 | 62.27 (3.5) | 4.50 (4.5) | .500 | 1.000 | .964 | .953/.641 | 0/0/.25 | 2/63/0/12059 | 15.84/40.13 |
+| latent_capped | 0 | 49.5 | 1.5 | 27.71 (4.5) | 9.50 (4.5) | 1.000 | 1.000 | .964 | .953/.641 | 0/0/.25 | 2.5/73/0/14520 | 16.09/36.59 |
+| latent_cap2 | 0 | 37.5 | 1.0 | 62.27 (3.5) | 4.50 (4.5) | .500 | 1.000 | .964 | .953/.641 | 0/0/.25 | 2/63/0/12059 | 15.65/36.62 |
+| latent_cap1 | 0 | 54.5 | 2.0 | 58.90 (4.0) | 39.40 (4.5) | 1.000 | 1.000 | .944 | .953/.656 | .125/0/.25 | 1/30/0/6393.5; evict 2, old 1.5 | 15.65/39.31 |
+| ceiling | 0 | 0.0 | 0.0 | 0.00 (4.5) | 0.00 (4.5) | 1.000 | 1.000 | 1.000 | 1.000/1.000 | 1/1/1 | 1/0/0/313 | 3.94/8.49 |
+
+### `long` (10,512 experiences, noise .02, A10,000 -> B256 -> A256)
+
+| agent | repl | upd | false | det lag (det) | rec lag (rec) | b_adopt | rec_rate | ret | pred/unseen | task a/f/b | memory | cpu us mean/max |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| overwrite | 0 | 213.5 | 93.5 | 21.88 (4.5) | 42.04 (4.5) | 1.000 | 1.000 | 1.000 | 1.000/.688 | 0/0/.25 | 1/32/0/6207.5 | 10.34/24.94 |
+| context | 120449 | 857.5 | 88.5 | 14.10 (4.5) | 4.00 (4.5) | .333 | 1.000 | 1.000 | 1.000/.656 | 0/0/0 | 16/202.5/10512/276082.5 | 65.67/38899.86 |
+| belief | 0 | 27.5 | 0.0 | 86.40 (4.5) | 77.50 (4.5) | 1.000 | 1.000 | 1.000 | 1.000/.688 | 0/0/.25 | 1/32/0/6866.5 | 11.47/33.76 |
+| window | 0 | 26.5 | 0.0 | 89.30 (4.5) | 82.50 (4.5) | 1.000 | 1.000 | 1.000 | 1.000/.688 | 0/0/.25 | 1/32/0/8965 | 17.72/38.28 |
+| replay_uniform | 5248 | 218.5 | 95.5 | 21.88 (4.5) | 42.04 (4.5) | 1.000 | 1.000 | 1.000 | 1.000/.688 | 0/0/.25 | 1/32/0/12338; arch 160/10352/6778 | 15.77/221.99 |
+| latent | 0 | 36.0 | 0.0 | 129.25 (4.5) | 14.50 (4.5) | 1.000 | 1.000 | 1.000 | 1.000/.688 | 0/0/.25 | 2/64/0/12158, weight 10359 | 15.07/43.08 |
+| latent_capped | 0 | 72.5 | 1.5 | 22.90 (4.5) | 14.50 (4.5) | 1.000 | 1.000 | 1.000 | 1.000/.688 | 0/0/.25 | 4/108/0/22122.5, weight 32, evict old labels A:9 | 15.36/44.24 |
+| latent_cap2 | 0 | 36.0 | 0.0 | 129.25 (4.5) | 23.50 (4.5) | 1.000 | 1.000 | 1.000 | 1.000/.688 | 0/0/.25 | 2/64/0/12060.5, labels A:6,B:3 | 15.01/43.05 |
+| latent_cap1 | 0 | 54.5 | 0.0 | 129.25 (4.5) | 45.17 (4.5) | 1.000 | 1.000 | 1.000 | 1.000/.688 | 0/0/.25 | 1/32/0/6585, evict 2, old 1.5, labels A:15,B:15 | 14.98/47.92 |
+| ceiling | 0 | 0.0 | 0.0 | 0.00 (4.5) | 0.00 (4.5) | 1.000 | 1.000 | 1.000 | 1.000/1.000 | 1/1/1 | 1/0/0/313 | 3.83/16.93 |
+
+### `contexts` (6 contexts A,C1..C5,A; 672 experiences; final A after 5 intermediate contexts)
+
+| agent | repl | upd | false | rec lag (rec) | rec_rate | ret | pred/unseen | task a/f | switches / creates / evict | evicted old (median); labels agg | memory | cpu us mean/max |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| overwrite | 0 | 77.5 | 14.5 | 15.88 (5.0) | 1.000 | .981 | .984/.672 | .25/0 | 0/0/0 | 0 | 1/32/0/6175 | 10.43/19.03 |
+| context | 2591 | 199.0 | 10.5 | 3.20 (5.0) | .900 | .964 | .953/.609 | .25/0 | 47.5/0/0 | 0 | 9.5/149/672/58874.5 | 32.56/1518.03 |
+| belief | 0 | 47.0 | 0.0 | 61.50 (3.5) | .775 | 1.000 | .969/.656 | 0/0 | 0/0/0 | 0 | 1/32/0/6861.5 | 11.62/21.63 |
+| window | 0 | 48.5 | 1.0 | 78.00 (3.5) | .775 | 1.000 | .969/.641 | 0/0 | 0/0/0 | 0 | 1/32/0/8824.5 | 17.64/33.64 |
+| replay_uniform | 320 | 86.5 | 14.0 | 10.50 (5.0) | .750 | 1.000 | .969/.672 | 0/0 | 0/0/0 | 0 | 1/32/0/12122.5; arch 160/512/6579.5 | 15.58/185.43 |
+| latent (cap4) | 0 | 83.5 | 1.5 | 10.60 (5.0) | 1.000 | .964 | .953/.672 | 0/0 | 10.5/4/1 | 0.5; A:6,C1:3,C2:3 | 4/116/0/22484.5, weight 243.5 | 15.33/38.96 |
+| latent_capped | 0 | 109.0 | 3.0 | 26.20 (5.0) | 1.000 | .946 | .922/.641 | 0/0 | 12.5/5/2 | 0.5; A:6,C1:12,C2:9 | 4/119/0/22603.5, weight 32 | 15.71/38.94 |
+| latent_cap2 | 0 | 86.0 | 1.5 | 23.38 (5.0) | 1.000 | .964 | .906/.688 | .25/0 | 8/4/3 | 1.5; A:12,C1:12,C3:6,C4:3 | 2/63.5/0/12053, weight 297 | 15.15/37.02 |
+| latent_cap1 | 0 | 117.5 | 3.0 | 46.20 (4.5) | .875 | .964 | .953/.609 | 0/0 | 6/6/6 | 2.5; A:15,C1:12,C2:9,C3:12,C4:12,C5:12 | 1/31/0/6546, weight 59.5 | 15.12/36.51 |
+| ceiling | 0 | 0.0 | 0.0 | 0.00 (5.0) | 1.000 | 1.000 | 1.000/1.000 | 1/1 | 0/0/0 | 0 | 1/0/0/313 | 3.85/8.48 |
+
+Evicted-cause labels are aggregated over 12 runs (e.g. `A:12` means 12 evictions of a cause whose
+stored predictions best matched A); median evictions can be below the aggregate count when only
+some runs have eviction. LRU excludes the active cause.
+
+### Per-seed medians (over 4 worlds each; seeds 0/1/2)
+
+`det`/`rec` are detection/recovery lags; `ta` task_success_after; `tb` task_success_b (rare/long);
+`false` false changes; `bytes` state bytes; `contexts` has no B phase. Full per-seed rows are in JSON.
+
+| scenario | agent | det 0/1/2 | rec 0/1/2 | rec_rate 0/1/2 | ta 0/1/2 | tb 0/1/2 | false 0/1/2 | bytes 0/1/2 |
+|---|---|---|---|---|---|---|---|---|
+| rare | overwrite | 17.5/17.5/17.5 | 15.2/15.2/15.2 | 1/1/1 | 0/0/.125 | .25/.125/.125 | 7.5/7.5/7.5 | 6185/6227/6237 |
+| rare | context | 11/11/11 | 4.4/4.4/4.4 | 1/1/1 | 0/0/0 | .125/.125/.25 | 4/4/4 | 33108/33194/33230 |
+| rare | belief | 79.3/79.3/79.3 | 37.8/37.8/37.8 | 1/1/1 | 0/.125/.125 | .25/.125/.125 | 0/0/0 | 6849/6891/6901 |
+| rare | window | 79.8/79.8/79.8 | 61.3/61.3/61.3 | 1/1/1 | 0/.125/.125 | .25/.125/.25 | .5/.5/.5 | 8840/8882/8892 |
+| rare | replay_uniform | 17.5/17.5/17.5 | 11.1/13.7/12.7 | 1/1/.9 | .25/.125/0 | 0/.25/.25 | 8/7.5/7 | 12160/12196/12195 |
+| rare | latent | 62.3/62.3/62.3 | 4.5/4.5/4.5 | 1/1/1 | 0/0/0 | .25/.125/.25 | 1/1/1 | 12003/12089/12071 |
+| rare | latent_capped | 27.7/27.7/27.7 | 9.5/9.5/9.5 | 1/1/1 | 0/0/0 | .25/.125/.25 | 1.5/1.5/1.5 | 14477/14560/14542 |
+| rare | latent_cap2 | 62.3/62.3/62.3 | 4.5/4.5/4.5 | 1/1/1 | 0/0/0 | .25/.125/.25 | 1/1/1 | 12003/12089/12071 |
+| rare | latent_cap1 | 58.9/58.9/58.9 | 39.4/39.4/39.4 | 1/1/1 | .125/.125/.125 | .25/.125/.25 | 2/2/2 | 6397/6391/6391 |
+| rare | ceiling | 0/0/0 | 0/0/0 | 1/1/1 | 1/1/1 | 1/1/1 | 0/0/0 | 313/313/313 |
+| long | overwrite | 21.9/21.9/21.9 | 42.0/42.0/42.0 | 1/1/1 | 0/.125/.125 | .25/.125/.25 | 93.5/93.5/93.5 | 6182/6224/6234 |
+| long | context | 14.1/14.1/14.1 | 4.0/4.0/4.0 | 1/1/1 | 0/.125/.125 | .125/0/.125 | 88.5/88.5/88.5 | 276050/276141/276147 |
+| long | belief | 86.4/86.4/86.4 | 77.5/77.5/77.5 | 1/1/1 | 0/.125/.125 | .25/.125/.25 | 0/0/0 | 6841/6883/6893 |
+| long | window | 89.3/89.3/89.3 | 82.5/82.5/82.5 | 1/1/1 | 0/.125/.125 | .25/.125/.25 | 0/0/0 | 8939/8981/8991 |
+| long | replay_uniform | 21.9/21.9/21.9 | 42.0/42.0/42.0 | 1/1/1 | 0/0/.125 | .125/.25/.25 | 94.5/94.5/96.5 | 12332/12330/12346 |
+| long | latent | 129.3/129.3/129.3 | 14.5/14.5/14.5 | 1/1/1 | 0/.125/.125 | .25/.125/.25 | 0/0/0 | 12095/12181/12163 |
+| long | latent_capped | 22.9/22.9/22.9 | 14.5/14.5/14.5 | 1/1/1 | 0/.125/.125 | .25/.125/.25 | 1.5/1.5/1.5 | 22103/22124/22127 |
+| long | latent_cap2 | 129.3/129.3/129.3 | 23.5/23.5/23.5 | 1/1/1 | 0/.125/.125 | .25/.125/.25 | 0/0/0 | 12046/12072/12095 |
+| long | latent_cap1 | 129.3/129.3/129.3 | 45.2/45.2/45.2 | 1/1/1 | 0/.125/.125 | .25/.125/.25 | 0/0/0 | 6577/6560/6592 |
+| long | ceiling | 0/0/0 | 0/0/0 | 1/1/1 | 1/1/1 | 1/1/1 | 0/0/0 | 313/313/313 |
+| contexts | overwrite | — | 15.9/15.9/15.9 | 1/1/1 | .25/.125/.125 | — | 14.5/14.5/14.5 | 6149/6191/6201 |
+| contexts | context | — | 3.2/3.2/3.2 | .9/.9/.9 | .25/.125/.125 | — | 10.5/10.5/10.5 | 58836/58890/58869 |
+| contexts | belief | — | 61.5/61.5/61.5 | .775/.775/.775 | 0/.125/.125 | — | 0/0/0 | 6832/6874/6884 |
+| contexts | window | — | 78/78/78 | .775/.775/.775 | 0/.125/.125 | — | 1/1/1 | 8799/8841/8851 |
+| contexts | replay_uniform | — | 11.0/10.5/12.3 | .775/.775/.675 | 0/0/.125 | — | 13/14.5/13.5 | 12120/12134/12125 |
+| contexts | latent | — | 10.6/10.6/10.6 | 1/1/1 | 0/0/0 | — | 1.5/1.5/1.5 | 22485/22471/22522 |
+| contexts | latent_capped | — | 26.2/26.2/26.2 | 1/1/1 | 0/0/.25 | — | 3/3/3 | 22563/22585/22668 |
+| contexts | latent_cap2 | — | 23.4/23.4/23.4 | 1/1/1 | .25/.25/.25 | — | 1.5/1.5/1.5 | 12048/12025/12058 |
+| contexts | latent_cap1 | — | 46.2/46.2/46.2 | .875/.875/.875 | 0/.125/.125 | — | 3/3/3 | 6541/6555/6538 |
+| contexts | ceiling | — | 0/0/0 | 1/1/1 | 1/1/1 | — | 0/0/0 | 313/313/313 |
+
+### SF results (N1 needs world, `mix=(0.5,1,2)`, 64 pairs x 192 obs per phase; 2 worlds x 3 seeds)
+
+| arm | task A1/B/A2 | pred A1/B/A2 | B active/src | A2 builds/reuses/switches | drift/context | repl | memory ctx/pairs/log/state | SF cells | SF solve CPU us A1/B/A2 (not citable) |
+|---|---|---|---|---|---|---|---|---|---|
+| latent_sf | .579/.579/.579 | 1/1/1 | 1/1 | 2/1/2 | ctx switch 1 B, 2 A2; creates1 | 0 | 1→2→2 / 64→128 / 0 / 13,064→24,611→24,726 | 53,248 | 190,725/376,254/376,254 |
+| stale_sf | .579/.295/.579 | 1/1/1 | 1/0 | 1/0/0 | context switches 1/2; creates1 | 0 | 2 / 128 / 0 / 19,708 | 53,248 | 197,157 all phases |
+| refresh_sf | .579/.579/.579 | 1/1/1 | 1/1 | 3/0/2 | context switches 1/2; creates1 | 0 | 2 / 128 / 0 / 24,611→24,708 | 53,248 | 197,787/384,352/581,100 |
+| overwrite_sf | .579/.579/.579 | 1/1/1 | 0/0 | 3/0/0 | overwrite | 0 | 1 / 64 / 0 / 12,749→12,849 | 53,248 | 195,861/382,172/574,161 |
+| context_sf | .579/.579/.579 | 1/1/1 | 1/1 | 3/0/0 | TrackedContext | 0→192 | 2 / 96 / 576 / 20,122→32,611 (log 192→576) | 53,248 | 195,892/388,875/585,085 |
+| fresh_sf | .157/.579/.157 | 0/0/0 | 0/0 | 1/0/0 | no life obs | 0 | 1 / 0 / 0 / 8,888 | 53,248 | 43,478 once |
+| ceiling | .579/.579/.579 | 1/1/1 | marked | 0/0/0 | marked true-rule DP | 0 | 0 | 491,520 | 0 |
+
+All SF arms are deterministic across seeds 0/1/2 (identical per-seed values). `task_score` equals
+the marked true-rule `mix` ceiling (.5786, constrained optimum below 1.0) for every learned
+adapter that has the current model; `fresh_sf` A1/A2 (0.1571) is below it by 0.4215 >0.2 (but B
+happens to score .579 with the same fixed empty-model action because changed dynamics keep needs
+alive longer—reported, not a transfer win). `stale_sf` keeps A SF tables while its latent model
+predicts B perfectly (prediction 1.0) and drops to .2952 at B, gap .2834 >0.2 versus
+`latent_sf`/`refresh_sf`; at A2 stale A tables happen to match A again. `latent_sf` reuses the
+cached A bundle on return (`reuses=1`, 2 builds total) whereas `refresh_sf`/`overwrite_sf`/
+`context_sf` pay 3 builds over A1/B/A2; context_sf also pays 191.5 replays and larger state.
+
+### Answers to owner questions (short prose)
+
+1. **Integration with I1 and SF.** Latent cause runs as the memory/belief component inside one
+   uninterrupted I1 `Resident` (`I0Agent(LatentModel)`), with frozen task-success checks after
+   life versus fresh and simple controls; measured task success is floor-like on this 4-task block
+   (non-oracle 0 or 0.25, fresh 0, marked ceiling 1.0), so it proves the measurement path but does
+   not show a task advantage for latent. VOI stages were not run. In SF, per-cause tables switch
+   with the hidden context: `latent_sf` B active context 1 uses source context 1 and returns to
+   source 0 at A2 reusing cached tables; `stale_sf` at B keeps source 0 vs active 1 and scores
+   .295 vs .579 (gap .283 >0.2) while its active model prediction is 1.0, isolating stale SF
+   consequences. Switched/overwritten/context/refresh SF arms all reach the marked `mix` ceiling
+   .579 (saturated; not separable on task score) but differ in builds, replays, state and CPU;
+   `fresh_sf` is far below at A1/A2 (.157 vs .579) and `ceiling` is marked.
+2. **Rare contradictions, long life, many contexts/eviction.** Rare noise .05: latent keeps
+   false changes 1.0 with recovery lag 4.5 and rate 1.0, while overwrite/replay_uniform make 7.5/
+   7.0 false changes; belief/window detect/return much slower (det 79-80, rec 38-61). Long life
+   10,512 ticks: latent recovers A in 14.5 experiences with 0 replays/log, 2 causes/64 pairs/
+   12,158 bytes, 0 false changes, while context reaches rec 4.0 only with 120,449 replays and
+   276 KB and B adoption only .333; overwrite 93.5 false changes, replay_uniform 95.5 false/5248
+   replays. Contexts (6 > cap): cap4 evicts LRU causes (median 1 eviction, old-rule 0.5, aggregate
+   labels A:6,C1:3,C2:3) and recovers 5.0 pairs at lag 10.6/rate 1.0; cap2 evicts more (3; old
+   1.5; labels A:12,C1:12,C3:6,C4:3), recovers rate 1.0 but lag rises to 23.4; cap1 evicts every
+   non-active cause (6; old 2.5; labels include all A/C1..C5), keeps one cause/31 pairs/6.5 KB
+   and harms recovery (rate .875, lag 46.2). Context keeps rate .9 at lag 3.2 but pays 2591
+   replays/58.9 KB; belief/window only .775 rate at lags 61.5/78; replay_uniform .75 rate/320
+   replays; ceiling 0/1.0. Thus eviction hurts recovery lag (and cap1 rate), not always rate at
+   cap2/cap4.
+3. **Growing CRP prior vs adaptation.** After long use of one context default latent has weight
+   10,359 and needs detection lag 129.25 on B; `latent_capped` (weight_cap=32) detects in 22.90
+   (106 experiences earlier), and in rare detects in 27.7 vs 62.3 with adoption 1.0 vs .5. So
+   the growing prior does slow adaptation after a very long single context but does not block it
+   (long recovery lag 14.5). Capping trades noise robustness (long false changes 1.5 vs 0,
+   creates 3 vs 1, causes 4/state 22.1 KB vs 2/12.2 KB; rare false 1.5 vs 1.0) and in the
+   many-context return it is worse than default (rec lag 26.2 vs 10.6, false 3.0 vs 1.5, since
+   default weight is only 243.5 there), so no free fix.
+4. **capacity=1.** `lab/skill_latent.py` `_append_cause` now falls back to evicting the active
+   cause when capacity=1 instead of `min()` on an empty list; regression
+   `test_capacity_one_evicts_active_and_adapts` checks bounded causes, eviction, adaptation and
+   that the evicted old rule cannot be selected by one contradiction; `test_weight_cap...` checks
+   the new optional cap. Life `latent_cap1` runs without error, stays at <=1 cause, evicts old
+   rules (rare labels A:18,B:9; long A:15,B:15; contexts all contexts) and pays recovery lag/rate
+   harm above. Default behaviour and all p20c numbers are unchanged.
+5. **Task success, fresh and controls.** Every scenario reports frozen task success after life,
+   fresh same-component individual with zero life observations, and B task at end of B, separate
+   experiences/replays/updates/CPU/memory and per-seed rows, plus all simple controls
+   (overwrite/context/window/belief/replay_uniform/ceiling). On this small task block success is
+   at the floor (0-0.25) versus ceiling 1.0 and does not separate latent from controls; prediction
+   accuracy/unseen and lags do separate, but task-level claims remain unresolved and no
+   architecture selection is made. No agent has an oracle; context/phase/noise labels and evicted
+   cause labels never reach agents.
+
+## Research validity (after)
+
+| # | Check against the recorded runs |
+|---|---|
+| 0-1 | Answers the owner questions on this small `val` family: latent as I1 resident component + per-cause SF switching/stale ablation + rare/long/many-context eviction + growing-prior cap + capacity=1 + task/fresh/controls with separated costs. Claim limited to these worlds/schedules/4-task block; SF `mix` is ceiling-saturated (.579), task success is floor-like (0-.25 vs ceiling 1), no architecture/general intelligence/`test` claim. |
+| 2-3 | Observation-only boundary held for every learner (no env/rules/phase/noise/context/needed label; `TrueRules` ceiling only marked; evicted labels evaluator post-hoc). Controls: overwrite, W1 context, p20b belief, W2 window, bounded uniform replay, fresh (0 life obs), marked ceiling; latent cap1/cap2/capped ablations; SF stale/refresh/overwrite/context/fresh/ceiling. |
+| 4-5 | Difficulty/discrimination: rare noise .05, long 10,512 ticks noise .02, 6 contexts > cap 4/2/1, SF B changed structure; latent recovers but lags/adoption separate; stale SF B gap .283 >0.2; learned SF arms equal ceiling (.579) so ceiling-saturated; task block coarse/floor; same streams/worlds/seeds/tasks for all; experiences/replays/updates/CPU (not citable)/memory/state/archive/SF cells/builds reported apart; fresh frozen 0 life; oracle 0. |
+| 6-7 | Held out: 4 `val` worlds (life), 2 `val` worlds (SF), seeds 0/1/2 (360+126 rows), unseen probes, held-out task starts; not new task families or `test`. Per-seed medians/table and JSON rows; deterministic arms repeat across seeds, replay_uniform and world task/eviction variation differ; differences <0.2 inconclusive; small worlds/task block and stale-at-B-catches-up-at-A2 noted. |
+| 8-9 | One resident per run, no resets; VOI stage not run (limitation); latent 0 replays/log in life, 2 causes/63 pairs/12-22 KB; context 120,449 replays/276 KB in long, replay_uniform 5248 replays/160 archive entries; SF latent state 13-24.7 KB/53,248 cells vs context 20-32.6 KB/576 log/191.5 replays, overwrite 12.7-12.8 KB. Next smallest tests: registered long-life noise/schedule for capped prior tradeoff, >capacity contexts with SF tables and more held-out weights, and a larger held-out task block to lift task success off the floor; do not run `test` without a registered protocol. |

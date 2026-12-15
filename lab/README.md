@@ -440,6 +440,22 @@ Results are in
 [screening-latent-cause.md](../docs/experiments/screening-latent-cause.md) and
 [latent-cause-val-manifest.txt](../docs/results/skill/latent-cause-val-manifest.txt).
 
+`lab.skill_latent_life` (p129b) adds the integrated latent-cause life and per-context successor
+feature screening (`val` only, `test` refused): one uninterrupted `i1_life.Resident` with
+`I0Agent(LatentModel)` as transition memory over `rare` (noise .05), `long` (10,512 experiences,
+noise .02) and `contexts` (6 contexts > cap 4/2/1, post-hoc evicted-cause labels) scenarios with
+task success after life versus a fresh individual and controls `overwrite`, `context`, `belief`,
+`window`, `replay_uniform`, latent ablations `latent_capped` (`weight_cap=32`), `latent_cap2`,
+`latent_cap1` and marked `ceiling`; `LatentModel` exposes `current`/`models` for the existing
+I0Agent/I1 interface without algorithm copies. The SF part stores successor-feature bundles per
+latent cause and switches/reuses them on context change (`latent_sf`), against `stale_sf`,
+`refresh_sf`, `overwrite_sf`, `context_sf`, `fresh_sf` and marked true-rule `ceiling` on the N1
+needs world A1 -> B changed structure -> A2, reporting task score/alive, builds/reuses/switches,
+cells, state bytes, replays and CPU separately. `lab/skill_latent.py` also fixes capacity=1
+eviction (evicts the active/only cause) and adds optional `weight_cap` default unchanged. Results
+are in [screening-latent-cause.md](../docs/experiments/screening-latent-cause.md) and
+[latent-cause2-val-manifest.txt](../docs/results/skill/latent-cause2-val-manifest.txt).
+
 ## Few-shot pilot (fs1)
 
 `fewshot.FewShotTask(mode, objects, repetitions=1, update=False, shuffled=False, distractors=2, gap=4)`
