@@ -61,6 +61,8 @@ class Searcher:
         self.expanded = self.last_nodes = 0
         self.rerooted = False
         self.predictions = {}
+        self.verify_cursor = 0
+        self.verify_phase = False
 
     def _call(self, item: Item, op: int):
         predict = getattr(self.model, "predict", self.model)
@@ -69,8 +71,7 @@ class Searcher:
     def _predict(self, node, op: int):
         item = node if self.bit is None else node[0]
         result = self._call(item, op)
-        if self.bit is not None:
-            self.predictions[(item, op)] = result
+        self.predictions[(item, op)] = result
         return result
 
     def _state(self, node, result):
@@ -81,18 +82,57 @@ class Searcher:
             return state == self.goal
         return bool(state[1] and state[0][self.bit] == 1)
 
+    def verify_slice(self, budget: int) -> int:
+        """Verification predictions to check from ``budget`` leaving room for search."""
+        if budget <= 0 or not self.predictions:
+            return 0
+        self.verify_phase = not self.verify_phase
+        return 1 if self.verify_phase else 0
+
+    def verify(self, limit: int | None = None) -> tuple[bool, int, bool]:
+        """Check recorded predictions against the current model.
+
+        Without ``limit`` every prediction is checked. With ``limit`` the check advances a
+        cursor over at most ``limit`` predictions (wrapping) and reports
+        ``(changed, checked, incomplete)`` with ``incomplete`` when not all were checked.
+        """
+        items = list(self.predictions.items())
+        total = len(items)
+        if total == 0:
+            self.verify_cursor = 0
+            return False, 0, False
+        if limit is None:
+            checked = 0
+            for (item, op), result in items:
+                checked += 1
+                if self._call(item, op) != result:
+                    self.verify_cursor = 0
+                    return True, checked, False
+            self.verify_cursor = 0
+            return False, checked, False
+        limit = max(0, min(int(limit), total))
+        if limit == 0:
+            return False, 0, True
+        start = self.verify_cursor % total
+        checked = 0
+        for offset in range(limit):
+            (item, op), result = items[(start + offset) % total]
+            checked += 1
+            if self._call(item, op) != result:
+                self.verify_cursor = 0
+                return True, checked, False
+        self.verify_cursor = (start + checked) % total
+        return False, checked, limit < total
+
     def changed(self) -> bool:
-        """Whether predictions recorded by a refill search differ from the current model."""
-        if self.bit is None:
-            return False
-        return any(self._call(item, op) != result
-                   for (item, op), result in self.predictions.items())
+        """Whether predictions recorded by the search differ from the current model."""
+        return self.verify()[0]
 
     def __eq__(self, other):
         if not isinstance(other, Searcher):
             return NotImplemented
         fields = ("root", "goal", "bit", "paths", "queue", "plan", "expanded",
-                  "last_nodes", "rerooted", "predictions")
+                  "last_nodes", "rerooted", "predictions", "verify_cursor", "verify_phase")
         return all(getattr(self, name, None) == getattr(other, name, None)
                    for name in fields)
 
@@ -138,6 +178,7 @@ class Thinker:
         self.model, self.budget, self.mode = model, budget, mode
         self.rng, self.search, self.plan, self.expected = random.Random(seed), None, (), None
         self.plan_predictions = ()
+        self.pending_verify = ()
         self.last_nodes = self.restarts = self.reused = self.mismatches = 0
 
     def _restart(self, item: Item, goal: Item) -> None:
@@ -145,6 +186,7 @@ class Thinker:
             self.restarts += 1
         self.search, self.plan, self.expected = Searcher(self.model, item, goal), (), None
         self.plan_predictions = ()
+        self.pending_verify = ()
 
     def _set_plan(self, item: Item, plan) -> None:
         """Start ``plan`` and record the predicted transitions it is built on."""
@@ -207,11 +249,20 @@ class Thinker:
                 self.mismatches += 1
                 if self.mode != "reuse" or not self._reuse(item):
                     self._restart(item, goal)
+            elif self.search.plan is None:
+                limit = self.search.verify_slice(self.budget - self.last_nodes)
+                if limit:
+                    changed, checked, _ = self.search.verify(limit)
+                    self.last_nodes += checked
+                    if changed:
+                        self._restart(item, goal)
         else:
             self.search = Searcher(self.model, item, goal)  # one-shot: no tree to keep
         if self.search.plan is None:
-            self.search.step(self.budget)
-            self.last_nodes = self.search.last_nodes
+            remaining = max(0, self.budget - self.last_nodes)
+            if remaining:
+                self.search.step(remaining)
+                self.last_nodes += self.search.last_nodes
         if (self.search.plan is None and self.mode == "reuse" and self.search.rerooted
                 and not self.search.queue):
             # a re-rooted subtree can miss edges that came from the old root: fall back once

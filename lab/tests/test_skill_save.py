@@ -1,7 +1,8 @@
 """SAVE-1: mid-plan save/resume in a new process, atomic fallback and sensor migration."""
-import copy, json, os, random, subprocess, sys, tempfile, unittest
+import copy, hashlib, json, os, random, subprocess, sys, tempfile, unittest
 from pathlib import Path
 
+import lab.skill_save as save_mod
 from lab import skill_i0
 from lab.skill import items, world
 from lab.skill_agents import ModelAgent
@@ -13,7 +14,7 @@ from lab.skill_needs import PlanCache, needs_task
 from lab.skill_save import (NeedsState, Resident, SaveError, TaskState, load, load_exact,
                             load_with_source, save, state_hash)
 from lab.skill_tasks import Task, practice, tasks
-from lab.skill_thinking import Thinker
+from lab.skill_thinking import Searcher, Thinker
 from lab.skill_transfer import target_world
 
 CHANGE_TICK, TICK_LIMIT, HORIZON = 5000, 16, 10000
@@ -228,6 +229,51 @@ class SaveResumeTest(unittest.TestCase):
             self.assertEqual(loaded.agent.stats, resident.agent.stats)
             self.assertGreater(loaded.agent.stats["predictions"], before["predictions"])
             self.assertIs(loaded.agent.thinker.model.stats, loaded.agent.stats)
+    def test_pre_p114_save_defaults_new_fields_and_resumes(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            resident = _inventory_resident()
+            path = Path(tmp) / "pre-p114.json"
+            save(path, resident)
+            record = json.loads(path.read_text(encoding="utf-8"))
+            drop = {
+                "Thinker": ("pending_verify",),
+                "I0Agent": ("last_verify_nodes", "last_verify_ns", "_tick_nodes"),
+                "PlanCache": ("verify_nodes", "last_verify_nodes", "last_verify_ns"),
+                "Searcher": ("verify_cursor", "verify_phase")}
+            for node in record["state"]["objects"]:
+                for field in drop.get(node.get("cls"), ()):
+                    node.get("f", {}).pop(field, None)
+            record["checksum"] = hashlib.sha256(
+                save_mod._canonical(record["state"])).hexdigest()
+            path.write_text(json.dumps(record), encoding="utf-8")
+            loaded = load_exact(path)
+            self.assertEqual(loaded.agent._tick_nodes, 0)
+            self.assertEqual(loaded.agent.last_verify_nodes, 0)
+            self.assertEqual(loaded.agent.last_verify_ns, 0)
+            self.assertEqual(loaded.agent.thinker.pending_verify, ())
+            cache = loaded.needs.cache
+            self.assertEqual((cache.verify_nodes, cache.last_verify_nodes,
+                              cache.last_verify_ns), (0, 0, 0))
+            if isinstance(loaded.agent.thinker.search, Searcher):
+                self.assertEqual((loaded.agent.thinker.search.verify_cursor,
+                                  loaded.agent.thinker.search.verify_phase), (0, False))
+            reference = copy.deepcopy(resident)
+            reference.agent._tick_nodes = reference.agent.last_verify_nodes = 0
+            reference.agent.last_verify_ns = 0
+            reference.agent.thinker.pending_verify = ()
+            if isinstance(reference.agent.thinker.search, Searcher):
+                reference.agent.thinker.search.verify_cursor = 0
+                reference.agent.thinker.search.verify_phase = False
+            item, op = practice("val", 1, 1)[0]
+            result = loaded.env.apply(item, op)
+            loaded.agent.observe(item, op, result)
+            reference.agent.observe(item, op, result)
+            state = loaded.task
+            left = loaded.agent.decide(state.item, state.goal)
+            right = reference.agent.decide(state.item, state.goal)
+            self.assertEqual(left, right)
+            self.assertEqual(state_hash(loaded), state_hash(reference))
+
     def test_atomic_write_and_corrupt_or_truncated_latest_fallback(self):
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp) / "save.json"

@@ -34,6 +34,28 @@ plan prediction is not invalidated. A rerun of `val` after the shared-BFS and st
 changes left every outcome, accounting, node, deferral and invalidation number below unchanged
 (CPU timings vary with parallel load and are not citable).
 
+p114 (2026-12-15, r2): `Searcher` records predictions for item searches (`bit=None` too);
+`verify(limit)` advances a bounded cursor and `changed()` checks all recorded predictions.
+`verify_slice(budget)` alternates one checked prediction with free search ticks, so verification
+is charged to the same per-tick node budget in `Thinker.decide` (`last_nodes`), `PlanCache.path`
+(`cache.nodes` plus `verify_nodes`/`last_verify_nodes` and `last_verify_ns`) and in I0:
+`nodes_verify` / `nodes_verify_max` / `cpu_verify_us_*` are reported and included in
+`nodes_max_per_tick <= BUDGET=16` (for needs the verify nodes are already inside `nodes_needs`, so
+`PathMeter` avoids double counting). Plan-prediction checks are deferred to the next tick when the
+tick budget is full; I0 reserves one node on resumed searches for observation verification, and
+an unfinished search invalidates on a changed checked prediction or conservatively when the
+budget cannot check the whole tree. Pre-p114 saves default the new fields and resume identically.
+A `val` rerun shows the same solved rates, needs alive, fresh/after and ceiling cells, while
+verification spend moves some costs/counts: context B-after-B checkpoint .375 -> .250 (0.125 shift,
+inconclusive), exp/task 5.75/5.00 -> 5.50/4.75, first drop 3.25/3.50 -> 3.50/3.50, memory log
+130 -> 128.5 (observations 61 -> 60 overwrite), invalidation totals context 8 -> 9, overwrite
+12 -> 13, `needs_deferred` totals 19/21 -> 48/126 (median still 0), `nodes_verify` medians
+40.5/39.5/0/36 and `nodes_verify_max` 5/4.5/0/3.5 for context/overwrite/random/ceiling, and
+`nodes_max_per_tick` still 16/16/1/16. Planning `resumed` medians are now 215/254 (context/
+overwrite), `new` 196.5/182.5, `needs` 23.5/22.5. Accounting `predictions` now also counts
+verification calls (context phases 0/854/0/1145.5/0/964/175.5, overwrite
+0/854/0/1671.5/0/819.5/171). CPU timings differ with load and are not citable.
+
 ## Design
 
 One agent and one tick stream without reset or phase/change labels: learn (32 practice pairs in A),
@@ -84,67 +106,75 @@ A after return (recovery); A after needs. Invalidations are totals over all rows
 
 | variant | solved A1/B/A2 | exp/task | first drop | solve ticks | A learn / before B / B / A after B / return / needs | needs alive | fresh/after | CPU us mean/max | nodes max/tick | invalidation totals c/c/p (total) | needs_deferred total | contexts/obs/log |
 |---|---|---|---|---|---|---|---|---|---|---|---|---|
-| i0_context | .500/.500/1.000 | 5.75 | 3.25 | 10.50 | .250/.750/.375/.250/.750/.750 | .508 | 1.000/1.000 | 135.5/2864.3 | 16 | 0/0/8 (8) | 19 | 2/69/130 |
-| i0_overwrite | .500/.500/1.000 | 5.00 | 3.50 | 10.25 | .250/.750/.500/.500/.750/.750 | .508 | 1.000/0.000 | 140.4/3203.7 | 16 | 3/0/9 (12) | 21 | 1/61/0 |
-| random | .000/.000/.000 | 8.00 | 3.75 | 16.00 | .000/.000/.000/.000/.000/.000 | .025 | - | 6.4/20.5 | 1 | 0/0/0 (0) | 0 | 0/0/0 |
-| ceiling | 1.000/1.000/1.000 | 4.00 | 2.00 | 5.00 | 1.000/1.000/1.000/1.000/1.000/1.000 | .508 | - | 11.0/120.8 | 16 | 0/0/0 (0) | 9 | 0/0/0 |
+| i0_context | .500/.500/1.000 | 5.50 | 3.50 | 10.50 | .250/.750/.250/.250/.750/.750 | .508 | 1.000/1.000 | 148.0/3037.6 | 16 | 0/0/9 (9) | 48 | 2/69/128.5 |
+| i0_overwrite | .500/.500/1.000 | 4.75 | 3.50 | 10.50 | .250/.750/.500/.500/.750/.750 | .508 | 1.000/0.000 | 153.2/3368.2 | 16 | 3/0/10 (13) | 126 | 1/60/0 |
+| random | .000/.000/.000 | 8.00 | 3.75 | 16.00 | .000/.000/.000/.000/.000/.000 | .025 | - | 7.3/30.0 | 1 | 0/0/0 (0) | 0 | 0/0/0 |
+| ceiling | 1.000/1.000/1.000 | 4.00 | 2.00 | 5.00 | 1.000/1.000/1.000/1.000/1.000/1.000 | .508 | - | 14.4/192.0 | 16 | 0/0/0 (0) | 9 | 0/0/0 |
 
 Planning cost on `val` (medians; CPU us per path tick, nodes total per run):
 
 | variant | direct | resumed | new | needs |
 |---|---|---|---|---|
-| i0_context | 11.2/14.6 (0) | 403.9/690.6 (229) | 1435.1/2862.1 (188.5) | 20.5/1286.0 (23.5) |
-| i0_overwrite | 11.1/14.5 (0) | 465.8/684.6 (212) | 1624.7/3190.9 (174) | 19.9/1436.1 (22) |
-| random | 0/0 (0) | 0/0 (0) | 0/0 (0) | 2.9/8.4 (37) |
-| ceiling | 4.9/7.3 (0) | 51.2/85.7 (36) | 99.5/113.4 (89.5) | 3.4/75.6 (24) |
+| i0_context | 15.7/34.1 (0) | 400.4/741.9 (215) | 1556.1/3017.1 (196.5) | 23.3/1322.2 (23.5) |
+| i0_overwrite | 17.1/41.0 (0) | 483.9/747.7 (254) | 1752.7/3359.3 (182.5) | 20.8/1237.8 (22.5) |
+| random | 0/0 (0) | 0/0 (0) | 0/0 (0) | 4.4/14.9 (37) |
+| ceiling | 7.5/17.1 (0) | 80.2/133.9 (36) | 166.3/183.7 (89.5) | 4.4/119.0 (24) |
 
-`nodes max/tick` is the median of each run's largest planning tick across all paths; every row
-observed stays at or below `BUDGET=16` (context/overwrite/ceiling medians 16, random 1; median
-`nodes_needs_max` 9/8/1/9). In the p81 run individual `needs` ticks could exceed 16 (largest
-observed 56); pbud caps every path at 16.
+`nodes max/tick` is the median of each run's largest planning tick across all paths plus
+prediction verification (reported separately as `nodes_verify` / `nodes_verify_max` and
+`cpu_verify_us_mean` / `cpu_verify_us_max`); every row observed stays at or below `BUDGET=16`
+(context/overwrite/ceiling medians 16, random 1; median `nodes_needs_max` 9/8/1/9; median
+`nodes_verify` 40.5/39.5/0/36 and `nodes_verify_max` 5/4.5/0/3.5 for context/overwrite/random/
+ceiling; verify CPU medians 88.0/93.5/0/4.3 us mean and 396.7/476.7/0/8.2 us max, not citable).
+In the p81 run individual `needs` ticks could exceed 16 (largest observed 56); pbud caps every
+path at 16 and p114 includes plan-prediction and needs-search verification in the same tick cap.
 
-What changed versus the 2026-12-15 #81 run: all outcome cells are unchanged (solved A1/B/A2,
-checkpoints, needs alive, exp/task, first drop, solve ticks, fresh/after, memory; differences are
-0 and below the 0.2 inconclusive threshold). CPU timings differ (e.g. overall mean/max context
-135.5/2864.3 vs 128.9/2803.4 us; overwrite 140.4/3203.7 vs 133.6/3115.5; random 6.4/20.5 vs
-5.5/19.7; ceiling 11.0/120.8 vs 9.4/101.7) and are not citable/comparable (this run was under
-parallel load); needs nodes total medians fell (context 46->23.5, overwrite 37.5->22, random
-62->37, ceiling 35.5->24) and `nodes max/tick` for random fell 2->1. Invalidations by cause
-total over all rows: context 0/0/8 (was 0 total), overwrite 3/0/9 (was 3 total), random and
-ceiling 0; all 20 invalidations are 3 contradiction + 0 context + 17 predictions. Needs deferral
-totals are 19/21/0/9 (49 events in 21/120 rows; median `needs_deferred` 0 in every summary row),
-so deferral was exercised where the budget was binding and did not change median needs outcomes
-(.508 all I0 variants and ceiling, .025 random).
+What changed in the prior pbud rerun versus the 2026-12-15 #81 run (labelled here as history):
+all outcome cells were unchanged (solved A1/B/A2, checkpoints, needs alive, exp/task, first drop,
+solve ticks, fresh/after, memory; differences 0 below the 0.2 threshold). Its CPU numbers were
+135.5/2864.3 vs 128.9/2803.4 us context, 140.4/3203.7 vs 133.6/3115.5 overwrite, 6.4/20.5 vs
+5.5/19.7 random, 11.0/120.8 vs 9.4/101.7 ceiling (not citable); needs nodes medians fell
+(context 46->23.5, overwrite 37.5->22, random 62->37, ceiling 35.5->24) and `nodes max/tick` for
+random fell 2->1. Invalidations by cause total over all rows were context 0/0/8, overwrite
+3/0/9, random and ceiling 0 (3 contradiction + 0 context + 17 predictions), deferral totals
+19/21/0/9 (49 events in 21/120 rows). The p114 rerun above keeps solved A1/B/A2, needs alive,
+fresh/after and ceiling cells, changes context B-after-B .375->.250 and invalidation totals
+context 8->9 / overwrite 12->13 (3 contradiction + 0 context + 19 predictions), and raises
+deferral totals 19/21 -> 48/126 because verification is charged to the needs search budget;
+median needs_deferred stays 0 and median needs alive stays .508.
 
 ## What it shows and what it does not
 
 - **First bottleneck: the learned model on new tasks, before any rule change.** After only the 32
   learning pairs the A checkpoint is 0.250 (ceiling 1.000); on A1 tasks both I0 variants solve
-  0.500 against 1.000, need 5.75/5.00 experiences per task against 4.00, first drop at 3.25/3.50
-  ticks against 2.00, and solve in 10.50/10.25 penalized ticks against 5.00. A1 task experiences
+  0.500 against 1.000, need 5.50/4.75 experiences per task against 4.00, first drop at 3.50/3.50
+  ticks against 2.00, and solve in 10.50/10.50 penalized ticks against 5.00. A1 task experiences
   lift the checkpoint to 0.750; the gap is model coverage, not the 16-node cap (ceiling uses it).
-  Mean CPU is 135.5/140.4 us per tick (overall, including needs and all planning paths), max
-  2.9/3.2 ms (rare new-search tree builds): the 0.4 ms average budget is still met.
+  Mean CPU is 148.0/153.2 us per tick (overall, including needs and all planning paths), max
+  3.0/3.4 ms (rare new-search tree builds): the 0.4 ms average budget is still met.
 - **Retention is separate from recovery.** A knowledge falls from 0.750 before B to 0.250 (context)
   / 0.500 (overwrite) right after B before A2; that 0.25 gap is in the overwrite direction, so
   context does not retain A better. After A2 stream and tasks both recover to 0.750 and stay 0.750
-  after needs. Current B after B is 0.375 vs 0.500 (0.125 gap, inconclusive). A->A->A is W1.
-  Context memory is 2 contexts, 69 exact results, log 130; overwrite 61 exact results.
+  after needs. Current B after B is 0.250 vs 0.500 (0.25 gap, overwrite higher; above 0.2).
+  A->A->A is W1. Context memory is 2 contexts, 69 exact results, log 128.5; overwrite 60 exact
+  results.
 - **Another family breaks overwriting after life.** After 96 new detour experiences fresh
   overwriting reaches 1.000, after-life overwriting stays 0.000; context reaches 1.000 both fresh
   and after life. Context fresh/after is a ceiling (inconclusive); overwrite contrast is a clear
   negative kept on record.
 - **Invalidation is rare and counted.** In p81, `invalidations` was 0 for context, random and
-  ceiling and 3 total across the 30 overwrite runs; pbud now invalidates also on changed remaining
-  plan predictions and splits causes: context 0/0/8 (8), overwrite 3/0/9 (12), random and ceiling
-  0, total 3/0/17 (20). Only live plans/search count, and context-switch cause did not fire in
-  these rows. Outcomes are unchanged, so the added prediction-change invalidations did not cost a
-  cell change at this val resolution.
+  ceiling and 3 total across the 30 overwrite runs; p114 invalidates also on changed remaining
+  plan predictions, unfinished-search prediction changes, or conservative budget exhaustion and
+  splits causes: context 0/0/9 (9), overwrite 3/0/10 (13), random and ceiling 0, total 3/0/19
+  (22). Only live plans/search count, and context-switch cause did not fire in these rows.
+  Context B-after-B moved .375 -> .250 (0.125 < 0.2, inconclusive); other outcome cells are
+  unchanged.
 - **Another problem kind exposes the rotation, not the model.** Both I0 variants, ceiling and
   overwrite have needs alive 0.508 with `unknown=0.0` (random 0.025); fixed rotation caps the
   score even with true rules (N1 reported 0.499 on its task), so this phase says nothing about
-  model quality. Needs deferral occurred in 21/120 rows (totals 19/21/0/9; median 0) and did not
-  move the median: .508 stayed .508.
+  model quality. Needs deferral increased with charged verification (totals 48/126/0/9; median
+  still 0) and did not move the median: .508 stayed .508; nodes_verify medians per tick are
+  40.5/39.5/0/36 and nodes_max/tick remains <= 16.
 - **Not shown:** one depth (4), one held-out family, 10 worlds, 3 model seeds, `val` only, no
   `test`; per-seed rows are in the JSON. The shared cap covers needs too, but needs deferral is
   exercised only where BUDGET=16 is binding (21/120 rows here); unit tests cover a binding
@@ -163,7 +193,12 @@ context lived 32/12/32/12/32/10.5/120, delivered same except needs 0, updates
 32/12/30/12/1.5/10.5/0, predictions 0/833/0/1119.5/0/939/174.5, cpu_us
 425/9245/444/10367/740/10072/3175; overwrite lived 32/12/32/9/32/8/120, delivered same except
 needs 0, updates 32/12/4/8/4/8/0, predictions 0/833/0/1614/0/741/166, cpu_us
-357/9165/362/13857/360/8895/3087. See [screening-i0r.md](screening-i0r.md).
+357/9165/362/13857/360/8895/3087. The 2026-12-15 p114 r2 rerun counts verification calls in
+`predictions` and charges verification budget: context lived 32/12/32/12/32/11/120, delivered
+same except needs 0, updates 32/12/30/12/1.5/11/0, predictions 0/854/0/1145.5/0/964/175.5;
+overwrite lived 32/12/32/8.5/32/9/120, delivered same except needs 0, updates 32/12/4/7/4/9/0,
+predictions 0/854/0/1671.5/0/819.5/171 (CPU timings not citable).
+See [screening-i0r.md](screening-i0r.md).
 
 ## Research validity (after)
 0-2 hold: no phase/change signal, phase key or rule reaches an agent; the only oracle is the
@@ -181,10 +216,19 @@ the shared per-tick cap covers needs planning with counted deferral (19/21/0/9 e
 without changing any outcome cell (differences 0 < 0.2). The deferred-search invalidation also
 reads only the resident model's predictions, and the shared `Searcher` loop adds no oracle or
 extra information; the rerun keeps the same outcome, node, deferral and invalidation numbers.
-Limits: deferral was exercised in only 21/120 rows because BUDGET=16 is usually sufficient;
-unit tests cover budgets 1/2/4/16 (multi-tick resume and knowledge change during deferral); a
-smaller-budget `val` run would be needed to probe deferral more broadly, and cost/timing
-differences are not citable.
+p114 adds no oracle either: unfinished item searches restart only on checked resident
+predictions that changed (or conservatively when the remaining budget cannot verify the tree),
+and all verification (remaining plan predictions, Thinker resume, deferred needs searches) is
+charged to the same `nodes_max_per_tick <= BUDGET` cap and `nodes_verify`, with the bounded cursor
+and deferral; val keeps solved rates, needs alive, fresh/after and ceiling, while context
+B-after-B shifts .375->.250 (0.125 < 0.2 inconclusive), invalidation totals are 9/13 over 30 runs
+(3 contradiction + 0 context + 19 predictions), deferral totals rise to 48/126 (median 0) and
+`predictions` now counts verification calls. Existing save payloads from before p114 default the
+new fields and resume identically (fixture test).
+Limits: BUDGET=16 still leaves median needs_deferred 0 though totals rose; unit tests cover
+budgets 1/2/4/16 (multi-tick resume, deeper-recorded-prediction change, deferred needs
+verification, old-save defaults); a smaller-budget `val` run would probe deferral more broadly,
+and cost/timing differences are not citable.
 ## Next
 The smallest discriminating test: start from the first gap (A after learn 0.25, A1 0.5) with the
 same model and budget, raising learning pairs in large jumps (32 -> 96) and depth (4 -> 8) until

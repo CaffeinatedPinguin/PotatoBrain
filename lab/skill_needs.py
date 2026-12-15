@@ -89,6 +89,9 @@ class PlanCache:
         self.cache: dict[tuple[int, Item], list[int] | None] = {}
         self.pending: dict[tuple[int, Item], Searcher] = {}
         self.nodes = 0
+        self.verify_nodes = 0
+        self.last_verify_nodes = 0
+        self.last_verify_ns = 0
 
     def _search(self, item: Item, bit: int) -> Searcher:
         return Searcher(self, (item, item[bit] == 0), None, bit=bit)
@@ -96,6 +99,7 @@ class PlanCache:
     def path(self, item: Item, position: int,
              limit: int | None = None) -> list[int] | None:
         key = (self.bits[position], item)
+        self.last_verify_nodes = self.last_verify_ns = 0
         if key in self.cache:
             return self.cache[key]
         bit = key[0]
@@ -108,18 +112,32 @@ class PlanCache:
             return self.cache[key]
         if limit <= 0:
             return None
+        budget = limit
         search = self.pending.get(key)
-        if search is not None and search.changed():
-            # the model changed while this search was deferred: the partial tree is stale
-            self.cache.clear()
-            self.pending.clear()
-            search = None
+        if search is not None:
+            verify_limit = search.verify_slice(budget)
+            if verify_limit:
+                started = time.process_time_ns()
+                changed, checked, _ = search.verify(verify_limit)
+                self.last_verify_ns = time.process_time_ns() - started
+                self.nodes += checked
+                self.verify_nodes += checked
+                self.last_verify_nodes = checked
+                budget -= checked
+            else:
+                changed = False
+            if changed:
+                # the model changed while this search was deferred: the partial tree is stale
+                self.cache.clear()
+                self.pending.clear()
+                search = None
         if search is None:
             search = self._search(item, bit)
             self.pending[key] = search
         remaining = PLAN_NODES - search.expanded
-        if remaining > 0:
-            search.step(min(limit, remaining))
+        step_budget = min(budget, remaining)
+        if step_budget > 0:
+            search.step(step_budget)
             self.nodes += search.last_nodes
         if search.plan is not None:
             found = list(search.plan)

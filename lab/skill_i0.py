@@ -34,14 +34,18 @@ class _Counted:
         return self.model.predict(item, op)
 
 class _PathMeter:
-    """CPU/nodes per planning path (direct/resumed/new/needs); never reads world rules."""
+    """CPU/nodes per planning path (direct/resumed/new/needs) and prediction verification."""
     def __init__(self):
         self.cpu_ns = {path: [] for path in PATHS}
         self.ticks = {path: 0 for path in PATHS}
         self.nodes = {path: 0 for path in PATHS}
         self.nodes_max = {path: 0 for path in PATHS}
+        self.verify_nodes = 0
+        self.verify_max = 0
+        self.verify_cpu_ns = []
         self.nodes_max_per_tick = 0
-    def add(self, path, elapsed_ns, per_path_nodes):
+    def add(self, path, elapsed_ns, per_path_nodes, verify_nodes=0, verify_ns=0,
+            verify_included=False):
         path = path if path in self.cpu_ns else "direct"
         self.cpu_ns[path].append(elapsed_ns)
         self.ticks[path] += 1
@@ -51,9 +55,22 @@ class _PathMeter:
             self.nodes[name] += value
             self.nodes_max[name] = max(self.nodes_max[name], value)
             total += value
+        verify_nodes = int(verify_nodes)
+        self.verify_nodes += verify_nodes
+        self.verify_max = max(self.verify_max, verify_nodes)
+        if verify_nodes or verify_ns:
+            self.verify_cpu_ns.append(int(verify_ns))
+        if not verify_included:
+            total += verify_nodes
         self.nodes_max_per_tick = max(self.nodes_max_per_tick, total)
     def fields(self):
-        out = {"nodes_max_per_tick": self.nodes_max_per_tick}
+        out = {"nodes_max_per_tick": self.nodes_max_per_tick,
+               "nodes_verify": self.verify_nodes,
+               "nodes_verify_max": self.verify_max,
+               "cpu_verify_us_mean": (sum(self.verify_cpu_ns) / len(self.verify_cpu_ns) / 1000.0
+                                      if self.verify_cpu_ns else 0.0),
+               "cpu_verify_us_max": (max(self.verify_cpu_ns) / 1000.0
+                                     if self.verify_cpu_ns else 0.0)}
         for path in PATHS:
             values = self.cpu_ns[path]
             out[f"cpu_{path}_us_mean"] = (sum(values) / len(values) / 1000.0
@@ -79,16 +96,19 @@ class I0Agent:
         self.invalidations = 0
         self.invalidation_causes = {cause: 0 for cause in INVALIDATION_CAUSES}
         self.stats = {"lived": 0, "delivered": 0, "updates": 0, "predictions": 0}
+        self.last_verify_nodes = self.last_verify_ns = self._tick_nodes = 0
     def start_task(self):
         self.thinker = Thinker(_Counted(self.model, self.stats), self.budget, "resume",
                                self.seed)
         self.thinker.rng = self.rng  # persistent, no phase-dependent seed
         self.last_path, self.last_nodes = "direct", 0
         self.last_path_nodes = {path: 0 for path in PATHS}
+        self.last_verify_nodes = self.last_verify_ns = self._tick_nodes = 0
     def end_task(self):
         self.thinker = None
         self.last_path, self.last_nodes = "direct", 0
         self.last_path_nodes = {path: 0 for path in PATHS}
+        self.last_verify_nodes = self.last_verify_ns = self._tick_nodes = 0
     def _knowledge(self, item, op):
         model = self.model
         current = getattr(model, "current", None)
@@ -110,12 +130,39 @@ class I0Agent:
             self.invalidation_causes[cause] += 1
         thinker.plan, thinker.expected, thinker.search = (), None, None
         thinker.plan_predictions = ()
+        thinker.pending_verify = ()
+    def _verify_steps(self, steps, available):
+        """Check at most ``available`` predicted transitions; report (changed, checked, rest)."""
+        changed, checked = False, 0
+        while checked < len(steps) and checked < available:
+            state, op, expected = steps[checked]
+            checked += 1
+            if self.predict(state, op) != expected:
+                changed = True
+                break
+        return changed, checked, tuple(steps[checked:])
     def decide(self, item, goal):
         if self.thinker is None:
             self.start_task()
         thinker = self.thinker
         thinker.last_nodes = 0
         self.last_path_nodes = {path: 0 for path in PATHS}
+        self.last_verify_nodes = self.last_verify_ns = self._tick_nodes = 0
+        pending = getattr(thinker, "pending_verify", ())
+        if pending:
+            started = time.process_time_ns()
+            changed, checked, remaining_steps = self._verify_steps(
+                pending, self.budget - self._tick_nodes)
+            self.last_verify_ns += time.process_time_ns() - started
+            self.last_verify_nodes += checked
+            self._tick_nodes += checked
+            if changed:
+                self._invalidate("predictions")
+            else:
+                thinker.pending_verify = remaining_steps
+                if remaining_steps:
+                    self.last_path, self.last_nodes = "direct", 0
+                    return None
         if thinker.plan and item == thinker.expected:
             self.last_path, self.last_nodes = "direct", 0
             return thinker._act(item)
@@ -132,12 +179,14 @@ class I0Agent:
             path = "new"
         else:
             path = "resumed"
-        remaining = self.budget
-        if thinker.search.plan is None and remaining > 0:
-            thinker.search.step(remaining)  # every path spends from the same tick budget
+        remaining = self.budget - self._tick_nodes
+        step_budget = remaining - 1 if path == "resumed" and remaining > 1 else remaining
+        if thinker.search.plan is None and step_budget > 0:
+            thinker.search.step(step_budget)  # every path spends from the same tick budget
             used = thinker.search.last_nodes
             thinker.last_nodes = used
             self.last_path_nodes[path] += used
+            self._tick_nodes += used
             remaining -= used
         self.last_path = path
         self.last_nodes = sum(self.last_path_nodes.values())
@@ -153,8 +202,28 @@ class I0Agent:
         if thinker is None:
             return False
         steps = getattr(thinker, "plan_predictions", ())
-        return any(self.model.predict(state, op) != expected
-                   for state, op, expected in steps)
+        available = max(0, self.budget - self._tick_nodes)
+        if steps:
+            started = time.process_time_ns()
+            changed, checked, remaining = self._verify_steps(steps, available)
+            self.last_verify_ns += time.process_time_ns() - started
+            self.last_verify_nodes += checked
+            self._tick_nodes += checked
+            if changed:
+                return True
+            thinker.pending_verify = remaining
+            available -= checked
+        search = getattr(thinker, "search", None)
+        if (not thinker.plan and search is not None and search.plan is None
+                and search.queue):
+            # An unfinished ordinary search also depends on its recorded predictions.
+            started = time.process_time_ns()
+            changed, checked, incomplete = search.verify(available)
+            self.last_verify_ns += time.process_time_ns() - started
+            self.last_verify_nodes += checked
+            self._tick_nodes += checked
+            return changed or incomplete
+        return False
 
     def observe(self, item, op, result):
         before_current, before_models, old = self._knowledge(item, op)
@@ -274,7 +343,9 @@ def _play_task(agent, env, task, reverse, learn, meter, path_meter=None):
             path = agent.last_path
             nodes = getattr(agent, "last_path_nodes",
                             {path: getattr(agent, "last_nodes", 0)})
-            path_meter.add(path, decided - started, nodes)
+            path_meter.add(path, decided - started, nodes,
+                           getattr(agent, "last_verify_nodes", 0),
+                           getattr(agent, "last_verify_ns", 0))
         ticks += 1
         solved = item == task.goal
     end = getattr(agent, "end_task", None)
@@ -341,6 +412,7 @@ def _needs_phase(agent, env, split, index, seed, meter, path_meter=None, cache=N
         if stats is not None:
             stats["lived"] += 1
         nodes_before = cache.nodes
+        verify_before = cache.verify_nodes
         target = select_need("fixed", levels, [None, None], rng, turn)
         key = (task.bits[target], item)
         planning = time.process_time_ns()
@@ -362,7 +434,10 @@ def _needs_phase(agent, env, split, index, seed, meter, path_meter=None, cache=N
             refills, turn = refills + sum(refilled), _turn(turn, target, refilled)
         meter.append(time.process_time_ns() - started)
         if path_meter is not None:
-            path_meter.add("needs", planning, {"needs": cache.nodes - nodes_before})
+            verify_delta = cache.verify_nodes - verify_before
+            path_meter.add("needs", planning, {"needs": cache.nodes - nodes_before},
+                           verify_delta, getattr(cache, "last_verify_ns", 0),
+                           verify_included=True)
     return {"alive": alive / NEEDS_TICKS, "failures": failures, "refills": refills,
             "unknown": unknown, "deferred": deferred}
 
@@ -504,6 +579,9 @@ def evaluate(split, worlds, seeds=(0, 1, 2), variants=VARIANTS,
             for key in (f"cpu_{path}_us_mean", f"cpu_{path}_us_max",
                         f"ticks_{path}", f"nodes_{path}", f"nodes_{path}_max"):
                 summary_row[key] = med(lambda r, key=key: r[key])
+        for key in ("nodes_verify", "nodes_verify_max",
+                    "cpu_verify_us_mean", "cpu_verify_us_max"):
+            summary_row[key] = med(lambda r, key=key: r[key])
         summary_row["nodes_max_per_tick"] = med(lambda r: r["nodes_max_per_tick"])
         summary_row["accounting"] = {
             phase: {key: med(lambda r, p=phase, k=key: r["accounting"][p][k])

@@ -198,8 +198,18 @@ is invalidated when an observation contradicts stored knowledge, switches contex
 model prediction of a remaining plan step (`invalidations` total plus `invalidation_causes` with
 `contradiction`, `context`, `predictions`, only for live plan/search; a first new pair that leaves
 plan predictions unchanged does not count). Plans store predicted transitions in
-`Thinker.plan_predictions`. One shared node budget per tick covers the Thinker direct, resumed and
-new planning paths and the needs phase; `refill_plan(predict, item, bit, limit=PLAN_NODES)` and
+`Thinker.plan_predictions`, and their verification is charged as `nodes_verify` to the same
+per-tick budget (deferred to the next tick when full; `nodes_verify_max`, `cpu_verify_us_*`,
+included in `nodes_max_per_tick`). `Searcher` records predictions and supports `changed()`,
+bounded cursor `verify(limit)` and `verify_slice(budget)` for item searches (`bit=None`) as well
+as refill searches; `Thinker.decide` and `PlanCache.path` charge checked predictions to their
+tick node budget and report verification, needs verifies are included in `nodes_needs` and
+`nodes_verify` without double counting, an unfinished Thinker item search restarts when checked
+predictions change, and I0 reserves one node on resumed searches for observation verification
+(invalidating on changed predictions or conservatively when the budget cannot check the tree).
+Pre-p114 saves default the new fields and resume identically. One shared node budget per tick
+covers the Thinker direct, resumed and new planning paths, prediction verification, and needs;
+`refill_plan(predict, item, bit, limit=PLAN_NODES)` and
 `PlanCache.path(self, item, position, limit=None)` reuse the same `Searcher` BFS (with refill
 states `(item, left)` and bit goal) so node limits and resuming share one mechanism while the
 no-limit behaviour is unchanged. A limited call stores an unfinished search in
