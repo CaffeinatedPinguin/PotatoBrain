@@ -106,6 +106,7 @@
 | [results/skill/sf-dynamic-val-manifest.txt](results/skill/sf-dynamic-val-manifest.txt) | SF dynamic priorities `val` run 2026-12-15: image, command, rollout seeds, change window, arms (no archive) |
 | [experiments/screening-sf-features.md](experiments/screening-sf-features.md) | Learned-feature SF pilot on N1 needs: literature review, predictive feature learner, provided/random/learned/table/current/oracle controls, costs and negative `val` result (not citable) |
 | [results/skill/sf-features-val-manifest.txt](results/skill/sf-features-val-manifest.txt) | Learned-feature SF pilot `val` run 2026-12-15: image, command, feature budgets, arms, readout and results summary (no archive) |
+| [results/skill/sf-features2-val-manifest.txt](results/skill/sf-features2-val-manifest.txt) | Learned-feature SF pilot 2 `val` run 2026-12-15 (`--experiment representations`): nonlinear and SR features with limited 64-state reward readout, same budgets, controls and results summary (no archive) |
 | [results/lab-007-grid-controls.md](results/lab-007-grid-controls.md) | grid environments, controls, EXP-004 and EXP-005 |
 | [experiments/e4-environment.md](experiments/e4-environment.md) | E4 environment and `val` controls (not citable) |
 | [experiments/screening-lab008.md](experiments/screening-lab008.md) | LAB-008 protocol screening on val: E4 adaptation, new skill, W3 retention (not citable) |

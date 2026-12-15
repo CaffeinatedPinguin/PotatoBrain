@@ -56,6 +56,54 @@ class FeatureMechanismTest(unittest.TestCase):
         self.assertAlmostEqual(weights[1], 3.0, places=8)
         self.assertAlmostEqual(r2, 1.0, places=8)
 
+    def test_sr_targets_are_discounted_multistep_consequences(self):
+        max_level = 2
+        pairs = [(0, 1), (1, 2), (2, 3)]
+        got = sf_features.sr_target_pairs(pairs, max_level, horizon=2, gamma=0.5)
+        self.assertEqual(len(got), 3)
+        raw = lambda state: sf_features.raw_observation(state, max_level)
+        self.assertEqual(got[0][0], raw(0))
+        for a, b in zip(got[0][1], [x + 0.5 * y for x, y in zip(raw(1), raw(2))]):
+            self.assertAlmostEqual(a, b)
+        for a, b in zip(got[1][1], [x + 0.5 * y for x, y in zip(raw(2), raw(3))]):
+            self.assertAlmostEqual(a, b)
+        self.assertEqual(got[2][1], raw(3))
+
+    def test_limited_readout_uses_only_observed_reward_states(self):
+        phi = [(float(s), float(s * s), float(s % 2)) for s in range(12)]
+        target = [3.0 * phi[s][0] - 2.0 * phi[s][1] + 5.0 for s in range(12)]
+        states = [0, 1, 2, 3]
+        w0 = sf_features.limited_readout(phi, target, states)
+        self.assertAlmostEqual(w0[0], 3.0, places=7)
+        self.assertAlmostEqual(w0[1], -2.0, places=7)
+        target_out = list(target)
+        for s in range(12):
+            if s not in states:
+                target_out[s] += 100.0
+        self.assertEqual(sf_features.limited_readout(phi, target_out, states), w0)
+        target_in = list(target)
+        target_in[states[0]] += 100.0
+        self.assertNotEqual(sf_features.limited_readout(phi, target_in, states), w0)
+
+    def test_nonlinear_encoder_learns_nonlinear_direction(self):
+        rng = random.Random(3)
+        pairs = []
+        for _ in range(128):
+            z = rng.uniform(-1.0, 1.0)
+            current = [z, 0.5 * z, -0.25 * z, 0.0, 0.0]
+            nxt = [z * z, 0.0, 0.0, 0.0, 0.0]
+            pairs.append((current, nxt))
+        model = sf_features.learn_nonlinear_features(
+            pairs, dim=2, hidden=8, epochs=180, lr=0.3, seed=3)
+        features = [sf_features.encode_nonlinear(model, x) for x, _ in pairs]
+        _, r2_nl = sf_features.least_squares(features,
+                                             [y[0] for _, y in pairs])
+        W, mean = sf_features.learn_predictive_features(pairs, dim=2)
+        linear = [sf_features.encode(W, x, mean) for x, _ in pairs]
+        _, r2_lin = sf_features.least_squares(linear, [y[0] for _, y in pairs])
+        self.assertGreater(r2_nl, 0.5)
+        self.assertGreater(r2_nl, r2_lin + 0.2)
+
     def test_raw_observation_and_stream_are_observations_only(self):
         max_level = 2
         self.assertEqual(len(sf_features.raw_observation(0, max_level)),
@@ -144,6 +192,86 @@ class EvaluateTest(unittest.TestCase):
             self.assertEqual({r["arm"] for r in report["rows"]},
                              {"learned_features", "oracle"})
             self.assertEqual(sf_features.main(["--split", "test", "--out", str(refused)]), 2)
+            self.assertFalse(refused.exists())
+
+
+class RepresentationsTest(unittest.TestCase):
+    OPTIONS = dict(worlds=1, model_seeds=(0,), rollout_seeds=(0,), practice_pairs=8,
+                   ticks=4, max_level=2, feature_budgets=(8,), readout_states=4)
+
+    def test_representation_controls_costs_and_limited_readout(self):
+        report = sf_features.evaluate_representations("val", **self.OPTIONS)
+        self.assertEqual(report["readout_states"], 4)
+        self.assertEqual(report["sr_horizon"], sf_features.SR_HORIZON)
+        self.assertIn("peak_rss_kib", report)
+        self.assertEqual(set(report["arm_peak_rss_kib"]), set(sf_features.REP_ARMS))
+        rows = report["rows"]
+        self.assertEqual({r["arm"] for r in rows}, set(sf_features.REP_ARMS))
+        self.assertEqual({r["weight"] for r in rows},
+                         {name for name, _ in skill_sf.WEIGHTS})
+        for row in rows:
+            arm = row["arm"]
+            limited = arm in sf_features.REP_LIMITED
+            self.assertEqual(row["replays"], 0)
+            self.assertEqual(row["privileged"], arm == "oracle")
+            self.assertEqual(row["provided_features"], arm == "provided")
+            self.assertEqual(row["supervision"], limited)
+            self.assertEqual(row["supervision_states"], 4 if limited else 0)
+            self.assertEqual(row["readout_states"], 4 if limited else 0)
+            self.assertEqual(row["reward_readout_experiences"], 4 if limited else 0)
+            self.assertEqual(
+                row["provided_knowledge"],
+                {"provided": "features+weights", "oracle": "true_rules",
+                 "no_features": "none"}.get(
+                     arm, f"limited_reward_readout_4" if limited else "task_weights"))
+            if arm in sf_features.REP_FEATURE_ARMS:
+                budget = 8 if arm in sf_features.REP_LEARNERS else None
+                self.assertEqual(row["feature_budget"], budget)
+                self.assertEqual(row["feature_experiences"], budget or 0)
+                self.assertEqual(row["practice_experiences"], 8)
+                self.assertEqual(row["experiences"], 8 + (budget or 0)
+                                 + (4 if limited else 0))
+                expected_params = {
+                    "provided": 0, "no_features": 0, "random_features": 17 * 3,
+                    "linear_features": 17 * 3 + 17, "sr_features": 17 * 3 + 17}
+                if arm == "nonlinear_features":
+                    self.assertEqual(row["feature_params_cells"],
+                                     6 * 17 + 6 + 3 * 6 + 3 + 17 * 3 + 17 + 17)
+                else:
+                    self.assertEqual(row["feature_params_cells"],
+                                     expected_params[arm])
+        provided = [r for r in rows if r["arm"] == "provided"]
+        self.assertTrue(all(abs(r["reward_r2"] - 1.0) < 1e-6 for r in provided))
+        self.assertTrue(all(abs(r["feature_r2_need0"] - 1.0) < 1e-6 for r in provided))
+        no_features = [r for r in rows if r["arm"] == "no_features"]
+        self.assertTrue(all(abs(r["reward_r2"]) < 1e-9 for r in no_features))
+        self.assertTrue(all(0.0 <= row["score"] <= 1.0 + 1e-9 for row in rows))
+        cal = report["calibration"]["mix"]
+        self.assertIn("provided_minus_linear_features", cal)
+        self.assertIn("oracle_below_one", cal)
+        with self.assertRaises(ValueError):
+            sf_features.evaluate_representations("test", **self.OPTIONS)
+        with self.assertRaises(ValueError):
+            bad = dict(self.OPTIONS, readout_states=(1 << 8) * 9)
+            sf_features.evaluate_representations("val", **bad)
+
+    def test_representations_cli_writes_report_and_refuses_test(self):
+        with tempfile.TemporaryDirectory() as directory:
+            output, refused = Path(directory) / "run.json", Path(directory) / "no.json"
+            args = ["--experiment", "representations", "--worlds", "1",
+                    "--model-seeds", "0", "--rollout-seeds", "0", "--practice", "8",
+                    "--ticks", "4", "--max-level", "2", "--feature-budgets", "8",
+                    "--readout-states", "4",
+                    "--arms", "provided,linear_features,sr_features,no_features"]
+            self.assertEqual(sf_features.main(args + ["--out", str(output)]), 0)
+            report = json.loads(output.read_text(encoding="utf-8"))
+            self.assertEqual(report["readout_states"], 4)
+            self.assertEqual({r["arm"] for r in report["rows"]},
+                             {"provided", "linear_features", "sr_features",
+                              "no_features"})
+            self.assertEqual(sf_features.main(
+                ["--experiment", "representations", "--split", "test",
+                 "--out", str(refused)]), 2)
             self.assertFalse(refused.exists())
 
 
