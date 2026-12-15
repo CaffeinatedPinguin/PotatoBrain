@@ -45,11 +45,6 @@
 | [results/skill/p2-backward-val-manifest.txt](results/skill/p2-backward-val-manifest.txt) | P2 backward planning `val` run: commit, image, command, seeds (no archive) |
 | [experiments/screening-p3-hierarchy.md](experiments/screening-p3-hierarchy.md) | P3 screening: subgoals discovered from simpler tasks on a long horizon (not citable) |
 | [results/skill/p3-hierarchy-val-manifest.txt](results/skill/p3-hierarchy-val-manifest.txt) | P3 hierarchy `val` run: commit, image, command, seeds (no archive) |
-| [experiments/screening-p2-backward.md](experiments/screening-p2-backward.md) | P2b screening: backward planning goal size against forward planning (not citable) |
-| [results/skill/p2-backward-val-manifest.txt](results/skill/p2-backward-val-manifest.txt) | P2 backward planning `val` run, superseded by the P2b manifest (old cells not comparable) |
-| [results/skill/p2b-backward-val-manifest.txt](results/skill/p2b-backward-val-manifest.txt) | P2b backward planning `val` run: goal size, generator invariance, commands, seeds (no archive) |
-| [experiments/screening-p2-backward.md](experiments/screening-p2-backward.md) | P2b screening: backward planning goal size against forward planning (not citable) |
-| [results/skill/p2-backward-val-manifest.txt](results/skill/p2-backward-val-manifest.txt) | P2 backward planning `val` run, superseded by the P2b manifest (old cells not comparable) |
 | [results/skill/p2b-backward-val-manifest.txt](results/skill/p2b-backward-val-manifest.txt) | P2b backward planning `val` run: goal size, generator invariance, commands, seeds (no archive) |
 | [experiments/screening-p1-thinking.md](experiments/screening-p1-thinking.md) | p1 screening: resumable thinking vs per-decision limits in a changing world (not citable) |
 | [results/skill/p1-thinking-val-manifest.txt](results/skill/p1-thinking-val-manifest.txt) | p1 thinking `val` run: commit, image, command, seeds (no archive) |
@@ -72,7 +67,6 @@
 | [results/obs002-manifest.txt](results/obs002-manifest.txt) | OBS-002 Event Recorder pilot command and settings (no archive) |
 | [results/obs002-gaps-manifest.txt](results/obs002-gaps-manifest.txt) | OBS-002 gap structures and resume pilot one-run values and limits (no archive) |
 | [experiments/screening-save1.md](experiments/screening-save1.md) | SAVE-1 screening: mid-plan save/resume, atomic fallback and sensor schema migration (not citable) |
-| [experiments/screening-i0.md](experiments/screening-i0.md) | I0 screening: one resident stream, plan invalidation, shared Thinker budget, per-path CPU incl. needs, first bottleneck (not citable) |
 | [results/skill/i0-val-manifest.txt](results/skill/i0-val-manifest.txt) | I0 `val` run: commit, image, command, seeds (no archive) |
 | [experiments/screening-i0r.md](experiments/screening-i0r.md) | I0-R screening: what exactly is lost in I0, confounds, cross, paired copies (not citable) |
 | [results/skill/i0r-val-manifest.txt](results/skill/i0r-val-manifest.txt) | I0-R `val` run: commit, image, command, seeds (no archive) |
