@@ -145,9 +145,10 @@
 | [results/stream-x-val-manifest.txt](results/stream-x-val-manifest.txt) | Stream-X `val` run: commit, image, command, seeds, results summary (no archive) |
 | [results/stream-x2-val-manifest.txt](results/stream-x2-val-manifest.txt) | p18b Stream-X follow-up `val` run: reference conformance, lambda/delay and 2x2 arms, command, results summary (no archive) |
 | [experiments/screening-obs005.md](experiments/screening-obs005.md) | OBS-005 screening: simple non-AI behavior-change analyst and alerts (not citable) |
-| [experiments/screening-obs005.md](experiments/screening-obs005.md) | OBS-005 screening: simple non-AI behavior-change analyst and alerts; long real traces, pairing and score calibration (not citable) |
+| [experiments/screening-obs005.md](experiments/screening-obs005.md) | OBS-005 screening: simple non-AI behavior-change analyst and alerts; long real traces, pairing and score calibration; CUSUM/G-test, aggregation and change-free detector comparison (not citable) |
 | [results/obs005-manifest.txt](results/obs005-manifest.txt) | OBS-005 pilot `val`/synthetic run: results, commit, image, command, seeds (no archive) |
 | [results/obs005-long-manifest.txt](results/obs005-long-manifest.txt) | OBS-005 long real `val` traces, pairing and score calibration run: results, command, seeds (no archive) |
+| [results/obs005-detectors-manifest.txt](results/obs005-detectors-manifest.txt) | OBS-005 detector comparison (p126b): CUSUM, G-test, aggregation, natural variability, change-free train/val thresholds and changed val rows (no archive) |
 | [experiments/obs-export.md](experiments/obs-export.md) | OBS export package (#89): deterministic trace/alerts/results export for human or external AI (not citable) |
 | [results/obs-export-manifest.txt](results/obs-export-manifest.txt) | OBS export pilot `val`/synthetic run: command, limits, per-seed results (no archive) |
 | [experiments/obs-package.md](experiments/obs-package.md) | OBS long real-trace package (p89b): real I0 `val` trace, owner ChatGPT instructions, limits/index, validity before/after and results (not citable) |

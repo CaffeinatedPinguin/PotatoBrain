@@ -1,6 +1,6 @@
 """Tests for the simple non-AI observation analyst (OBS-005)."""
 from __future__ import annotations
-import io, json, tempfile, unittest
+import contextlib, io, json, tempfile, unittest
 from pathlib import Path
 from lab import obs_analyst, trace
 
@@ -424,6 +424,167 @@ class AnalystTest(unittest.TestCase):
         self.assertEqual(before["detected_signals"], [])
         self.assertEqual(before["missed_signals"],
                          ["prediction_quality", "skill_success"])
+
+    def test_gtest_statistic_and_detector_mechanism(self):
+        self.assertEqual(obs_analyst._gtest_stat([0, 0, 1, 1], [0, 0, 1, 1]), 0.0)
+        self.assertGreater(obs_analyst._gtest_stat([0] * 5 + [1] * 5, [0] * 10), 0.0)
+        changed = obs_analyst.synthetic_trace("action", changed=True, seed=1)
+        report = obs_analyst.gtest_control(
+            changed, window=10, baseline_windows=1, threshold=8.0, persist=2)
+        self.assertEqual({alert["signal"] for alert in report["alerts"]},
+                         {"action_distribution"})
+        self.assertEqual(report["alerts"][0]["method"], "gtest")
+        self.assertGreaterEqual(report["alerts"][0]["statistic"], 8.0)
+        unchanged = obs_analyst.synthetic_trace("environment", changed=False, seed=0)
+        clean = obs_analyst.gtest_control(
+            unchanged, window=10, baseline_windows=1, threshold=8.0, persist=2)
+        self.assertEqual(clean["alerts"], [])
+
+    def test_cusum_detects_sustained_shift_not_unchanged(self):
+        changed = obs_analyst.synthetic_trace("success", changed=True, seed=3)
+        report = obs_analyst.cusum_detect(
+            changed, threshold=8.0, window=10, baseline_windows=1, all_alerts=True)
+        self.assertIn("skill_success", {a["signal"] for a in report["alerts"]})
+        self.assertTrue(all(a["method"] == "cusum" for a in report["alerts"]))
+        alert = next(a for a in report["alerts"] if a["signal"] == "skill_success")
+        self.assertGreaterEqual(alert["tick_range"][0], 20)
+        self.assertGreaterEqual(alert["statistic"], 8.0)
+        unchanged = obs_analyst.synthetic_trace("environment", changed=False, seed=0)
+        clean = obs_analyst.cusum_detect(
+            unchanged, threshold=8.0, window=10, baseline_windows=1, all_alerts=True)
+        self.assertEqual(clean["alerts"], [])
+
+    def test_alert_aggregation_merges_only_nearby_same_signal(self):
+        def alert(signal, start, end):
+            return {"signal": signal, "method": "effect", "tick_range": [start, end],
+                    "statistic": 0.5, "threshold": 0.2}
+        alerts = [alert("skill_success", 0, 9), alert("skill_success", 15, 24),
+                  alert("skill_success", 50, 59), alert("environment", 10, 19),
+                  alert("skill_success", 90, 99)]
+        events = obs_analyst.aggregate_alerts(alerts, gap=20)
+        by_signal = {}
+        for event in events:
+            by_signal.setdefault(event["signal"], []).append(event)
+        skill = by_signal["skill_success"]
+        self.assertEqual([e["tick_range"] for e in skill],
+                         [[0, 24], [50, 59], [90, 99]])
+        self.assertEqual([e["raw_alerts"] for e in skill], [2, 1, 1])
+        self.assertEqual(len(by_signal["environment"]), 1)
+        self.assertEqual(by_signal["environment"][0]["tick_range"], [10, 19])
+        rate = obs_analyst.rate_per_1000(0, 1000)
+        self.assertEqual(rate["rate"], 0.0)
+        self.assertGreater(rate["ci95"][1], 0.0)
+        self.assertLess(rate["ci95"][0], rate["ci95"][1])
+
+    def test_detector_report_independent_runs_and_selection(self):
+        with tempfile.TemporaryDirectory() as folder:
+            report = obs_analyst.detector_report(
+                runs_dir=folder, train_worlds=(0, 1), val_worlds=(0, 1),
+                seeds=(0,), learn=8, task_count=4, change_seeds=(0,),
+                change_task_counts=(2, 1, 2))
+            self.assertEqual(report["split"], "train+val")
+            self.assertEqual(report["config"]["aggregation_gap_ticks"], 20)
+            for method in obs_analyst.DETECTOR_METHODS:
+                selected = report["train_selection"][method]
+                self.assertIn(selected["threshold"],
+                              report["config"]["threshold_grids"][method])
+                self.assertEqual(selected["threshold"],
+                                 report["config"]["thresholds"][method])
+                if selected["rate_per_1000"] is not None:
+                    self.assertTrue(
+                        selected["rate_per_1000"]
+                        <= report["config"]["target_rate_per_1000"]
+                        or selected["threshold"]
+                        == report["config"]["threshold_grids"][method][-1])
+                summary = report["val_change_free_summary"][method]
+                self.assertEqual(len(summary["ci95"]), 2)
+                self.assertEqual(set(summary["by_signal"]), set(obs_analyst.SIGNALS))
+            self.assertEqual(len(report["val_change_free_rows"]), 2)
+            for row in report["val_change_free_rows"]:
+                self.assertEqual(row["experiences"]["replays"], 0)
+                self.assertIn("updates", row)
+                self.assertIn("ticks", row)
+                self.assertGreater(row["memory"]["trace_bytes"], 0)
+                records = trace.load_jsonl(
+                    Path(folder) / f"obs005-detectors-val-w{row['world']}-s{row['seed']}.jsonl")
+                extracted = obs_analyst.extract_evidence(records)
+                for method in obs_analyst.DETECTOR_METHODS:
+                    result = obs_analyst._detector_alerts(
+                        extracted, method, row["analysis"][method]["threshold"],
+                        window=10, baseline_windows=1, persist=2)
+                    events = obs_analyst.aggregate_alerts(result["alerts"])
+                    self.assertEqual(row["analysis"][method]["events"], len(events))
+            changed = report["val_changed_rows"][0]
+            self.assertEqual(len(changed["change_ticks"]), 2)
+            for method in obs_analyst.DETECTOR_METHODS:
+                analysis = changed["analysis"][method]
+                for key in ("false_alarms", "missed", "delay_ticks",
+                            "detected_signals", "missed_signals",
+                            "boundary_crossing_events", "events", "raw_alerts"):
+                    self.assertIn(key, analysis)
+            self.assertIn("obs005-detectors-changed-seed0.jsonl",
+                          [p.name for p in Path(folder).iterdir()])
+
+    def test_cli_method_specific_default_thresholds(self):
+        for method, kind, seed, default in (
+                ("gtest", "action", 1, obs_analyst.DEFAULT_GTEST_THRESHOLD),
+                ("cusum", "success", 3, obs_analyst.DEFAULT_CUSUM_THRESHOLD)):
+            records = obs_analyst.synthetic_trace(kind, changed=True, seed=seed)
+            with tempfile.TemporaryDirectory() as folder:
+                path = Path(folder) / f"{method}.jsonl"
+                path.write_text("\n".join(json.dumps(record, sort_keys=True)
+                                          for record in records) + "\n",
+                                encoding="utf-8")
+                captured = io.StringIO()
+                with contextlib.redirect_stdout(captured):
+                    obs_analyst.main(["--trace", str(path), "--method", method])
+                report = json.loads(captured.getvalue())
+                self.assertEqual(report["method"], method)
+                self.assertTrue(report["alerts"], method)
+                self.assertEqual(report["alerts"][0]["threshold"], default, method)
+                self.assertNotEqual(default, obs_analyst.DEFAULT_THRESHOLD, method)
+
+    def test_bootstrap_interval_and_duplicate_runs(self):
+        even = obs_analyst.bootstrap_rate_per_1000([1, 1, 1], [100, 100, 100])
+        clustered = obs_analyst.bootstrap_rate_per_1000([0, 0, 3], [100, 100, 100])
+        self.assertEqual(even["rate"], 10.0)
+        self.assertEqual(clustered["rate"], 10.0)
+        self.assertEqual(len(even["ci95"]), 2)
+        self.assertGreater(clustered["ci95"][1] - clustered["ci95"][0],
+                           even["ci95"][1] - even["ci95"][0])
+        first = obs_analyst.synthetic_trace("environment", changed=False, seed=0)
+        second = obs_analyst.synthetic_trace("environment", changed=False, seed=0)
+        changed = obs_analyst.synthetic_trace("environment", changed=True, seed=0)
+        sig_first = obs_analyst._behavior_signature(obs_analyst.extract_evidence(first))
+        sig_second = obs_analyst._behavior_signature(obs_analyst.extract_evidence(second))
+        sig_changed = obs_analyst._behavior_signature(obs_analyst.extract_evidence(changed))
+        self.assertEqual(sig_first, sig_second)
+        self.assertNotEqual(sig_first, sig_changed)
+        with tempfile.TemporaryDirectory() as folder:
+            report = obs_analyst.detector_report(
+                runs_dir=folder, train_worlds=(0, 0), val_worlds=(0, 0),
+                seeds=(0,), learn=4, task_count=2, change_seeds=())
+            self.assertEqual(report["config"]["train_rows"], 2)
+            self.assertEqual(report["config"]["train_unique_runs"], 1)
+            self.assertEqual(report["config"]["val_rows"], 2)
+            self.assertEqual(report["config"]["val_unique_runs"], 1)
+            rows = report["val_change_free_rows"]
+            self.assertIsNone(rows[0]["duplicate_of"])
+            self.assertEqual(rows[1]["duplicate_of"], [0, 0])
+            for method in obs_analyst.DETECTOR_METHODS:
+                summary = report["val_change_free_summary"][method]
+                self.assertEqual(summary["runs"], 2)
+                self.assertEqual(summary["unique_runs"], 1)
+                self.assertEqual(summary["ticks"],
+                                 rows[0]["ticks"])
+
+    def test_change_free_trace_refuses_test_split(self):
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "test.jsonl"
+            with self.assertRaises(ValueError):
+                obs_analyst.write_i0_change_free_trace(
+                    path, split="test", index=0, seed=0, learn=2, task_count=1)
+            self.assertFalse(path.exists())
 
     def test_cli_refuses_test_split(self):
         records = obs_analyst.synthetic_trace("environment", changed=False, seed=0)

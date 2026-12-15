@@ -280,3 +280,210 @@ effect-vs-count advantage, a ranking between methods at n=3 seeds, causal or int
 explanation, general intelligence, skill novelty, or any `test` result. The smallest next test:
 matched-pair sampling or a change-free A2 control in the detection labels, per-signal delay/miss
 with more seeds, and alert aggregation; defer real-trace calibration to later OBS/M2.
+
+## Detector comparison: CUSUM, G-test, natural variability and aggregation (p126b, 2026-12-15)
+
+New section; all results, thresholds, commands and manifests above are unchanged. Screening on
+`train`/`val` only, not citable; timings were measured while the Docker suite ran in parallel
+(not citable). Image `python:3.13.18-slim`, stdlib only, no new dependency and no Web Search.
+Command, inputs and seeds: [manifest](../results/obs005-detectors-manifest.txt); raw JSON stays
+in git-ignored `lab/runs/obs005-detectors.json` (not archived). Module: `lab/obs_analyst.py`
+(`--detectors`, `write_i0_change_free_trace`, `cusum_detect`, `gtest_control`,
+`aggregate_alerts`, `bootstrap_rate_per_1000`).
+
+### Sources read for this section (no Web Search)
+
+- Page, E. S. (1954), "Continuous Inspection Schemes", *Biometrika* 41(1-2), 100-115,
+  [DOI](https://doi.org/10.1093/biomet/41.1-2.100): bibliographic metadata read through
+  [Crossref](https://api.crossref.org/works/10.1093/biomet/41.1-2.100); the publisher full text
+  returned HTTP 403. The tabular CUSUM equations and the rule of thumb `k` = half the shift were
+  read from the [NIST/SEMATECH e-Handbook 6.3.2.3, CUSUM Control Charts](https://www.itl.nist.gov/div898/handbook/pmc/section3/pmc323.htm):
+  `S_hi(i)=max(0,S_hi(i-1)+x_i-mu0-k)`, `S_lo(i)=max(0,S_lo(i-1)+mu0-k-x_i)`, alarm above `h`.
+- G-test / log-likelihood ratio: [McDonald, *Handbook of Biological Statistics*, G-test of
+  goodness-of-fit](https://www.biostathandbook.com/gtestgof.html) and
+  [Wikipedia G-test](https://en.wikipedia.org/wiki/G-test): `G=2 sum O_i ln(O_i/E_i)`, additive
+  LLR; both warn that expected counts below 5 / small totals make the chi-square reference
+  inaccurate, so no chi-square p-value is claimed here.
+- Killick, Fearnhead and Eckley (2012), "Optimal detection of changepoints with a linear
+  computational cost", [arXiv abs](https://arxiv.org/abs/1101.1438), full text read at
+  [ar5iv](https://ar5iv.labs.arxiv.org/html/1101.1438): PELT is an exact offline minimisation of a
+  penalised segment-cost function; expected linear cost needs a linear penalty, independent
+  segments and a number of changepoints growing with `n`; it requires choosing a cost and penalty.
+
+**PELT decision:** not implemented in this tool, on a narrower ground than "the baselines never
+failed": on the three changed `val` traces below the calibrated online baselines did fail (effect,
+count and gtest miss all direct changes; CUSUM misses s1 and `prediction_quality`), so offline
+multiple-change segmentation is a reasonable next candidate. PELT is deferred here because its
+target is different (offline exact multiple-change segmentation over a whole series with a chosen
+penalty/cost function), not a drop-in online alert for a ~600-2000-tick independent trace; it also
+requires choosing a categorical cost and penalty, and its i.i.d.-segment assumption is strained by
+autocorrelated, task-driven resident behavior. The next test below first tries a wider CUSUM grid
+and stable baseline; if those fail, an offline PELT cost/penalty comparison is justified.
+
+### Design
+
+Each run is parsed, extracted and analyzed independently (fresh baseline, windows and detector
+state; no state crosses runs; results aggregated only afterwards). Change-free traces are real I0
+`ContextAgent` runs on one fixed rule set (`write_i0_change_free_trace`: `learn=32`, 120 depth-4
+tasks, no B/return phase): 12 `train` runs (worlds 0-3 x seeds 0,1,2; all 12 behavioral
+signatures distinct) and 12 `val` rows (worlds 1-4 x seeds 0,1,2) containing 10 distinct
+trajectories: world 4 seeds 0,1,2 are identical, so seeds 1 and 2 are marked `duplicate_of
+[4,0]` and excluded from rate sums/intervals (ranked/weighted once, not triple-counted). Changed
+traces are the registered long `val` I0 protocol (world 0, seeds 0,1,2, A/B/A2 120/120/160;
+change ticks 609/613/611 and 1211/1233/1204).
+
+Four methods share the extracted resident evidence, window 10, baseline 1, persistence 2 and the
+same alert aggregation rule: `effect` (total-variation/mean distance), `count` (max count
+deviation), `gtest` (two-sample homogeneity G on baseline vs window category counts; discrete
+signal values are categories) and `cusum` (two-sided standardized tabular CUSUM on per-sample
+numeric value or categorical surprise `-ln p_base`, baseline mean/std with floor 0.1, allowance
+`k=0.5` sigma; resets at tick runs/gaps and after an alert). **Aggregation rule fixed before the
+run:** alerts of the same signal merge into one event when the next alert starts within 20 ticks
+(2 windows) of the current merged event's end; raw alerts and merged events are reported
+separately. Thresholds were chosen only on the 12 train change-free runs: for each method take the
+smallest grid threshold with pooled aggregated events <= 2.0 per 1000 ticks (grids: effect/count
+0.2..1.0 by 0.1; gtest 1,2,3,4,5,6,8,10,12,16,20,24,26; cusum 1,2,3,4,5,6,8,10,12,16,20,30); the
+validation runs never enter selection. Rates use unique-trajectory totals and a run-level
+bootstrap 95% percentile interval (2000 resamples, seed 0) to respect run/event clustering; the
+kept `rate_per_1000` Wilson helper is explicitly approximate for independent trials and is not
+used for the clustered summary. CPU timing covers `extract_evidence(records) + detector` (same
+scope as `_long_analysis`, excluding JSON disk parsing and trace generation).
+
+### Research validity (before)
+
+| # | Answer |
+|---|---|
+| 0 | Information value: does aggregation plus thresholds calibrated on many independent change-free runs reduce the real I0 false-alarm problem, and do CUSUM/G-test beat the simple effect/count controls at the same false-alarm budget? Small compute (one pass per run, stdlib only). |
+| 1 | Claim/limits: supports detector behavior on these fixed I0 `train`/`val` change-free runs and three changed `val` long traces; does not show general intelligence, intention/cause, transfer to other residents/families, calibrated probability, or any `test` result. |
+| 2 | Shortcuts/leakage: detectors read resident events only (evaluator snapshots ignored); change ticks and `affected_signals` are used only after detection to score misses/delay; thresholds use `train` change-free runs only; each run has fresh baseline/state; aggregation rule and target rate fixed before the val run; no oracle in the agent. |
+| 3 | Controls: existing `effect` and `count` window detectors on identical evidence/window/baseline/persistence; G-test LLR on categorical counts; two-sided CUSUM with fixed standardized allowance; same aggregation and same train-calibrated false-alarm budget; `environment` is reported and flagged as a resampling artifact, not silently dropped. |
+| 4 | Discriminating difficulty: thresholds span sensitivity vs false alarms; natural variability is sampled across 4 worlds x 3 seeds; changed traces have only 3 seeds and maybe a floor; CUSUM hit its upper grid bound on train (2.23 > 2.0 target), so its budget is imperfect; differences < 0.2 are inconclusive. |
+| 5 | Fair comparison: same evidence, window, baseline, persistence and aggregation; each method's threshold is the smallest meeting the same 2/1000 target on train; experiences, updates, predictions, CPU and memory reported separately; shared-suite timings are not citable. |
+| 6 | Generalization: held-out `val` worlds 1-4 and seeds 0,1,2 for change-free rates; changed `val` world 0 seeds 0,1,2; `test` refused; no new task family. |
+| 7 | Outcomes/uncertainty: per-run rows (world, seed, duplicate flag), per-signal event counts, raw vs aggregated counts, run-level bootstrap intervals over unique trajectories, per-seed changed rows with missed signals, delays and CPU/memory fields; not only aggregates. |
+| 8 | Lifelong and cost: one I0 resident per run, no reset; change-free rows have 518-537 lived/delivered experiences, 0 replays, 397-425 updates, 21887-31281 predictions, 397-425 model observations, 5.7-7.8 MB traces; changed rows 1703-1714 lived, 0 replays, 1067-1075 updates, 67.8k-71.2k predictions; process peak RSS is a shared high-water mark. |
+| 9 | Next experiment: since the online baselines failed on the changed traces, widen the CUSUM grid and test a stable post-practice baseline / per-task normalization with more worlds; if those still fail, compare an offline PELT cost/penalty segmentation on the same traces. |
+
+### Results: thresholds selected on train change-free runs
+
+12 distinct `train` runs, 8070 ticks. Target 2.0 aggregated events per 1000 ticks (pooled
+over the four signals). Selected threshold is the first grid point meeting the target, else the
+last grid point (by rule).
+
+| method | grid | selected | train events | train rate/1000 | events by signal |
+|---|---|---|---|---|---|
+| effect | 0.2..1.0 | 0.8 | 15 | 1.859 | action 3, environment 12 |
+| count | 0.2..1.0 | 0.5 | 14 | 1.735 | action 14 |
+| gtest | 1..26 | 16.0 | 15 | 1.859 | action 3, environment 12 |
+| cusum | 1..30 | 30.0 (cap) | 18 | 2.230 | action 8, skill 10 |
+
+CUSUM did not reach the target within its grid (upper cap 30 chosen); this is a recorded
+limitation, not hidden by retuning on val.
+
+### Results: val change-free runs (12 rows, 10 unique trajectories, 6472 unique ticks)
+
+Rates, raw alerts and events below use the 10 unique behavioral trajectories (world 4 seeds 1,2
+are exact duplicates of world 4 seed 0 and are not triple-weighted); the per-run table still
+shows all 12 rows with duplicate flags. Intervals are 2000-resample run-level bootstrap 95%
+percentile intervals (seed 0), not binomial/Wilson intervals.
+
+| method | threshold | raw alerts | aggregated events | rate/1000 | bootstrap 95% interval | action / env / pred / skill events |
+|---|---|---|---|---|---|---|
+| count | 0.5 | 88 | 14 | 2.163 | [0.615, 3.997] | 14 / 0 / 0 / 0 |
+| effect | 0.8 | 45 | 23 | 3.554 | [1.983, 5.538] | 13 / 10 / 0 / 0 |
+| gtest | 16.0 | 46 | 24 | 3.708 | [2.144, 5.680] | 14 / 10 / 0 / 0 |
+| cusum | 30.0 | 332 | 17 | 2.627 | [2.001, 3.282] | 10 / 0 / 0 / 7 |
+
+The last column is action / environment / prediction_quality / skill_success. Aggregation collapses
+many repeated alarms (count 88->14, effect 45->23, gtest 46->24, cusum 332->17). Every unique
+effect/gtest trajectory has one environment event (10 total): the environment baseline window is
+a 10-sample subset of 32 distinct results, so later re-shuffled samples alarm even with fixed
+rules. CUSUM alarms on action and success; prediction_quality is never flagged. Per-run rows
+(replays 0 in all; model 1 context; CPU is analysis `extract_evidence(records)+detector` in us,
+same scope as `_long_analysis`, excluding JSON load/generation; peak RSS is the process
+high-water mark shared across rows, not isolated per seed/method; timings under parallel suite
+load are not citable):
+
+| world/seed | duplicate_of | ticks | lived/delivered | updates | predictions | trace bytes | model obs/log | peak RSS KiB | CPU us count/effect/gtest/cusum | events count/effect/gtest/cusum |
+|---|---|---|---|---|---|---|---|---|---|---|
+| w1/s0 | - | 626 | 520/520 | 403 | 22364 | 5673263 | 403/520 | 189136 | 308521/246638/310466/255535 | 1/4/4/2 |
+| w1/s1 | - | 664 | 537/537 | 411 | 25746 | 6505201 | 411/537 | 189136 | 289451/286361/293389/289527 | 4/7/7/2 |
+| w1/s2 | - | 638 | 525/525 | 414 | 23522 | 5957798 | 414/525 | 189136 | 263614/262029/269360/268791 | 3/4/4/2 |
+| w2/s0 | - | 650 | 520/520 | 397 | 25379 | 6410022 | 397/520 | 189136 | 287161/285894/297435/285019 | 0/1/2/1 |
+| w2/s1 | - | 689 | 518/518 | 398 | 31281 | 7846938 | 398/518 | 189136 | 353674/354887/360144/349208 | 0/1/1/1 |
+| w2/s2 | - | 641 | 520/520 | 403 | 24886 | 6288706 | 403/520 | 189136 | 283385/275724/282979/278942 | 0/1/1/1 |
+| w3/s0 | - | 629 | 519/519 | 422 | 22512 | 5711032 | 422/519 | 189136 | 258339/259964/261373/289719 | 0/1/1/3 |
+| w3/s1 | - | 650 | 525/525 | 425 | 24900 | 6294121 | 425/525 | 189136 | 277694/292505/285315/276311 | 5/1/1/2 |
+| w3/s2 | - | 647 | 519/519 | 420 | 25017 | 6320060 | 420/519 | 189136 | 279700/277986/285784/279289 | 1/1/1/2 |
+| w4/s0 | - | 638 | 522/522 | 400 | 24711 | 6245739 | 400/522 | 189136 | 274828/273919/276283/275188 | 0/2/2/1 |
+| w4/s1 | [4,0] | 638 | 522/522 | 400 | 24711 | 6245739 | 400/522 | 189136 | 277539/279557/279006/277776 | 0/2/2/1 |
+| w4/s2 | [4,0] | 638 | 522/522 | 400 | 24711 | 6245739 | 400/522 | 189136 | 274443/273958/274425/274179 | 0/2/2/1 |
+
+World 4 seeds 0,1,2 produced identical behavioral traces (same events/activities despite different
+agent seeds); the reviewer-flagged duplicate is now explicit in the JSON `duplicate_of` field and
+excluded from the summary rates/intervals.
+
+### Results: changed val I0 long traces (world 0, 3 seeds)
+
+Detection labels are the same as the long section: relevant signals `prediction_quality` and
+`skill_success`; `environment` is an artifact/ceiling signal excluded from detection labels;
+`action_distribution` is reported but not counted as direct change detection. Boundary-crossing
+events are 0 in every row. False alarms are aggregated events before the first change tick; raw
+alerts are in parentheses.
+
+| seed | method | false alarms | missed / missed signals | delay ticks | events (raw) | detected signals |
+|---|---|---|---|---|---|---|
+| 0 | effect | 1 env (1) | 1 / pred, skill | null | 1 (1) | none |
+| 0 | count | 0 (0) | 1 / pred, skill | null | 0 (0) | none |
+| 0 | gtest | 1 env (1) | 1 / pred, skill | null | 3 (3) | none (2 env after change) |
+| 0 | cusum | 1 skill (29) | 0 / pred | 68 | 3 (98) | skill_success |
+| 1 | effect | 1 env (1) | 1 / pred, skill | null | 1 (1) | none |
+| 1 | count | 0 (0) | 1 / pred, skill | null | 0 (0) | none |
+| 1 | gtest | 1 env (1) | 1 / pred, skill | null | 3 (3) | none (2 env after change) |
+| 1 | cusum | 1 action (4) | 1 / pred, skill | null | 3 (11) | none |
+| 2 | effect | 1 env (1) | 1 / pred, skill | null | 1 (1) | none |
+| 2 | count | 0 (0) | 1 / pred, skill | null | 0 (0) | none |
+| 2 | gtest | 1 env (1) | 1 / pred, skill | null | 3 (3) | none (2 env after change) |
+| 2 | cusum | 1 skill (29) | 0 / pred | 59 | 4 (99) | skill_success |
+
+Per-seed changed-trace rows (experiences/replays/updates/CPU/memory separate; traces generated
+by `write_i0_long_trace`; CPU scope now matches `_long_analysis`: `extract_evidence + detector`,
+so ~0.77-0.89 s rather than the earlier detector-only ~8-13 ms; timings under parallel suite
+load are not citable):
+
+| seed | ticks | records | solved A/B/A2 | lived/delivered | replays | updates | predictions | model ctx/log/obs | trace bytes | gen CPU us | analysis CPU us effect/count/gtest/cusum | peak RSS KiB |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| 0 | 2004 | 72211 | 119/119/160 | 1704/1704 | 0 | 1068 | 68596 | 2/1704/877 | 17017094 | 5033174.52 | 774296/778216/779451/770059 | 248832 |
+| 1 | 2026 | 74842 | 119/117/160 | 1714/1714 | 0 | 1075 | 71195 | 2/1714/887 | 17636070 | 5164316.18 | 795365/890376/867614/800381 | 350208 |
+| 2 | 1997 | 71366 | 119/120/160 | 1703/1703 | 0 | 1067 | 67759 | 2/1703/878 | 16817970 | 5102169.27 | 765767/792914/774980/799524 | 350208 |
+
+Change ticks are 609/1211 (s0), 613/1233 (s1), 611/1204 (s2); evidence samples per seed are
+action 1908/1930/1901, environment 96, prediction_quality 1598/1592/1594, skill_success
+1608/1618/1607. CUSUM raw skill alerts (98/99) collapse to few events via aggregation (3/4),
+showing the aggregation rule matters; effect/gtest miss all direct changes at their calibrated
+thresholds and spend their budget on the environment resampling artifact.
+
+### Research validity (after)
+
+What it shows: on 12 change-free `val` rows with only 10 unique trajectories (world 4 duplicate
+not triple-weighted), aggregation plus train-calibrated thresholds gives 2.16-3.71 aggregated
+false-alarm events per 1000 unique ticks with run-level bootstrap intervals (raw alerts 45-332 on
+unique trajectories before aggregation), with overlapping intervals and a small-n ceiling;
+`count` is the quietest control (2.163 [0.615,3.997], action windows only) yet detects 0/3 changed
+runs at its calibrated threshold. `effect` and `gtest` give nearly identical rates (3.554 vs
+3.708; difference 0.154 < 0.2 inconclusive) and both include one environment resampling event per
+unique trajectory (10 total), confirming natural variability between tasks/windows is a main
+false-alarm source. CUSUM is the only detector that finds `skill_success` in 2/3 changed seeds
+(delays 68 and 59 ticks; s1 missed), with 2.627 [2.001,3.282] false-alarm events/1000 on val,
+but it hit its 30-sigma grid cap on train (2.23 vs 2.0 target) and produced 332 raw alarms on
+unique val trajectories that aggregation reduced to 17 events. No method detects
+`prediction_quality` (0/3); all miss s1. The online baselines did fail on the changed traces, but
+PELT is still not implemented here because it is an offline multiple-change penalized segmentation
+with a chosen categorical cost/penalty, not an online replacement; the next test below widens
+CUSUM/baseline first and only then justifies PELT. What it does not show: a method ranking at 10
+unique change-free trajectories/3 changed seeds, transfer beyond I0 world 0/val worlds 1-4,
+calibrated probabilities, a stable low-rate detector without aggregation, cause/intention,
+general intelligence, or any `test` result. Process peak RSS is shared; timings are not citable.
+The smallest next test: widen the CUSUM threshold grid and add a stable post-practice baseline
+(or per-task normalization) with more independent worlds; if those still fail, compare an
+offline PELT cost/penalty segmentation on the same traces.
