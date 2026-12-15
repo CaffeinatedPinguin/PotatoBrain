@@ -437,6 +437,20 @@ synthetic scenarios: effect detector 0 false alarms/0 misses, count/window contr
 alarms/1 miss, and real fixtures evidence-only/unavailable (too few samples). See
 [screening-obs005.md](../docs/experiments/screening-obs005.md).
 
+The long real-trace follow-up adds `--long` (writes real I0 and E5a `val` traces through the
+adapters into git-ignored `lab/runs/`), explicit pairing counters and gap/unavailable handling
+(including unavailable prediction/result keys), numeric `score` alerts
+(`score_is_probability: false`; legacy `confidence` is ordinal only), and a score-bin calibration
+table valid only for the frozen synthetic scenarios. Windows are chunked inside tick runs (wait
+ticks are an explicit action category and may fill gaps), and the long analysis continues after
+early alerts while the default pilot command still stops after the first alert per signal; on the
+I0 long traces `environment` is marked as a sampling-artifact/ceiling signal (excluded from
+detection labels because it alarms on the same-rules A2 reshuffle), and long rows carry
+per-signal false-alarm counts and missed signals. `write_i0_long_trace` and
+`E5aTrace`/`write_e5a_trace` cover long I0 and E5a resident traces
+without evaluator truth; `test` splits are refused. Results and per-seed rows are in
+[screening-obs005.md](../docs/experiments/screening-obs005.md) and
+[obs005-long-manifest.txt](../docs/results/obs005-long-manifest.txt).
 ## Observation export (#89)
 
 `lab.obs_export` writes a deterministic read-only package for human or external-AI analysis:
@@ -451,6 +465,18 @@ strings and keys, bounds the whole evidence file plus metrics/report/results lis
 `test` splits before creating output. See
 [obs-export.md](../docs/experiments/obs-export.md) and
 [obs-export-manifest.txt](../docs/results/obs-export-manifest.txt).
+
+## Long real-trace observation package (p89b)
+
+`lab.obs_package` runs the real I0 `i0_context` `val` stream (default 10 worlds x seeds 0-2,
+A/B/A learning and task phases, 4431 ticks) through the read-only trace adapter and wraps
+`lab.obs_export` with conversation limits (6 files, <= 192 KiB total, bounded evidence with
+explicit truncation), an `index.md` and a per-seed summary. Command:
+`python -m lab.obs_package --split val --worlds 10 --seeds 0,1,2 --out lab/runs/obs-package --summary lab/runs/obs-package-val.json`.
+It refuses `test` before creating output, writes no raw trace to Git, adds zero resident
+experiences/replays/updates and builds twice to check byte-identical determinism. See
+[obs-package.md](../docs/experiments/obs-package.md) and
+[obs-package-manifest.txt](../docs/results/obs-package-manifest.txt).
 
 ## Manifest
 

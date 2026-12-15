@@ -8,17 +8,19 @@
 | [specs/intelligence-lab.md](specs/intelligence-lab.md) | the M1 laboratory design |
 | [specs/acceptance.md](specs/acceptance.md) | M1 acceptance criteria and thresholds |
 | [specs/backlog-m1.md](specs/backlog-m1.md) | M1 tasks |
+| [specs/m1-closure-proposal.md](specs/m1-closure-proposal.md) | M1 closure proposal: ladder cells, N/A reasons, M1.5 scope and measurable completion criteria |
 | [specs/limit-experiments.md](specs/limit-experiments.md) | proposed capability-limit experiments (M1 and M1.5) |
 | [results/few-shot-pilot.md](results/few-shot-pilot.md) | one-shot / few-shot screening results (not citable) |
 | [specs/practical-limits.md](specs/practical-limits.md) | practical usefulness: targets, budgets and verdicts per ability |
 | [specs/skill-acquisition.md](specs/skill-acquisition.md) | faster acquisition of complex skills before the world |
-| [specs/research-priorities.md](specs/research-priorities.md) | proposed priorities by information value |
+| [specs/research-priorities.md](specs/research-priorities.md) | proposed priorities by information value (M1.5 measurable completion criteria, independent acquisition and composition proofs, observation value conditions, M2-0 proposal) |
 | [specs/few-shot-pilot.md](specs/few-shot-pilot.md) | proposed one-shot / few-shot learning pilot |
 | [tasks/lab-001.md](tasks/lab-001.md) | the first implementation task |
 | [architecture/overview.md](architecture/overview.md) | target boundaries and invariants |
 | [architecture/observation-contract.md](architecture/observation-contract.md) | versioned read-only observation trace contract (OBS-001) |
 | [architecture/recorder-gaps-and-resume.md](architecture/recorder-gaps-and-resume.md) | OBS-002 gap structures and long-history resume cost, pilot and proposed limit |
 | [decisions/README.md](decisions/README.md) | decision records |
+| [decisions/0009-after-m1.md](decisions/0009-after-m1.md) | proposed ADR: after M1, keep/reject/defer, M1.5 scope and completion criteria |
 | [experiments/README.md](experiments/README.md) | experiment registry |
 | [experiments/research-validity.md](experiments/research-validity.md) | mandatory methodology review of experiments |
 | [experiments/screening-w1-context.md](experiments/screening-w1-context.md) | W1 screening: context after a change, A -> B -> A (not citable) |
@@ -122,10 +124,27 @@
 | [results/e5a4-val-manifest.txt](results/e5a4-val-manifest.txt) | E5a4 `val` run: commit, image, commands, seeds, variants, measures (no archive) |
 | [research/observatory-methods.md](research/observatory-methods.md) | OBS-004: behavior discovery methods, synthetic/real trace protocol and OBS-005 decision |
 | [research/ai-scientist-methods.md](research/ai-scientist-methods.md) | AI-scientist methods review, analyst baseline, offline benchmark and read-only OBS-007 protocol (#85) |
+| [architecture/observation-contract.md](architecture/observation-contract.md) | versioned read-only observation trace contract (OBS-001) |
+| [architecture/recorder-gaps-and-resume.md](architecture/recorder-gaps-and-resume.md) | OBS-002 gap structures and long-history resume cost, pilot and proposed limit |
+| [experiments/screening-i0.md](experiments/screening-i0.md) | I0 screening: one resident stream, plan invalidation, shared Thinker budget, per-path CPU incl. needs, first bottleneck (not citable) |
+| [experiments/screening-i0r.md](experiments/screening-i0r.md) | I0-R screening: what exactly is lost in I0, confounds, cross, paired copies (not citable) |
+| [experiments/screening-save1.md](experiments/screening-save1.md) | SAVE-1 screening: mid-plan save/resume, atomic fallback and sensor schema migration (not citable) |
+| [experiments/screening-u1-fragments.md](experiments/screening-u1-fragments.md) | P3/U1 screening: plan fragments from own successful practice plans used as search steps, planned vs experienced counters and separate memory (not citable) |
+| [experiments/screening-successor-features.md](experiments/screening-successor-features.md) | Successor-feature pilot on N1 needs: transfer weights, changed dynamics, controls and cost (not citable) |
+| [experiments/screening-consolidation.md](experiments/screening-consolidation.md) | p23 selective consolidation pilot on val: equal-budget replay strategies, controls and results (not citable) |
+| [experiments/screening-belief-currency.md](experiments/screening-belief-currency.md) | Belief-currency screening: confidence update and selective decay of stale beliefs vs overwrite/context/evidence/window (not citable) |
+| [experiments/screening-e5a3.md](experiments/screening-e5a3.md) | E5a3 screening: uncertainty-driven information actions and persistent life memory with existing controls; `val` results and after-review (not citable) |
+| [experiments/screening-stream-x.md](experiments/screening-stream-x.md) | Stream-X screening: per-transition online RL vs batch RL on held-out E2 delay 15 (not citable) |
+| [experiments/screening-obs005.md](experiments/screening-obs005.md) | OBS-005 screening: simple non-AI behavior-change analyst and alerts (not citable) |
+| [results/lab-009-planning.md](results/lab-009-planning.md) | LAB-009 rung 6 on E3 and A10 planning cost (tables rendered from manifest) |
 | [experiments/screening-stream-x.md](experiments/screening-stream-x.md) | Stream-X screening: per-transition online RL vs batch RL on held-out E2 delay 15 (not citable) |
 | [results/stream-x-val-manifest.txt](results/stream-x-val-manifest.txt) | Stream-X `val` run: commit, image, command, seeds, results summary (no archive) |
 | [results/stream-x2-val-manifest.txt](results/stream-x2-val-manifest.txt) | p18b Stream-X follow-up `val` run: reference conformance, lambda/delay and 2x2 arms, command, results summary (no archive) |
 | [experiments/screening-obs005.md](experiments/screening-obs005.md) | OBS-005 screening: simple non-AI behavior-change analyst and alerts (not citable) |
+| [experiments/screening-obs005.md](experiments/screening-obs005.md) | OBS-005 screening: simple non-AI behavior-change analyst and alerts; long real traces, pairing and score calibration (not citable) |
 | [results/obs005-manifest.txt](results/obs005-manifest.txt) | OBS-005 pilot `val`/synthetic run: results, commit, image, command, seeds (no archive) |
+| [results/obs005-long-manifest.txt](results/obs005-long-manifest.txt) | OBS-005 long real `val` traces, pairing and score calibration run: results, command, seeds (no archive) |
 | [experiments/obs-export.md](experiments/obs-export.md) | OBS export package (#89): deterministic trace/alerts/results export for human or external AI (not citable) |
 | [results/obs-export-manifest.txt](results/obs-export-manifest.txt) | OBS export pilot `val`/synthetic run: command, limits, per-seed results (no archive) |
+| [experiments/obs-package.md](experiments/obs-package.md) | OBS long real-trace package (p89b): real I0 `val` trace, owner ChatGPT instructions, limits/index, validity before/after and results (not citable) |
+| [results/obs-package-manifest.txt](results/obs-package-manifest.txt) | OBS package `val` run: command, trace/package hashes, limits, per-seed rows and short sample (no archive) |

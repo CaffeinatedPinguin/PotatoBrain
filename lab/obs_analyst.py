@@ -43,8 +43,11 @@ ALTERNATIVES = {
 LIMITATIONS = (
     "window statistic only; correlation is not intention or cause",
     "no evaluator ground truth is used by the detector",
-    "sampling uncertainty is not a calibrated probability",
+    "score and confidence label are uncalibrated, not a probability",
 )
+CALIBRATION_EDGES = (0.0, 0.2, 0.4, 0.6, 0.8, 1.0)
+CALIBRATION_VALIDITY = ("frozen synthetic scenarios only; score is an uncalibrated "
+                        "statistic, not a probability")
 
 
 def _score(prediction, result):
@@ -55,12 +58,42 @@ def _score(prediction, result):
     return sum(int(a == b) for a, b in zip(prediction, result)) / len(prediction)
 
 
+def calibration_table(points, edges=CALIBRATION_EDGES):
+    """Bin (score, actual_changed) points into score ranges with observed frequencies."""
+    rows = []
+    for index, (lo, hi) in enumerate(zip(edges, edges[1:])):
+        last = index == len(edges) - 2
+        bucket = [int(bool(actual)) for score, actual in points
+                  if lo <= score and (score <= hi if last else score < hi)]
+        count, positive = len(bucket), sum(bucket)
+        rows.append({"score_range": [lo, hi], "count": count,
+                     "actual_changed": positive,
+                     "actual_frequency": round(positive / count, 4) if count else None})
+    return {"bins": rows, "total": len(points), "validity": CALIBRATION_VALIDITY}
+
+
 def extract_evidence(records):
-    """Extract per-signal resident evidence samples plus explicit missing-data markers."""
+    """Extract per-signal resident evidence samples plus explicit missing-data markers.
+
+    Prediction events are paired only with a result of the same key and tick in the same
+    contiguous sequence segment, using the latest prediction; gaps and missing records break
+    pairing and are reported as explicit unavailable data instead of a wrong pair.
+    """
     gaps = trace.validate(records)
     signals = {name: [] for name in SIGNALS}
-    missing, pending, goals, evaluator_ignored = [], defaultdict(deque), {}, 0
+    missing, pending, matched, blocked, goals, evaluator_ignored = [], {}, {}, set(), {}, 0
+    wait_ticks = set()
+    pairing = {"predictions": 0, "matched": 0, "superseded": 0, "gap_cleared": 0,
+               "unmatched_outcomes": 0, "unconsumed": 0}
+    prev_seq = None
     for record in records:
+        seq = record["seq"]
+        if prev_seq is not None and seq > prev_seq + 1:
+            pairing["gap_cleared"] += len(pending)
+            blocked.update(pending)
+            pending.clear()
+            matched.clear()
+        prev_seq = seq
         kind, type_, view, data = (record["kind"], record["type"], record["view"],
                                    record["data"])
         if kind != "event":
@@ -70,20 +103,34 @@ def extract_evidence(records):
         if view == "evaluator":
             evaluator_ignored += 1
             continue
-        seq, tick = record["seq"], record["tick"]
+        tick = record["tick"]
         if type_ == "unavailable":
             what = data.get("what")
-            reason = data.get("reason") or what or "unavailable"
-            signal = {"prediction": "prediction_quality", "action": "action_distribution",
-                      "result": "environment", "observation": "environment",
-                      "reward": "skill_success", "outcome": "skill_success"}.get(
-                          what, "missing_data")
-            text = f"{what}: {reason}" if what and data.get("reason") else str(reason)
-            missing.append({"seq": seq, "tick": tick, "reason": text, "signal": signal})
+            if (what == "action" and isinstance(data.get("item"), list)
+                    and isinstance(data.get("goal"), list)):
+                signals["action_distribution"].append(
+                    {"seq": seq, "tick": tick, "value": "wait"})
+                wait_ticks.add(tick)
+            else:
+                reason = data.get("reason") or what or "unavailable"
+                signal = {"prediction": "prediction_quality",
+                          "action": "action_distribution",
+                          "result": "environment", "observation": "environment",
+                          "reward": "skill_success", "outcome": "skill_success"}.get(
+                              what, "missing_data")
+                text = f"{what}: {reason}" if what and data.get("reason") else str(reason)
+                missing.append({"seq": seq, "tick": tick, "reason": text, "signal": signal})
+                key = _key(data)
+                if what in ("prediction", "result") and key is not None:
+                    pending.pop(key, None)
+                    blocked.add(key)
         elif type_ == "prediction":
             if isinstance(data.get("item"), list) and "prediction" in data:
-                pending[(tuple(data["item"]), data.get("op"))].append(
-                    (seq, list(data["prediction"])))
+                key = (tuple(data["item"]), data.get("op"))
+                pairing["predictions"] += 1
+                if key in pending:
+                    pairing["superseded"] += 1
+                pending[key] = (seq, tick, list(data["prediction"]))
         elif type_ == "observed":
             if isinstance(data.get("result"), list):
                 value = tuple(data["result"])
@@ -93,10 +140,12 @@ def extract_evidence(records):
                 value = None
             if value is not None:
                 signals["environment"].append({"seq": seq, "tick": tick, "value": value})
-            _match_prediction(signals, pending, data, seq, tick, data.get("result"))
+            _match_prediction(signals, pending, matched, blocked, data, seq, tick,
+                              data.get("result"), "observed", pairing, missing)
         elif type_ == "outcome":
             result = data.get("result")
-            _match_prediction(signals, pending, data, seq, tick, result)
+            _match_prediction(signals, pending, matched, blocked, data, seq, tick,
+                              result, "outcome", pairing, missing)
             if "reward" in data and isinstance(data["reward"], int):
                 signals["skill_success"].append(
                     {"seq": seq, "tick": tick, "value": int(data["reward"] > 0)})
@@ -113,19 +162,48 @@ def extract_evidence(records):
                     {"seq": seq, "tick": tick, "value": action})
             if isinstance(data.get("item"), list) and isinstance(data.get("goal"), list):
                 goals[tuple(data["item"])] = tuple(data["goal"])
+    pairing["unconsumed"] = len(pending)
     return {"signals": signals, "missing": missing, "gaps": gaps,
-            "evaluator_ignored": evaluator_ignored}
+            "evaluator_ignored": evaluator_ignored, "pairing": pairing,
+            "wait_ticks": wait_ticks}
 
 
-def _match_prediction(signals, pending, data, seq, tick, result):
+def _key(data):
+    if isinstance(data.get("item"), list):
+        return (tuple(data["item"]), data.get("op"))
+    return None
+
+
+def _match_prediction(signals, pending, matched, blocked, data, seq, tick, result, kind,
+                      pairing, missing):
     if not isinstance(result, list) or not isinstance(data.get("item"), list):
         return
-    queue = pending.get((tuple(data["item"]), data.get("op")))
-    if queue:
-        prediction_seq, prediction = queue.popleft()
+    key = (tuple(data["item"]), data.get("op"))
+    marker = matched.get((key, tick))
+    if marker:
+        if marker > 1:
+            matched[(key, tick)] = marker - 1
+        else:
+            del matched[(key, tick)]
+        return
+    prediction = pending.get(key)
+    if prediction is not None and prediction[1] == tick:
+        prediction_seq, _, values = pending.pop(key)
+        blocked.discard(key)
         signals["prediction_quality"].append(
-            {"seq": seq, "tick": tick, "value": _score(prediction, result),
+            {"seq": seq, "tick": tick, "value": _score(values, result),
              "prediction_seq": prediction_seq})
+        pairing["matched"] += 1
+        if kind == "observed":
+            matched[(key, tick)] = matched.get((key, tick), 0) + 1
+        return
+    if kind == "outcome":
+        pairing["unmatched_outcomes"] += 1
+        if key in blocked:
+            blocked.discard(key)
+            missing.append({"seq": seq, "tick": tick,
+                            "reason": "prediction unavailable or broke at sequence gap",
+                            "signal": "prediction_quality"})
 
 
 def _ticks(items):
@@ -170,6 +248,27 @@ def _missing_reason(lo, hi, ranges):
     return None
 
 
+def _sample_window_runs(samples, window, wait_ticks=()):
+    """Chunk samples into fixed windows inside tick runs (only wait ticks may fill gaps)."""
+    runs, current, previous = [], [], None
+    for item in samples:
+        if previous is not None and any(
+                tick not in wait_ticks for tick in range(previous + 1, item["tick"])):
+            runs.append(current)
+            current = []
+        current.append(item)
+        previous = item["tick"]
+    if current:
+        runs.append(current)
+    return [[run[i:i + window] for i in range(0, len(run) - window + 1, window)]
+            for run in runs if len(run) >= window]
+
+
+def _sample_windows(samples, window, wait_ticks=()):
+    return [win for run in _sample_window_runs(samples, window, wait_ticks)
+            for win in run]
+
+
 def _confidence(effect, samples):
     if samples < 2:
         return "low"
@@ -186,6 +285,7 @@ def _alert(signal, method, items, base_items, effect, statistic, threshold):
     return {
         "kind": "behavior_change", "signal": signal, "method": method, "status": "alert",
         "effect": round(effect, 4), "statistic": round(statistic, 4),
+        "score": round(statistic, 4), "score_is_probability": False,
         "threshold": threshold, "confidence": _confidence(effect, len(items)),
         "evidence_seqs": seqs, "baseline_seqs": bseqs,
         "seq_range": [min(seqs), max(seqs)], "tick_range": list(_ticks(items)),
@@ -196,13 +296,16 @@ def _alert(signal, method, items, base_items, effect, statistic, threshold):
     }
 
 
-def _detect(records, *, method, window, baseline_windows, threshold, persist):
+def _detect(records, *, method, window, baseline_windows, threshold, persist,
+            collect=None, all_alerts=False):
     if window < 1 or baseline_windows < 1 or persist < 1:
         raise ValueError("window, baseline_windows and persist must be positive")
     extracted = extract_evidence(records)
-    missing = [(lo, hi, f"sequence gap {lo}-{hi}") for lo, hi in extracted["gaps"]]
-    missing += [(item["seq"], item["seq"], item["reason"])
-                for item in extracted["missing"]]
+    gap_missing = [(lo, hi, f"sequence gap {lo}-{hi}") for lo, hi in extracted["gaps"]]
+    by_signal = defaultdict(list)
+    for item in extracted["missing"]:
+        by_signal[item.get("signal", "missing_data")].append(
+            (item["seq"], item["seq"], item["reason"]))
     alerts, unavailable, summary = [], [], {}
     unavailable += [_unavailable("missing_data", f"sequence gap {lo}-{hi}", (lo, hi))
                     for lo, hi in extracted["gaps"]]
@@ -211,9 +314,11 @@ def _detect(records, *, method, window, baseline_windows, threshold, persist):
                                  (item["tick"], item["tick"]), [item["seq"]])
                     for item in extracted["missing"]]
     for signal in SIGNALS:
+        missing = (gap_missing + by_signal["missing_data"] + by_signal[signal])
         samples = extracted["signals"][signal]
-        windows = [samples[i:i + window]
-                   for i in range(0, len(samples) - window + 1, window)]
+        window_runs = _sample_window_runs(samples, window,
+                                          extracted.get("wait_ticks", ()))
+        windows = [win for run in window_runs for win in run]
         if not samples or len(windows) < baseline_windows + 1:
             reason = (f"no {signal} samples" if not samples else
                       "insufficient windows for baseline and change")
@@ -232,34 +337,50 @@ def _detect(records, *, method, window, baseline_windows, threshold, persist):
                                "windows": len(windows), "alerts": 0}
             continue
         base_values = [item["value"] for item in base_items]
-        streak, analyzed, alerted = [], 0, False
-        for win in windows[baseline_windows:]:
-            lo, hi = min(i["seq"] for i in win), max(i["seq"] for i in win)
-            reason = _missing_reason(lo, hi, missing)
-            if reason:
-                unavailable.append(_unavailable(
-                    signal, f"missing data in window: {reason}", (lo, hi),
-                    _ticks(win), [i["seq"] for i in win]))
-                streak = []
+        streak, analyzed, alarm_count = [], 0, 0
+        skip_baseline, stopped = baseline_windows, False
+        for run in window_runs:
+            if skip_baseline >= len(run):
+                skip_baseline -= len(run)
                 continue
-            analyzed += 1
-            values = [item["value"] for item in win]
-            effect = _effect(signal, base_values, values)
-            statistic = effect if method == "effect" else _count_stat(
-                signal, base_values, values)
-            if statistic >= threshold:
-                streak.append(win)
-                if len(streak) >= persist:
-                    items = [item for part in streak for item in part]
-                    alerts.append(_alert(signal, method, items, base_items,
-                                         effect, statistic, threshold))
-                    alerted = True
-                    break
-            else:
-                streak = []
+            run_windows, skip_baseline = run[skip_baseline:], 0
+            streak = []
+            for win in run_windows:
+                lo, hi = min(i["seq"] for i in win), max(i["seq"] for i in win)
+                reason = _missing_reason(lo, hi, missing)
+                if reason:
+                    unavailable.append(_unavailable(
+                        signal, f"missing data in window: {reason}", (lo, hi),
+                        _ticks(win), [i["seq"] for i in win]))
+                    streak = []
+                    continue
+                analyzed += 1
+                values = [item["value"] for item in win]
+                effect = _effect(signal, base_values, values)
+                statistic = effect if method == "effect" else _count_stat(
+                    signal, base_values, values)
+                if collect is not None:
+                    collect.append({"signal": signal, "seq_range": [lo, hi],
+                                    "tick_range": list(_ticks(win)),
+                                    "score": round(statistic, 4)})
+                if statistic >= threshold:
+                    streak.append(win)
+                    if len(streak) >= persist:
+                        items = [item for part in streak for item in part]
+                        alerts.append(_alert(signal, method, items, base_items,
+                                             effect, statistic, threshold))
+                        alarm_count += 1
+                        if not all_alerts:
+                            stopped = True
+                            break
+                        streak = []
+                else:
+                    streak = []
+            if stopped:
+                break
         summary[signal] = {"status": "ok" if analyzed else "unavailable",
                            "samples": len(samples), "windows": len(windows),
-                           "alerts": int(alerted)}
+                           "alerts": alarm_count}
     return {"method": method, "alerts": alerts, "unavailable": unavailable,
             "signals": summary}
 
@@ -297,7 +418,8 @@ def evidence_review(records):
                                    and r.get("view") == "resident"),
             "evaluator_ignored": extracted["evaluator_ignored"],
             "gaps": [list(gap) for gap in extracted["gaps"]],
-            "missing": list(extracted["missing"]), "evidence": evidence}
+            "missing": list(extracted["missing"]), "evidence": evidence,
+            "pairing": extracted["pairing"]}
 
 
 _ITEM, _OUT_RESULT = [0, 1, 0, 0], [0, 0]
@@ -431,17 +553,25 @@ def pilot_report():
     for name, kind, changed, seed, expected, onset, options in scenarios:
         records = synthetic_trace(kind, changed=changed, seed=seed, window=window,
                                   onset=onset, **options)
-        change_tick = onset * window if expected else None
-        built.append((name, expected, change_tick, records))
+        change_tick = onset * window if changed else None
+        built.append((name, kind, changed, expected, change_tick, records))
     methods = {}
-    for method, runner in (("effect", detect_changes),
-                           ("count", count_window_control)):
+    for method in ("effect", "count"):
         started = time.process_time_ns()
         false_alarms = missed_events = near = 0
         delays, effects, per_scenario, confidence = [], [], [], Counter()
-        for name, expected, change_tick, records in built:
-            report = runner(records, window=window, baseline_windows=1,
-                            threshold=DEFAULT_THRESHOLD, persist=DEFAULT_PERSIST)
+        calibration_points = []
+        for name, kind, changed, expected, change_tick, records in built:
+            report = _detect(records, method=method, window=window, baseline_windows=1,
+                             threshold=DEFAULT_THRESHOLD, persist=DEFAULT_PERSIST)
+            calibration_details = []
+            _detect(records, method=method, window=window, baseline_windows=1,
+                    threshold=DEFAULT_THRESHOLD, persist=DEFAULT_PERSIST,
+                    collect=calibration_details, all_alerts=True)
+            for detail in calibration_details:
+                truth = bool(changed and detail["signal"] == KIND_SIGNAL[kind]
+                             and detail["tick_range"][0] >= change_tick)
+                calibration_points.append((detail["score"], truth))
             matched = ([a for a in report["alerts"] if a["signal"] == expected]
                        if expected else [])
             extra = ([a for a in report["alerts"] if a["signal"] != expected]
@@ -461,7 +591,8 @@ def pilot_report():
                 "false_alarms": len(extra), "delay_ticks": delay,
                 "unavailable": len(report["unavailable"]),
                 "alerts": [{"signal": a["signal"], "tick_range": a["tick_range"],
-                            "confidence": a["confidence"], "effect": a["effect"]}
+                            "score": a["score"], "confidence": a["confidence"],
+                            "effect": a["effect"]}
                            for a in report["alerts"]],
             })
         cpu_us = (time.process_time_ns() - started) / 1000.0
@@ -474,6 +605,7 @@ def pilot_report():
                                 "mean_effect": (sum(effects) / len(effects))
                                 if effects else None,
                                 "alerts_near_threshold": near},
+                "score_calibration": calibration_table(calibration_points),
                 "cpu_us": round(cpu_us, 2), "peak_rss_kib": _peak_rss_kib(),
             },
             "scenarios": per_scenario,
@@ -492,10 +624,140 @@ def pilot_report():
             "methods": methods, "real": real}
 
 
+def _long_analysis(records, metadata, method):
+    started = time.process_time_ns()
+    report = _detect(records, method=method, window=DEFAULT_WINDOW,
+                     baseline_windows=DEFAULT_BASELINE, threshold=DEFAULT_THRESHOLD,
+                     persist=DEFAULT_PERSIST, all_alerts=True)
+    cpu_us = (time.process_time_ns() - started) / 1000.0
+    alerts = report["alerts"]
+    changes = sorted(metadata.get("change_ticks") or [])
+    relevant = set(metadata.get("affected_signals") or SIGNALS)
+    artifacts = set(metadata.get("artifact_signals") or [])
+    false_alarms = missed = delay = None
+    crossing, detected_signals, missed_signals, false_alarm_counts = [], [], [], {}
+    second_change_signals = []
+    if changes:
+        boundary = changes[0]
+        before = [a for a in alerts if a["tick_range"][1] < boundary]
+        after = [a for a in alerts if a["tick_range"][0] >= boundary
+                 and a["signal"] in relevant]
+        crossing = [a for a in alerts
+                    if a["tick_range"][0] < boundary <= a["tick_range"][1]]
+        false_alarms, missed = len(before), int(not after)
+        false_alarm_counts = dict(Counter(a["signal"] for a in before))
+        detected_signals = sorted({a["signal"] for a in after})
+        missed_signals = sorted(relevant - set(detected_signals))
+        if len(changes) > 1:
+            second_change_signals = sorted(
+                {a["signal"] for a in alerts if a["tick_range"][0] >= changes[1]})
+        delay = min(a["tick_range"][1] - boundary for a in after) if after else None
+    reasons = Counter(item["reason"] for item in report["unavailable"])
+    return {
+        "method": method, "false_alarms": false_alarms, "missed": missed,
+        "false_alarm_counts": false_alarm_counts,
+        "missed_signals": missed_signals, "artifact_signals": sorted(artifacts),
+        "delay_ticks": delay, "primary_change_tick": changes[0] if changes else None,
+        "change_ticks": changes, "relevant_signals": sorted(relevant),
+        "boundary_crossing_alerts": len(crossing),
+        "detected_signals": detected_signals,
+        "second_change_signals": second_change_signals,
+        "alerts": [
+            {"signal": a["signal"], "score": a["score"], "effect": a["effect"],
+             "statistic": a["statistic"], "confidence": a["confidence"],
+             "tick_range": a["tick_range"]} for a in alerts],
+        "signals": report["signals"], "unavailable": len(report["unavailable"]),
+        "unavailable_reasons": dict(reasons), "cpu_us": round(cpu_us, 2),
+    }
+
+
+def long_report(runs_dir=Path("lab/runs"), seeds=(0, 1, 2), e5a_seeds=(0, 1, 2),
+                i0_task_counts=(120, 120, 160), e5a_episodes=40, i0_learn=32):
+    """Run real long I0 and E5a `val` traces through both detectors; per-seed rows."""
+    from . import trace_adapters
+    runs_dir = Path(runs_dir)
+    runs_dir.mkdir(parents=True, exist_ok=True)
+    rows = []
+    for seed in seeds:
+        path = runs_dir / f"obs005-long-i0-seed{seed}.jsonl"
+        started = time.process_time_ns()
+        meta = trace_adapters.write_i0_long_trace(
+            path, split="val", index=0, seed=seed, learn=i0_learn,
+            task_counts=i0_task_counts)
+        generation_us = (time.process_time_ns() - started) / 1000.0
+        records = trace.load_jsonl(path)
+        review = evidence_review(records)
+        analysis = {method: _long_analysis(records, meta, method)
+                    for method in ("effect", "count")}
+        stats = meta["stats"]
+        rows.append({
+            "trace": "i0_long", "agent": "i0_context", "seed": seed,
+            "ticks": meta["ticks"], "records": len(records),
+            "task_counts": meta["task_counts"], "solved": meta["solved"],
+            "experiences": {"lived": stats["lived"], "delivered": stats["delivered"],
+                            "replays": 0},
+            "updates": stats["updates"],
+            "predictions": review["pairing"]["predictions"],
+            "pairing": review["pairing"], "evaluator_ignored": review["evaluator_ignored"],
+            "evidence_samples": {name: review["evidence"][name]["samples"]
+                                 for name in SIGNALS},
+            "change_ticks": meta["change_ticks"],
+            "generation_cpu_us": round(generation_us, 2), "analysis": analysis,
+            "memory": {"model": meta["memory"], "trace_bytes": path.stat().st_size,
+                       "peak_rss_kib": _peak_rss_kib()},
+        })
+    for seed in e5a_seeds:
+        path = runs_dir / f"obs005-long-e5a-seed{seed}.jsonl"
+        started = time.process_time_ns()
+        result = trace_adapters.write_e5a_trace(
+            path, size=9, split="val", episodes=e5a_episodes, agent="random", seed=seed)
+        generation_us = (time.process_time_ns() - started) / 1000.0
+        records = trace.load_jsonl(path)
+        review = evidence_review(records)
+        counts = Counter(r["type"] for r in records
+                         if r["kind"] == "event" and r["view"] == "resident")
+        metadata = {"change_ticks": []}
+        analysis = {method: _long_analysis(records, metadata, method)
+                    for method in ("effect", "count")}
+        rows.append({
+            "trace": "e5a_long", "agent": "random", "seed": seed,
+            "episodes": e5a_episodes,
+            "ticks": max(r["tick"] for r in records) + 1, "records": len(records),
+            "experiences": {"actions": counts["action"], "observed": counts["observed"],
+                            "outcomes": counts["outcome"], "replays": 0},
+            "updates": 0, "predictions": review["pairing"]["predictions"],
+            "pairing": review["pairing"], "evaluator_ignored": review["evaluator_ignored"],
+            "evidence_samples": {name: review["evidence"][name]["samples"]
+                                 for name in SIGNALS},
+            "change_ticks": [], "e5a_result": {
+                "success": result.success, "mean_ticks": result.ticks,
+                "out_of_view": result.out_of_view},
+            "generation_cpu_us": round(generation_us, 2), "analysis": analysis,
+            "memory": {"trace_bytes": path.stat().st_size,
+                       "peak_rss_kib": _peak_rss_kib()},
+        })
+    pilot = pilot_report()
+    return {
+        "split": "val",
+        "config": {"window": DEFAULT_WINDOW, "baseline_windows": DEFAULT_BASELINE,
+                   "threshold": DEFAULT_THRESHOLD, "persist": DEFAULT_PERSIST,
+                   "i0_task_counts": list(i0_task_counts), "i0_learn": i0_learn,
+                   "e5a_episodes": e5a_episodes, "seeds": list(seeds),
+                   "e5a_seeds": list(e5a_seeds)},
+        "peak_rss_note": "process high-water mark, shared across rows",
+        "rows": rows,
+        "calibration": {method: pilot["methods"][method]["metrics"]["score_calibration"]
+                        for method in ("effect", "count")},
+    }
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(description="OBS-005 simple trace analyst")
     parser.add_argument("--trace", type=Path,
                         help="JSONL trace; omit to run the synthetic+val pilot")
+    parser.add_argument("--long", action="store_true",
+                        help="run the long real I0/E5a val trace experiment")
+    parser.add_argument("--runs-dir", type=Path, default=Path("lab/runs"))
     parser.add_argument("--method", choices=("effect", "count"), default="effect")
     parser.add_argument("--window", type=int, default=DEFAULT_WINDOW)
     parser.add_argument("--baseline", type=int, default=DEFAULT_BASELINE)
@@ -503,7 +765,11 @@ def main(argv=None):
     parser.add_argument("--persist", type=int, default=DEFAULT_PERSIST)
     parser.add_argument("--out", type=Path)
     args = parser.parse_args(argv)
-    if args.trace is None:
+    if args.long and args.trace is not None:
+        raise SystemExit("choose either --long or --trace")
+    if args.long:
+        result = long_report(runs_dir=args.runs_dir)
+    elif args.trace is None:
         result = pilot_report()
     else:
         records = trace.load_jsonl(args.trace)
