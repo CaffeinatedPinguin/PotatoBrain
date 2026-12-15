@@ -289,6 +289,19 @@ scratch guard (`< 0.8` inconclusive), CPU and per-seed rows are reported; `test`
 `val` pilot results (all arms tied, no recovery) are in
 [screening-consolidation.md](../docs/experiments/screening-consolidation.md).
 
+## Belief-currency pilot (p20)
+`lab.skill_belief` runs a noisy two-phase stream over 32 practice pairs on `val` (`steady`: A -> A;
+`change`: A -> B with 2 partially changed rules; noise 0.2; each phase's full order shuffled), comparing
+`overwrite` (`ModelAgent`), `context` (W1 `ContextAgent`), `evidence` (W2 `MajorityAgent` evidence
+counts), `window` (W2 `WindowAgent` three-result change window), `belief` and a marked `ceiling`
+(`IdealAgent`). `lab/skill_evidence.py` is not present in this tree. `BeliefAgent` keeps a per-pair
+confidence (capacity 4, start 2): confirmations refresh it, contradictions subtract 1 (2 when the
+belief has not been supported for more than `stale_age = 64` ticks), and the old value is decayed and
+replaced only at confidence zero. The default run uses one model seed (0) because observe/predict are
+deterministic; rows report `experiences`, updates, context replays, false decays, 0-based detection lag
+(checked at B start and after each B experience), retention/adoption/prediction, window resets, CPU and
+memory; `test` is refused. See [screening-belief-currency.md](../docs/experiments/screening-belief-currency.md).
+
 ## Few-shot pilot (fs1)
 
 `fewshot.FewShotTask(mode, objects, repetitions=1, update=False, shuffled=False, distractors=2, gap=4)`
