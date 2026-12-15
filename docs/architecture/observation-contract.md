@@ -63,6 +63,11 @@ on 12656.1 us (ratio 2.38) and E3a off 11750.6 us / on 40213.6 us (ratio 3.42). 
 observations, not a benchmark; host timing varies. Trade-offs: one readable JSON record per
 interaction, text over binary framing, mandatory identity fields.
 
+Event Recorder gap structures and restart/replay growth with gaps and history length are
+described in [recorder-gaps-and-resume.md](recorder-gaps-and-resume.md), with the deterministic
+pilot `python -m lab.recorder_growth` and one-run values in
+[obs002-gaps-manifest.txt](../results/obs002-gaps-manifest.txt).
+
 ## Research validity (before)
 
 0. **Information value.** Consumers get one versioned envelope, real small fixtures and adapters now; no capability hypothesis or score is tested, so compute cost is trivial.

@@ -17,6 +17,7 @@
 | [tasks/lab-001.md](tasks/lab-001.md) | the first implementation task |
 | [architecture/overview.md](architecture/overview.md) | target boundaries and invariants |
 | [architecture/observation-contract.md](architecture/observation-contract.md) | versioned read-only observation trace contract (OBS-001) |
+| [architecture/recorder-gaps-and-resume.md](architecture/recorder-gaps-and-resume.md) | OBS-002 gap structures and long-history resume cost, pilot and proposed limit |
 | [decisions/README.md](decisions/README.md) | decision records |
 | [experiments/README.md](experiments/README.md) | experiment registry |
 | [experiments/research-validity.md](experiments/research-validity.md) | mandatory methodology review of experiments |
@@ -64,6 +65,7 @@
 | [experiments/screening-i0.md](experiments/screening-i0.md) | I0 screening: one resident stream, minimal mechanisms, first bottleneck (not citable) |
 | [experiments/screening-obs002.md](experiments/screening-obs002.md) | OBS-002 Event Recorder pilot: bounded buffer, storage/replay, loss policy and cadence (not citable) |
 | [results/obs002-manifest.txt](results/obs002-manifest.txt) | OBS-002 Event Recorder pilot command and settings (no archive) |
+| [results/obs002-gaps-manifest.txt](results/obs002-gaps-manifest.txt) | OBS-002 gap structures and resume pilot one-run values and limits (no archive) |
 | [results/skill/i0-val-manifest.txt](results/skill/i0-val-manifest.txt) | I0 `val` run: commit, image, command, seeds (no archive) |
 | [experiments/screening-p5-uncertainty.md](experiments/screening-p5-uncertainty.md) | P5 screening: a hidden rule variant, prior vs probe under two error costs (not citable) |
 | [results/skill/p5-uncertainty-val-manifest.txt](results/skill/p5-uncertainty-val-manifest.txt) | P5 uncertainty `val` runs: commit, image, commands, seeds (no archive) |

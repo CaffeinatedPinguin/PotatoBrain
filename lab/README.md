@@ -231,6 +231,12 @@ append/chunk-flushed JSON Lines, live snapshots, explicit `unavailable` gap mark
 strict `replay`. Rerun timings: `python -m lab.recorder_bench --pilot`; see
 [screening-obs002.md](../docs/experiments/screening-obs002.md).
 
+`lab.recorder_growth` writes deterministic 1e3/1e4/1e5-record synthetic traces at 0/10/50%
+gap markers and measures gap-structure sizes and restart/replay time: rerun
+`python -m lab.recorder_growth`; see
+[recorder-gaps-and-resume.md](../docs/architecture/recorder-gaps-and-resume.md) and the
+one-run manifest [obs002-gaps-manifest.txt](../docs/results/obs002-gaps-manifest.txt).
+
 ## Manifest
 
 The output JSON has exactly these fields: `commit`, `dirty`, `image`, `experiment`, `python`,

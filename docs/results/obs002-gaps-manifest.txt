@@ -1,0 +1,19 @@
+# OBS-002 gap structures and resume pilot (not citable), run 2026-12-15
+status: pilot; commit: local (not published); dirty: yes; image: python:3.13.18-slim (Python 3.13.18)
+scope: synthetic deterministic v1 traces, 1000/10000/100000 records, gap-marker share 0.0/0.1/0.5; no resident, world or test split
+settings: recorded lines are observed events or unavailable(reason=overflow, missing=1) markers; restart measured on existing file; replay via recorder.replay
+limits: one machine, one run, not a benchmark; wall times noisy and not repeated; synthetic minimal payloads; structure counts exact
+command: python -m lab.recorder_growth
+timing: noisy loaded-machine pilot; values below from one run, not citable as benchmark
+output: stdout JSON (not archived); summary and code references in docs/architecture/recorder-gaps-and-resume.md
+columns: records|gap_fraction|gap_markers|missing_total|missing_ranges|replay_gaps|loss_markers|eid_entries|recovered_loss|bytes|resume_us|replay_us
+rows:
+1000|0.0|0|0|0|0|0|0|0|168780|24200.056|15935.103
+1000|0.1|100|100|100|100|100|0|1|170281|23138.584|17146.245
+1000|0.5|500|500|500|500|500|0|1|176149|22886.543|15315.571
+10000|0.0|0|0|0|0|0|0|0|1707780|251215.434|171544.231
+10000|0.1|1000|1000|1000|1000|1000|0|1|1722790|246500.076|169320.966
+10000|0.5|5000|5000|5000|5000|5000|0|1|1781482|243951.18|168269.542
+100000|0.0|0|0|0|0|0|0|0|17277780|2524720.941|1787371.877
+100000|0.1|10000|10000|10000|10000|10000|0|1|17427881|2614458.926|1809402.835
+100000|0.5|50000|50000|50000|50000|50000|0|1|18014815|2550282.55|1743813.822
