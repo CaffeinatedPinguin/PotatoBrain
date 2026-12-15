@@ -219,5 +219,141 @@ class VoiEnvironmentTest(unittest.TestCase):
         self.assertLess(transfer["learned"]["info_cost"], 2.0)
 
 
+    def test_reset_control_clears_reliability_between_episodes(self):
+        env = e5a_voi.E5aVoi("standard")
+        learned = e5a_voi.LearnedVoiAgent(0)
+        reset = e5a_voi.LearnedResetVoiAgent(0)
+        self.assertFalse(hasattr(reset, "set_episode"))
+        self.assertFalse(hasattr(reset, "set_reliabilities"))
+        persistent = e5a_voi.evaluate_agent(env, learned, "val", 12)
+        cleared = e5a_voi.evaluate_agent(env, reset, "val", 12)
+        self.assertGreater(sum(n for _, n in learned.counts),
+                           sum(n for _, n in reset.counts))
+        self.assertGreater(sum(n for _, n in reset.counts), 0)
+        self.assertNotEqual(persistent.trace_sha256, cleared.trace_sha256)
+        reset.reset()
+        self.assertEqual(reset.counts, [[0, 0] for _ in range(e5a_voi.P)])
+        live = e5a_voi.LearnedVoiAgent(0)
+        live.counts = [[3, 3], [0, 0], [0, 0], [0, 0]]
+        empty = e5a_voi.LearnedResetVoiAgent(0)
+        self.assertEqual(live.memory_size() - empty.memory_size(), 2)
+        model = e5a_voi.ConsequenceModel()
+        self.assertEqual(model.memory_size(), 0)
+        model.observe(1, 0, 1)
+        self.assertEqual(model.memory_size(), 2)
+
+    def test_change_variant_switches_reliability_costs_and_adaptation(self):
+        env = e5a_voi.E5aVoi("change")
+        before = env.episode("val", e5a_voi.CHANGE_AT - 1)
+        after = env.episode("val", e5a_voi.CHANGE_AT)
+        self.assertEqual((before.costs, before.reliabilities, before.phase),
+                         ((1, 1, 4, 1), (0.5, 0.90, 0.95, 0.5), 0))
+        self.assertEqual((after.costs, after.reliabilities, after.phase),
+                         ((1, 4, 1, 1), (0.5, 0.5, 0.90, 0.80), 1))
+        self.assertEqual(env.episode("val", 60), env.episode("val", 60))
+        with self.assertRaises(ValueError):
+            e5a_voi.E5aVoi("change", costs=(1, 1, 1, 1))
+        with self.assertRaises(ValueError):
+            e5a_voi.evaluate("test", episodes=1, seeds=(0,),
+                             agents=("simple_rule",), variant="change")
+        with tempfile.TemporaryDirectory() as tmp:
+            refused = Path(tmp) / "change-test.json"
+            with contextlib.redirect_stderr(io.StringIO()):
+                code = e5a_voi.main(["--split", "test", "--variant", "change",
+                                     "--episodes", "1", "--seeds", "0",
+                                     "--agents", "simple_rule", "--out", str(refused)])
+            self.assertNotEqual(code, 0)
+            self.assertFalse(refused.exists())
+        worlds = [(0, 1, 0, 1, 10)] * 50 + [(1, 0, 0, 1, 20)] * 50
+        first_props = [1] * 50 + [1, 2] + [2] * 48
+        masks = [1 << 1] * 50 + [(1 << 1) | (1 << 2), 1 << 2] + [1 << 2] * 48
+        summary = e5a_voi.change_summary(worlds, first_props, masks)
+        self.assertEqual(summary["change_at"], 50)
+        self.assertAlmostEqual(summary["pre"]["success"], 0.0)
+        self.assertAlmostEqual(summary["post"]["success"], 1.0)
+        # First post-change episode starts with p1 and probes p2 second.
+        self.assertEqual(summary["adaptation_episodes"], 1)
+        self.assertAlmostEqual(summary["post_p1_first_share"], 0.02)
+        self.assertAlmostEqual(summary["post_new_informative_first_share"], 0.98)
+        only_p0 = [1 << 1] * 50 + [1 << 0] * 50
+        self.assertIsNone(e5a_voi.change_summary(worlds, first_props, only_p0)
+                          ["adaptation_episodes"])
+        report = e5a_voi.evaluate("val", episodes=60, seeds=(0,),
+                                  agents=("learned", "learned_reset", "simple_rule"),
+                                  variant="change")
+        self.assertEqual(report["change_phases"]["change_at"], 50)
+        self.assertEqual([phase["name"] for phase in report["change_phases"]["phases"]],
+                         ["standard", "transfer"])
+        self.assertEqual(report["change_phases"]["phases"][1]["costs"], [1, 4, 1, 1])
+        self.assertEqual(report["change_phases"]["phases"][1]["reliabilities"],
+                         [0.5, 0.5, 0.9, 0.8])
+        for row in report["rows"]:
+            self.assertEqual(len(row["first_props"]), 60)
+            self.assertEqual(len(row["probed_masks"]), 60)
+            self.assertEqual(row["change"]["change_at"], 50)
+            post = row["worlds"][50:]
+            self.assertAlmostEqual(row["change"]["pre"]["success"],
+                                   sum(w[0] for w in row["worlds"][:50]) / 50)
+            self.assertAlmostEqual(row["change"]["post"]["success"],
+                                   sum(w[0] for w in post) / len(post))
+
+    def test_simple_rule_recency_cost_benefit_and_stop(self):
+        agent = e5a_voi.SimpleRuleAgent(0)
+        self.assertTrue(agent.simple)
+        agent._history = [[0] * 8, [1] * 8, [1] * 8, [0] * 8]
+        agent._belief = e5a_voi.PRIOR
+        costs = (1, 1, 4, 1)
+        self.assertEqual(agent._best_probe(costs), 1)
+        self.assertLess(agent._q(0), 0.6)
+        self.assertGreater(agent._q(1), 0.85)
+        # fixed cost/benefit rule rejects a channel that cannot pay its cost
+        self.assertIsNone(agent._best_probe((1, 20, 20, 1)))
+        # stop at confidence threshold
+        agent._belief = 0.95
+        self.assertIsNone(agent._best_probe(costs))
+        # recency window forgets old outcomes
+        agent._history[1] = [1] * 8 + [0] * 8
+        self.assertAlmostEqual(agent._q(1), 0.5)
+
+    def test_consequence_model_sf_need_value_and_reward_only_boundary(self):
+        model = e5a_voi.ConsequenceModel()
+        model.observe(1, 0, 1)
+        model.observe(1, 0, 1)
+        p1, b1, b0 = model.predict(1, 0.5)
+        self.assertAlmostEqual(p1, 0.5)
+        self.assertGreater(b1, 0.5)
+        self.assertLess(b0, 0.5)
+        self.assertAlmostEqual(model.update_belief(0.5, 1, 1), b1)
+        self.assertGreater(model._q(1), model._q(0))
+        voiced = e5a_voi.ModelVoiAgent(0)
+        voiced.model.counts[1] = [20, 20]
+        for action in (0, 2, 3):
+            voiced.model.counts[action] = [0, 20]
+        self.assertEqual(voiced.act((-1, 0) + (5, 1, 5, 5)), 1)
+        for agent in (voiced, e5a_voi.SfVoiAgent(0), e5a_voi.SimpleRuleAgent(0)):
+            self.assertFalse(hasattr(agent, "set_episode"))
+            self.assertFalse(hasattr(agent, "set_reliabilities"))
+        sf = e5a_voi.SfVoiAgent(0)
+        sf.counts = [[3, 6], [8, 9], [0, 0], [1, 2]]
+        self.assertIn("choose0", sf._sf_table(0.5))
+        for action in range(e5a_voi.PROBES):
+            obj, prop = divmod(action, e5a_voi.P)
+            expected = e5a_voi._voi_gain(0.3, obj, sf._q(prop), 2)
+            self.assertAlmostEqual(sf._voi(0.3, action, 2), expected, places=6)
+            self.assertAlmostEqual(
+                sf._gpi_value(0.7), e5a_voi.PAYOFF * max(0.7, 0.3), places=6)
+        report = e5a_voi.evaluate("val", episodes=30, seeds=(0,),
+                                  agents=("simple_rule", "model_voi", "sf_voi",
+                                          "learned_reset", "ceiling"))
+        for row in report["rows"]:
+            self.assertEqual(row["timeouts"], 0)
+            self.assertEqual(row["replays"], 0.0)
+            self.assertEqual(row["experiences"], row["ticks"])
+            self.assertAlmostEqual(row["net"], e5a_voi.PAYOFF * row["success"]
+                                   - row["info_cost"], places=6)
+        self.assertEqual(report["rows"][-1]["agent"], "ceiling")
+        self.assertEqual(report["rows"][-1]["success"], 1.0)
+
+
 if __name__ == "__main__":
     unittest.main()
