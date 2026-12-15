@@ -333,6 +333,25 @@ A), reporting unseen-item probes and return lag versus a fresh same-kind scratch
 same document and the `belief-currency2` manifest. See
 [screening-belief-currency.md](../docs/experiments/screening-belief-currency.md).
 
+## Latent-cause pilot (p20c)
+`lab.skill_latent` tests whether old A beliefs survive and recover after A -> B -> A without a
+costly full-log replay, using a bounded-capacity Chinese Restaurant Process latent-cause agent
+(`LatentCauseAgent`: at most 4 compact per-cause `ModelAgent` tables, no log, no replay; mismatch
+evidence and CRP/likelihood odds with `alpha=4`, noise prior 0.1, decision odds 9, min evidence 2
+switch to a stored cause or open a new one; literature grounding in Gershman/Blei/Niv 2010,
+Gershman/Blei 2011 tutorial and Adams/MacKay 2007 is in the screening doc). Shared streams:
+`steady` A -> A -> A and `return` A -> B -> A, 32 pairs, 128 experiences per phase, noise 0.2,
+changed 2, 12 `val` worlds x 3 seeds in the recorded manifest. Controls: existing
+`overwrite`, W1 `context` (switch/replay tracking), W12 `evidence` (tracked replay cost), W2
+`window`, p20b `belief`, bounded-archive uniform replay (`replay_uniform`: archive 160, existing
+W3 `select("uniform")`, budget 32 every 64 lived observations, no phase labels) and marked
+`ceiling` (`IdealAgent`, evaluation only). Rows report experiences, replays, updates, false
+changes, detection/recovery lags, retention/recovery rates, unseen probes, CPU mean/max and
+replay CPU, memory entries/state bytes/archive bytes, and per-seed medians; `test` is refused.
+Results are in
+[screening-latent-cause.md](../docs/experiments/screening-latent-cause.md) and
+[latent-cause-val-manifest.txt](../docs/results/skill/latent-cause-val-manifest.txt).
+
 ## Few-shot pilot (fs1)
 
 `fewshot.FewShotTask(mode, objects, repetitions=1, update=False, shuffled=False, distractors=2, gap=4)`
