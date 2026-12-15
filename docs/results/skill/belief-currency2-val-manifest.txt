@@ -1,0 +1,29 @@
+# Belief-currency 2 (p20b) val screening (not citable)
+status: run 2026-12-15; results recorded in docs/experiments/screening-belief-currency.md
+commit: local (not published); dirty: yes
+cpu: measured on a shared machine; timing not citable
+execution: evaluate_v2 with these settings ran in python:3.13.18-slim (--network none) in this round; the command below reproduces the CLI report; CLI refuses split test and non-default --noise for currency2
+split: val
+worlds: 30
+seeds: 0 (one model seed; observe/predict deterministic, extra seeds duplicate rows)
+scenarios: steady_hard,rare,rare_noisy,return
+pairs: 32
+phase_a: 128
+phase_b: 128
+changed: 2
+agents: overwrite,context,evidence,window,belief_both,belief_conf,belief_age,belief_none,ceiling
+scenario_config: steady_hard A->A noise 0.4; rare A->B noise 0.2 sparse B (affected once); rare_noisy A->B noise 0.4 sparse B; return A->B->A noise 0.35
+ablations: belief_both confidence+age; belief_conf confidence only; belief_age age only; belief_none neither (expected overwrite equivalent)
+unseen: probes on a seeded sample (derive_seed skill-belief2-unseen) of 4 practice items absent from every base (learning) pair x 8 ops; empty if none remain; never observed as experiences
+return_lag: 0-based A2 experiences until affected pair predicts A truth (checked at A2 start, never charged phase_a); fresh same-kind scratch lane fed only A2 observations as from-scratch reference
+detection_lag: 0-based B experiences elapsed; checked at B start and after each B experience; never charged phase_b; ceiling 0
+note: lab/skill_evidence.py named in earlier spec is absent in this tree; evidence control is W2 MajorityAgent, window control is W2 WindowAgent
+image: python:3.13.18-slim (Python 3.13.18)
+command: docker run --rm --network none -e PYTHONDONTWRITEBYTECODE=1 -v "$PWD:/w" -w /w python:3.13.18-slim python -m lab.skill_belief --suite currency2 --split val --worlds 30 --seeds 0 --scenarios steady_hard,rare,rare_noisy,return --pairs 32 --phase-a 128 --phase-b 128 --changed 2 --agents overwrite,context,evidence,window,belief_both,belief_conf,belief_age,belief_none,ceiling --commit local --dirty yes --image python:3.13.18-slim --out lab/runs/belief-currency2-val.json
+results (medians of 30 val worlds, seed 0; not citable, differences < 0.2 inconclusive):
+steady_hard: belief_both pred/retention .875 unseen .625; belief_conf .859/.656; belief_age .781/.578; overwrite .781/.641; context .672/.547; evidence .844/.609; window .844/.625; belief_none .781/.641; ceiling 1.000/1.000; false_decays null (B-only counter; no B phase)
+rare: adoption overwrite/none 1.000, context .367, age .667, evidence/window/both/conf 0.000; false decays 0-1.5 for belief/evidence/window vs 9 overwrite; ceiling 1.000
+rare_noisy: adoption age .633, overwrite/none .750, both .225, conf/evidence/window .200-.225, context .333; false decays both 2.5, overwrite 15; ceiling 1.000
+return: return_lag vs scratch_lag: context 2.8/15.9 (only faster), belief_both 71.0/17.65, conf 70.9/19.15, age 61.5/17.65, overwrite/none 26.2/16.25, evidence 53.4/16.25, window 73.9/16.25, ceiling 0/0
+unseen probes: learners .469-.734 vs ceiling 1.000, no learner gap >= 0.2; belief_none equals overwrite on scored fields (decays differ)
+output: lab/runs/belief-currency2-val.json (git-ignored, not archived; per world-seed-agent rows in the JSON report)

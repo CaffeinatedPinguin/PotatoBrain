@@ -75,6 +75,9 @@
 | [results/skill/i0-val-manifest.txt](results/skill/i0-val-manifest.txt) | I0 `val` run: commit, image, command, seeds (no archive) |
 | [experiments/screening-i0r.md](experiments/screening-i0r.md) | I0-R screening: what exactly is lost in I0, confounds, cross, paired copies (not citable) |
 | [results/skill/i0r-val-manifest.txt](results/skill/i0r-val-manifest.txt) | I0-R `val` run: commit, image, command, seeds (no archive) |
+| [experiments/screening-belief-currency.md](experiments/screening-belief-currency.md) | Belief-currency screening: confidence update and selective decay of stale beliefs vs overwrite/context/evidence/window; p20b ablation, unseen items, rare/noisy change and A -> B -> A return (not citable) |
+| [results/skill/belief-currency-val-manifest.txt](results/skill/belief-currency-val-manifest.txt) | Belief-currency `val` run: commit, image, command, seed (no archive) |
+| [results/skill/belief-currency2-val-manifest.txt](results/skill/belief-currency2-val-manifest.txt) | Belief-currency 2 (p20b) `val` run: ablations, rare/noisy change, unseen probes, return: commit, image, command, seed (no archive) |
 | [experiments/screening-p5-uncertainty.md](experiments/screening-p5-uncertainty.md) | P5 screening: a hidden rule variant, prior vs probe under two error costs (not citable) |
 | [results/skill/p5-uncertainty-val-manifest.txt](results/skill/p5-uncertainty-val-manifest.txt) | P5 uncertainty `val` runs: commit, image, commands, seeds (no archive) |
 | [experiments/screening-p4-failure.md](experiments/screening-p4-failure.md) | P4 screening: a memory of failed plans against observe-and-replan (not citable) |
@@ -85,14 +88,24 @@
 | [results/skill/u1-fragments-val-manifest.txt](results/skill/u1-fragments-val-manifest.txt) | P3/U1 fragments `val` run: commit, image, command, seeds (no archive) |
 | [experiments/screening-n1-optimum.md](experiments/screening-n1-optimum.md) | N1 optimum: exact need-choice ceiling, order/model decomposition (not citable) |
 | [results/skill/n1-optimum-val-manifest.txt](results/skill/n1-optimum-val-manifest.txt) | N1 optimum `val` run: commit, image, command, seeds (no archive) |
-| [experiments/screening-successor-features.md](experiments/screening-successor-features.md) | Successor-feature pilot on N1 needs: transfer weights, changed dynamics, controls and cost (not citable) |
+| [experiments/screening-successor-features.md](experiments/screening-successor-features.md) | Successor-feature pilot and SF2 screening on N1 needs: transfer weights, changed dynamics/structure, controls and cost (not citable) |
 | [results/skill/sf-val-manifest.txt](results/skill/sf-val-manifest.txt) | Successor-feature pilot `val` run 2026-12-15: image, command, rollout seeds, weights, Q baseline (no archive) |
+| [results/skill/sf2-val-manifest.txt](results/skill/sf2-val-manifest.txt) | Successor-feature SF2 `val` run 2026-12-15: real changed structure, changed weights, commands, seeds, Q baseline (no archive) |
+| [experiments/screening-sf-extend.md](experiments/screening-sf-extend.md) | Successor-feature extensibility screening: append-only feature columns/weights, retention, reset/separate/Q controls, costs and save/resume (not citable) |
+| [results/skill/sf-extend-val-manifest.txt](results/skill/sf-extend-val-manifest.txt) | Successor-feature extensibility `val` run 2026-12-15: image, command, rollout seeds, features/weights, controls, per-arm RSS (no archive) |
+| [experiments/screening-sf-transfer.md](experiments/screening-sf-transfer.md) | SF transfer to new goals on N1: train/held-out convex-hull split, GPI library vs one policy, controls, costs and validity (not citable) |
+| [results/skill/sf-transfer-val-manifest.txt](results/skill/sf-transfer-val-manifest.txt) | SF transfer `val` run 2026-12-15: image, command, goals, strategies, cost fields, RSS note (no archive) |
+| [experiments/screening-sf-integration.md](experiments/screening-sf-integration.md) | SF integration ablations on N1 needs: model truth vs SF, memory, belief confidence/age, shared planning budget (not citable) |
+| [results/skill/sf-integration-val-manifest.txt](results/skill/sf-integration-val-manifest.txt) | SF integration ablations `val` run 2026-12-15: arms, commands, extraction script, JSON hash, seeds, settings (no archive) |
+| [experiments/screening-sf-dynamic.md](experiments/screening-sf-dynamic.md) | SF dynamic priorities: hidden mid-episode need-priority change, revaluation without retraining, controls and cost (not citable) |
+| [results/skill/sf-dynamic-val-manifest.txt](results/skill/sf-dynamic-val-manifest.txt) | SF dynamic priorities `val` run 2026-12-15: image, command, rollout seeds, change window, arms (no archive) |
 | [results/lab-007-grid-controls.md](results/lab-007-grid-controls.md) | grid environments, controls, EXP-004 and EXP-005 |
 | [experiments/e4-environment.md](experiments/e4-environment.md) | E4 environment and `val` controls (not citable) |
 | [experiments/screening-lab008.md](experiments/screening-lab008.md) | LAB-008 protocol screening on val: E4 adaptation, new skill, W3 retention (not citable) |
 | [results/lab-008/protocols-val-manifest.txt](results/lab-008/protocols-val-manifest.txt) | LAB-008 protocol val run: commands, seeds, results (no archive) |
-| [experiments/screening-consolidation.md](experiments/screening-consolidation.md) | p23 selective consolidation pilot on val: equal-budget replay strategies, controls and results (not citable) |
+| [experiments/screening-consolidation.md](experiments/screening-consolidation.md) | p23 selective consolidation pilot and p23b repeat on val: capacities, shared pool, needed facts, replay order, controls and results (not citable) |
 | [results/skill/consolidation-val-manifest.txt](results/skill/consolidation-val-manifest.txt) | p23 selective consolidation val run: command, fixed settings, results summary (no archive) |
+| [results/skill/consolidation2-val-manifest.txt](results/skill/consolidation2-val-manifest.txt) | p23b consolidation repeat val run: capacities 160/256, shared pool, needed facts, order axis, command and results (no archive) |
 | [results/lab-005-rl-pilot.md](results/lab-005-rl-pilot.md) | RL training cost pilot |
 | [results/lab-005-rl-exp002.md](results/lab-005-rl-exp002.md) | EXP-002: RL from random weights on E1 |
 | [results/lab-005-e2b-pilot.md](results/lab-005-e2b-pilot.md) | E2b pilot: many decisions against one delayed decision |
@@ -104,7 +117,14 @@
 | [results/e5a-val-manifest.txt](results/e5a-val-manifest.txt) | E5a `val` run: commit, image, command, seeds, variants (no archive) |
 | [experiments/screening-e5a2.md](experiments/screening-e5a2.md) | E5a2 screening: free acquisition across episodes, learning rule, causal control and transfer (not citable) |
 | [results/e5a2-val-manifest.txt](results/e5a2-val-manifest.txt) | E5a2 `val` run: commit, image, command, seeds, variants, lives check (no archive) |
+| [experiments/screening-e5a3.md](experiments/screening-e5a3.md) | E5a3 screening: uncertainty-driven information actions and persistent life memory with existing controls; `val` results and after-review (not citable) |
+| [results/e5a3-val-manifest.txt](results/e5a3-val-manifest.txt) | E5a3 `val` run: commit, image, commands, seeds, variants, results status (no archive) |
+| [experiments/screening-e5a4.md](experiments/screening-e5a4.md) | E5a4 screening: value-of-information choice, differing utility/cost, learned vs controls and new properties; `val` results and before/after review (not citable) |
+| [results/e5a4-val-manifest.txt](results/e5a4-val-manifest.txt) | E5a4 `val` run: commit, image, commands, seeds, variants, measures (no archive) |
 | [research/observatory-methods.md](research/observatory-methods.md) | OBS-004: behavior discovery methods, synthetic/real trace protocol and OBS-005 decision |
 | [research/ai-scientist-methods.md](research/ai-scientist-methods.md) | AI-scientist methods review, analyst baseline, offline benchmark and read-only OBS-007 protocol (#85) |
+| [experiments/screening-stream-x.md](experiments/screening-stream-x.md) | Stream-X screening: per-transition online RL vs batch RL on held-out E2 delay 15 (not citable) |
+| [results/stream-x-val-manifest.txt](results/stream-x-val-manifest.txt) | Stream-X `val` run: commit, image, command, seeds, results summary (no archive) |
+| [results/stream-x2-val-manifest.txt](results/stream-x2-val-manifest.txt) | p18b Stream-X follow-up `val` run: reference conformance, lambda/delay and 2x2 arms, command, results summary (no archive) |
 | [experiments/screening-obs005.md](experiments/screening-obs005.md) | OBS-005 screening: simple non-AI behavior-change analyst and alerts (not citable) |
 | [results/obs005-manifest.txt](results/obs005-manifest.txt) | OBS-005 pilot `val`/synthetic run: results, commit, image, command, seeds (no archive) |
