@@ -308,3 +308,109 @@ citations and the reviewer questions above.
 for the owner's external review; **defer** judging external-reviewer usefulness until that
 review happens; **reject** local LLM/API integration, autonomous experiment execution, mixing
 ensembles of runs in one baseline/window stream, and treating analyst confidence as probability.
+
+## After merge with #140 (m140, 2026-12-15)
+
+New section; all p89b/p128b numbers above are unchanged. Re-ran the p128b manifest command
+`python -m lab.obs_package --split val --worlds 10 --seeds 0,1,2 --out lab/runs/obs-package
+--summary lab/runs/obs-package-val.json` (Docker `python:3.13.18-slim`, `--network none`,
+`PYTHONDONTWRITEBYTECODE=1`; `val` only, `test` refused before output) on the merged tree
+(#140 detector comparison + #139 per-run analysis + main #114). Numbers below come from the
+run summary JSON, not memory. Timings are under parallel suite load (not citable); peak RSS is
+the shared process high-water mark.
+
+**Discrepancy with p128b:** the merge onto main also brought #114's shared planning budget,
+which changes the generated I0 `val` behavior. The trace is now 106145 records, 4491 ticks,
+26612700 bytes, sha256 `668a0ae7...f90270` (p128b: 106325 records, 4431 ticks, 26658826 bytes,
+sha256 `189b9b65...8d1235`). Export experiences/delivered are 3888 (was 3909), updates 2871
+(was 2892), predictions 100612 (was 100827). Per-run analysis still isolates
+`(run, world, resident)`; the aggregate is 30 runs, 106115 resident records, 51 alerts
+(environment 30, action_distribution 21; was 46/30/16) and 251 unavailable entries (was 269).
+Package totals: 6 files, 173961 bytes (was 173899); `max_alerts=max_report_alerts=8`;
+`evidence.json` 68911, `metrics.json` 94797, `report.md` 5725, `index.md` 1887,
+`manifest.json` 1248, `questions.md` 1393; 2 deterministic builds; export
+experiences/replays/updates 0/0/0; export CPU 34105093.73 us (not citable); peak RSS
+381172 KiB (shared high-water, not citable).
+
+Per-seed rows (experiences/delivered/updates/replays/predictions/CPU separate; trace CPU us
+from this run, not citable):
+
+| seed | runs | records | ticks | experiences | delivered | replays | updates | predictions | trace CPU us |
+|---|---|---|---|---|---|---|---|---|---|
+| 0 | 10 | 33577 | 1476 | 1284 | 1284 | 0 | 944 | 31767 | 1223868.72 |
+| 1 | 10 | 37638 | 1522 | 1305 | 1305 | 0 | 967 | 35759 | 1372664.47 |
+| 2 | 10 | 34930 | 1493 | 1299 | 1299 | 0 | 960 | 33086 | 1289011.94 |
+| total | 30 | 106145 | 4491 | 3888 | 3888 | 0 | 2871 | 100612 | 3885545.13 |
+
+Per-run analysis rows (records = resident records; alerts/unavailable from each run alone):
+
+| run | world | resident | records | alerts | unavailable |
+|---|---|---|---|---|---|
+| i0-context-val-w00-s0 | val:0 | i0_context-s0 | 2820 | 2 | 1 |
+| i0-context-val-w00-s1 | val:0 | i0_context-s1 | 4492 | 2 | 1 |
+| i0-context-val-w00-s2 | val:0 | i0_context-s2 | 2760 | 1 | 1 |
+| i0-context-val-w01-s0 | val:1 | i0_context-s0 | 6304 | 2 | 1 |
+| i0-context-val-w01-s1 | val:1 | i0_context-s1 | 5339 | 2 | 1 |
+| i0-context-val-w01-s2 | val:1 | i0_context-s2 | 5630 | 2 | 1 |
+| i0-context-val-w02-s0 | val:2 | i0_context-s0 | 3983 | 2 | 1 |
+| i0-context-val-w02-s1 | val:2 | i0_context-s1 | 4462 | 2 | 1 |
+| i0-context-val-w02-s2 | val:2 | i0_context-s2 | 4230 | 2 | 1 |
+| i0-context-val-w03-s0 | val:3 | i0_context-s0 | 1360 | 1 | 1 |
+| i0-context-val-w03-s1 | val:3 | i0_context-s1 | 3311 | 2 | 1 |
+| i0-context-val-w03-s2 | val:3 | i0_context-s2 | 4766 | 2 | 1 |
+| i0-context-val-w04-s0 | val:4 | i0_context-s0 | 2504 | 1 | 0 |
+| i0-context-val-w04-s1 | val:4 | i0_context-s1 | 2504 | 1 | 0 |
+| i0-context-val-w04-s2 | val:4 | i0_context-s2 | 2504 | 1 | 0 |
+| i0-context-val-w05-s0 | val:5 | i0_context-s0 | 4680 | 2 | 83 |
+| i0-context-val-w05-s1 | val:5 | i0_context-s1 | 3204 | 1 | 50 |
+| i0-context-val-w05-s2 | val:5 | i0_context-s2 | 3714 | 2 | 92 |
+| i0-context-val-w06-s0 | val:6 | i0_context-s0 | 2822 | 2 | 2 |
+| i0-context-val-w06-s1 | val:6 | i0_context-s1 | 4006 | 2 | 1 |
+| i0-context-val-w06-s2 | val:6 | i0_context-s2 | 2335 | 2 | 1 |
+| i0-context-val-w07-s0 | val:7 | i0_context-s0 | 3592 | 2 | 0 |
+| i0-context-val-w07-s1 | val:7 | i0_context-s1 | 3873 | 2 | 0 |
+| i0-context-val-w07-s2 | val:7 | i0_context-s2 | 2925 | 2 | 0 |
+| i0-context-val-w08-s0 | val:8 | i0_context-s0 | 3863 | 2 | 1 |
+| i0-context-val-w08-s1 | val:8 | i0_context-s1 | 4798 | 2 | 1 |
+| i0-context-val-w08-s2 | val:8 | i0_context-s2 | 4417 | 2 | 2 |
+| i0-context-val-w09-s0 | val:9 | i0_context-s0 | 1639 | 1 | 2 |
+| i0-context-val-w09-s1 | val:9 | i0_context-s1 | 1639 | 1 | 2 |
+| i0-context-val-w09-s2 | val:9 | i0_context-s2 | 1639 | 1 | 2 |
+
+### Research validity (before rerun)
+
+- 0 Information value: does merging #140's detector work with #139's per-run analysis preserve
+  p128b's package contract and numbers? Cost: one existing 10x3 `val` package (~seconds);
+  worth it to separate a real regression from main's #114 behavior change.
+- 1 Claim/limits: supports per-run grouping, deterministic bounded package, `test` refusal and
+  honest discrepancy reporting; does not show capability, causality, calibration or external
+  reviewer usefulness.
+- 2 Shortcuts/leakage: detectors read resident events only; evaluator records marked and
+  separate; run identity scopes alerts/fragments/gaps; no oracle in resident; `test` refused.
+- 3 Controls: same non-AI `effect` baseline; deterministic two-build equality; per-run A/B/A
+  separation test (run alone vs with another run in both orders); no classifier ceiling claimed.
+- 4 Difficulty: structural/metric rerun, not a capability ranking; no ceiling/floor claim; old
+  `< 0.2` rule applies to behavioral comparisons only, not structural byte/count differences.
+- 5 Fair comparison: same trace generator settings, analyst window 10/baseline 1/threshold
+  0.2/persist 2, package limits and repeat rule; experiences/replays/updates and export cost
+  reported separately.
+- 6 Generalization: `val` I0 `i0_context` worlds 0-9 seeds 0-2 only; no `test`, no new family.
+- 7 Outcomes/uncertainty: per-seed and per-run rows above; deterministic repeat; unavailable and
+  truncation counts explicit; timings marked not citable.
+- 8 Lifelong/cost: 30 independent real I0 streams (not one uninterrupted life); export adds
+  0 experiences/replays/updates; CPU and shared peak RSS reported apart.
+- 9 Next test: unchanged p128b owner/ChatGPT review of a generated package; only then decide
+  whether reviewer feedback changes retention policy.
+
+### Research validity (after merge)
+
+What the rerun shows: the #140 detector changes + #139 per-run analysis merge preserves the
+per-run isolation and deterministic bounded package contract on the merged tree (51 alerts/
+251 unavailable entries summed only from 30 finished per-run results; 30 resident records vs
+0 evaluator leaked; 0 export experiences/replays/updates; two identical builds under 192 KiB;
+`test` refused). The differences from p128b are explained by main's #114 behavior change in the
+generated trace, not by mixing runs: run presence/order regression tests still pass. What it
+does not show: any causal/calibrated alert claim, general intelligence, external-reviewer
+value, or generalization beyond `val`/I0; no architecture comparison or ceiling claim exists
+here, and differences in counts/bytes are structural, not behavioral scores. The next smallest
+test stays the owner/ChatGPT review with `event_id` citations.

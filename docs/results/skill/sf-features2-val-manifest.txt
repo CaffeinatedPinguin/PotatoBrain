@@ -1,0 +1,33 @@
+# Learned-feature SF pilot 2 val manifest (p125b; not citable; no experiment registered)
+date: 2026-12-15
+split: val
+commit: local (not published)
+dirty: yes
+image: python:3.13.18-slim
+python: 3.13.18
+worlds: 5 (val worlds 0-4)
+model_seeds: 0,1,2 (vary feature exploration stream, random projection, MLP init and Q training)
+rollout_seeds: 0,1,2 (rollout seeds only; deterministic arms repeat)
+practice: 96 (shared frozen FeatureModelAgent(0) per world)
+ticks: 120
+max_level: 3 (same pre-registered harder level as sf-features pilot)
+gamma: 0.95
+feature_dim: 3
+feature_budgets: 32,128,512 reward-free observed transitions (same budgets as #125)
+readout_states: 64 own reward observations per world/model-seed/goal-weight row (limited readout; never the full 4096 states)
+raw_observation: 8 item bits + one-hot joint (need0 level, need1 level); no hand-made alive indicator given to learned features
+stream_generator: environment-simulator code (observe_stream) applies the known N1 refill rule and task.bits to produce observed (state,next_state) pairs; task-mechanics knowledge reported as a limit; feature learners consume only those pairs
+features_provided: both_alive,need0_alive,need1_alive (existing N1 features; marked ceiling, weights known; provided_knowledge=features+weights)
+features_no_features: zero 3-dim vector, no readout (provided_knowledge=none)
+features_random: seeded Gaussian projection of raw observation to 3 dimensions
+features_linear: centered linear one-step predictive autoencoder from #125 (closed-form whitened PCA of centered covariance/cross-covariance)
+features_nonlinear: pure-Python small one-step predictive autoencoder, raw observation -> tanh hidden layer (6) -> 3-dim linear bottleneck -> linear decoder of centered next raw observation; full-batch SGD 50 epochs, lr=0.2, gradients element-clipped [-1,1], seeded init; 291 params at max_level=3 (encoder+decoder+mean, same mean-included accounting as linear/SR)
+features_sr: multi-step successor-style target sum_{k=1..min(8,available)} gamma^(k-1) raw_observation(state_{t+k}) along the observed reward-free trajectory (gamma=0.95, sr_horizon=8), then same centered closed-form predictive PCA encoder predicts that target from current raw observation
+goal_readout: for non-provided feature arms each goal weight observes r(s)=provided_features(s).w only on 64 states from its own seeded uniform-operation observation stream for that world/model seed/weight, and fits linear readout slopes with intercept by least squares on those 64 observations; full-state R^2 is an evaluation metric only; reward_readout_experiences=readout_states=supervision_states=64 per limited row, provided_knowledge=limited_reward_readout_64, readout_cpu_us includes observation stream + fit; no full-state reward readout
+weights: alive=1,0,0; need0=0,1,0; need1=0,0,1 (sanity/aligned); mix=0.5,1,2; even=0,1,1 (held-out transfer)
+arms: provided,no_features,random_features,linear_features,nonlinear_features,sr_features,table_value,needs_plan,needs_fixed,oracle
+controls: needs_plan/needs_fixed = current skill_needs plan/fixed strategies; table_value = tabular Q-learning from scratch per weight (lab.skill_sf.q_learning, TD_EPISODES=30, alpha=0.2, epsilon=0.1, gamma=0.95, own 30*ticks transitions per weight); oracle = marked privileged true-rule exact constrained DP (evaluation only, evaluation-only ceiling)
+cost_fields: practice_experiences, feature_experiences, reward_readout_experiences, experiences, total_interactions, replays, updates, shared_updates, memory_cells, feature_params_cells, supervision_states, readout_states, feature_learn_cpu_us, feature_prepare_cpu_us, readout_cpu_us, solve_cpu_us, shared_cpu_us, act_cpu_us, provided_knowledge, supervision; peak RSS per arm measured in a separate fork child process (arm_peak_rss_kib, includes shared precomputed setup baseline)
+results: recorded in docs/experiments/screening-sf-features.md (new pilot-2 section; rendered from JSON by a small script in the read-only gate container; raw JSON not archived/committed); none of linear/nonlinear/SR 3-dim reward-free features explains held-out reward under limited 64-state readout (reward R^2 near zero/negative, best ~0.165; feature R^2 <=0.225); mix scores provided 0.573 vs linear 0.380, nonlinear 0.435, sr 0.353, random 0.407, no_features 0.297; differences <0.2 are inconclusive; nonlinear seed spread large; 64-state readout is cheaper than #125 full-state readout; timings not citable
+command: docker run --rm --network none -v "$PWD:/w" -w /w python:3.13.18-slim python -m lab.skill_sf_features --experiment representations --split val --worlds 5 --model-seeds 0,1,2 --rollout-seeds 0,1,2 --practice 96 --ticks 120 --max-level 3 --feature-budgets 32,128,512 --readout-states 64 --arms provided,no_features,random_features,linear_features,nonlinear_features,sr_features,table_value,needs_plan,needs_fixed,oracle --out lab/runs/sf-features2/val.json
+output: lab/runs/sf-features2/val.json (git-ignored, not archived)

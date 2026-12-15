@@ -106,6 +106,7 @@
 | [results/skill/sf-dynamic-val-manifest.txt](results/skill/sf-dynamic-val-manifest.txt) | SF dynamic priorities `val` run 2026-12-15: image, command, rollout seeds, change window, arms (no archive) |
 | [experiments/screening-sf-features.md](experiments/screening-sf-features.md) | Learned-feature SF pilot on N1 needs: literature review, predictive feature learner, provided/random/learned/table/current/oracle controls, costs and negative `val` result (not citable) |
 | [results/skill/sf-features-val-manifest.txt](results/skill/sf-features-val-manifest.txt) | Learned-feature SF pilot `val` run 2026-12-15: image, command, feature budgets, arms, readout and results summary (no archive) |
+| [results/skill/sf-features2-val-manifest.txt](results/skill/sf-features2-val-manifest.txt) | Learned-feature SF pilot 2 `val` run 2026-12-15 (`--experiment representations`): nonlinear and SR features with limited 64-state reward readout, same budgets, controls and results summary (no archive) |
 | [results/lab-007-grid-controls.md](results/lab-007-grid-controls.md) | grid environments, controls, EXP-004 and EXP-005 |
 | [experiments/e4-environment.md](experiments/e4-environment.md) | E4 environment and `val` controls (not citable) |
 | [experiments/screening-lab008.md](experiments/screening-lab008.md) | LAB-008 protocol screening on val: E4 adaptation, new skill, W3 retention (not citable) |
@@ -147,10 +148,16 @@
 | [results/stream-x-val-manifest.txt](results/stream-x-val-manifest.txt) | Stream-X `val` run: commit, image, command, seeds, results summary (no archive) |
 | [results/stream-x2-val-manifest.txt](results/stream-x2-val-manifest.txt) | p18b Stream-X follow-up `val` run: reference conformance, lambda/delay and 2x2 arms, command, results summary (no archive) |
 | [experiments/screening-obs005.md](experiments/screening-obs005.md) | OBS-005 screening: simple non-AI behavior-change analyst and alerts (not citable) |
-| [experiments/screening-obs005.md](experiments/screening-obs005.md) | OBS-005 screening: simple non-AI behavior-change analyst and alerts; long real traces, pairing and score calibration (not citable) |
+| [experiments/screening-obs005.md](experiments/screening-obs005.md) | OBS-005 screening: simple non-AI behavior-change analyst and alerts; long real traces, pairing and score calibration; CUSUM/G-test, aggregation and change-free detector comparison (not citable) |
 | [results/obs005-manifest.txt](results/obs005-manifest.txt) | OBS-005 pilot `val`/synthetic run: results, commit, image, command, seeds (no archive) |
 | [results/obs005-long-manifest.txt](results/obs005-long-manifest.txt) | OBS-005 long real `val` traces, pairing and score calibration run: results, command, seeds (no archive) |
+| [results/obs005-detectors-manifest.txt](results/obs005-detectors-manifest.txt) | OBS-005 detector comparison (p126b): CUSUM, G-test, aggregation, natural variability, change-free train/val thresholds and changed val rows (no archive) |
+| [results/obs-merge-manifest.txt](results/obs-merge-manifest.txt) | OBS #139 + #140 merge rerun (m140): package and detector `val` commands, per-seed rows, discrepancies vs old manifests (no archive) |
 | [experiments/obs-export.md](experiments/obs-export.md) | OBS export package (#89): deterministic trace/alerts/results export for human or external AI (not citable) |
 | [results/obs-export-manifest.txt](results/obs-export-manifest.txt) | OBS export pilot `val`/synthetic run: command, limits, per-seed results (no archive) |
+| [experiments/obs-package.md](experiments/obs-package.md) | OBS long real-trace package (p89b): real I0 `val` trace, owner ChatGPT instructions, limits/index, validity before/after and results (not citable) |
+| [results/obs-package-manifest.txt](results/obs-package-manifest.txt) | OBS package `val` run: command, trace/package hashes, limits, per-seed rows and short sample (no archive) |
+| [experiments/screening-long-life.md](experiments/screening-long-life.md) | LL1 screening: 10k-tick long life of one I0 resident, further learning/retention/interference/memory/CPU, idle control and save/resume continuity (not citable) |
+| [results/skill/long-life-val-manifest.txt](results/skill/long-life-val-manifest.txt) | LL1 long-life `val` run: command, settings, results summary, seeds and continuity (no archive) |
 | [experiments/obs-package.md](experiments/obs-package.md) | OBS long real-trace package (p89b, p128b): real I0 `val` trace, independent per-run analysis with table/summary, owner ChatGPT instructions, limits/index, validity before/after and results (not citable) |
 | [results/obs-package-manifest.txt](results/obs-package-manifest.txt) | OBS package `val` runs (p89b, p128b): command, trace/package hashes, limits, per-seed rows and short samples (no archive) |

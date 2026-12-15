@@ -6,7 +6,7 @@ The main detector compares window effect sizes to a baseline; ``count_window_con
 simple count/window control over the same extracted evidence.  Stdlib only, no LLM.
 """
 from __future__ import annotations
-import argparse, io, json, random, time
+import argparse, io, json, math, random, time
 from collections import Counter, defaultdict, deque
 from pathlib import Path
 from . import trace
@@ -15,6 +15,17 @@ SIGNALS = ("environment", "action_distribution", "prediction_quality", "skill_su
 CATEGORICAL = ("environment", "action_distribution")
 DEFAULT_WINDOW, DEFAULT_BASELINE = 10, 1
 DEFAULT_THRESHOLD, DEFAULT_PERSIST = 0.2, 2
+DEFAULT_GTEST_THRESHOLD = 16.0
+DEFAULT_CUSUM_THRESHOLD = 4.0
+AGGREGATION_GAP = 20
+CUSUM_ALLOWANCE = 0.5
+CUSUM_GRID = (1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 8.0, 10.0, 12.0, 16.0, 20.0, 30.0)
+GTEST_GRID = (1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 8.0, 10.0, 12.0, 16.0, 20.0, 24.0, 26.0)
+WINDOW_GRID = (0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8, 0.9, 1.0)
+DETECTOR_METHODS = ("effect", "count", "gtest", "cusum")
+DETECTOR_GRIDS = {"effect": WINDOW_GRID, "count": WINDOW_GRID,
+                  "gtest": GTEST_GRID, "cusum": CUSUM_GRID}
+DETECTOR_TARGET_RATE = 2.0
 FIXTURES = Path(__file__).resolve().parent / "tests" / "fixtures" / "trace"
 
 ALTERNATIVES = {
@@ -288,6 +299,22 @@ def _count_stat(signal, base, window):
     return abs(sum(window) / len(window) - sum(base) / len(base))
 
 
+def _gtest_stat(base, window):
+    """Two-sample G-test (log-likelihood ratio) comparing baseline and window values."""
+    base_counts, window_counts = Counter(base), Counter(window)
+    nb, nw = len(base), len(window)
+    total = nb + nw
+    stat = 0.0
+    for key in set(base_counts) | set(window_counts):
+        b, w = base_counts.get(key, 0), window_counts.get(key, 0)
+        together = b + w
+        if w:
+            stat += w * math.log(w * total / (together * nw))
+        if b:
+            stat += b * math.log(b * total / (together * nb))
+    return 2.0 * stat
+
+
 def _unavailable(signal, reason, seq_range=None, tick_range=None, seqs=()):
     return {"status": "unavailable", "signal": signal, "reason": reason,
             "seq_range": list(seq_range) if seq_range else None,
@@ -351,10 +378,13 @@ def _alert(signal, method, items, base_items, effect, statistic, threshold):
 
 
 def _detect(records, *, method, window, baseline_windows, threshold, persist,
-            collect=None, all_alerts=False, gaps=None):
+            collect=None, all_alerts=False, gaps=None, extracted=None):
     if window < 1 or baseline_windows < 1 or persist < 1:
         raise ValueError("window, baseline_windows and persist must be positive")
-    extracted = extract_evidence(records, gaps=gaps)
+    if method not in ("effect", "count", "gtest"):
+        raise ValueError(f"unknown window method {method!r}")
+    if extracted is None:
+        extracted = extract_evidence(records, gaps=gaps)
     gap_missing = [(lo, hi, f"sequence gap {lo}-{hi}") for lo, hi in extracted["gaps"]]
     by_signal = defaultdict(list)
     for item in extracted["missing"]:
@@ -411,8 +441,12 @@ def _detect(records, *, method, window, baseline_windows, threshold, persist,
                 analyzed += 1
                 values = [item["value"] for item in win]
                 effect = _effect(signal, base_values, values)
-                statistic = effect if method == "effect" else _count_stat(
-                    signal, base_values, values)
+                if method == "effect":
+                    statistic = effect
+                elif method == "count":
+                    statistic = _count_stat(signal, base_values, values)
+                else:
+                    statistic = _gtest_stat(base_values, values)
                 if collect is not None:
                     collect.append({"signal": signal, "seq_range": [lo, hi],
                                     "tick_range": list(_ticks(win)),
@@ -439,12 +473,18 @@ def _detect(records, *, method, window, baseline_windows, threshold, persist,
             "signals": summary}
 
 
-def _detect_runs(records, *, method, window, baseline_windows, threshold, persist):
+def _detect_runs(records, *, method, window, baseline_windows, threshold, persist,
+                 allowance=CUSUM_ALLOWANCE, all_alerts=False):
     groups = split_runs(records)
     if not groups:
-        report = _detect(records, method=method, window=window,
-                         baseline_windows=baseline_windows, threshold=threshold,
-                         persist=persist)
+        if method == "cusum":
+            report = _cusum_extracted(extract_evidence(records), threshold=threshold,
+                                      window=window, baseline_windows=baseline_windows,
+                                      allowance=allowance, all_alerts=all_alerts)
+        else:
+            report = _detect(records, method=method, window=window,
+                             baseline_windows=baseline_windows, threshold=threshold,
+                             persist=persist, all_alerts=all_alerts)
         report["runs"], report["summary"] = [], {
             "runs": 0, "records": 0, "alerts": 0, "unavailable": 0,
             "alerts_by_signal": {}}
@@ -454,9 +494,16 @@ def _detect_runs(records, *, method, window, baseline_windows, threshold, persis
               for signal in SIGNALS}
     gap_map = _analysis_gaps(records, groups)
     for (run, world, resident), items in groups.items():
-        report = _detect(items, method=method, window=window,
-                         baseline_windows=baseline_windows, threshold=threshold,
-                         persist=persist, gaps=gap_map.get((run, world, resident)))
+        if method == "cusum":
+            extracted = extract_evidence(items, gaps=gap_map.get((run, world, resident)))
+            report = _cusum_extracted(extracted, threshold=threshold, window=window,
+                                      baseline_windows=baseline_windows,
+                                      allowance=allowance, all_alerts=all_alerts)
+        else:
+            report = _detect(items, method=method, window=window,
+                             baseline_windows=baseline_windows, threshold=threshold,
+                             persist=persist, gaps=gap_map.get((run, world, resident)),
+                             all_alerts=all_alerts)
         run_alerts = [dict(alert, run=run, world=world, resident=resident)
                       for alert in report["alerts"]]
         run_unavailable = [dict(entry, run=run, world=world, resident=resident)
@@ -503,6 +550,209 @@ def count_window_control(records, *, window=DEFAULT_WINDOW,
     return _detect_runs(records, method="count", window=window,
                         baseline_windows=baseline_windows, threshold=threshold,
                         persist=persist)
+
+
+def gtest_control(records, *, window=DEFAULT_WINDOW,
+                  baseline_windows=DEFAULT_BASELINE,
+                  threshold=DEFAULT_GTEST_THRESHOLD,
+                  persist=DEFAULT_PERSIST):
+    """Two-sample G-test/log-likelihood window detector per run on the same evidence."""
+    return _detect_runs(records, method="gtest", window=window,
+                        baseline_windows=baseline_windows, threshold=threshold,
+                        persist=persist)
+
+
+def _cusum_extracted(extracted, *, threshold, window, baseline_windows,
+                     allowance=CUSUM_ALLOWANCE, all_alerts=True):
+    if window < 1 or baseline_windows < 1 or threshold <= 0 or allowance < 0:
+        raise ValueError("invalid CUSUM parameters")
+    gap_missing = [(lo, hi, f"sequence gap {lo}-{hi}") for lo, hi in extracted["gaps"]]
+    by_signal = defaultdict(list)
+    for item in extracted["missing"]:
+        by_signal[item.get("signal", "missing_data")].append(
+            (item["seq"], item["seq"], item["reason"]))
+    alerts, unavailable, summary = [], [], {}
+    unavailable += [_unavailable("missing_data", f"sequence gap {lo}-{hi}", (lo, hi))
+                    for lo, hi in extracted["gaps"]]
+    unavailable += [_unavailable(item.get("signal", "missing_data"), item["reason"],
+                                 (item["seq"], item["seq"]),
+                                 (item["tick"], item["tick"]), [item["seq"]])
+                    for item in extracted["missing"]]
+    for signal in SIGNALS:
+        missing = gap_missing + by_signal["missing_data"] + by_signal[signal]
+        samples = extracted["signals"][signal]
+        window_runs = _sample_window_runs(samples, window,
+                                          extracted.get("wait_ticks", ()))
+        windows = [win for run in window_runs for win in run]
+        if not samples or len(windows) < baseline_windows + 1:
+            reason = (f"no {signal} samples" if not samples else
+                      "insufficient windows for baseline and change")
+            unavailable.append(_unavailable(signal, reason))
+            summary[signal] = {"status": "unavailable", "samples": len(samples),
+                               "windows": len(windows), "alerts": 0}
+            continue
+        base_items = [item for win in windows[:baseline_windows] for item in win]
+        b_lo, b_hi = min(i["seq"] for i in base_items), max(i["seq"] for i in base_items)
+        reason = _missing_reason(b_lo, b_hi, missing)
+        if reason:
+            unavailable.append(_unavailable(
+                signal, f"missing baseline data: {reason}", (b_lo, b_hi),
+                _ticks(base_items), [i["seq"] for i in base_items]))
+            summary[signal] = {"status": "unavailable", "samples": len(samples),
+                               "windows": len(windows), "alerts": 0}
+            continue
+        base_values = [item["value"] for item in base_items]
+        if signal in CATEGORICAL:
+            counts, total = Counter(base_values), len(base_values)
+            def scalar(value):
+                count = counts.get(value, 0)
+                return -math.log(count / total) if count else math.log(total + 1)
+        else:
+            def scalar(value):
+                return float(value)
+        base_scalars = [scalar(value) for value in base_values]
+        mean = sum(base_scalars) / len(base_scalars)
+        variance = sum((value - mean) ** 2 for value in base_scalars) / len(base_scalars)
+        scale = max(math.sqrt(variance), 0.1)
+        alarm_count, skip_baseline, stopped = 0, baseline_windows, False
+        for run in window_runs:
+            if skip_baseline >= len(run):
+                skip_baseline -= len(run)
+                continue
+            run_windows, skip_baseline = run[skip_baseline:], 0
+            high, low, segment = 0.0, 0.0, []
+            for win in run_windows:
+                lo, hi = min(i["seq"] for i in win), max(i["seq"] for i in win)
+                reason = _missing_reason(lo, hi, missing)
+                if reason:
+                    unavailable.append(_unavailable(
+                        signal, f"missing data in window: {reason}", (lo, hi),
+                        _ticks(win), [i["seq"] for i in win]))
+                    high, low, segment = 0.0, 0.0, []
+                    continue
+                for item in win:
+                    z = (scalar(item["value"]) - mean) / scale
+                    high = max(0.0, high + z - allowance)
+                    low = max(0.0, low - z - allowance)
+                    segment.append(item)
+                    if high >= threshold or low >= threshold:
+                        statistic = max(high, low)
+                        effect = _effect(signal, base_values,
+                                         [part["value"] for part in segment])
+                        alerts.append(_alert(signal, "cusum", segment, base_items,
+                                             effect, statistic, threshold))
+                        alarm_count += 1
+                        high, low, segment = 0.0, 0.0, []
+                        if not all_alerts:
+                            stopped = True
+                            break
+                    elif high == 0.0 and low == 0.0:
+                        segment = []
+                if stopped:
+                    break
+            if stopped:
+                break
+        summary[signal] = {"status": "ok", "samples": len(samples),
+                           "windows": len(windows), "alerts": alarm_count}
+    return {"method": "cusum", "alerts": alerts, "unavailable": unavailable,
+            "signals": summary}
+
+
+def cusum_detect(records, *, threshold=DEFAULT_CUSUM_THRESHOLD, window=DEFAULT_WINDOW,
+                 baseline_windows=DEFAULT_BASELINE, allowance=CUSUM_ALLOWANCE,
+                 all_alerts=False, extracted=None):
+    """Two-sided tabular CUSUM (Page 1954) per run over standardized per-sample evidence."""
+    if extracted is not None:
+        return _cusum_extracted(extracted, threshold=threshold, window=window,
+                                baseline_windows=baseline_windows,
+                                allowance=allowance, all_alerts=all_alerts)
+    return _detect_runs(records, method="cusum", window=window,
+                        baseline_windows=baseline_windows, threshold=threshold,
+                        persist=DEFAULT_PERSIST, allowance=allowance,
+                        all_alerts=all_alerts)
+
+
+def aggregate_alerts(alerts, gap=AGGREGATION_GAP):
+    """Merge nearby same-signal alerts, never across different runs."""
+    groups = defaultdict(list)
+    for alert in alerts:
+        has_run = any(key in alert for key in ("run", "world", "resident"))
+        identity = ((alert.get("run"), alert.get("world"), alert.get("resident"))
+                    if has_run else None)
+        groups[(identity, alert["signal"])].append(alert)
+    events = []
+    for identity, signal in sorted(
+            groups, key=lambda item: (item[0] is not None, repr(item[0]), item[1])):
+        current = None
+        ordered = sorted(groups[(identity, signal)],
+                         key=lambda alert: (alert["tick_range"][0], alert["tick_range"][1]))
+        for alert in ordered:
+            start, end = alert["tick_range"]
+            if current is not None and start - current["tick_range"][1] <= gap:
+                current["tick_range"][1] = max(current["tick_range"][1], end)
+                current["raw_alerts"] += 1
+                current["max_statistic"] = max(current["max_statistic"],
+                                               alert["statistic"])
+            else:
+                current = {"signal": signal, "method": alert["method"],
+                           "tick_range": [start, end], "raw_alerts": 1,
+                           "first_tick_range": [start, end],
+                           "max_statistic": alert["statistic"],
+                           "threshold": alert["threshold"]}
+                if identity is not None:
+                    current.update(run=identity[0], world=identity[1],
+                                   resident=identity[2])
+                events.append(current)
+    return events
+
+
+def rate_per_1000(events, ticks, z=1.96):
+    """Rate per 1000 ticks with an approximate Wilson interval for independent trials."""
+    if ticks <= 0:
+        return {"events": events, "ticks": ticks, "rate": None, "ci95": None}
+    p = events / ticks
+    denom = 1.0 + z * z / ticks
+    center = (p + z * z / (2.0 * ticks)) / denom
+    half = z * math.sqrt(p * (1.0 - p) / ticks + z * z / (4.0 * ticks * ticks)) / denom
+    return {"events": events, "ticks": ticks,
+            "rate": round(1000.0 * p, 3),
+            "ci95": [round(1000.0 * max(0.0, center - half), 3),
+                     round(1000.0 * (center + half), 3)]}
+
+
+def bootstrap_rate_per_1000(run_events, run_ticks, resamples=2000, seed=0):
+    """Pooled rate per 1000 ticks with a run-level bootstrap percentile interval."""
+    if not run_events or len(run_events) != len(run_ticks):
+        return {"events": 0, "ticks": 0, "runs": 0, "rate": None,
+                "ci95": None, "ci_method": "run bootstrap 95%"}
+    events, ticks = sum(run_events), sum(run_ticks)
+    if ticks <= 0:
+        return {"events": events, "ticks": ticks, "runs": len(run_events),
+                "rate": None, "ci95": None, "ci_method": "run bootstrap 95%"}
+    rng = random.Random(seed)
+    rates = []
+    count = len(run_events)
+    for _ in range(resamples):
+        sampled_events = sampled_ticks = 0
+        for _ in range(count):
+            position = rng.randrange(count)
+            sampled_events += run_events[position]
+            sampled_ticks += run_ticks[position]
+        rates.append(1000.0 * sampled_events / sampled_ticks)
+    rates.sort()
+    low = rates[int(0.025 * (resamples - 1))]
+    high = rates[int(0.975 * (resamples - 1))]
+    return {"events": events, "ticks": ticks, "runs": count,
+            "rate": round(1000.0 * events / ticks, 3),
+            "ci95": [round(low, 3), round(high, 3)],
+            "ci_method": "run bootstrap 95% percentile over independent runs"}
+
+
+def _behavior_signature(extracted):
+    """Behavioral evidence fingerprint used to avoid triple-weighting duplicate runs."""
+    return tuple((name, tuple((item["tick"], json.dumps(item["value"], sort_keys=True))
+                              for item in extracted["signals"][name]))
+                 for name in SIGNALS)
 
 
 def evidence_review(records):
@@ -882,33 +1132,338 @@ def long_report(runs_dir=Path("lab/runs"), seeds=(0, 1, 2), e5a_seeds=(0, 1, 2),
     }
 
 
+def write_i0_change_free_trace(path, *, split="val", index=0, seed=0, learn=32,
+                               task_count=120):
+    """Write a real I0 val/train trace with one fixed rule set and no change phase."""
+    from . import skill, skill_context, skill_i0, skill_tasks, trace_adapters
+    if split not in ("train", "val"):
+        raise ValueError("split must be 'train' or 'val'; the test split is refused")
+    if learn < 0 or task_count < 0:
+        raise ValueError("learn and task_count must be non-negative")
+    path = Path(path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    env = skill.world(split, index)
+    stream = skill_context._streams(split, index, learn, 1)[0]
+    tasks = skill_tasks.tasks(split, index, skill_i0.DEPTH, task_count, env=env)
+    reverse = skill_i0._reverse(env)
+    started = time.process_time_ns()
+    with path.open("w", encoding="utf-8") as handle:
+        writer = trace.TraceWriter(handle, f"i0-change-free-{seed}", f"{split}:{index}",
+                                   "i0-context", clock=None, model="i0-context")
+        trace_adapters.trace_i0_world(env, writer, tick=0)
+        tracer = trace_adapters.I0Trace(writer)
+        raw = skill_i0.I0Agent(tracer.wrap_model(skill_context.ContextAgent(seed)),
+                               seed=seed, budget=skill_i0.BUDGET)
+        agent, meter = tracer.wrap_agent(raw), []
+        skill_i0._observe_stream(agent, env, stream, meter)
+        solved = sum(int(skill_i0._play_task(agent, env, task, reverse, True, meter)["solved"])
+                     for task in tasks)
+    generation_us = (time.process_time_ns() - started) / 1000.0
+    return {"split": split, "world": index, "seed": seed, "ticks": tracer.tick,
+            "task_count": len(tasks), "solved": solved, "change_ticks": [],
+            "stats": dict(raw.stats), "memory": skill_context.memory(raw.model.model),
+            "generation_cpu_us": round(generation_us, 2)}
+
+
+def _detector_alerts(extracted, method, threshold, *, window, baseline_windows,
+                     persist, all_alerts=True):
+    if method == "cusum":
+        return _cusum_extracted(extracted, threshold=threshold, window=window,
+                                baseline_windows=baseline_windows,
+                                allowance=CUSUM_ALLOWANCE, all_alerts=all_alerts)
+    return _detect(None, method=method, window=window,
+                   baseline_windows=baseline_windows, threshold=threshold,
+                   persist=persist, all_alerts=all_alerts, extracted=extracted)
+
+
+def _run_row(meta, extracted, records_count, trace_bytes):
+    stats = meta["stats"]
+    return {
+        "split": meta["split"], "world": meta["world"], "seed": meta["seed"],
+        "ticks": meta["ticks"], "records": records_count,
+        "experiences": {"lived": stats["lived"], "delivered": stats["delivered"],
+                        "replays": 0},
+        "updates": stats["updates"], "predictions": stats.get("predictions", 0),
+        "generation_cpu_us": meta.get("generation_cpu_us"),
+        "pairing": extracted["pairing"],
+        "evaluator_ignored": extracted["evaluator_ignored"],
+        "evidence_samples": {name: len(extracted["signals"][name]) for name in SIGNALS},
+        "memory": {"model": meta.get("memory"), "trace_bytes": trace_bytes,
+                   "peak_rss_kib": _peak_rss_kib()},
+    }
+
+
+def _long_detector_metrics(events, raw_alerts, meta):
+    changes = sorted(meta.get("change_ticks") or [])
+    relevant = set(meta.get("affected_signals") or SIGNALS)
+    if not changes:
+        return {"false_alarms": None, "missed": None, "delay_ticks": None,
+                "detected_signals": [], "missed_signals": sorted(relevant),
+                "events": len(events), "raw_alerts": len(raw_alerts),
+                "false_alarm_counts": {}, "raw_false_alarm_counts": {},
+                "boundary_crossing_events": 0}
+    boundary = changes[0]
+    before = [event for event in events if event["tick_range"][1] < boundary]
+    after = [event for event in events
+             if event["tick_range"][0] >= boundary and event["signal"] in relevant]
+    crossing = [event for event in events
+                if event["tick_range"][0] < boundary <= event["tick_range"][1]]
+    raw_before = [alert for alert in raw_alerts if alert["tick_range"][1] < boundary]
+    detected = sorted({event["signal"] for event in after})
+    return {
+        "false_alarms": len(before),
+        "raw_false_alarms": len(raw_before),
+        "false_alarm_counts": dict(Counter(event["signal"] for event in before)),
+        "raw_false_alarm_counts": dict(Counter(a["signal"] for a in raw_before)),
+        "missed": int(not after), "delay_ticks":
+            min(event["first_tick_range"][1] - boundary for event in after)
+            if after else None,
+        "detected_signals": detected,
+        "missed_signals": sorted(relevant - set(detected)),
+        "boundary_crossing_events": len(crossing),
+        "events": len(events), "raw_alerts": len(raw_alerts),
+        "events_after_change": len([event for event in events
+                                    if event["tick_range"][0] >= boundary]),
+        "alert_counts_by_signal": dict(Counter(alert["signal"] for alert in raw_alerts)),
+    }
+
+
+def detector_report(runs_dir=Path("lab/runs"), train_worlds=(0, 1, 2, 3),
+                    val_worlds=(1, 2, 3, 4), seeds=(0, 1, 2), learn=32,
+                    task_count=120, change_seeds=(0, 1, 2),
+                    change_task_counts=(120, 120, 160), window=DEFAULT_WINDOW,
+                    baseline_windows=DEFAULT_BASELINE, persist=DEFAULT_PERSIST,
+                    target_rate=DETECTOR_TARGET_RATE,
+                    aggregation_gap=AGGREGATION_GAP, grids=None):
+    """Compare window, G-test and CUSUM detectors on independent change-free runs."""
+    from . import trace_adapters
+    runs_dir = Path(runs_dir)
+    runs_dir.mkdir(parents=True, exist_ok=True)
+    grids = DETECTOR_GRIDS if grids is None else grids
+    train, train_seen = [], {}
+    for world in train_worlds:
+        for seed in seeds:
+            path = runs_dir / f"obs005-detectors-train-w{world}-s{seed}.jsonl"
+            meta = write_i0_change_free_trace(path, split="train", index=world,
+                                              seed=seed, learn=learn,
+                                              task_count=task_count)
+            records = trace.load_jsonl(path)
+            extracted = extract_evidence(records)
+            signature = _behavior_signature(extracted)
+            duplicate_of = train_seen.get(signature)
+            if duplicate_of is None:
+                train_seen[signature] = [world, seed]
+            train.append({"meta": meta, "records": len(records),
+                          "extracted": extracted,
+                          "trace_bytes": path.stat().st_size,
+                          "duplicate_of": list(duplicate_of) if duplicate_of else None})
+    unique_train = [entry for entry in train if entry["duplicate_of"] is None]
+    thresholds, train_selection = {}, {}
+    for method in DETECTOR_METHODS:
+        grid = grids[method]
+        candidates = []
+        for threshold in grid:
+            event_counts, ticks_total = Counter(), 0
+            for entry in unique_train:
+                ticks_total += entry["meta"]["ticks"]
+                result = _detector_alerts(
+                    entry["extracted"], method, threshold, window=window,
+                    baseline_windows=baseline_windows, persist=persist)
+                for event in aggregate_alerts(result["alerts"], aggregation_gap):
+                    event_counts[event["signal"]] += 1
+            total_events = sum(event_counts.values())
+            candidates.append({
+                "threshold": threshold, "events": total_events,
+                "ticks": ticks_total,
+                "rate_per_1000": round(1000.0 * total_events / ticks_total, 3)
+                if ticks_total else None,
+                "by_signal": dict(event_counts)})
+        selected = next((item for item in candidates
+                         if item["rate_per_1000"] is not None
+                         and item["rate_per_1000"] <= target_rate), candidates[-1])
+        thresholds[method] = selected["threshold"]
+        train_selection[method] = {"threshold": selected["threshold"],
+                                   "events": selected["events"],
+                                   "ticks": selected["ticks"],
+                                   "runs": len(train),
+                                   "unique_runs": len(unique_train),
+                                   "rate_per_1000": selected["rate_per_1000"],
+                                   "by_signal": selected["by_signal"],
+                                   "grid": candidates}
+    val_rows, val_totals = [], {}
+    val_run_ticks, val_seen = [], {}
+    for method in DETECTOR_METHODS:
+        val_totals[method] = {"events": 0, "raw_alerts": 0,
+                              "by_signal": Counter(), "runs": [],
+                              "runs_by_signal": {signal: [] for signal in SIGNALS}}
+    for world in val_worlds:
+        for seed in seeds:
+            path = runs_dir / f"obs005-detectors-val-w{world}-s{seed}.jsonl"
+            meta = write_i0_change_free_trace(path, split="val", index=world,
+                                              seed=seed, learn=learn,
+                                              task_count=task_count)
+            records = trace.load_jsonl(path)
+            extracted = extract_evidence(records)
+            signature = _behavior_signature(extracted)
+            duplicate_of = val_seen.get(signature)
+            if duplicate_of is None:
+                val_seen[signature] = [world, seed]
+                val_run_ticks.append(meta["ticks"])
+            unique = duplicate_of is None
+            row = _run_row(meta, extracted, len(records), path.stat().st_size)
+            row["duplicate_of"] = list(duplicate_of) if duplicate_of else None
+            row["analysis"] = {}
+            for method in DETECTOR_METHODS:
+                started = time.process_time_ns()
+                fresh = extract_evidence(records)
+                result = _detector_alerts(
+                    fresh, method, thresholds[method], window=window,
+                    baseline_windows=baseline_windows, persist=persist)
+                cpu_us = (time.process_time_ns() - started) / 1000.0
+                events = aggregate_alerts(result["alerts"], aggregation_gap)
+                counts = Counter(event["signal"] for event in events)
+                row["analysis"][method] = {
+                    "threshold": thresholds[method],
+                    "raw_alerts": len(result["alerts"]), "events": len(events),
+                    "events_by_signal": dict(counts),
+                    "event_ranges": [[event["signal"], event["tick_range"]]
+                                     for event in events],
+                    "cpu_us": round(cpu_us, 2)}
+                if unique:
+                    val_totals[method]["events"] += len(events)
+                    val_totals[method]["raw_alerts"] += len(result["alerts"])
+                    val_totals[method]["runs"].append(len(events))
+                    for signal in SIGNALS:
+                        count = counts.get(signal, 0)
+                        val_totals[method]["runs_by_signal"][signal].append(count)
+                        if count:
+                            val_totals[method]["by_signal"][signal] += count
+            val_rows.append(row)
+    val_summary = {}
+    val_unique_ticks = sum(val_run_ticks)
+    for method in DETECTOR_METHODS:
+        totals = val_totals[method]
+        overall = bootstrap_rate_per_1000(totals["runs"], val_run_ticks)
+        val_summary[method] = {
+            "threshold": thresholds[method],
+            "raw_alerts": totals["raw_alerts"],
+            "events": totals["events"], "ticks": val_unique_ticks,
+            "runs": len(val_rows), "unique_runs": len(val_run_ticks),
+            "rate_per_1000": overall["rate"], "ci95": overall["ci95"],
+            "ci_method": overall["ci_method"],
+            "by_signal": {signal: bootstrap_rate_per_1000(
+                totals["runs_by_signal"][signal], val_run_ticks)
+                for signal in SIGNALS},
+        }
+    changed_rows = []
+    for seed in change_seeds:
+        path = runs_dir / f"obs005-detectors-changed-seed{seed}.jsonl"
+        started = time.process_time_ns()
+        meta = trace_adapters.write_i0_long_trace(
+            path, split="val", index=0, seed=seed, learn=learn,
+            task_counts=change_task_counts)
+        generation_us = (time.process_time_ns() - started) / 1000.0
+        meta["generation_cpu_us"] = round(generation_us, 2)
+        records = trace.load_jsonl(path)
+        extracted = extract_evidence(records)
+        row = _run_row(meta, extracted, len(records), path.stat().st_size)
+        row["task_counts"] = meta["task_counts"]
+        row["solved"] = meta["solved"]
+        row["change_ticks"] = meta["change_ticks"]
+        row["analysis"] = {}
+        for method in DETECTOR_METHODS:
+            started = time.process_time_ns()
+            fresh = extract_evidence(records)
+            result = _detector_alerts(
+                fresh, method, thresholds[method], window=window,
+                baseline_windows=baseline_windows, persist=persist)
+            cpu_us = (time.process_time_ns() - started) / 1000.0
+            events = aggregate_alerts(result["alerts"], aggregation_gap)
+            metrics = _long_detector_metrics(events, result["alerts"], meta)
+            metrics["cpu_us"] = round(cpu_us, 2)
+            metrics["threshold"] = thresholds[method]
+            row["analysis"][method] = metrics
+        changed_rows.append(row)
+    return {
+        "split": "train+val",
+        "config": {
+            "window": window, "baseline_windows": baseline_windows,
+            "persist": persist, "target_rate_per_1000": target_rate,
+            "aggregation_gap_ticks": aggregation_gap,
+            "aggregation_rule": ("same-signal alerts merge when the next starts "
+                                 "within gap ticks after the current merged end"),
+            "cusum_allowance_sigma": CUSUM_ALLOWANCE,
+            "threshold_grids": {method: list(grids[method])
+                                for method in DETECTOR_METHODS},
+            "thresholds": thresholds,
+            "train_worlds": list(train_worlds), "val_worlds": list(val_worlds),
+            "seeds": list(seeds), "learn": learn, "task_count": task_count,
+            "train_rows": len(train), "train_unique_runs": len(unique_train),
+            "val_rows": len(val_rows), "val_unique_runs": len(val_run_ticks),
+            "rate_interval": "run-level bootstrap 95% over unique trajectories",
+            "cpu_scope": "extract_evidence(records) + detector (same scope as _long_analysis)",
+            "change_seeds": list(change_seeds),
+            "change_task_counts": list(change_task_counts)},
+        "train_selection": train_selection,
+        "val_change_free_summary": val_summary,
+        "val_change_free_rows": val_rows,
+        "val_changed_rows": changed_rows,
+        "peak_rss_note": "process high-water mark, shared across rows",
+    }
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(description="OBS-005 simple trace analyst")
     parser.add_argument("--trace", type=Path,
                         help="JSONL trace; omit to run the synthetic+val pilot")
     parser.add_argument("--long", action="store_true",
                         help="run the long real I0/E5a val trace experiment")
+    parser.add_argument("--detectors", action="store_true",
+                        help="compare window, G-test and CUSUM detectors on change-free runs")
     parser.add_argument("--runs-dir", type=Path, default=Path("lab/runs"))
-    parser.add_argument("--method", choices=("effect", "count"), default="effect")
+    parser.add_argument("--method", choices=("effect", "count", "gtest", "cusum"),
+                        default="effect")
     parser.add_argument("--window", type=int, default=DEFAULT_WINDOW)
     parser.add_argument("--baseline", type=int, default=DEFAULT_BASELINE)
-    parser.add_argument("--threshold", type=float, default=DEFAULT_THRESHOLD)
+    parser.add_argument("--threshold", type=float, default=None,
+                        help="method threshold; defaults 0.2 effect/count, 16 gtest, 4 cusum")
     parser.add_argument("--persist", type=int, default=DEFAULT_PERSIST)
     parser.add_argument("--out", type=Path)
     args = parser.parse_args(argv)
-    if args.long and args.trace is not None:
-        raise SystemExit("choose either --long or --trace")
+    modes = int(args.long) + int(args.detectors) + int(args.trace is not None)
+    if modes > 1:
+        raise SystemExit("choose one of --long, --detectors or --trace")
     if args.long:
         result = long_report(runs_dir=args.runs_dir)
+    elif args.detectors:
+        result = detector_report(runs_dir=args.runs_dir)
     elif args.trace is None:
         result = pilot_report()
     else:
         records = trace.load_jsonl(args.trace)
         if any("test" in str(record.get("world", "")).split(":") for record in records):
             raise SystemExit("test split is refused; use val or synthetic traces")
-        runner = detect_changes if args.method == "effect" else count_window_control
-        result = runner(records, window=args.window, baseline_windows=args.baseline,
-                        threshold=args.threshold, persist=args.persist)
+        threshold = args.threshold
+        if threshold is None:
+            threshold = (DEFAULT_THRESHOLD if args.method in ("effect", "count")
+                         else DEFAULT_GTEST_THRESHOLD if args.method == "gtest"
+                         else DEFAULT_CUSUM_THRESHOLD)
+        if args.method == "effect":
+            result = detect_changes(records, window=args.window,
+                                    baseline_windows=args.baseline,
+                                    threshold=threshold, persist=args.persist)
+        elif args.method == "count":
+            result = count_window_control(records, window=args.window,
+                                          baseline_windows=args.baseline,
+                                          threshold=threshold, persist=args.persist)
+        elif args.method == "gtest":
+            result = gtest_control(records, window=args.window,
+                                   baseline_windows=args.baseline,
+                                   threshold=threshold, persist=args.persist)
+        else:
+            result = cusum_detect(records, window=args.window,
+                                  baseline_windows=args.baseline,
+                                  threshold=threshold)
     text = json.dumps(result, indent=2, sort_keys=True)
     if args.out:
         args.out.parent.mkdir(parents=True, exist_ok=True)

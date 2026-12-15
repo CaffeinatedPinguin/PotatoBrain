@@ -229,6 +229,18 @@ with disjoint/overlapping later pairs, trace learning curves for fresh vs after-
 measure retention before/after B with an A->A->A control, and clean stale exact entries on an
 isolated copy. See [screening-i0r.md](../docs/experiments/screening-i0r.md).
 
+## Long cognitive life (LL1)
+`lab.long_life` runs one uninterrupted `I0Agent` (`ContextAgent` or `ModelAgent` control) across
+alternating `val` worlds A, changed B and detour for many ticks, with a shared 32-pair warm-up,
+checkpoints every N ticks measuring current-context held-task access from earlier phases,
+early-pair interference, further learning vs a fresh same-seed twin on a never-lived world,
+memory/state bytes and per-tick CPU mean/p99/max; a marked evaluator-only diagnostic reads each
+stored context to separate storage from access. Variants are `context`, `overwrite` and `idle`
+(same ticks and phase/task schedule, no new observations after the shared warm-up: time
+control); the true-rules ceiling is marked privileged and `test` is refused. `continuity` saves mid-life with
+`lab.skill_save` and compares actions and full `state_hash` against the uninterrupted run.
+See [screening-long-life.md](../docs/experiments/screening-long-life.md) and
+[long-life-val-manifest.txt](../docs/results/skill/long-life-val-manifest.txt).
 ## I1 integrated life protocol (stages 1-3)
 `lab.i1_env` defines the controlled I1 family: an unknown hidden-rule transition world plus a
 hidden-property probe world (2 objects, 4 channels, public costs, hidden reliabilities), skill A
@@ -272,7 +284,7 @@ oracle ceiling; results are in
 [screening-sf-integration.md](../docs/experiments/screening-sf-integration.md).
 `lab.skill_sf_i0` is the thin SF integration into I0: `SFI0Agent` wraps `I0Agent`, reuses the same model and shared per-tick node budget, and `SuccessorSolve`/`SuccessorSolveSet` in `lab.skill_sf` make the SF solve/refresh resumable; `lab.skill_i0._needs_phase` accepts an optional need source and `lab.skill_save` whitelists the SF classes. After merging #114, the `_before_search` hook and needs source planning both spend from the same per-tick budget as Thinker search and prediction verification (combined nodes/tick <= `BUDGET`); `test` is refused. Arms are `sf_i0`, current `fixed`, `weighted_plan`, `need0`/`need1`, `replan` and marked true-rule `oracle`; rows report preparation/update/storage/CPU/tick costs, resumable-equality checks, computable vs new-experience feature extension costs, and save/resume checks. Results: [screening-sf-i0.md](../docs/experiments/screening-sf-i0.md), manifest `docs/results/skill/sf-i0-val-manifest.txt`.
 `lab.skill_sf_dynamic` extends that SF pilot with a hidden mid-episode change of need priorities (`need0` to `need1`) at a seeded random tick near the middle (`--change-jitter`, default 20 ticks) and records the hidden `change_tick` per row. Resident arms see only the observable need features and scalar per-tick reward, never a change tick or flag: `PriorityTracker` keeps the provided initial weight and infers a new weight only from reward on single-need-alive ticks. Arms: `sf_dynamic` (one frozen successor solve, GPI revaluation on detected change, 0 new experiences/learning updates), `replan` (from-scratch scalar DP on change), `ignore` (constant old GPI policy), `plan` (current weight-independent N1 strategy from `skill_needs`), `value_scratch` (Q-learning from scratch per weight, initial and post-change transitions counted) and marked privileged `oracle` (true-rule constrained DP with the known schedule). It reports `reaction_steps`/`reacted`, `preferred_share_after`, `success_after`/`score`, separate practice/initial/new experiences, `replays`, learning updates (including `post_change_learning_updates`), successor/revalue/replan cells, memory cells, CPU fields, per-arm process peak RSS (separate worker process per arm by default; `--no-isolate-rss` for in-process tests), sensitivity by change phase and calibration gaps (`test` is refused). Results: [screening-sf-dynamic.md](../docs/experiments/screening-sf-dynamic.md).
-`lab.skill_sf_features` is the learned-feature SF pilot on the same N1 needs world (`val` only, `test` refused): the same SF/GPI base policies and weights as `lab.skill_sf` but the 3 features are `provided` (hand-made alive indicators, marked feature ceiling), `random_features` (seeded Gaussian projection of raw observation), or `learned_features` (centered linear predictive autoencoder of one-step reward-free observed consequences at feature budgets 32/128/512), with controls `table_value` (tabular Q-learning from scratch per weight), current `needs_plan`/`needs_fixed` strategies and marked privileged true-rule `oracle`. Raw observation is 8 item bits plus one-hot joint need levels; non-provided arms fit task readout weights by least squares with intercept over all 4096 states, marked as provided-knowledge supervision (`provided_knowledge`, `supervision_states`, separate CPU, no environment interactions); `reward_r2`/`feature_r2` are centered/intercept R^2; the report separates practice/feature/TD experiences, replays, updates/shared updates, memory cells/encoder params, feature learn/prepare/readout/SF/act CPU, per-arm peak RSS (`arm_peak_rss_kib` from fork child processes) and per-seed rows. The 2026-12-15 `val` pilot is negative/weak for the centered linear learner and recorded in [screening-sf-features.md](../docs/experiments/screening-sf-features.md).
+`lab.skill_sf_features` is the learned-feature SF pilot on the same N1 needs world (`val` only, `test` refused): the same SF/GPI base policies and weights as `lab.skill_sf` but the 3 features are `provided` (hand-made alive indicators, marked feature ceiling), `random_features` (seeded Gaussian projection of raw observation), or `learned_features` (centered linear predictive autoencoder of one-step reward-free observed consequences at feature budgets 32/128/512), with controls `table_value` (tabular Q-learning from scratch per weight), current `needs_plan`/`needs_fixed` strategies and marked privileged true-rule `oracle`. Raw observation is 8 item bits plus one-hot joint need levels; non-provided arms fit task readout weights by least squares with intercept over all 4096 states, marked as provided-knowledge supervision (`provided_knowledge`, `supervision_states`, separate CPU, no environment interactions); `reward_r2`/`feature_r2` are centered/intercept R^2; the report separates practice/feature/TD experiences, replays, updates/shared updates, memory cells/encoder params, feature learn/prepare/readout/SF/act CPU, per-arm peak RSS (`arm_peak_rss_kib` from fork child processes) and per-seed rows. The 2026-12-15 `val` pilot is negative/weak for the centered linear learner and recorded in [screening-sf-features.md](../docs/experiments/screening-sf-features.md). A NEW protocol (`--experiment representations`, same `val`/budgets, `test` refused) keeps the first pilot's results untouched and tests reward-free 3-dim `linear_features`, small tanh `nonlinear_features`, and discounted 8-step `sr_features` with a **limited** 64-observation goal-reward readout (`readout_states`/`reward_readout_experiences`/`supervision_states=64`, never full-state fitting), plus `provided` (ceiling), `no_features`, `random_features`, Q/current/oracle controls; its own manifest is [sf-features2-val-manifest.txt](../docs/results/skill/sf-features2-val-manifest.txt) and the negative/weak limited-readout results are in the pilot-2 section of the same experiment doc.
 
 `lab.skill_analogy` screens transfer to a renamed B. U2a adds `--sources`, `--replaced`, `certain`
 and `find_partial_renaming`/`PartialTransferAgent` (the rest is learned from B): results in
@@ -504,6 +516,26 @@ per-signal false-alarm counts and missed signals. `write_i0_long_trace` and
 without evaluator truth; `test` splits are refused. Results and per-seed rows are in
 [screening-obs005.md](../docs/experiments/screening-obs005.md) and
 [obs005-long-manifest.txt](../docs/results/obs005-long-manifest.txt).
+
+The detector-comparison follow-up adds `gtest_control` (two-sample homogeneity G/log-likelihood
+ratio, default threshold 16), `cusum_detect` (two-sided standardized tabular CUSUM, Page 1954,
+default threshold 4.0), `aggregate_alerts` (same-signal alerts within a fixed 20-tick gap merge
+into one event), `rate_per_1000` (approximate Wilson helper) and `bootstrap_rate_per_1000`
+(run-level bootstrap over unique trajectories), `write_i0_change_free_trace` (fixed-rule I0
+`train`/`val` trace; refuses `test`) and `--detectors` / `detector_report`: 12 distinct
+change-free `train` runs select one threshold per method (target 2 aggregated events/1000 ticks),
+12 `val` change-free rows (10 unique trajectories; duplicates marked `duplicate_of`) report
+false-alarm rates per signal and method, and three changed `val` runs report misses/delay; every
+run is analyzed independently and CPU covers `extract_evidence + detector` like `_long_analysis`.
+The online baselines missed the changed traces; PELT is deferred as offline penalized
+segmentation with a different target/penalty and proposed as the next test if wider
+CUSUM/stable-baseline work fails. After merging #139, `effect`, `count`, `gtest` and `cusum`
+all analyse each `(run, world, resident)` separately (per-run rows/summary, run-scoped alert
+aggregation) with one G-test and one CUSUM implementation; the `val` rerun and discrepancies
+with the old manifests are recorded in
+[obs-merge-manifest.txt](../docs/results/obs-merge-manifest.txt). Results and manifest:
+[screening-obs005.md](../docs/experiments/screening-obs005.md),
+[obs005-detectors-manifest.txt](../docs/results/obs005-detectors-manifest.txt).
 ## Observation export (#89)
 
 `lab.obs_export` writes a deterministic read-only package for human or external-AI analysis:

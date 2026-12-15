@@ -1,0 +1,176 @@
+"""LL1 long-life pilot: mechanism, continuity, ceiling and ``test`` refusal."""
+import copy
+import json
+import tempfile
+import unittest
+from pathlib import Path
+from lab import long_life
+from lab.skill_i0 import TrueRules
+from lab.skill_save import TaskState
+
+SMALL = {"ticks": 120, "checkpoint": 60, "phase_ticks": 60,
+         "new_learn": 16, "new_tasks": 1, "check_tasks": 1}
+
+
+class LongLifeTest(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.report = long_life.evaluate(
+            "val", 1, seeds=(0,), variants=long_life.VARIANTS, **SMALL)
+
+    def test_life_learning_memory_and_idle_time_control(self):
+        report = self.report
+        rows = {row["variant"]: row for row in report["rows"]}
+        self.assertEqual(list(rows), list(long_life.VARIANTS))
+        for row in rows.values():
+            self.assertEqual((row["world"], row["seed"], row["ticks"]), (0, 0, 120))
+            self.assertEqual([entry["tick"] for entry in row["curves"]], [0, 60, 120])
+            self.assertEqual(sum(entry["cpu_interval"]["ticks"] for entry in row["curves"]),
+                             120)
+            self.assertGreater(row["cpu_us_mean"], 0.0)
+            self.assertLessEqual(row["cpu_us_mean"], row["cpu_us_p99"])
+            self.assertLessEqual(row["cpu_us_p99"], row["cpu_us_max"])
+            self.assertEqual(row["replays"], 0)
+            for entry in row["curves"]:
+                value = entry["interference"]["old_pair_accuracy"]
+                self.assertTrue(0.0 <= value <= 1.0)
+                for side in ("fresh", "after"):
+                    if entry["further"][side] is not None:
+                        self.assertTrue(0.0 <= entry["further"][side] <= 1.0)
+                self.assertTrue(entry["further"]["new_experiences"] <= SMALL["new_learn"])
+                for family in entry["seen_families"]:
+                    self.assertIsNotNone(entry["retention"][family])
+        context, idle = rows["context"], rows["idle"]
+        self.assertGreater(context["experiences"], report["learn"])
+        self.assertEqual(context["new_experiences"],
+                         context["experiences"] - report["learn"])
+        self.assertGreater(context["new_experiences"], 0)
+        self.assertGreater(context["updates"], report["learn"])
+        self.assertEqual(idle["experiences"], report["learn"])
+        self.assertEqual(idle["new_experiences"], 0)
+        self.assertEqual(idle["updates"], report["learn"])
+        self.assertEqual(idle["curves"][-1]["memory"]["log"], report["learn"])
+        self.assertEqual(idle["curves"][1]["memory"]["log"], report["learn"])
+        self.assertEqual(idle["curves"][-1]["memory"]["observations"],
+                         idle["curves"][1]["memory"]["observations"])
+        self.assertGreater(context["curves"][-1]["memory"]["log"],
+                           context["curves"][1]["memory"]["log"])
+        # Total serialized Resident includes live planner search predictions (after #114),
+        # which can shrink between checkpoints; persistent memory is covered by log/observations.
+        self.assertGreater(context["curves"][-1]["memory"]["state_bytes"],
+                           context["curves"][0]["memory"]["state_bytes"])
+        self.assertEqual(idle["curves"][-1]["interference"]["old_pair_accuracy"], 1.0)
+        self.assertEqual(context["curves"][0]["interference"]["old_pair_accuracy"], 0.0)
+        self.assertEqual(context["curves"][-1]["retention"].keys(), {"A", "B"})
+        self.assertEqual(idle["curves"][1]["retention"].keys(), {"A"})
+        self.assertEqual(context["curves"][0]["further"]["fresh"],
+                         context["curves"][0]["further"]["after"])
+        self.assertEqual(report["privileged"],
+                         ["ceiling_true_rules", "per_context_retrieval_diagnostic"])
+        diagnostic = context["curves"][-1]["retrieval_diagnostic"]
+        self.assertTrue(diagnostic["privileged"])
+        self.assertTrue(0.0 <= diagnostic["old_pair_accuracy"] <= 1.0)
+        self.assertTrue(0.0 <= diagnostic["retention_A"] <= 1.0)
+        self.assertIsNone(rows["overwrite"]["curves"][-1]["retrieval_diagnostic"])
+        for ceiling in report["ceiling"]:
+            self.assertTrue(ceiling["privileged"])
+            self.assertEqual(set(ceiling["families"].values()), {1.0})
+            self.assertEqual(ceiling["further"], 1.0)
+        self.assertTrue(all(not row["privileged"] for row in report["rows"]))
+        for variant in long_life.VARIANTS:
+            self.assertNotIsInstance(long_life._new_runner("val", 0, 0, variant).agent.model,
+                                     TrueRules)
+
+    def test_state_bytes_serialize_live_planner_and_knowledge(self):
+        plan = long_life._make_plan("val", 0, 1, 8, 1)
+        resident = long_life._new_runner("val", 0, 0, "context")
+        for _ in range(long_life.LEARN):
+            long_life._tick(resident, plan, True)
+        quiet = copy.deepcopy(resident)
+        quiet.agent.end_task()
+        quiet.task = None
+        before = long_life._state_bytes(quiet)
+        for _ in range(120 - long_life.LEARN):
+            long_life._tick(resident, plan, True)
+        after_resident = copy.deepcopy(resident)
+        after_resident.agent.end_task()
+        after_resident.task = None
+        self.assertGreater(len(resident.agent.model.log), long_life.LEARN)
+        self.assertGreater(long_life._state_bytes(after_resident), before)
+        live = copy.deepcopy(resident)
+        live.agent.start_task()
+        task = plan["life"]["A"][0]
+        live.agent.decide(task.start, task.goal)
+        bare = copy.deepcopy(live)
+        bare.agent.end_task()
+        self.assertGreater(long_life._state_bytes(live), long_life._state_bytes(bare))
+
+    def test_interference_responds_to_contradictory_experience(self):
+        plan = long_life._make_plan("val", 0, 1, 8, 1)
+        resident = long_life._new_runner("val", 0, 0, "context")
+        for _ in range(long_life.LEARN):
+            long_life._tick(resident, plan, True)
+        env_a, env_b = plan["envs"]["A"], plan["envs"]["B"]
+        self.assertEqual(long_life._pair_acc(resident.agent, plan["pairs_a"], env_a), 1.0)
+        item, op = next((i, o) for i, o in plan["pairs_a"]
+                        if env_a.apply(i, o) != env_b.apply(i, o))
+        resident.agent.observe(item, op, env_b.apply(item, op))
+        self.assertLess(long_life._pair_acc(resident.agent, plan["pairs_a"], env_a), 1.0)
+        diagnostic = long_life._stored_context_diagnostic(resident.agent, plan)
+        self.assertEqual(diagnostic["old_pair_accuracy"], 1.0)
+        self.assertTrue(diagnostic["privileged"])
+
+    def test_tasks_solved_counts_phase_boundary_and_final_tick(self):
+        plan = long_life._make_plan("val", 0, 1, 8, 1)
+        resident = long_life._new_runner("val", 0, 0, "context")
+        goal = plan["life"]["A"][0].goal
+        resident.ll_state.update(tick=long_life.LEARN + 6, phase=0,
+                                 tasks_started=1, tasks_solved=0)
+        resident.task = TaskState(0, goal, goal, 1, 1, 0)
+        long_life._tick(resident, plan, True, phase_ticks=6)
+        self.assertEqual(resident.ll_state["tasks_solved"], 1)
+        resident.task = TaskState(1, goal, goal, 1, 2, 0)
+        long_life._finish_task(resident)
+        self.assertEqual(resident.ll_state["tasks_solved"], 2)
+
+    def test_continuity_save_resume_identical_long_trajectory(self):
+        result = long_life.continuity(
+            "val", 0, seed=0, variant="context", ticks=90, checkpoint=30,
+            phase_ticks=30, new_learn=8, new_tasks=1, check_tasks=1)
+        self.assertTrue(result["save_hash_equal"])
+        self.assertEqual(result["action_mismatches"], 0)
+        self.assertEqual(result["state_hash_mismatches"], 0)
+        self.assertEqual(result["compared_ticks"], 45)
+        self.assertEqual(result["mid_tick"], 45)
+        self.assertGreaterEqual(result["hash_points"], 1)
+        self.assertEqual(len(result["state_hash_mid"]), 64)
+
+    def test_refusals_and_cli_write_no_output_for_test(self):
+        for split in ("test", "train"):
+            with self.assertRaises(ValueError):
+                long_life.evaluate(split, 1, seeds=(0,))
+        with self.assertRaises(ValueError):
+            long_life.evaluate("val", 1, seeds=(0,), variants=("ceiling",))
+        with self.assertRaises(ValueError):
+            long_life.continuity("test", 0, ticks=10, checkpoint=5, phase_ticks=5)
+        with tempfile.TemporaryDirectory() as tmp:
+            out = Path(tmp) / "ok.json"
+            code = long_life.main([
+                "--split", "val", "--worlds", "1", "--seeds", "0", "--variants", "idle",
+                "--ticks", "40", "--checkpoint", "40", "--phase-ticks", "40",
+                "--new-learn", "4", "--new-tasks", "1", "--check-tasks", "1",
+                "--out", str(out)])
+            self.assertEqual(code, 0)
+            report = json.loads(out.read_text(encoding="utf-8"))
+            self.assertEqual((report["split"], len(report["rows"])), ("val", 1))
+            self.assertEqual(report["rows"][0]["seed"], 0)
+            refused = Path(tmp) / "refused.json"
+            code = long_life.main([
+                "--split", "test", "--worlds", "1", "--seeds", "0", "--variants", "idle",
+                "--ticks", "40", "--out", str(refused)])
+            self.assertEqual(code, 2)
+            self.assertFalse(refused.exists())
+
+
+if __name__ == "__main__":
+    unittest.main()
