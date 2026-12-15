@@ -8,7 +8,7 @@
 | [specs/intelligence-lab.md](specs/intelligence-lab.md) | the M1 laboratory design |
 | [specs/acceptance.md](specs/acceptance.md) | M1 acceptance criteria and thresholds |
 | [specs/backlog-m1.md](specs/backlog-m1.md) | M1 tasks |
-| [specs/m1-closure-proposal.md](specs/m1-closure-proposal.md) | M1 closure proposal: ladder cells, N/A reasons and M2-0 sketch |
+| [specs/m1-closure-proposal.md](specs/m1-closure-proposal.md) | M1 closure proposal: ladder cells, N/A reasons and M1.5 scope |
 | [specs/limit-experiments.md](specs/limit-experiments.md) | proposed capability-limit experiments (M1 and M1.5) |
 | [results/few-shot-pilot.md](results/few-shot-pilot.md) | one-shot / few-shot screening results (not citable) |
 | [specs/practical-limits.md](specs/practical-limits.md) | practical usefulness: targets, budgets and verdicts per ability |
@@ -18,7 +18,7 @@
 | [tasks/lab-001.md](tasks/lab-001.md) | the first implementation task |
 | [architecture/overview.md](architecture/overview.md) | target boundaries and invariants |
 | [decisions/README.md](decisions/README.md) | decision records |
-| [decisions/0009-after-m1.md](decisions/0009-after-m1.md) | proposed ADR: after M1, keep/reject/defer and minimal M2-0 |
+| [decisions/0009-after-m1.md](decisions/0009-after-m1.md) | proposed ADR: after M1, keep/reject/defer and M1.5 scope |
 | [experiments/README.md](experiments/README.md) | experiment registry |
 | [experiments/research-validity.md](experiments/research-validity.md) | mandatory methodology review of experiments |
 | [experiments/screening-w1-context.md](experiments/screening-w1-context.md) | W1 screening: context after a change, A -> B -> A (not citable) |

@@ -3,9 +3,18 @@
 Data: 2026-12-15. Status: **propozycja**, bez uruchamiania eksperymentów i bez nowych bloków `test`.
 Dotyczy LAB-010 (issue #13), przeglądu zasadności (issue #34) i ustaleń z issue #41: M1 tylko na
 Ryzenie, nowe wyniki z przesiewów `val` (nie `test`), bez wybierania architektury z nasyconych zadań.
-ADR „co dalej”: [0009](../decisions/0009-after-m1.md).
+Decyzja właściciela z 2026-12-15: M2-0 nie jest zaakceptowane do rozpoczęcia, a następny etap to
+M1.5 (zintegrowana inteligencja w laboratorium). ADR „co dalej”:
+[0009](../decisions/0009-after-m1.md).
 
 ## Wniosek
+
+Zgodnie z decyzją właściciela M1 formalnie zamykamy po spełnieniu kryteriów akceptacji z
+`docs/specs/acceptance.md` i udokumentowaniu rzeczywistych N/A oraz odroczeń (poniższa tabela i ADR
+0009); zamknięcie M1 **nie kończy badań laboratoryjnych**. M2-0 nie jest jeszcze zaakceptowane do
+rozpoczęcia: następnym etapem jest M1.5 — rozwój zintegrowanej inteligencji w laboratorium, z celem
+mieszkańca, którego obserwowanie ma rzeczywistą wartość badawczą, bez powtarzania nasyconych
+eksperymentów i bez budowania jeszcze właściwego świata.
 
 M1 domykamy bez powtarzania nasyconych komórek. Z 25 komórek uczonych drabiny (5 poziomów × 5 zadań:
 E1, E2, E3a, E3b, E4) cztery komórki E1 są już zrobione (EXP-001–003), a spośród pozostałych
@@ -57,6 +66,10 @@ results; nie są to rozstrzygające dowody repozytorium.
 
 ## Co to znaczy dla domknięcia M1
 
+M1 zamykamy formalnie po spełnieniu kryteriów akceptacji oraz udokumentowaniu rzeczywistych N/A i
+odroczeń; to zamknięcie nie kończy badań laboratoryjnych. Poniższe punkty opisują rozstrzygnięcia
+komórek i nie są zgodą na rozpoczęcie M2-0.
+
 1. E1 zamyka się bez powtórek na podstawie EXP-001–003 (poziomy 3, 4, 5a, 5b) i jawnego N/A dla
    poziomu 6 (brak planowania w E1).
 2. E2 zamyka się jako N/A: piloty `val` pokazują sufit RL i to, że E2/E2b nie rozdzielają
@@ -75,32 +88,53 @@ results; nie są to rozstrzygające dowody repozytorium.
    `docs/results/lab-007-grid-controls.md`; A10 (LAB-009) jest tylko w unmerged PR #102, not yet
    repository results i wymaga włączenia manifestu, bez ponownego uruchamiania.
 
+## Następny etap: M1.5 (zakres do akceptacji)
+
+M2-0 nie jest zaakceptowane do rozpoczęcia i nie jest następnym krokiem; nie budujemy jeszcze
+właściwego świata. Następny etap to M1.5: rozwój zintegrowanej inteligencji w laboratorium, tak aby
+obserwowanie mieszkańca miało rzeczywistą wartość badawczą. M1.5 nie powtarza nasyconych
+eksperymentów; adaptowane metody rozwinięte w literaturze (oryginalne publikacje i kod referencyjny,
+bez wdrażania całych frameworków) porównujemy z naszymi aktualnymi rozwiązaniami. Zakres do
+akceptacji właściciela:
+
+- **Linie badań:** #18 Stream-X (najpierw mały pilot uczenia online), #20 wnioskowanie o ukrytych
+  przyczynach, wiarygodność i aktualność przekonań, #23 selektywna konsolidacja zamiast prostego
+  powtarzania, #22 Successor Features i transfer między potrzebami, #25 E5a (mniej dostarczonych
+  strategii, samodzielne zdobywanie wiedzy), #21 mechanizmy zachowania plastyczności tylko jeśli
+  pomiary to uzasadnią.
+- **Obserwacja:** kontynuować #88; zamiast własnego AI Scientist w #89 przygotować eksport raportów
+  badawczych, metryk, dowodów i fragmentów historii do analizy przez człowieka lub zewnętrzne AI;
+  #91 pozostaje odłożone (bez lokalnego LLM, integracji API i autonomicznego wykonywania
+  eksperymentów).
+- **Nienaruszone:** istniejące kryteria naukowe, tabela komórek, dowody oraz rekomendacje N/A i
+  odroczeń z tego dokumentu i ADR 0009.
+
 ## Research validity (przed)
 
 | # | Odpowiedź |
 |---|---|
-| 0 | Wartość: zamyka M1 bez płacenia za pełną macierz o znanym suficie i wskazuje jeden tani, rozdzielający przesiew; koszt to tylko dokument, bez nowych treningów. |
-| 1 | Wnosi tylko mapowanie komórek, rekomendacje i propozycję M2-0; nie jest wynikiem empirycznym, rankingiem architektur ani dowodem dla `test`. |
+| 0 | Wartość: zamyka M1 bez płacenia za pełną macierz o znanym suficie i wskazuje zakres M1.5 zamiast powtarzania nasyconych badań; koszt to tylko dokument, bez nowych treningów. |
+| 1 | Wnosi tylko mapowanie komórek, rekomendacje i propozycję zakresu M1.5; nie jest wynikiem empirycznym, rankingiem architektur ani dowodem dla `test` i nie akceptuje M2-0. |
 | 2 | Brak przecieku: żadnych nowych biegów; cytujemy istniejące wyniki i odrzucamy architekturę wybieraną na nasyconych zabawkach; przyszłe biegi muszą zachować interfejs tylko-obserwacyjny. |
 | 3 | Kontrole są w źródłach (losowy, skryptowy, zamrożony, ściana, jawna pamięć); N/A sufitu jest jawne, nie udaje wyniku negatywnego. |
 | 4 | Sufit E1/E2/E4 i słabe kontrole E3 są nazwane; różnice <0,2 są nierozstrzygające; nowy przesiew tylko tam, gdzie brak wyniku uczonego szczebla. |
 | 5 | Przegląd rozdziela wyniki oficjalne od przesiewów `val` i braków; przyszłe porównania muszą mieć te same obserwacje, seedy, budżety i osobno raportowany koszt. |
 | 6 | Istniejące wyniki dotyczą tylko tych rodzin zadań i nowych seedów; propozycja nie rozciąga ich na nowe rodziny ani na Wyse. |
 | 7 | Cytujemy per-seed/mediany tylko tam, gdzie są w plikach; braki i niepewności są w tabeli jako `brak`/odroczenie; nie ma wymyślonych liczb. |
-| 8 | Brak mieszkańca ciągłego w M1; M2-0 ma budżet 0,4 ms CPU/tick na Ryzenie i osobne liczenie doświadczeń, powtórek i aktualizacji (`docs/specs/practical-limits.md`). |
+| 8 | Brak mieszkańca ciągłego w M1; M1.5 utrzymuje budżet 0,4 ms CPU/tick na Ryzenie i osobne liczenie doświadczeń, powtórek i aktualizacji (`docs/specs/practical-limits.md`), a M2-0 pozostaje niezaakceptowane. |
 | 9 | Najmniejszy test: przesiew E3a poziom 3, potem 4; jeśli nierozstrzygający, stop i N/A zamiast większej macierzy. |
 
 ## Research validity (po)
 
 | # | Odpowiedź |
 |---|---|
-| 0 | Nadal brak nowego wyniku; wartością jest decyzja o zakresie M1 i M2-0; dalszy wysiłek tylko po akceptacji właściciela, więc nie marnujemy obliczeń na sufit. |
-| 1 | Dokument wspiera wyłącznie „tak wygląda domknięcie M1 i proponowany start M2-0”; nie wspiera wniosków o architekturze, inteligencji ani `test`. |
+| 0 | Nadal brak nowego wyniku; wartością jest decyzja o zakresie M1 i M1.5; dalszy wysiłek tylko po akceptacji właściciela, więc nie marnujemy obliczeń na sufit. |
+| 1 | Dokument wspiera wyłącznie „tak wygląda domknięcie M1 i proponowany zakres M1.5”; nie wspiera wniosków o architekturze, inteligencji ani `test` i nie akceptuje M2-0. |
 | 2 | Brak nowych danych i przecieków; każda ścieżka w tabeli istnieje w tym drzewie, a wyniki spoza drzewa (unmerged PR) są jawnie oznaczone jako niebędące wynikami repozytorium. |
 | 3 | Kontrole pozostają tymi z istniejących wpisów; nie tworzymy wyników zastępczych dla komórek N/A. |
 | 4 | Wszystkie nasycenia i słabe kontrole są opisane; nie zamieniamy nierozstrzygającego wyniku na negatywny ani na wybór architektury. |
 | 5 | Tabela jawnie rozdziela `zrobione`, brak dowodu i odroczenie; koszt na Ryzenie i warunki fair comparison są wskazane w źródłach. |
-| 6 | Brak nowych roszczeń o generalizacji; E5a i M2-0 pozostają propozycją dla nowych rodzin zadań. |
+| 6 | Brak nowych roszczeń o generalizacji; E5a (#25) i M1.5 pozostają propozycją dla nowych rodzin zadań. |
 | 7 | Liczby pochodzą z istniejących plików; niepewności z przesiewów (3 seedy `val`) są oznaczone jako przesiew, nie potwierdzenie. |
-| 8 | M1 nie ma ciągłego mieszkańca; propozycja M2-0 przenosi budżet CPU, pamięć, retencję i rozdzielne liczenie doświadczeń do pierwszego małego świata. |
-| 9 | Następny krok: decyzja właściciela o tabeli i ADR 0009; potem (jeśli zgoda) E3a poziom 3/4 na `val` i minimalny M2-0. |
+| 8 | M1 nie ma ciągłego mieszkańca; M1.5 przenosi budżet CPU, pamięć, retencję i rozdzielne liczenie doświadczeń do zintegrowanego mieszkańca w laboratorium, a M2-0 wymaga osobnej akceptacji później. |
+| 9 | Następny krok: decyzja właściciela o tabeli, zakresie M1.5 i ADR 0009; potem (jeśli zgoda) E3a poziom 3/4 na `val` w ramach M1.5, bez startu M2-0. |
