@@ -15,3 +15,4 @@ an experiment.
 | [0006](0006-numpy-and-pytorch-cpu.md) | pinned NumPy and CPU PyTorch in Docker; training apart from runtime | accepted |
 | [0007](0007-train-in-pytorch-infer-in-numpy.md) | train offline in CPU PyTorch, infer in NumPy | accepted |
 | [0008](0008-export-judged-by-decisions.md) | export judged by decisions; differences reported | accepted |
+| [0009](0009-after-m1.md) | after M1: M1.5 integrated intelligence, measurable completion and observation value; M2-0 not approved | proposed |
