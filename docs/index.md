@@ -131,3 +131,5 @@
 | [results/obs-export-manifest.txt](results/obs-export-manifest.txt) | OBS export pilot `val`/synthetic run: command, limits, per-seed results (no archive) |
 | [experiments/obs-package.md](experiments/obs-package.md) | OBS long real-trace package (p89b): real I0 `val` trace, owner ChatGPT instructions, limits/index, validity before/after and results (not citable) |
 | [results/obs-package-manifest.txt](results/obs-package-manifest.txt) | OBS package `val` run: command, trace/package hashes, limits, per-seed rows and short sample (no archive) |
+| [experiments/screening-long-life.md](experiments/screening-long-life.md) | LL1 screening: 10k-tick long life of one I0 resident, further learning/retention/interference/memory/CPU, idle control and save/resume continuity (not citable) |
+| [results/skill/long-life-val-manifest.txt](results/skill/long-life-val-manifest.txt) | LL1 long-life `val` run: command, settings, results summary, seeds and continuity (no archive) |
