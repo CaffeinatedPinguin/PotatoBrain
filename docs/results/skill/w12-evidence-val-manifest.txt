@@ -1,0 +1,7 @@
+# W12 evidence val screening (not citable), run 2026-12-14
+commit: local (not published); dirty: yes; image: python:3.13.18-slim (Python 3.13.18)
+split: val; worlds: 12; seeds: 0,1,2; noises: 0,0.2,0.35; scenarios: steady, change (changed: 4); pairs: 64; visits: 8; phase: 512; new phase: 128; chunks: 32,64,128,256,384,512; tasks: 4; depth: 4; evidence: 4
+agents: evidence,majority,overwrite,context,ideal (ideal is the true-rules ceiling); false contexts/switches from steady A->A->A; fresh probes outside practice; frozen check on a deep copy, no learning
+command: python -m lab.skill_evidence --split val --worlds 12 --seeds 0,1,2 --noises 0,0.2,0.35 --pairs 64 --visits 8 --chunks 32,64,128,256,384,512 --tasks 4 --depth 4 --changed 4 --evidence 4 --commit local --dirty yes --image python:3.13.18-slim --out lab/runs/w12-evidence-val.json
+execution: the command above was run as written through the CLI in python:3.13.18-slim; its summary matches the table
+output: lab/runs/w12-evidence-val.json (git-ignored, not archived); 1080 per-run rows

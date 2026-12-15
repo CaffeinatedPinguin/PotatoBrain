@@ -1,0 +1,7 @@
+# W2 noise val screening (not citable), run 2026-12-14
+commit: 4ff606e2633d7bed543144d00da850ef960ae567 (HEAD, not published; W2 changes uncommitted); dirty: yes; image: python:3.13.18-slim (Python 3.13.18)
+split: val; worlds: 30; seeds: 0,1,2; noises: 0,0.25,0.4; scenarios: steady, change (changed: 4); phase: 256; pairs: 64; chunks: 16,32,64,96,128,160,192,224,256; tasks: 4; depth: 4
+agents: last,majority,window,context,ideal (ideal is the true-rules ceiling); window: 3; false changes: window resets / context switches; one shared stream per world, scenario and e; frozen check on a deep copy, no learning
+command: python -m lab.skill_noise --split val --worlds 30 --seeds 0,1,2 --noises 0,0.25,0.4 --phase 256 --pairs 64 --chunks 16,32,64,96,128,160,192,224,256 --tasks 4 --depth 4 --commit 4ff606e2633d7bed543144d00da850ef960ae567 --dirty yes --image python:3.13.18-slim --out lab/runs/w2-noise-val.json
+execution: the command above was afterwards run as written in python:3.13.18-slim; its summary matches the table
+output: lab/runs/w2-noise-val.json (git-ignored, not archived)

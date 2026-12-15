@@ -71,6 +71,7 @@ def _parser() -> argparse.ArgumentParser:
     parser.add_argument("--commit", default=UNKNOWN)
     parser.add_argument("--dirty", choices=("yes", "no", UNKNOWN), default=UNKNOWN)
     parser.add_argument("--image", default=UNKNOWN)
+    parser.add_argument("--test-block")
     parser.add_argument("--out", required=True, help="output JSON report")
     return parser
 
@@ -79,8 +80,12 @@ def _problem(args, directory) -> str | None:
         return "delay and control-seed must be non-negative"
     if args.episodes < 1 or args.fit_episodes < 1:
         return "episodes and fit-episodes must be at least 1"
-    return guard.check_split(args.split, args.experiment, args.commit, args.image,
-                             args.dirty, directory)
+    problem = guard.check_split(args.split, args.experiment, args.commit, args.image,
+                                args.dirty, directory)
+    if problem is not None:
+        return problem
+    return guard.check_test_block(args.split, args.test_block, args.experiment, args.commit,
+                                  args.delay, args.episodes, 0)
 
 def main(argv: list[str] | None = None, experiments_dir=None) -> int:
     """Run the CLI; a refused or invalid run writes no report and prints no traceback."""

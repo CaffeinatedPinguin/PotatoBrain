@@ -39,6 +39,8 @@ def _parser() -> argparse.ArgumentParser:
     parser.add_argument("--commit", default=UNKNOWN)
     parser.add_argument("--dirty", choices=("yes", "no", UNKNOWN), default=UNKNOWN)
     parser.add_argument("--image", default=UNKNOWN)
+    parser.add_argument("--pre-export", metavar="PATH",
+                        help="also save the raw PyTorch state dict before export")
     parser.add_argument("--out", required=True, help="output directory")
     return parser
 
@@ -66,8 +68,24 @@ def _weights_sha256(weights: dict) -> str:
     return digest.hexdigest()
 
 
+def _save_pre_export(net, path: str) -> None:
+    """Save ``net``'s raw PyTorch parameters before the checkpoint export."""
+    import torch
+
+    target = Path(path)
+    target.parent.mkdir(parents=True, exist_ok=True)
+    handle, temporary = tempfile.mkstemp(dir=target.parent, prefix=".pre-export-", suffix=".pt")
+    os.close(handle)
+    try:
+        torch.save(net.state_dict(), temporary)
+        os.replace(temporary, target)
+    finally:
+        if os.path.exists(temporary):
+            os.unlink(temporary)
+
+
 def _measure(args: argparse.Namespace) -> tuple[dict, dict]:
-    """Run the training loop and return ``(manifest, weights)``; writes nothing."""
+    """Run the training loop and return ``(manifest, weights)``; writes only ``--pre-export``."""
     from bench import run as bench_run
 
     bench_run._configure_numpy_threads(args.threads)
@@ -166,6 +184,8 @@ def _measure(args: argparse.Namespace) -> tuple[dict, dict]:
         "curve": curve,
         "final_val_accuracy": curve[-1]["val_accuracy"],
     }
+    if args.pre_export is not None:
+        _save_pre_export(net, args.pre_export)
     return manifest, mem_model.to_weights(net)
 
 

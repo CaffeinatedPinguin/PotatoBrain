@@ -1,0 +1,12 @@
+# p1c thinking val screening (not citable)
+status: run 2026-12-14; commit: local, dirty: yes; image: python:3.13.18-slim, python 3.13.18
+split: val, family: detour, depth 8; worlds: 30 (15 with one task), 1 task per world
+control: ideal hidden rules (main); learned (96 practice pairs, S0 order) after the ideal difference
+seeds: 0,1,2; ticks: 96 per task
+variants: resume_wait (a restart), reuse (b re-root), full (c control); budgets: 4,16,64, full 256
+probabilities: 0.0625, 0.25
+event: one fixed routine operation per task (seeded among active ops), applied with probability q; same draw for every variant
+metrics: solved, ticks, nodes/tick, nodes/task, CPU/tick, CPU/task, restarts/task, state changes/task, reuse share
+command: docker run --rm --network none -v "$PWD:/w" -w /w python:3.13.18-slim python -m lab.skill_thinking --split val --family detour --worlds 30 --tasks 1 --seeds 0,1,2 --ticks 96 --knowledge ideal --event routine --variants resume_wait,reuse,full --budgets 4,16,64 --probabilities 0.0625,0.25 --out lab/runs/p1c-ideal.json
+command: docker run --rm --network none -v "$PWD:/w" -w /w python:3.13.18-slim python -m lab.skill_thinking --split val --family detour --worlds 30 --tasks 1 --seeds 0,1,2 --ticks 96 --knowledge learned --event routine --variants resume_wait,reuse,full --budgets 4,16,64 --probabilities 0.0625,0.25 --out lab/runs/p1c-learned.json
+output: lab/runs/p1c-ideal.json, lab/runs/p1c-learned.json (git-ignored, not archived)

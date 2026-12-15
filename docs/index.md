@@ -16,9 +16,17 @@
 | [specs/few-shot-pilot.md](specs/few-shot-pilot.md) | proposed one-shot / few-shot learning pilot |
 | [tasks/lab-001.md](tasks/lab-001.md) | the first implementation task |
 | [architecture/overview.md](architecture/overview.md) | target boundaries and invariants |
+| [architecture/observation-contract.md](architecture/observation-contract.md) | versioned read-only observation trace contract (OBS-001) |
+| [architecture/recorder-gaps-and-resume.md](architecture/recorder-gaps-and-resume.md) | OBS-002 gap structures and long-history resume cost, pilot and proposed limit |
 | [decisions/README.md](decisions/README.md) | decision records |
 | [experiments/README.md](experiments/README.md) | experiment registry |
 | [experiments/research-validity.md](experiments/research-validity.md) | mandatory methodology review of experiments |
+| [experiments/screening-w1-context.md](experiments/screening-w1-context.md) | W1 screening: context after a change, A -> B -> A (not citable) |
+| [results/skill/w1-context-val-manifest.txt](results/skill/w1-context-val-manifest.txt) | W1 context `val` run: commit, image, command, seeds (no archive) |
+| [experiments/screening-w2-noise.md](experiments/screening-w2-noise.md) | W2 screening: noisy observations and rule change, belief update rules (not citable) |
+| [results/skill/w2-noise-val-manifest.txt](results/skill/w2-noise-val-manifest.txt) | W2 noise `val` run: commit, image, command, seeds (no archive) |
+| [experiments/screening-w12-evidence.md](experiments/screening-w12-evidence.md) | W12 screening: evidence accumulation for context memory under noise, A -> B -> A and new pairs (not citable) |
+| [results/skill/w12-evidence-val-manifest.txt](results/skill/w12-evidence-val-manifest.txt) | W12 evidence `val` run: commit, image, command, seeds (no archive) |
 | [runbooks/lab-002-gru-benchmark.md](runbooks/lab-002-gru-benchmark.md) | how to run the GRU inference benchmark |
 | [results/lab-002-ryzen.md](results/lab-002-ryzen.md) | measured GRU inference on the development machine |
 | [runbooks/lab-003-training.md](runbooks/lab-003-training.md) | how to run the training measurements |
@@ -26,16 +34,84 @@
 | [results/lab-004-supervised-memory.md](results/lab-004-supervised-memory.md) | EXP-001: supervised GRU 64 on E1 |
 | [experiments/screening-s0-s1.md](experiments/screening-s0-s1.md) | S0/S1 screening on composed skills (not citable) |
 | [results/lab-006-diagnosis.md](results/lab-006-diagnosis.md) | exploratory diagnosis of the 5b seed 100 export difference; when memory is read |
+| [results/lab-006-export-check.md](results/lab-006-export-check.md) | seed 100 pre-export flag, export-check status and limits |
+| [results/lab-006-trace.md](results/lab-006-trace.md) | NumPy vs PyTorch per-tick trace and one-ulp sensitivity on `val` |
 | [experiments/screening-s2-detour.md](experiments/screening-s2-detour.md) | S2 screening on forced detour chains (not citable) |
 | [results/skill/s2-detour-val-manifest.txt](results/skill/s2-detour-val-manifest.txt) | S2 detour `val` run: commit, image, command, seeds (no archive) |
 | [experiments/screening-s3-composition.md](experiments/screening-s3-composition.md) | S3 screening on two-chain composition (not citable) |
 | [experiments/screening-s4-planning.md](experiments/screening-s4-planning.md) | S4 screening: planning against one-step selection on the same model (not citable) |
 | [results/skill/s4-planning-val-manifest.txt](results/skill/s4-planning-val-manifest.txt) | S4 planning `val` runs: commit, image, commands, seeds (no archive) |
+| [experiments/screening-p2-backward.md](experiments/screening-p2-backward.md) | P2 screening: backward planning from a partial goal against forward planning (not citable) |
+| [results/skill/p2-backward-val-manifest.txt](results/skill/p2-backward-val-manifest.txt) | P2 backward planning `val` run: commit, image, command, seeds (no archive) |
+| [experiments/screening-p3-hierarchy.md](experiments/screening-p3-hierarchy.md) | P3 screening: subgoals discovered from simpler tasks on a long horizon (not citable) |
+| [results/skill/p3-hierarchy-val-manifest.txt](results/skill/p3-hierarchy-val-manifest.txt) | P3 hierarchy `val` run: commit, image, command, seeds (no archive) |
+| [experiments/screening-p2-backward.md](experiments/screening-p2-backward.md) | P2b screening: backward planning goal size against forward planning (not citable) |
+| [results/skill/p2-backward-val-manifest.txt](results/skill/p2-backward-val-manifest.txt) | P2 backward planning `val` run, superseded by the P2b manifest (old cells not comparable) |
+| [results/skill/p2b-backward-val-manifest.txt](results/skill/p2b-backward-val-manifest.txt) | P2b backward planning `val` run: goal size, generator invariance, commands, seeds (no archive) |
+| [experiments/screening-p2-backward.md](experiments/screening-p2-backward.md) | P2b screening: backward planning goal size against forward planning (not citable) |
+| [results/skill/p2-backward-val-manifest.txt](results/skill/p2-backward-val-manifest.txt) | P2 backward planning `val` run, superseded by the P2b manifest (old cells not comparable) |
+| [results/skill/p2b-backward-val-manifest.txt](results/skill/p2b-backward-val-manifest.txt) | P2b backward planning `val` run: goal size, generator invariance, commands, seeds (no archive) |
+| [experiments/screening-p1-thinking.md](experiments/screening-p1-thinking.md) | p1 screening: resumable thinking vs per-decision limits in a changing world (not citable) |
+| [results/skill/p1-thinking-val-manifest.txt](results/skill/p1-thinking-val-manifest.txt) | p1 thinking `val` run: commit, image, command, seeds (no archive) |
+| [experiments/screening-s7-reuse.md](experiments/screening-s7-reuse.md) | S7 screening: reused plans and a node budget (not citable) |
+| [results/skill/s7-reuse-val-manifest.txt](results/skill/s7-reuse-val-manifest.txt) | S7 reused-plan `val` runs: commit, image, commands, seeds (no archive) |
+| [experiments/screening-s8-analogy.md](experiments/screening-s8-analogy.md) | S8 screening: analogy across a renamed world, four agents and a damage world (not citable) |
+| [results/skill/s8-analogy-val-manifest.txt](results/skill/s8-analogy-val-manifest.txt) | S8 analogy `val` run: commit, image, command, seeds (no archive) |
+| [experiments/screening-u2a-analogy.md](experiments/screening-u2a-analogy.md) | U2a screening: A practice size and partial analogy across a renamed world (not citable) |
+| [results/skill/u2a-analogy-val-manifest.txt](results/skill/u2a-analogy-val-manifest.txt) | U2a analogy `val` run: commit, image, command, seeds (no archive) |
+| [experiments/screening-u3-metalearning.md](experiments/screening-u3-metalearning.md) | U3 mechanics screen: generic pre-life prior, controls, frozen tasks and spread (not citable) |
+| [results/skill/u3-val-manifest.txt](results/skill/u3-val-manifest.txt) | U3 mechanics screen `val` run: commit, image, command, seed (no archive) |
 | [experiments/screening-s6-transfer.md](experiments/screening-s6-transfer.md) | S6 screening on transfer between partially shared worlds (not citable) |
 | [results/skill/s6-transfer-val-manifest.txt](results/skill/s6-transfer-val-manifest.txt) | S6 transfer `val` run: commit, image, command, seeds (no archive) |
 | [experiments/screening-s5-dependencies.md](experiments/screening-s5-dependencies.md) | S5 screening: a shared resource, skill order and planning (not citable) |
 | [results/skill/s5-dependencies-val-manifest.txt](results/skill/s5-dependencies-val-manifest.txt) | S5 dependency `val` runs: commit, image, commands, seeds (no archive) |
+| [experiments/screening-n1-needs.md](experiments/screening-n1-needs.md) | N1 screening: two decaying needs, goal choice and plan length (not citable) |
+| [results/skill/n1-needs-val-manifest.txt](results/skill/n1-needs-val-manifest.txt) | N1 needs `val` run: commit, image, command, seeds (no archive) |
+| [experiments/screening-i0.md](experiments/screening-i0.md) | I0 screening: one resident stream, minimal mechanisms, first bottleneck (not citable) |
+| [experiments/screening-obs002.md](experiments/screening-obs002.md) | OBS-002 Event Recorder pilot: bounded buffer, storage/replay, loss policy and cadence (not citable) |
+| [results/obs002-manifest.txt](results/obs002-manifest.txt) | OBS-002 Event Recorder pilot command and settings (no archive) |
+| [results/obs002-gaps-manifest.txt](results/obs002-gaps-manifest.txt) | OBS-002 gap structures and resume pilot one-run values and limits (no archive) |
+| [experiments/screening-save1.md](experiments/screening-save1.md) | SAVE-1 screening: mid-plan save/resume, atomic fallback and sensor schema migration (not citable) |
+| [experiments/screening-i0.md](experiments/screening-i0.md) | I0 screening: one resident stream, plan invalidation, shared Thinker budget, per-path CPU incl. needs, first bottleneck (not citable) |
+| [results/skill/i0-val-manifest.txt](results/skill/i0-val-manifest.txt) | I0 `val` run: commit, image, command, seeds (no archive) |
+| [experiments/screening-i0r.md](experiments/screening-i0r.md) | I0-R screening: what exactly is lost in I0, confounds, cross, paired copies (not citable) |
+| [results/skill/i0r-val-manifest.txt](results/skill/i0r-val-manifest.txt) | I0-R `val` run: commit, image, command, seeds (no archive) |
+| [experiments/screening-belief-currency.md](experiments/screening-belief-currency.md) | Belief-currency screening: confidence update and selective decay of stale beliefs vs overwrite/context/evidence/window (not citable) |
+| [results/skill/belief-currency-val-manifest.txt](results/skill/belief-currency-val-manifest.txt) | Belief-currency `val` run: commit, image, command, seed (no archive) |
+| [experiments/screening-p5-uncertainty.md](experiments/screening-p5-uncertainty.md) | P5 screening: a hidden rule variant, prior vs probe under two error costs (not citable) |
+| [results/skill/p5-uncertainty-val-manifest.txt](results/skill/p5-uncertainty-val-manifest.txt) | P5 uncertainty `val` runs: commit, image, commands, seeds (no archive) |
+| [experiments/screening-p4-failure.md](experiments/screening-p4-failure.md) | P4 screening: a memory of failed plans against observe-and-replan (not citable) |
+| [results/skill/p4-failure-val-manifest.txt](results/skill/p4-failure-val-manifest.txt) | P4 failure `val` run: commit, image, command, seeds (no archive) |
+| [results/skill/p1b-thinking-val-manifest.txt](results/skill/p1b-thinking-val-manifest.txt) | p1b thinking `val` grid: commit, image, command, seeds (no archive) |
+| [results/skill/p1c-thinking-val-manifest.txt](results/skill/p1c-thinking-val-manifest.txt) | p1c thinking `val` reuse vs restart: commit, image, commands, seeds (no archive) |
+| [experiments/screening-u1-fragments.md](experiments/screening-u1-fragments.md) | P3/U1 screening: plan fragments from own successful practice plans used as search steps, planned vs experienced counters and separate memory (not citable) |
+| [results/skill/u1-fragments-val-manifest.txt](results/skill/u1-fragments-val-manifest.txt) | P3/U1 fragments `val` run: commit, image, command, seeds (no archive) |
+| [experiments/screening-n1-optimum.md](experiments/screening-n1-optimum.md) | N1 optimum: exact need-choice ceiling, order/model decomposition (not citable) |
+| [results/skill/n1-optimum-val-manifest.txt](results/skill/n1-optimum-val-manifest.txt) | N1 optimum `val` run: commit, image, command, seeds (no archive) |
+| [experiments/screening-successor-features.md](experiments/screening-successor-features.md) | Successor-feature pilot on N1 needs: transfer weights, changed dynamics, controls and cost (not citable) |
+| [results/skill/sf-val-manifest.txt](results/skill/sf-val-manifest.txt) | Successor-feature pilot `val` run 2026-12-15: image, command, rollout seeds, weights, Q baseline (no archive) |
 | [results/lab-007-grid-controls.md](results/lab-007-grid-controls.md) | grid environments, controls, EXP-004 and EXP-005 |
+| [experiments/e4-environment.md](experiments/e4-environment.md) | E4 environment and `val` controls (not citable) |
+| [experiments/screening-lab008.md](experiments/screening-lab008.md) | LAB-008 protocol screening on val: E4 adaptation, new skill, W3 retention (not citable) |
+| [results/lab-008/protocols-val-manifest.txt](results/lab-008/protocols-val-manifest.txt) | LAB-008 protocol val run: commands, seeds, results (no archive) |
+| [experiments/screening-consolidation.md](experiments/screening-consolidation.md) | p23 selective consolidation pilot on val: equal-budget replay strategies, controls and results (not citable) |
+| [results/skill/consolidation-val-manifest.txt](results/skill/consolidation-val-manifest.txt) | p23 selective consolidation val run: command, fixed settings, results summary (no archive) |
 | [results/lab-005-rl-pilot.md](results/lab-005-rl-pilot.md) | RL training cost pilot |
 | [results/lab-005-rl-exp002.md](results/lab-005-rl-exp002.md) | EXP-002: RL from random weights on E1 |
 | [results/lab-005-e2b-pilot.md](results/lab-005-e2b-pilot.md) | E2b pilot: many decisions against one delayed decision |
+| [experiments/screening-obs003.md](experiments/screening-obs003.md) | OBS-003 minimal read-only Live Viewer: design, owner E3a run, measurements and limits (instrumentation, not citable) |
+| [results/obs003-manifest.txt](results/obs003-manifest.txt) | OBS-003 viewer payload/render measurement manifest |
+| [results/lab-009-planning.md](results/lab-009-planning.md) | LAB-009 rung 6 on E3 and A10 planning cost (tables rendered from manifest) |
+| [results/lab-009/a10-val-manifest.txt](results/lab-009/a10-val-manifest.txt) | LAB-009 A10 val run: commands, maps, settings (no archive) |
+| [experiments/screening-e5a.md](experiments/screening-e5a.md) | E5a screening: hidden material property, delivered history and later use (not citable) |
+| [results/e5a-val-manifest.txt](results/e5a-val-manifest.txt) | E5a `val` run: commit, image, command, seeds, variants (no archive) |
+| [experiments/screening-e5a2.md](experiments/screening-e5a2.md) | E5a2 screening: free acquisition across episodes, learning rule, causal control and transfer (not citable) |
+| [results/e5a2-val-manifest.txt](results/e5a2-val-manifest.txt) | E5a2 `val` run: commit, image, command, seeds, variants, lives check (no archive) |
+| [experiments/screening-e5a3.md](experiments/screening-e5a3.md) | E5a3 screening: uncertainty-driven information actions and persistent life memory with existing controls; `val` results and after-review (not citable) |
+| [results/e5a3-val-manifest.txt](results/e5a3-val-manifest.txt) | E5a3 `val` run: commit, image, commands, seeds, variants, results status (no archive) |
+| [research/observatory-methods.md](research/observatory-methods.md) | OBS-004: behavior discovery methods, synthetic/real trace protocol and OBS-005 decision |
+| [research/ai-scientist-methods.md](research/ai-scientist-methods.md) | AI-scientist methods review, analyst baseline, offline benchmark and read-only OBS-007 protocol (#85) |
+| [experiments/screening-stream-x.md](experiments/screening-stream-x.md) | Stream-X screening: per-transition online RL vs batch RL on held-out E2 delay 15 (not citable) |
+| [results/stream-x-val-manifest.txt](results/stream-x-val-manifest.txt) | Stream-X `val` run: commit, image, command, seeds, results summary (no archive) |
+| [experiments/screening-obs005.md](experiments/screening-obs005.md) | OBS-005 screening: simple non-AI behavior-change analyst and alerts (not citable) |
+| [results/obs005-manifest.txt](results/obs005-manifest.txt) | OBS-005 pilot `val`/synthetic run: results, commit, image, command, seeds (no archive) |

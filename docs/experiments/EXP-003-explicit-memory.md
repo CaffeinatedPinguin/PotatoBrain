@@ -51,20 +51,29 @@ Run on 2026-12-08 at commit `4b8c8e0`; raw runs: [archive](https://github.com/Ca
 
 - 5a: 10 of 10 seeds score 1.000; no decision disagreement between the NumPy export and PyTorch.
 - 5b: median 1.000; 9 seeds score 1.000. Seed 100 scores 0.629 and **fails the export check** (ADR 0008): 2 of 2000
-  decisions differ, largest output difference 1.6. An exploratory diagnosis finds the difference consistent with
-  amplified rounding; a separate test checks the export mapping on a random model (every array by name, shape and
-  value, float64 outputs atol 1e-12), but seed 100's pre-export weights were never saved, so that run's mapping
-  cannot be replayed. No training or registered run was rerun; the diagnosis replayed inference on the same
-  checkpoint only.
+  decisions differ, largest output difference 1.6. The original exploratory diagnosis finds the difference consistent
+  with amplified rounding; a separate test checks the export mapping on a random model (every array by name, shape and
+  value, float64 outputs atol 1e-12). That diagnosis reran no training or registered run; it replayed inference on the
+  same checkpoint only, and the pre-export weights of the registered run were never saved.
 - The official summary refuses a test set with a decision disagreement, so none was written.
 - Memory reset and a swap just before the question leave the answers of the 1.000 runs unchanged: the GRU state
   alone is enough there.
 
-Later exploratory diagnosis: [lab-006-diagnosis.md](../results/lab-006-diagnosis.md).
+Later diagnostics (they change neither the results nor the criteria above):
+
+- [lab-006-diagnosis.md](../results/lab-006-diagnosis.md): the original diagnosis, no training.
+- [lab-006-export-check.md](../results/lab-006-export-check.md)
+  ([#74](https://github.com/CaffeinatedPinguin/PotatoBrain/pull/74)): seed 100 5b was retrained once as a diagnostic
+  reconstruction on training data, saving the pre-export state; the checkpoint is byte-identical to the original and
+  all exported arrays equal it. Evaluation used `val` only; the `test` block was not run again.
+- [lab-006-trace.md](../results/lab-006-trace.md)
+  ([#79](https://github.com/CaffeinatedPinguin/PotatoBrain/pull/79)): step-by-step trace on `val`; one episode at a
+  time both implementations agree, batched runs differ.
 
 ## Verdict
-H3 not applicable by its own rule (EXP-001 GRU median 1.000 at delay 60). The export check of 5b is not passed;
-how to close it is an owner decision.
+H3 not applicable by its own rule (EXP-001 GRU median 1.000 at delay 60). The export check of 5b is not passed (seed 100).
+Owner decision 2026-12-14: LAB-006 is closed as a completed study with a negative export-check result for 5b; the
+export is not counted as passed, and ADR 0008 and the acceptance criteria are unchanged.
 
 ## Limits
 Saturated task, one delay; says nothing about the value of the memory.

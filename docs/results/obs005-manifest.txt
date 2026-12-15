@@ -1,0 +1,7 @@
+# OBS-005 synthetic + val trace pilot (not citable), run 2026-12-15
+status: run 2026-12-15; commit: local (not published); dirty: yes; image: python:3.13.18-slim (Python 3.13.18); clean worktree; 1.1 s wall under parallel load (timings not citable)
+split: synthetic + val fixtures; test: refused by CLI
+inputs: lab/tests/fixtures/trace/i0_demo.jsonl; lab/tests/fixtures/trace/e3a_demo.jsonl; deterministic synthetic scenarios (seeds 0,1,2,3,4,5,6,7,8,9,10,11,12,101,103; window 10; variable onset/magnitude/noise/rare/missing/spread as frozen in lab/obs_analyst.py)
+settings: window 10; baseline_windows 1; threshold 0.2 and persistence 2 for both effect and count/window methods; signals environment/action_distribution/prediction_quality/skill_success
+command: python -m lab.obs_analyst --out lab/runs/obs005.json
+output: lab/runs/obs005.json (git-ignored, read-only, not archived; stdout summary is the same data); reports false_alarms, missed_events, delay_ticks, mean_delay_ticks, uncertainty, cpu_us, peak_rss_kib for both methods and real trace evidence reviews

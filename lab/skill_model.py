@@ -15,6 +15,36 @@ from lab.skill_agent import PlanningAgent
 
 Tree = bool | tuple[tuple[int, ...], dict[tuple[int, ...], "Tree"], bool]
 
+LEGACY_BITS = 8
+UNAVAILABLE = -1  # explicit sensor value: missing reading, distinct from 0/1
+SCHEMA_VERSIONS = {
+    1: {"name": "skill-item", "features": (("bits", LEGACY_BITS, (0, 1)),)},
+    2: {"name": "skill-item", "features": (("bits", LEGACY_BITS, (0, 1)),
+                                           ("sensor", 1, (0, 1, UNAVAILABLE)))},
+}
+CURRENT_SCHEMA = 2
+
+
+def item_schema(item: Item) -> int | None:
+    """Semantic schema version of an item, not merely its length."""
+    if not isinstance(item, tuple):
+        return None
+    if len(item) == LEGACY_BITS and all(bit in (0, 1) for bit in item):
+        return 1
+    if (len(item) == LEGACY_BITS + 1 and all(bit in (0, 1) for bit in item[:LEGACY_BITS])
+            and item[LEGACY_BITS] in (0, 1, UNAVAILABLE)):
+        return CURRENT_SCHEMA
+    return None
+
+
+def with_sensor(item: Item, sensor: int = UNAVAILABLE) -> Item:
+    """Append the schema-2 sensor feature to a legacy item; unavailable is not 0."""
+    if item_schema(item) != 1:
+        raise ValueError("with_sensor expects a legacy 8-bit item")
+    if sensor not in (0, 1, UNAVAILABLE):
+        raise ValueError("sensor must be 0, 1 or UNAVAILABLE")
+    return tuple(item) + (sensor,)
+
 
 def _entropy(ones: int, total: int) -> float:
     if ones in (0, total):
@@ -77,26 +107,51 @@ class FeatureModelAgent(PlanningAgent):
         self._trees: dict[int, tuple[Tree, ...]] = {}
         self._dirty: set[int] = set()
         self._width = 0
+        self._schema: int | None = None
+
+    def migrate_sensor(self) -> None:
+        """Upgrade schema 1 to schema 2 without dropping samples or built trees."""
+        if self._schema == CURRENT_SCHEMA:
+            return
+        if self._schema != 1 or self._width != LEGACY_BITS:
+            raise ValueError("only legacy 8-bit observations can migrate to the sensor schema")
+        self._schema, self._width = CURRENT_SCHEMA, LEGACY_BITS + 1
+
+    def _model_bits(self) -> int:
+        return LEGACY_BITS if self._schema == CURRENT_SCHEMA else self._width
+
+    def _accepted(self, schema: int | None, item: Item) -> bool:
+        if self._schema == CURRENT_SCHEMA:
+            return schema in (1, CURRENT_SCHEMA)
+        return schema == self._schema and len(item) == self._width
 
     def observe(self, item: Item, op: int, result: Item) -> None:
         super().observe(item, op, result)
-        if len(item) > self._width:
+        incoming = item_schema(item)
+        if incoming == CURRENT_SCHEMA and self._schema == 1:
+            self.migrate_sensor()  # same feature meaning for the first 8 bits
+        elif len(item) > self._width:
             self._width = len(item)
             self._trees.clear()
             self._flips.clear()  # narrower samples cannot inform a wider item
+            self._schema = incoming if len(item) == LEGACY_BITS + (incoming == 2) else None
+        elif self._schema is None and incoming is not None and len(item) == self._width:
+            self._schema = incoming
         self._results.setdefault(op, {})[item] = result
-        if len(item) == self._width:
+        if self._accepted(incoming, item):
+            bits = self._model_bits()
             self._flips.setdefault(op, {})[item] = tuple(
-                int(a != b) for a, b in zip(item, result))
+                int(a != b) for a, b in zip(item[:bits], result[:bits]))
             self._dirty.add(op)
 
     def _build_trees(self, op: int) -> None:
         """Rebuild the trees of ``op`` from its samples and clear the dirty flag."""
         flips = self._flips.get(op, {})
+        bits = self._model_bits()
         self._trees[op] = tuple(
             _build([(sample, bool(item_flips[j])) for sample, item_flips in flips.items()],
-                   tuple(range(self._width)))
-            for j in range(self._width))
+                   tuple(range(bits)))
+            for j in range(bits))
         self._dirty.discard(op)
 
     def prepare(self) -> None:
@@ -112,6 +167,17 @@ class FeatureModelAgent(PlanningAgent):
         if item in results:
             return results[item]
         flips = self._flips.get(op)
+        if self._schema == CURRENT_SCHEMA:
+            if item_schema(item) not in (1, CURRENT_SCHEMA) or flips is None:
+                return None
+            if len(flips) < self.confidence:
+                return None
+            if op in self._dirty or op not in self._trees:
+                self._build_trees(op)
+            bits = self._model_bits()
+            predicted = tuple(bit ^ int(_predict(tree, item))
+                              for bit, tree in zip(item[:bits], self._trees[op]))
+            return predicted + tuple(item[bits:])  # sensor is preserved, not predicted
         if len(item) != self._width or flips is None or len(flips) < self.confidence:
             return None
         if op in self._dirty or op not in self._trees:

@@ -15,12 +15,20 @@ python -m lab.run --agent scripted_memory --delay 5 --split val --episodes 100 -
 (`>= 0`); `--split` is `train`, `val` or `test`; `--episodes` is `>= 1`. Optional flags are
 `--agent-seed`, `--experiment EXP-NNN`, `--commit`, `--dirty yes|no` and `--image`.
 
-`--env` selects `e1` (default cue recall), `e2` (a visible symbol, only the tick-0 action counts)
-or `e2b` (a fresh symbol every tick and a hidden credited tick). E2 and E2b allow only `random`
-and `reactive`; their `config.env` is `e2` or `e2b`, while E1 keeps `cue_recall`. `--decisions N`
-(E2b only, `1..delay+1`) limits the hidden credited tick to `N` ticks that can be rewarded, and
-`--first F` (E2b only, `0..delay`) moves that window to start at tick `F`; neither changes the
-symbols or observations. They are recorded in `config.decisions` and `config.first` when given.
+`--env` selects `e1` (default cue recall), `e2` (a visible symbol, only the tick-0 action counts),
+`e2b` (a fresh symbol every tick and a hidden credited tick) or `e4` (a hidden rule that changes
+without a signal). E2 and E2b allow only `random` and `reactive`; their `config.env` is `e2` or
+`e2b`, while E1 keeps `cue_recall`. `--decisions N` (E2b only, `1..delay+1`) limits the hidden
+credited tick to `N` ticks that can be rewarded, and `--first F` (E2b only, `0..delay`) moves that
+window to start at tick `F`; neither changes the symbols or observations. They are recorded in
+`config.decisions` and `config.first` when given.
+
+E4 (`lab.e4.E4(change_rate, k=8)`) has 2500 ticks and constant observation `(0,)`; after tick 0
+a hidden rule among 8 actions changes with probability `change_rate` to a different rule (it can
+return). Every tick pays 1 for the current rule. `--change-rate` is required for E4 and `--delay`
+is refused; `config.env` is `e4` and `config.k` is 8. E4 allows `random`, `adaptive` (win-stay,
+lose-shift) and `frozen` (latches the first rewarded action); those two are refused elsewhere.
+Accuracy is the fraction of rewarded ticks rather than episodes.
 
 A `test` run is accepted only with `--experiment EXP-NNN` (exactly this form), a matching
 `docs/experiments/EXP-NNN-*.md` entry, known `--commit` and `--image`, and `--dirty no`. A refused
@@ -174,6 +182,129 @@ per task) then describe the frozen check, while `solved_learning` and `solved_le
 from a separate pass that observes during the test. The default `no` keeps the old behaviour: S0/S1
 learned during the test, and their published numbers include that.
 
+## Needs screening (N1)
+
+`lab.skill_needs` puts two decaying needs on the S0 world: each is a bit condition, refilled by
+leaving and re-reaching it. `--practice` builds one frozen feature model shared by all policies;
+`fixed` (A/B rotation, switches only after the selected refill), `greedy` (lower level), `plan`
+(smallest level minus plan length, level fallback when no plan) and `random` differ only in the chosen
+need; `oracle` plans with the true rules. The report is JSON; `test` is refused. See
+[screening-n1-needs.md](../docs/experiments/screening-n1-needs.md).
+
+## I0 screening (one stream)
+`lab.skill_i0` runs one stream (learning, tasks, A -> B -> A, fixed needs); variants
+`i0_context`, `i0_overwrite`, `random`, `ceiling` (true rules, evaluation only). A live plan/search
+is invalidated when an observation contradicts stored knowledge or switches context
+(`invalidations`, only for live plan/search; new pairs do not count); one shared node budget per
+tick covers the Thinker direct, resumed and new planning paths, and rows/summary report per-path
+CPU mean/max and node counts (`cpu_{direct,resumed,new,needs}_us_*`, `nodes_*`,
+`nodes_max_per_tick`; unplanned `random` has zeros on the Thinker paths, while `needs` planning is
+still measured). It also reports per-phase lived/delivered/
+updates/predictions and CPU (`accounting`). The needs `PlanCache` is measured in the `needs`
+bucket and in `nodes_max_per_tick`, but its shared cap is not enforced because the frozen
+`lab/skill_needs.py` lacks a limit/deferral argument (needed: `refill_plan(predict, item, bit,
+limit=PLAN_NODES)` and `PlanCache.path(self, item, position, limit=None)`).
+See [screening-i0.md](../docs/experiments/screening-i0.md).
+
+## I0-R screening (what is lost)
+`lab.skill_i0r` composes I0 to check the pair-replay/practice-prefix confounds, cross dynamics
+with disjoint/overlapping later pairs, trace learning curves for fresh vs after-life agents,
+measure retention before/after B with an A->A->A control, and clean stale exact entries on an
+isolated copy. See [screening-i0r.md](../docs/experiments/screening-i0r.md).
+
+## Save/resume and sensor schema (SAVE-1)
+`lab.skill_save` wraps an `I0Agent` from outside (`Resident(agent, env, needs, task)`): `save`
+writes a checksummed, versioned JSON state (models, exact memory, contexts, suspended
+search/plan, plan caches, needs, RNGs, counters, `_Counted` wrapper, environment rules) atomically
+and keeps `.prev`; `load` falls back to the previous complete save on a corrupt/truncated latest
+file. `skill_model` adds schema 2 (legacy 8 bits + `sensor` with `UNAVAILABLE=-1` distinct from
+`0`); `migrate_sensor`/observing a schema-2 item keeps old results, change examples and trees. See
+[screening-save1.md](../docs/experiments/screening-save1.md).
+`lab.skill_sf` is the successor-feature pilot on the same N1 needs world at the pre-registered harder level 3: three simple observable level features (both needs alive, need 0/1 alive) are explicitly provided and valued by non-negative weights (`alive`, `need0`, `need1` sanity/alignment checks; held-out transfer weights `mix`, `even`); a frozen `FeatureModelAgent` seed 0 learns consequences from the shared 96-pair practice stream, exact discounted successor features are solved once per world for base need policies (`need0`, `need1`, `greedy`, `plan`), and GPI revalues them for new weights without new experiences or a successor solve. Controls are current `fixed`/`greedy`/`plan`/`random`, tabular Q-learning from scratch per weight (`value_scratch`, fixed TD budget), `sf_plan`/`sf_greedy` policy-dependence arms, shifted-dynamics (reversed operation labels, same 96 pairs re-observed; adapted, `sf_tables_stale` new model + old SF tables, and `sf_stale` old model + old tables), and marked true-rule `oracle` (N1 constrained optimum for `alive`). `--rollout-seeds` are rollout seeds (deterministic arms repeat across them, no model-seed variance). The JSON reports per-world-rollout-seed rows and summary with separate experiences, total interactions, replays, updates, shared SF updates, memory cells and solve/act/shared CPU; `test` is refused. The 2026-12-15 `val` results (not citable) are recorded in [screening-successor-features.md](../docs/experiments/screening-successor-features.md).
+
+`lab.skill_analogy` screens transfer to a renamed B. U2a adds `--sources`, `--replaced`, `certain`
+and `find_partial_renaming`/`PartialTransferAgent` (the rest is learned from B): results in
+`docs/experiments/screening-u2a-analogy.md`.
+## Plan fragments (P3/U1)
+
+`lab.skill_fragments` trains the feature model on practice pairs, solves seeded tasks over practice
+items, keeps frequent contiguous sub-plans (lengths 2/3, min support 2) and uses each as one BFS
+macro step under the same node budget. Planned steps (sum of returned plan lengths) and plan memory
+(fragment library) are reported separately from real experiences and observed-pair memory:
+`practice_steps` counts practice observations (0 for oracle), `experienced_steps` counts world
+actions in the measured phase (0 in prediction-only `discover`, held-out test actions in rows,
+including oracle), and `experience_memory` counts distinct observed `(item, operation)` pairs supplied
+to the agent (practice plus test, 0 for oracle), independent of `memory_fragments`/`memory_ops`.
+Oracle actions count as experienced steps but not observations. Controls: scratch, random fragments
+of the same count and lengths, true-rules oracle (evaluation only); `test` is refused. See
+`docs/experiments/screening-u1-fragments.md` and `lab/skill_fragments.py --help`.
+
+## Context and evidence screening (W1/W2/W12)
+
+## E5a material information (step 1)
+`lab.e5a.E5a` builds an occluded grid with objects whose shared hidden material property is revealed by local manipulation; delivered history probes each appearance before the need (`delivered=False` changes only the history source). `e5a_agents` holds observation-only controls, feature memory, map planner, causal baseline and marked privileged oracle; `e5a_eval.evaluate`/`run` reports success, ticks, out-of-view use, CPU per tick, memory entries and per-seed rows. See [screening-e5a.md](../docs/experiments/screening-e5a.md).
+
+## E5a2 free acquisition (step 2)
+`lab.e5a_learn` evaluates `E5a(delivered=False)` with identical worlds, need schedule and cost. `LearnedProbeAgent` uses one Bernoulli pre-need probe policy with a single effective REINFORCE scalar update per episode (2 persistent scalars, no exploration bonus); its update CPU is timed only inside the update branch; `reset_each=True` is the reset-each-episode control (0 effective updates). `ScriptedProbeAgent` (marked `scripted`) probes unknown appearances before the need; `FreePrivilegedAgent` is the marked oracle ceiling. `evaluate_free`/`run` report success, ticks, trial-free out-of-view use, probes before/after need, updates, learning-curve blocks, CPU/memory and per-world rows; rows include `worlds`, `weight`, `baseline` and `curve`; `lives` repeats the same worlds, `block` groups episodes, and helpers `spread`, `curve_medians` and `paired_ci` reproduce per-world spread, block medians and paired bootstrap CIs. See [screening-e5a2.md](../docs/experiments/screening-e5a2.md).
+
+## E5a3 uncertainty-driven acquisition (step 3)
+`lab.e5a_acquire` evaluates `E5a(delivered=False)` with `AcquireAgent`: no delivered probe schedule or global probe mode; before the need it chooses the information action (`MANIPULATE`) per still-unprobed appearance from a Bernoulli policy indexed by its property-uncertainty bucket (eligible unprobed appearances 1, 2, >=3 -> buckets 0, 1, 2), with per-appearance declined/pending/probed status. Built-in parts are the E3a view, map/planner, feature memory, binary property schema, status filtering and bucket definition; learned in life are one policy logit per bucket, baseline and counters from the terminal task reward, persisted across episodes without reset of the whole state (only the episodic map/features/status clear). `acquire_reset` clears logits/baseline per episode (0 effective updates); existing E5a2 controls (`learner`, `learner_reset`, `retry_planner`, `cheap_automaton`, `random`, marked scripted `probe_reference`, marked oracle `privileged`) run on the same worlds. `run`/`evaluate`/`medians` and the CLI (`python -m lab.e5a_acquire --split val --out ...`) report success, ticks, out-of-view use, probes before/after need, real experiences, replays (0), policy updates, decisions/probes per bucket, learning-curve blocks, paired per-world CIs, CPU, memory, `lives` and per-seed rows; `test` is refused. Val results recorded in [screening-e5a3.md](../docs/experiments/screening-e5a3.md) (acquire ties acquire_reset and shows no >= 0.2 gain over the current learner; marked scripted/oracle ceilings reported).
+
+`lab.skill_context` runs A -> B -> A without a change label; `lab.skill_noise` compares last,
+majority, window, W1 context and ideal under noisy no-op actions. `lab.skill_evidence` adds
+`EvidenceAgent` (a W1 `ContextAgent` needing `--evidence` contradictions of one pair before a
+switch or new context) and compares evidence, majority, overwrite, unchanged W1 context and the
+true-rules ideal on one shared A -> B -> A stream plus a new-pairs phase on unseen items; it
+reports false contexts/switches, recovery, retention, fresh-probe accuracy, CPU mean/max and
+held state, refuses `test`, and exposes the same CLI flags as `lab.skill_noise` plus `--evidence`
+and `--changed` (`python -m lab.skill_evidence --help`).
+
+`lab.skill_prior` screens a generic pre-life prior over rule structure (U3 mechanics screen).
+`family_world` gives hidden regularity families `regular`, `uniform` and `shifted` (train KEEP=6,
+val held-out KEEP=4); `learn_prior` reads only `train` worlds and stores generic ordered
+`(condition, target)` pair and value counts (no offset feature, rules or items); `PriorAgent`
+orders candidates by the prior (`None` is the flat control), stops learning at the MAP rule, and
+`history`/`random`/`oracle` (`IdealAgent`) are controls with the oracle marked as ceiling.
+`evaluate`/the CLI report held-out accuracy curves, experiences to 0.9, updates-to-threshold and
+candidate changes, pre-life vs life CPU/bytes/break-even, paired per-world spreads (seeds averaged,
+n=worlds), depth 2/4/8 tasks with learning during the test and normalized task score, and the
+second `shifted` family; `test` is refused. See
+[screening-u3-metalearning.md](../docs/experiments/screening-u3-metalearning.md).
+
+## LAB-008 protocols
+`lab.e4_protocol` runs hidden A -> B -> A E4 blocks with `TARGET=0.8` and `WINDOW=25`: `learning`, `frozen`,
+`reference`, `from_scratch`; `feedback=False` never calls `observe`; `continue_state` keeps one agent across
+episodes. `lab.protocols` is the new-skill protocol (experienced A practice vs fresh with matched B budget,
+old-task retention before/after; `Tally` counts lived experiences, replays and updates apart; `test` refused).
+`lab.skill_retention` is W3: time (runner sanity only, inert idle), new experiences and interference one at a
+time; no replay vs at most 32 replays; B checked before/after replay; frozen checks; loss uses median >= 0.2;
+scratch below 0.8 makes failure to learn inconclusive. See
+[screening-lab008.md](../docs/experiments/screening-lab008.md). E4 recovery is N/A where the pre-event action
+already matches the new rule; new-skill reports threshold brackets/fractions and never drops unreached runs.
+## Selective consolidation pilot (p23)
+`lab.skill_consolidation` runs the W3 retention setup with a bounded observed archive (capacity 96,
+binding eviction) and equal-budget replay selection: `none`, `uniform` (existing W3 source-only random
+replay, same `w3-replay` seed), `newest`, `error` (encoding-time prediction error/uncertainty),
+`utility` (weak binary changed-bit proxy with newest tie-break) and marked `ceiling` (all surviving
+source archive, not equal-budget); only observed facts are replayed (no hypothetical samples).
+Situation loss, recovery from `old_post_situation`, net loss, interference, archive capacity, B
+scratch guard (`< 0.8` inconclusive), CPU and per-seed rows are reported; `test` is refused. The
+`val` pilot results (all arms tied, no recovery) are in
+[screening-consolidation.md](../docs/experiments/screening-consolidation.md).
+
+## Belief-currency pilot (p20)
+`lab.skill_belief` runs a noisy two-phase stream over 32 practice pairs on `val` (`steady`: A -> A;
+`change`: A -> B with 2 partially changed rules; noise 0.2; each phase's full order shuffled), comparing
+`overwrite` (`ModelAgent`), `context` (W1 `ContextAgent`), `evidence` (W2 `MajorityAgent` evidence
+counts), `window` (W2 `WindowAgent` three-result change window), `belief` and a marked `ceiling`
+(`IdealAgent`). `lab/skill_evidence.py` is not present in this tree. `BeliefAgent` keeps a per-pair
+confidence (capacity 4, start 2): confirmations refresh it, contradictions subtract 1 (2 when the
+belief has not been supported for more than `stale_age = 64` ticks), and the old value is decayed and
+replaced only at confidence zero. The default run uses one model seed (0) because observe/predict are
+deterministic; rows report `experiences`, updates, context replays, false decays, 0-based detection lag
+(checked at B start and after each B experience), retention/adoption/prediction, window resets, CPU and
+memory; `test` is refused. See [screening-belief-currency.md](../docs/experiments/screening-belief-currency.md).
+
 ## Few-shot pilot (fs1)
 
 `fewshot.FewShotTask(mode, objects, repetitions=1, update=False, shuffled=False, distractors=2, gap=4)`
@@ -184,6 +315,80 @@ reward 1; `reward` shows the agent's own action and reward; `shuffled` randomise
 `update` (shown only) changes one object's good action. `fewshot_agents` has `RandomAgent`, `FullStore`,
 `SlotStore` and `LastConsequence`; `fewshot_eval.evaluate` returns the nine effectiveness keys and runs
 every question on `copy.deepcopy(agent)`; `test` needs an `EXP-NNN` entry.
+
+## Observation traces (OBS-001)
+
+`lab.trace` defines the versioned JSON Lines envelope (`v`, `kind`, `run`, `world`, `resident`,
+`tick`, `seq`, `type`, `view`, optional `wall_ms`/`ref`/`model`). `kind` separates durable
+`event` records (observed, prediction, hypothesis, action, outcome, unavailable, durable
+evaluator `episode` truth) from live `snapshot` records; `view` separates resident observations
+from evaluator-only truth; readers ignore unknown fields and report ordering errors and sequence
+gaps. `lab.trace_adapters` wraps I0 and E3a/grid agents from outside without changing them;
+`lab/tests/test_trace.py` checks off/on decision parity and measures overhead on `val`, using
+the small fixtures in `lab/tests/fixtures/trace/`. See
+[observation-contract.md](../docs/architecture/observation-contract.md).
+## LAB-009 rung 6 and A10
+
+`lab/rung6.py` adds observation-only `Rung6Agent` (private map plus resumable bounded A*
+`BoundedPlanner` with `step`/`cancel`/`resume`) and planner-free controls `WallFollowerAgent`
+and `SmallAutomatonAgent`; `run_e3(episodes=50, split="val")` compares them on E3a/E3b (val only).
+`lab/a10.py` benchmarks planning CPU/memory and private map memory on deterministic val maps; see
+[lab-009-planning.md](../docs/results/lab-009-planning.md) and its manifest. Render the report tables
+and text from the recorded manifest with:
+
+```sh
+python -m lab.a10 --render-tables docs/results/lab-009/a10-val-manifest.txt
+```
+
+## Event Recorder pilot (OBS-002)
+
+`lab.recorder.EventRecorder` adds a bounded non-blocking queue and one writer to the v1 contract:
+append/chunk-flushed JSON Lines, live snapshots, explicit `unavailable` gap markers,
+`complete=false` after loss, duplicate `eid`, out-of-order rejection, partial-tail restart and
+strict `replay`. Rerun timings: `python -m lab.recorder_bench --pilot`; see
+[screening-obs002.md](../docs/experiments/screening-obs002.md).
+
+`lab.recorder_growth` writes deterministic 1e3/1e4/1e5-record synthetic traces at 0/10/50%
+gap markers and measures gap-structure sizes and restart/replay time: rerun
+`python -m lab.recorder_growth`; see
+[recorder-gaps-and-resume.md](../docs/architecture/recorder-gaps-and-resume.md) and the
+one-run manifest [obs002-gaps-manifest.txt](../docs/results/obs002-gaps-manifest.txt).
+## Live Viewer (OBS-003)
+
+Read-only offline-first replay of `lab.trace` v1 JSON Lines. Open the demo with one command:
+
+```sh
+docker run --rm -p 127.0.0.1:8000:8000 -v "$PWD:/w:ro" -w /w \
+  python:3.13.18-slim python -m lab.viewer --demo --host 0.0.0.0 --port 8000
+```
+
+Browse `http://127.0.0.1:8000/` (I0 symbolic fixture; `?trace=1` for the E3a grid). The GET-only
+server embeds validated frames in a plain HTML/JS/CSS page: state, tick, action, outcome, local
+observation, plan, observed changes, learning changes (only from explicit learning events; otherwise
+unavailable with a reason), unavailable markers and gaps, a pause/scrub timeline, a 17-cell
+resident view and a separate evaluator-only E3 canvas. Resident and evaluator data never mix.
+`--trace PATH` (repeatable) selects traces, `--follow` polls for appended records via `/api/tail`,
+and `--out FILE` writes a standalone offline page (use `--network none` there; no port is needed).
+Unknown versions are refused; measurements, real-E3a run commands and limits are in
+[screening-obs003.md](../docs/experiments/screening-obs003.md). `python -m lab.trace_adapters
+--e3a-out FILE` writes a real E3a trace through `GridTrace`.
+
+## Observation analyst (OBS-005)
+
+`lab.obs_analyst` is a stdlib-only, non-AI analyst over schema v1 traces. `extract_evidence`
+reads resident events only, ignores all evaluator records (including evaluator `unavailable`),
+and lists missing-data markers/gaps as `unavailable`. `detect_changes` compares fixed windows
+against a baseline over four signals (`environment`, `action_distribution`,
+`prediction_quality`, `skill_success`) with effect `>= 0.2` and persistence;
+`count_window_control` is the simple count/window control over the same evidence with the same
+threshold and persistence. Alerts carry evidence seqs, seq/tick ranges, alternative explanations,
+confidence, uncertainty and limitations; they do not infer intention. `synthetic_trace` builds
+controlled synthetic scenarios (variable onset/magnitude/noise/rare/missing) and `pilot_report`
+(or `python -m lab.obs_analyst [--trace path] [--out file]`) reports false alarms, misses, delay,
+uncertainty, CPU/RSS and real `val` fixture evidence. The 2026-12-15 pilot manifest reports on 16
+synthetic scenarios: effect detector 0 false alarms/0 misses, count/window control 0 false
+alarms/1 miss, and real fixtures evidence-only/unavailable (too few samples). See
+[screening-obs005.md](../docs/experiments/screening-obs005.md).
 
 ## Manifest
 
@@ -198,6 +403,7 @@ Notes on the numbers and the boundaries:
   control agents it is mostly timer overhead, not agent work.
 - `peak_rss_kib` is the high-water mark of the whole process, so it is meaningful only for one run
   per process; two in-process runs report the same peak.
+- E4 `config` replaces `delay` with `change_rate`; its accuracy is the mean reward over all ticks.
 - Episodes of different delays share the cue and the distractor prefix by design: the delay only
   adds distractor ticks, it does not re-seed the episode.
 - The observation-only boundary is a convention for in-process code, not a sandbox. Nothing stops
