@@ -1,0 +1,17 @@
+# N1 optimum val screening (not citable)
+status: run 2026-12-14
+commit: local
+dirty: yes
+image: python:3.13.18-slim
+python: 3.13.18
+split: val
+worlds: 30
+seeds: 0,1,2
+practice: 96
+ticks: 120
+max_level: 4
+orders: full,constrained,fixed,greedy,plan,random
+models: true (env.apply), learned (FeatureModelAgent frozen after practice)
+cpu: 40.6 s process time (measured under the full-suite load); exact DP 6400 states x 120 ticks x 4 solves per world
+command: docker run --rm --network none -v "$PWD:/w" -w /w python:3.13.18-slim python -c "import json; from pathlib import Path; from lab.skill_needs_optimum import evaluate_optimum; Path('lab/runs').mkdir(parents=True, exist_ok=True); Path('lab/runs/n1-optimum-val.json').write_text(json.dumps(evaluate_optimum('val', 30, (0, 1, 2), 96, 120, 4), indent=2, sort_keys=True))"
+output: lab/runs/n1-optimum-val.json (git-ignored, not archived)
