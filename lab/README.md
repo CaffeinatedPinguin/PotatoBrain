@@ -418,6 +418,20 @@ synthetic scenarios: effect detector 0 false alarms/0 misses, count/window contr
 alarms/1 miss, and real fixtures evidence-only/unavailable (too few samples). See
 [screening-obs005.md](../docs/experiments/screening-obs005.md).
 
+The long real-trace follow-up adds `--long` (writes real I0 and E5a `val` traces through the
+adapters into git-ignored `lab/runs/`), explicit pairing counters and gap/unavailable handling
+(including unavailable prediction/result keys), numeric `score` alerts
+(`score_is_probability: false`; legacy `confidence` is ordinal only), and a score-bin calibration
+table valid only for the frozen synthetic scenarios. Windows are chunked inside tick runs (wait
+ticks are an explicit action category and may fill gaps), and the long analysis continues after
+early alerts while the default pilot command still stops after the first alert per signal; on the
+I0 long traces `environment` is marked as a sampling-artifact/ceiling signal (excluded from
+detection labels because it alarms on the same-rules A2 reshuffle), and long rows carry
+per-signal false-alarm counts and missed signals. `write_i0_long_trace` and
+`E5aTrace`/`write_e5a_trace` cover long I0 and E5a resident traces
+without evaluator truth; `test` splits are refused. Results and per-seed rows are in
+[screening-obs005.md](../docs/experiments/screening-obs005.md) and
+[obs005-long-manifest.txt](../docs/results/obs005-long-manifest.txt).
 ## Observation export (#89)
 
 `lab.obs_export` writes a deterministic read-only package for human or external-AI analysis:
