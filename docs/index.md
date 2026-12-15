@@ -96,8 +96,9 @@
 | [experiments/e4-environment.md](experiments/e4-environment.md) | E4 environment and `val` controls (not citable) |
 | [experiments/screening-lab008.md](experiments/screening-lab008.md) | LAB-008 protocol screening on val: E4 adaptation, new skill, W3 retention (not citable) |
 | [results/lab-008/protocols-val-manifest.txt](results/lab-008/protocols-val-manifest.txt) | LAB-008 protocol val run: commands, seeds, results (no archive) |
-| [experiments/screening-consolidation.md](experiments/screening-consolidation.md) | p23 selective consolidation pilot on val: equal-budget replay strategies, controls and results (not citable) |
+| [experiments/screening-consolidation.md](experiments/screening-consolidation.md) | p23 selective consolidation pilot and p23b repeat on val: capacities, shared pool, needed facts, replay order, controls and results (not citable) |
 | [results/skill/consolidation-val-manifest.txt](results/skill/consolidation-val-manifest.txt) | p23 selective consolidation val run: command, fixed settings, results summary (no archive) |
+| [results/skill/consolidation2-val-manifest.txt](results/skill/consolidation2-val-manifest.txt) | p23b consolidation repeat val run: capacities 160/256, shared pool, needed facts, order axis, command and results (no archive) |
 | [results/lab-005-rl-pilot.md](results/lab-005-rl-pilot.md) | RL training cost pilot |
 | [results/lab-005-rl-exp002.md](results/lab-005-rl-exp002.md) | EXP-002: RL from random weights on E1 |
 | [results/lab-005-e2b-pilot.md](results/lab-005-e2b-pilot.md) | E2b pilot: many decisions against one delayed decision |
