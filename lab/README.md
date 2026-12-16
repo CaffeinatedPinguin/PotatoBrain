@@ -288,6 +288,23 @@ refuse `test`. CLI:
 or `python -m lab.i1_life --suite i1b --split val --worlds 5 --seeds 0,1,2 --out lab/runs/i1b-val.json`;
 manifest `docs/results/i1b-val-manifest.txt`.
 
+## Performance and cost of a resident life (pf1)
+`lab.perf_life` is a `val`-only cost protocol (no algorithm changes, no oracle): it runs one
+resident life with existing `lab.long_life` I0 (`i0`), `lab.skill_sf_i0` I0+SF (`i0_sf`, when
+available) and `lab.i1_life` stages 1-3 (`i1`, when available), in isolated worker processes for
+real `/proc` RSS, and writes JSON with CPU per tick mean/p95/p99/max, process RSS current/peak,
+saved state bytes on disk, wall throughput, population scaling 1/4/16 in one process (total and
+per-resident RAM/time), counter fields (experiences, replays, updates, predictions separately),
+hardware from `/proc/cpuinfo` and `/proc/meminfo`, and manifest (Python, image, commit/dirty,
+machine label). `python -m lab.perf_life --split val --configs i0,i0_sf,i1 --ticks 2000
+--seeds 0,1,2 --populations 1,4,16 --machine NAME --commit ... --dirty ... --image ...
+--out lab/runs/perf-life.json`; `render_comparison(reports)` prints the machine x configuration
+table. Manifest records `/proc/loadavg` before/after the run. `test` (and `train`) is refused;
+timings from a shared host are not citable; the quiet-host dev-container reference is in the
+experiment doc (still not representative of Wyse). See
+[perf-life.md](../docs/experiments/perf-life.md) and
+[perf-life-ref-manifest.txt](../docs/results/perf-life-ref-manifest.txt).
+
 ## Save/resume and sensor schema (SAVE-1)
 `lab.skill_save` wraps an `I0Agent` from outside (`Resident(agent, env, needs, task)`): `save`
 writes a checksummed, versioned JSON state (models, exact memory, contexts, suspended
