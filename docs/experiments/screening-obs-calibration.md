@@ -413,3 +413,116 @@ changed worlds (not tuning the penalty on `val`).
 | 4-5 | Difficulty/fairness: 12 change-free and 6 disjoint changed val worlds are small; `prediction_quality` 0/6 all methods, direct-change sensitivity floor/low; differences `< 0.2` (control sensitivity +0.167) and overlapping CIs called inconclusive; same evidence/settings; experiences/updates/replays/CPU/memory reported apart; timings not citable. |
 | 6-8 | Generalization/uncertainty/lifelong: val only (12+6 worlds; train 4), one task family/one resident type; per-world rows and ranges, bootstrap CIs; no `test`; analysis adds 0 experiences/replays/updates; peak RSS shared. |
 | 9 | Next: one held-out changed task family or more disjoint changed worlds with fixed penalty 128; do not tune penalty on val; keep PELT offline-only until a positive, discriminating result exists. |
+
+## OBS ob3 r2: do the analyzed signals correspond to the changes? (design before run)
+
+New section; all ob3 r1/ob2 numbers, thresholds, commands and manifests above are unchanged.
+Feedback r2: keep PELT **offline**, do not tune CUSUM/PELT further on `val`; instead check
+whether the signals we analyze actually correspond to the studied change: prediction errors,
+failed plans, effectiveness of specific skills, and unmet predicted consequences. Only `val`
+is used; `test`/`train` are refused by the new path. Code: `lab/obs_analyst.py`
+(`_semantic_signal_samples`, `_compare_signal_window`, `signal_alignment_report`,
+`--signals`, `--workers`); tests: `lab/tests/test_obs_pelt.py`.
+
+**Registered signal <-> change mapping (before run).** The studied change is the first
+A -> B partial rule change (`change_ticks[0]` from the existing long `val` trace protocol).
+All four semantic signals are resident-only (evaluator records ignored) and compared as the
+mean of all samples strictly before the boundary versus at/after the boundary:
+
+| semantic signal | resident source | expected response to A -> B |
+|---|---|---|
+| `prediction_error` | `1 - prediction_quality` score (logged model prediction vs actual result) | increase |
+| `failed_plan` | planner decision: `1` for `unavailable` action (no op), `0` for an action event | increase |
+| `skill_success` | `skill_success` outcome success of the currently practiced task skill | decrease |
+| `unmet_predicted_consequence` | executed action (`action` event op) whose logged prediction differs from its result | increase |
+
+**Pre-registered controls, sizes, criteria and decisions.** Changed `val` worlds 12-17 x seed
+0 = 6 independent worlds (existing `write_i0_long_trace`); change-free `val` control worlds
+18-23 x seed 0 = 6 disjoint independent worlds (existing `write_i0_change_free_trace`); control
+uses the registered pseudo-boundary `ticks // 2` with the same comparison. Worlds run as
+independent worker processes (`workers=4`, one process per world, no shared state, unique
+output filenames) per the parallel-compute rule. Practical threshold: `|diff| >= 0.2` in the
+registered direction (differences `< 0.2` inconclusive); a signal is called responding only if
+expected direction and `|diff| >= 0.2` hold in at least half of changed worlds and in fewer
+than half of change-free control worlds. Decision rules fixed before the run: (a) if a signal
+responds as registered, the detector signal mapping is supported for that change; if not, it
+is recorded as not established/mismatched for this change and no CUSUM/PELT threshold or
+penalty is tuned on `val`; (b) PELT stays offline-only regardless; (c) negative or mixed
+results are valid and the next test is restricted to aligned signals/another held-out task
+family. Per-world rows, sample counts, before/after means, diff, direction/threshold flags,
+experiences/delivered/replays/updates/predictions, trace bytes/CPU and shared peak RSS are
+reported separately; timings are not citable under parallel load.
+
+## Results on `val` (ob3 r2, 2026-12-16 run)
+
+Run in Docker `python:3.13.18-slim` through `signal_alignment_report(..., workers=4)` in the lab
+test process (temporary test removed before final tree; dirty worktree commit 29672f5 + r2
+changes, pilot not final proof). Canonical CLI:
+`python -m lab.obs_analyst --signals --workers 4 --out lab/runs/obs-signals.json`. JSON 37 025
+bytes, sha256 `b9b15d36292ef811ad447066d25b8710127b63b85adbe40ab0574c784fd09c85`; all numbers
+below are from that JSON (rendered by a small script), full per-world rows/CPU/trace bytes are in
+[obs-pelt-manifest.txt](../results/obs-pelt-manifest.txt). PELT/CUSUM thresholds and penalties
+were **not** changed or tuned; PELT stays offline-only. `test` was never used; timings are under
+parallel load and not citable; peak RSS is a shared high-water mark. All rows: replays 0,
+delivered=lived, own experiences/updates/predictions reported per row.
+
+**Registered expectation check (changed worlds 12-17 x seed 0, 6 independent worlds; control
+worlds 18-23 x seed 0, 6 disjoint worlds, pseudo-boundary ticks//2).**
+
+| signal | expected | changed mean diff | changed range | CI95 | dir ok / meets 0.2 (of 6) | control mean / range | control meets 0.2 | responds? |
+|---|---|---|---|---|---|---|---|---|
+| `failed_plan` | increase | -0.0289 | [-0.2427, 0.0371] | [-0.1166, 0.0206] | 4 / 0 | -0.0487 [-0.1536, 0.0198] | 0 | no |
+| `prediction_error` | increase | 0.0 | [-0.0003, 0.0004] | [-0.0002, 0.0002] | 2 / 0 | -0.0015 [-0.0023, -0.0006] | 0 | no |
+| `skill_success` | decrease | 0.0032 | [-0.0101, 0.0197] | [-0.0037, 0.0110] | 3 / 0 | 0.0216 [0.0022, 0.0345] | 0 | no |
+| `unmet_predicted_consequence` | increase | 0.0 | [-0.0023, 0.0036] | [-0.0017, 0.0019] | 2 / 0 | -0.0120 [-0.0184, -0.0045] | 0 | no |
+
+Per-world changed rows (change_tick, ticks, resident records, lived=delivered, updates,
+predictions, trace bytes; signal sample counts failed_plan/prediction_error/skill_success/
+unmet; before -> after means for each signal):
+
+| world | ch tick | ticks | records | lived | upd | pred | trace bytes | failed (n, before->after) | pred_err (n, b->a) | skill (n, b->a) | unmet (n, b->a) |
+|---|---|---|---|---|---|---|---|---|---|---|---|
+| 12 | 679 | 2357 | 108349 | 1759 | 1046 | 104326 | 25648506 | 2261, 0.2581->0.2670 | 1636, 0.0008->0.0005 | 1663, 0.2417->0.2316 | 1636, 0.0064->0.0043 |
+| 13 | 638 | 2180 | 93784 | 1709 | 1044 | 89988 | 22194104 | 2084, 0.1997->0.2368 | 1585, 0.0005->0.0002 | 1613, 0.2454->0.2438 | 1585, 0.0041->0.0018 |
+| 14 | 825 | 2286 | 110656 | 1664 | 1049 | 106799 | 26184612 | 2190, 0.4388->0.1961 | 1525, 0.0000->0.0004 | 1568, 0.2270->0.2467 | 1525, 0.0000->0.0036 |
+| 15 | 618 | 2049 | 77850 | 1718 | 1050 | 74176 | 18422025 | 1953, 0.1706->0.1690 | 1603, 0.0005->0.0009 | 1622, 0.2449->0.2438 | 1603, 0.0042->0.0071 |
+| 16 | 636 | 2126 | 82704 | 1741 | 1064 | 78930 | 19572977 | 2030, 0.1821->0.1928 | 1644, 0.0008->0.0005 | 1645, 0.2389->0.2415 | 1644, 0.0061->0.0043 |
+| 17 | 609 | 2013 | 72653 | 1715 | 1071 | 69018 | 17193321 | 1917, 0.1456->0.1597 | 1606, 0.0003->0.0002 | 1619, 0.2394->0.2487 | 1606, 0.0021->0.0018 |
+
+Per-world control rows (change_free pseudo-boundary; same signal diffs): world 18 (tick 323,
+646 ticks, 24676 records, 532 lived, 397 updates, 23529 predictions, 5990761 bytes): failed
+-0.0455, pred_err -0.0006, skill +0.0345, unmet -0.0045; world 19 (324, 649, 25306, 525, 417,
+24163, 6142687): -0.0476, -0.0017, +0.0208, -0.0133; world 20 (319, 638, 24928, 528, 419,
+23793, 6049993): -0.0722, -0.0023, +0.0312, -0.0184; world 21 (351, 702, 32883, 519, 387,
+31693, 7983781): +0.0068, -0.0016, +0.0159, -0.0129; world 22 (344, 689, 31434, 523, 408,
+30253, 7631938): -0.1536, -0.0018, +0.0249, -0.0144; world 23 (303, 607, 21888, 514, 409,
+20798, 5312713): +0.0198, -0.0011, +0.0022, -0.0087.
+
+**What the result shows.** None of the four semantic signals responds to the A -> B change as
+registered: all have `meets 0.2` in 0/6 changed worlds and all are far below the practical 0.2
+threshold; `prediction_error` is also near zero before and after in every world (0.0000-0.0009),
+`unmet_predicted_consequence` is 0.0000-0.0071, `skill_success` is ~0.22-0.25 both sides, and
+`failed_plan` has mixed signs (only world 14 has a large -0.2427 drop, opposite to expected).
+The change-free controls do not exceed the threshold either (0/6), but `skill_success` rises
+slightly in all controls (+0.0022..+0.0345, mean +0.0216) and `failed_plan` drifts negative
+(mean -0.0487); both are tiny (<0.2). Practical non-fulfilment (all diffs <0.2) is definite; the
+small samples (6 changed worlds, per-world ranges/CI) also leave the near-zero signals
+statistically unresolved. `skill_success` (decrease) and `failed_plan` (increase) have the
+registered sign in only 3/6 and 4/6 worlds.
+
+**Decision (registered).** All four signals are recorded as **not established/mismatched** for
+the A -> B change on this real I1 trace: do not use them as change evidence yet, do not tune
+CUSUM/PELT on `val`, keep PELT offline-only. The next smallest test is to check signal
+extraction/instrumentation (e.g., why prediction errors and unmet consequences are near zero
+while the rule change should affect them) on a small controlled trace before any detector work,
+or use only aligned signals in a future held-out family.
+
+## Research validity (after) — ob3 r2
+
+| # | Check |
+|---|---|
+| 0-1 | Value: tested whether four semantically mapped resident-only signals actually respond to the real A->B change; result is negative/mismatched (0/6 worlds meet 0.2 for every signal), so detector signal interpretation is not supported yet; does not show capability/architecture effects. |
+| 2-3 | Leakage/controls: semantic extraction reads resident events only and ignores evaluator; mapping/expectations and sizes (6 changed + 6 disjoint control worlds) registered before run; control pseudo-boundary same comparison; no CUSUM/PELT tuning; `test`/`train` refused and tested. |
+| 4-5 | Difficulty/fairness: per-world rows, 6 worlds small; practical threshold 0.2 not met; per-world ranges and CIs reported; differences <0.2 inconclusive; same trace generator/budgets; experiences/updates/replays/CPU/memory separate; timings not citable; parallel world workers (4) with fresh state. |
+| 6-8 | Generalization/uncertainty/lifelong: val only, one task family; per-world rows, ranges, CIs; no `test`; analysis adds 0 experiences/replays/updates; peak RSS shared. |
+| 9 | Next: verify signal extraction on one controlled trace and inspect why prediction_error/unmet_consequence are near zero; then decide whether only aligned signals can support a new held-out change test. |

@@ -22,6 +22,13 @@ EXPORT_LIMITS = {
     "max_results_bytes": 16384,
 }
 PACKAGE_LIMITS = {"max_files": 6, "max_total_bytes": 196608}
+SAMPLE_LIMITS = {
+    "max_fragments": 1, "max_records_per_fragment": 2,
+    "max_evidence_bytes": 1024, "padding_ticks": 0,
+    "max_evaluator_records": 1, "max_alerts": 1,
+    "max_metric_entries": 1, "max_report_alerts": 1,
+    "max_results_bytes": 64,
+}
 EXPORTED_FILES = ("report.md", "metrics.json", "evidence.json", "manifest.json", "questions.md")
 
 
@@ -135,6 +142,136 @@ def _parse_variants(text):
     if not variants or any(name not in i1_life.VARIANTS_I1R for name in variants):
         raise ValueError("variants must be a non-empty subset of self, explore, gap_voi")
     return variants
+
+
+def _parse_i1d_variants(text):
+    if isinstance(text, str):
+        variants = tuple(part.strip() for part in text.split(",") if part.strip())
+    else:
+        variants = tuple(text)
+    from lab import i1_life
+    allowed = getattr(i1_life, "I1D_VARIANTS",
+                      ("integrated", "current", "diagnostic_model", "ceiling"))
+    if not variants or any(name not in allowed for name in variants):
+        raise ValueError("unknown I1d variant(s); expected subset of "
+                         + ",".join(allowed))
+    return variants
+
+
+def build_i1d_trace(split="val", worlds=5, seeds=(0, 1, 2),
+                    variants=("integrated", "current")):
+    """Trace I1d stage-6 lives when PR #161's i1d functions are present in this base."""
+    _check_split(split)
+    seeds = _parse_seeds(seeds)
+    variants = _parse_i1d_variants(variants)
+    if not isinstance(worlds, int) or isinstance(worlds, bool) or worlds < 1:
+        raise ValueError("worlds must be a positive integer")
+    from lab import i1_life
+    required = ("evaluate_i1d", "_i1d_resident", "_sf_stage", "_learn_skills_stage")
+    if any(not hasattr(i1_life, name) for name in required):
+        raise ValueError(
+            "I1d is not present in this base (PR #161 results/code not merged); "
+            "merge PR #161, then run: python -m lab.obs_package --suite i1d "
+            "--split val --worlds 5 --seeds 0,1,2 --variants integrated,current "
+            "--out lab/runs/obs-i1d")
+    buffer = io.StringIO()
+    writer = trace.TraceWriter(buffer, "i1d-stage6", f"{split}:0", "i1d-stage6",
+                               clock=None, model="i1d-stage6")
+    rows = []
+    for index in range(worlds):
+        env = i1_life.world(split, index)
+        stream = i1_life.knowledge_stream(split, index, i1_life.KNOWLEDGE)
+        heldout = i1_life.heldout_pairs(split, index, i1_life.HELDOUT)
+        pool = i1_life.a_tasks(split, index, i1_life.A_TASKS + i1_life.A_ASSESS,
+                               env.rules)
+        life_tasks = pool[:i1_life.A_TASKS]
+        reverse = i1_life._reverse(env.rules)
+        base_voi, stride = i1_life.e5a_voi.E5aVoi("standard"), (
+            i1_life.B_EPISODES + i1_life.B_ASSESS)
+        life_b = i1_life.EpisodeSlice(base_voi, index * stride)
+        assess_b = i1_life.EpisodeSlice(base_voi, index * stride + i1_life.B_EPISODES)
+        pool_items = sorted(i1_life.practice_items(split, index))
+        probes = i1_life.heldout_pairs(split, index, i1_life.CHANGE_PROBES)
+        changed_probes = [pair for pair in probes
+                          if env.rules.apply(*pair) != env.changed.apply(*pair)]
+        for seed in seeds:
+            for variant in variants:
+                resident = i1_life._i1d_resident(variant, env, seed)
+                integrated = variant == "integrated"
+                started = time.process_time_ns()
+                start_item = pool_items[seed % len(pool_items)]
+                s1 = i1_life._stage1(resident, env, stream, heldout, learn=True,
+                                     start_item=start_item, source="delivered")
+                if integrated:
+                    i1_life._sf_stage(resident, env.rules, split, index, seed, [])
+                    i1_life._sf_stage(resident, env.rules, split, index, seed, [])
+                trajectories = (resident.skill_trajectories if integrated else None)
+                s2 = i1_life._stage2(resident, env, life_tasks, reverse, source="own",
+                                     diagnosis=[], trajectories=trajectories)
+                if integrated:
+                    i1_life._learn_skills_stage(resident, [])
+                s3 = i1_life._stage3(resident, life_b, assess_b, split,
+                                     i1_life.B_EPISODES, i1_life.B_ASSESS)
+                i1_life._stage4_r2(resident, env, split, index, seed, diagnose=True)
+                s5 = i1_life._stage5(resident, env, split, index, seed, probes,
+                                     diagnosis=[], trajectories=trajectories)
+                if integrated:
+                    i1_life._learn_skills_stage(resident, [])
+                    i1_life._sf_stage(resident, env.changed, split, index, seed, [])
+                before = i1_life._counts(resident.transition)
+                before_replays = i1_life._replays(resident.transition)
+                run_id = f"i1d-stage6-{variant}-{split}-w{index:02d}-s{seed}"
+                writer.run, writer.world = run_id, f"{split}:{index}"
+                writer.resident = f"i1d-stage6-{variant}-s{seed}"
+                base = 0 if writer.last_tick < 0 else writer.last_tick + 1
+                start_seq = writer.seq
+                tracer = trace_adapters.I0Trace(writer)
+                tracer.tick = base
+                agent = resident.transition
+                if getattr(agent, "model", None) is not None:
+                    agent.model = _SharedTracedModel(agent.model, tracer)
+                resident.transition = _SharedTracedI0(agent, tracer)
+                acquisition = "gap_voi" if integrated else "self"
+                s6 = i1_life._stage6(
+                    resident, env, split, index, seed, probes, changed_probes,
+                    acquisition=acquisition, diagnose=True)
+                after = i1_life._counts(resident.transition)
+                after_replays = i1_life._replays(resident.transition)
+                elapsed = time.process_time_ns() - started
+                stage6 = {key: s6.get(key) for key in (
+                    "experiences", "new_experiences", "tasks", "after_solved_rate",
+                    "fresh_solved_rate", "scratch_solved_rate", "ceiling_solved_rate",
+                    "after_solved", "fresh_solved", "gain_after_minus_fresh", "target",
+                    "after_recovery_experiences", "fresh_recovery_experiences",
+                    "old_unchanged_accuracy", "old_changed_accuracy", "replays",
+                    "cpu_us")}
+                diagnosis = s6.get("diagnosis")
+                if isinstance(diagnosis, dict) and hasattr(i1_life, "_cause_counts"):
+                    stage6["after_causes"] = i1_life._cause_counts(
+                        diagnosis.get("after", []))
+                    stage6["fresh_causes"] = i1_life._cause_counts(
+                        diagnosis.get("fresh", []))
+                rows.append({
+                    "run": run_id, "split": split, "world": index, "seed": seed,
+                    "variant": variant, "records": writer.seq - start_seq,
+                    "ticks": tracer.tick - base,
+                    "experiences": {
+                        "lived": after["lived"] - before["lived"],
+                        "delivered": after["delivered"] - before["delivered"],
+                        "replays": after_replays - before_replays},
+                    "updates": after["updates"] - before["updates"],
+                    "predictions": after["predictions"] - before["predictions"],
+                    "warmup": {
+                        "stage1_knowledge_accuracy": s1.get("knowledge_accuracy"),
+                        "stage2_solved_rate": s2.get("solved_rate"),
+                        "stage3_assess_success_after": s3.get("assess_success_after"),
+                        "stage5_unchanged_accuracy": s5.get("unchanged_accuracy"),
+                        "stage5_changed_accuracy": s5.get("changed_accuracy")},
+                    "stage6": stage6, "trace_cpu_us": round(elapsed / 1000.0, 2)})
+    text = buffer.getvalue()
+    raw = text.encode("utf-8")
+    records = trace.read_jsonl(text.splitlines())
+    return records, raw, rows
 
 
 def build_i1_stage6_trace(split="val", worlds=3, seeds=(0, 1, 2), variants=("self",)):
@@ -336,12 +473,17 @@ def build_i1_selected_package(records, raw_bytes, *, selection, results=None, se
 
 def run_i1_package(split="val", worlds=3, seeds=(0, 1, 2), variants=("self",), *,
                    out_dir, summary_path=None, selection_run=None, limits=None,
-                   max_total_bytes=PACKAGE_LIMITS["max_total_bytes"]):
-    """Run real I1 stage-6 lives, export the bounded package and return its summary."""
+                   max_total_bytes=PACKAGE_LIMITS["max_total_bytes"], sample=False,
+                   suite="i1-stage6"):
+    """Run real I1 stage-6 (or I1d) lives, export the bounded package and return its summary."""
     _check_split(split)
     seeds = _parse_seeds(seeds)
-    variants = _parse_variants(variants)
-    records, raw, rows = build_i1_stage6_trace(split, worlds, seeds, variants)
+    if suite == "i1d":
+        variants = _parse_i1d_variants(variants)
+        records, raw, rows = build_i1d_trace(split, worlds, seeds, variants)
+    else:
+        variants = _parse_variants(variants)
+        records, raw, rows = build_i1_stage6_trace(split, worlds, seeds, variants)
     if selection_run is not None:
         if selection_run not in {row["run"] for row in rows}:
             raise ValueError("selection run not found in I1 stage-6 trace")
@@ -351,10 +493,20 @@ def run_i1_package(split="val", worlds=3, seeds=(0, 1, 2), variants=("self",), *
             (row["stage6"]["after_solved_rate"] or 0.0)
             < (row["stage6"]["fresh_solved_rate"] or 0.0))), rows[0])
     selection = {"run": selected["run"]}
+    if sample:
+        if limits is None:
+            limits = dict(SAMPLE_LIMITS)
+        anchor = (next((record for record in records
+                        if record["run"] == selected["run"]
+                        and record["type"] == "action"), None)
+                  or next(record for record in records
+                          if record["run"] == selected["run"]))
+        selection = {"event_id": f"{selected['run']}:{anchor['seq']}"}
     seed_text = ",".join(str(seed) for seed in seeds)
     variant_text = ",".join(variants)
-    command = (f"python -m lab.obs_package --suite i1-stage6 --split {split} "
-               f"--worlds {worlds} --seeds {seed_text} --variants {variant_text} --out <dir>")
+    command = (f"python -m lab.obs_package --suite {suite} --split {split} "
+               f"--worlds {worlds} --seeds {seed_text} --variants {variant_text}"
+               + (" --sample" if sample else "") + " --out <dir>")
     compact_rows = [{
         "run": row["run"], "world": row["world"], "seed": row["seed"],
         "variant": row["variant"], "experiences": row["experiences"],
@@ -405,7 +557,7 @@ def run_i1_package(split="val", worlds=3, seeds=(0, 1, 2), variants=("self",), *
         "package_version": PACKAGE_VERSION, "export_version": obs_export.EXPORT_VERSION,
         "schema_version": trace.SCHEMA_VERSION,
         "split": split, "worlds": worlds, "seeds": seeds, "variants": list(variants),
-        "variant": "i1-stage6", "selection": selection,
+        "variant": suite, "selection": selection, "sample": bool(sample),
         "selected_row": compact_rows[[row["run"] for row in rows].index(
             selected["run"])],
         "failed_runs": [row["run"] for row in failed_rows],
@@ -555,21 +707,27 @@ def main(argv=None):
         prog="python -m lab.obs_package",
         description="Package a long real I0 val stream for external analysis")
     parser.add_argument("--split", default="val")
-    parser.add_argument("--suite", choices=("i0", "i1-stage6"), default="i0")
+    parser.add_argument("--suite", choices=("i0", "i1-stage6", "i1d"), default="i0")
     parser.add_argument("--worlds", type=int, default=10)
     parser.add_argument("--seeds", default="0,1,2")
-    parser.add_argument("--variants", default="self",
-                        help="I1 stage-6 variants: self, explore, gap_voi")
+    parser.add_argument("--variants", default=None,
+                        help="I1 stage-6 variants: self, explore, gap_voi; "
+                             "I1d variants: integrated, current, diagnostic_model, ceiling")
     parser.add_argument("--run", default=None,
-                        help="I1 stage-6 run id to select for selected_evidence.json")
+                        help="I1 run id to select for selected_evidence.json")
+    parser.add_argument("--sample", action="store_true",
+                        help="bounded compact sample package (event-selected, small limits)")
     parser.add_argument("--out", type=Path, default=Path("lab/runs/obs-package"))
     parser.add_argument("--summary", type=Path, default=None)
     args = parser.parse_args(argv)
     try:
-        if args.suite == "i1-stage6":
-            run_i1_package(args.split, args.worlds, args.seeds, args.variants,
+        if args.suite in ("i1-stage6", "i1d"):
+            variants = args.variants or (
+                "integrated,current" if args.suite == "i1d" else "self")
+            run_i1_package(args.split, args.worlds, args.seeds, variants,
                            out_dir=args.out, summary_path=args.summary,
-                           selection_run=args.run)
+                           selection_run=args.run, sample=args.sample,
+                           suite=args.suite)
         else:
             run_package(args.split, args.worlds, args.seeds, out_dir=args.out,
                         summary_path=args.summary)

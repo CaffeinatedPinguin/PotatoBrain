@@ -1,0 +1,60 @@
+{
+  "aux_inputs": {},
+  "command": "python -m lab.obs_package --suite i1-stage6 --split val --worlds 1 --seeds 0 --variants self --sample --out <dir>",
+  "export_version": 1,
+  "files": {
+    "evidence.json": {
+      "bytes": 904,
+      "sha256": "dba33954a0946bdd69c20d87a453acafc794ddd68add9c530d3f88d8f0912ef7"
+    },
+    "metrics.json": {
+      "bytes": 6497,
+      "sha256": "f31e7f4818646a11120b3c0c250935f052b136e24c6eb03b56a52e1396f15c61"
+    },
+    "questions.md": {
+      "bytes": 1393,
+      "sha256": "be04459e8a6b1083e1faadd4c002b5eafc35cdc7d4cf25b54e76266d81381b30"
+    },
+    "report.md": {
+      "bytes": 2865,
+      "sha256": "6c1fe1bfa36938a8be1ba8c7676d6894c2d24537372211690b09e9d407f47209"
+    },
+    "selected_evidence.json": {
+      "bytes": 2221,
+      "sha256": "a9ac7052dbe4357a75e2eca4a4173a2799d5f64c6241a647a01eef7aae39e18e"
+    }
+  },
+  "input": {
+    "bytes": 1094014,
+    "records": 4284,
+    "sha256": "2356bb255282a4b0e801d3102e7d576300fdc39bc893a068a225b07d893307b2"
+  },
+  "limits": {
+    "max_alerts": 1,
+    "max_evaluator_records": 1,
+    "max_evidence_bytes": 1024,
+    "max_fragments": 1,
+    "max_metric_entries": 1,
+    "max_records_per_fragment": 2,
+    "max_report_alerts": 1,
+    "max_results_bytes": 64,
+    "padding_ticks": 0
+  },
+  "schema_version": 1,
+  "seed": null,
+  "selected": {
+    "file": "selected_evidence.json",
+    "limits_unchanged": true,
+    "max_selected_bytes": 65536,
+    "selection": {
+      "event_id": "i1-stage6-self-val-w00-s0:48"
+    }
+  },
+  "versions": {
+    "export": 1,
+    "models": [
+      "i1-stage6"
+    ],
+    "schema": 1
+  }
+}

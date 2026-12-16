@@ -1,0 +1,37 @@
+{
+  "alerts_not_fragmented": 2,
+  "evaluator": {
+    "note": "evaluator view only: evaluator-only truth, never resident evidence",
+    "omitted": 0,
+    "records": [],
+    "total_records": 0,
+    "truncated": false
+  },
+  "export_version": 1,
+  "fragments": [],
+  "limits": {
+    "max_alerts": 1,
+    "max_evaluator_records": 1,
+    "max_evidence_bytes": 1024,
+    "max_fragments": 1,
+    "max_metric_entries": 1,
+    "max_records_per_fragment": 2,
+    "max_report_alerts": 1,
+    "max_results_bytes": 64,
+    "padding_ticks": 0
+  },
+  "schema_version": 1,
+  "truncated": true,
+  "unavailable": {
+    "evaluator": [],
+    "gaps": [],
+    "omitted": {
+      "evaluator": 0,
+      "gaps": 0,
+      "resident": 28
+    },
+    "resident": [],
+    "truncated": true
+  },
+  "view_policy": "resident and evaluator sections are separated; evaluator records are evaluator-only truth and never resident evidence"
+}

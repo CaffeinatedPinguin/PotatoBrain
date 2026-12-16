@@ -1,6 +1,6 @@
 """Tests for ob3 offline PELT, online/offline split and I1 stage-6 package."""
 from __future__ import annotations
-import io, json, tempfile, unittest
+import hashlib, io, json, tempfile, unittest
 from pathlib import Path
 from lab import obs_analyst, obs_export, obs_package, trace
 
@@ -117,6 +117,90 @@ class PeltTest(unittest.TestCase):
                          "obs-pelt-val-w1-s0.jsonl", "obs-pelt-changed-w0-s0.jsonl"):
                 self.assertTrue((Path(folder) / name).exists())
 
+    def test_semantic_signals_match_their_changes(self):
+        buffer = io.StringIO()
+        writer = trace.TraceWriter(buffer, "sem", "val:0", "res", clock=None)
+        item, goal = [0, 0], [1, 0]
+        writer.event("prediction", 0, {"item": item, "op": 0, "prediction": [1, 1]})
+        writer.event("action", 0, {"item": item, "goal": goal, "action": 0,
+                                   "proposed": 0, "forced": False})
+        writer.event("outcome", 0, {"item": item, "op": 0, "result": [0, 0]})
+        writer.event("unavailable", 1, {"item": item, "goal": goal, "what": "action"})
+        records = trace.read_jsonl(buffer.getvalue().splitlines())
+        signals = obs_analyst._semantic_signal_samples(records)
+        self.assertEqual([item["value"] for item in signals["prediction_error"]], [1.0])
+        self.assertEqual([item["value"] for item in
+                          signals["unmet_predicted_consequence"]], [1])
+        self.assertEqual([item["value"] for item in signals["skill_success"]], [0])
+        self.assertEqual([item["value"] for item in signals["failed_plan"]], [0, 1])
+        failed = obs_analyst._compare_signal_window(
+            signals["failed_plan"], 1, "increase")
+        self.assertEqual(failed["diff"], 1.0)
+        self.assertTrue(failed["direction_ok"])
+        self.assertTrue(failed["meets_threshold_0_2"])
+        self.assertFalse(obs_analyst._compare_signal_window(
+            signals["failed_plan"], 1, "decrease")["direction_ok"])
+        empty_after = obs_analyst._compare_signal_window(
+            signals["prediction_error"], 1, "increase")
+        self.assertIsNone(empty_after["diff"])
+        self.assertFalse(empty_after["meets_threshold_0_2"])
+        self.assertEqual(set(obs_analyst.SIGNAL_CHANGE_EXPECTATIONS),
+                         set(obs_analyst.SEMANTIC_SIGNALS))
+
+    def test_signal_alignment_report_parallel_per_world_and_refuses_test(self):
+        with tempfile.TemporaryDirectory() as folder:
+            kwargs = dict(changed_worlds=(0,), control_worlds=(1,), learn=4,
+                          task_count=2, change_task_counts=(2, 1, 2))
+            serial = obs_analyst.signal_alignment_report(
+                runs_dir=Path(folder) / "one", workers=1, **kwargs)
+            parallel = obs_analyst.signal_alignment_report(
+                runs_dir=Path(folder) / "two", workers=2, **kwargs)
+            self.assertEqual([(r["condition"], r["world"], r["ticks"], r["analysis"])
+                              for r in serial["rows"]],
+                             [(r["condition"], r["world"], r["ticks"], r["analysis"])
+                              for r in parallel["rows"]])
+            self.assertEqual(serial["summary"], parallel["summary"])
+            self.assertEqual(serial["decision"], parallel["decision"])
+            self.assertEqual(serial["config"]["changed_worlds"], [0])
+            self.assertEqual(serial["config"]["control_worlds"], [1])
+            self.assertEqual(len(serial["rows"]), 2)
+            for row in serial["rows"]:
+                self.assertEqual(row["experiences"]["replays"], 0)
+                self.assertIn("updates", row)
+                self.assertEqual(set(row["analysis"]), set(obs_analyst.SEMANTIC_SIGNALS))
+                for entry in row["analysis"].values():
+                    self.assertIn(entry["expected"], ("increase", "decrease"))
+            self.assertEqual(set(serial["summary"]), {"changed", "change_free"})
+            self.assertEqual(set(serial["decision"]), set(obs_analyst.SEMANTIC_SIGNALS))
+            with self.assertRaises(ValueError):
+                obs_analyst.signal_alignment_report(
+                    runs_dir=Path(folder) / "bad", changed_worlds=(0,),
+                    control_worlds=(), split="test")
+            with self.assertRaises(ValueError):
+                obs_analyst.signal_alignment_report(
+                    runs_dir=Path(folder) / "bad", changed_worlds=(0,),
+                    control_worlds=(), split="train")
+
+    def test_i1d_generator_is_marked_not_ready_and_refuses_test(self):
+        from lab import i1_life
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            bad = root / "bad"
+            self.assertEqual(obs_package.main([
+                "--suite", "i1d", "--split", "test", "--worlds", "1",
+                "--seeds", "0", "--out", str(bad)]), 2)
+            self.assertFalse(bad.exists())
+            with self.assertRaises(ValueError):
+                obs_package.run_i1_package("test", 1, (0,), ("integrated",),
+                                           out_dir=bad, suite="i1d")
+            self.assertFalse(bad.exists())
+            required = ("evaluate_i1d", "_i1d_resident", "_sf_stage",
+                        "_learn_skills_stage")
+            if any(not hasattr(i1_life, name) for name in required):
+                with self.assertRaises(ValueError) as caught:
+                    obs_package.build_i1d_trace("val", 1, (0,), ("integrated",))
+                self.assertIn("I1d is not present", str(caught.exception))
+
     def test_i1_stage6_trace_and_selected_package_keep_limits_and_refuse_test(self):
         records, raw, rows = obs_package.build_i1_stage6_trace(
             "val", 1, (0,), ("self",))
@@ -168,6 +252,18 @@ class PeltTest(unittest.TestCase):
             self.assertIn("selected_evidence.json", manifest["files"])
             self.assertTrue(any(selected["resident"]))
             self.assertNotIn(str(root), "".join(files.values()))
+            sample_out = root / "sample"
+            sample = obs_package.run_i1_package(
+                "val", 1, (0,), ("self",), out_dir=sample_out, sample=True)
+            self.assertTrue(sample["sample"])
+            self.assertIn("event_id", sample["selection"])
+            self.assertTrue(sample["selection"]["event_id"].startswith(rows[0]["run"] + ":"))
+            self.assertEqual(sample["limits"]["max_evidence_bytes"], 1024)
+            sample_selected = json.loads(
+                (sample_out / "selected_evidence.json").read_text(encoding="utf-8"))
+            self.assertEqual(sample_selected["selection"], sample["selection"])
+            self.assertLessEqual(sample["package"]["total_bytes"],
+                                 obs_package.PACKAGE_LIMITS["max_total_bytes"])
             bad = root / "bad"
             self.assertEqual(obs_package.main([
                 "--suite", "i1-stage6", "--split", "test", "--worlds", "1",
@@ -178,6 +274,22 @@ class PeltTest(unittest.TestCase):
             with self.assertRaises(ValueError):
                 obs_package.run_i1_package("test", 1, (0,), ("self",),
                                            out_dir=bad)
+
+    def test_committed_sample_package_files_match_manifest(self):
+        root = (Path(__file__).resolve().parents[2]
+                / "docs" / "results" / "obs-package-sample")
+        manifest = json.loads((root / "manifest.json").read_text(encoding="utf-8"))
+        for name, info in manifest["files"].items():
+            data = (root / name).read_bytes()
+            self.assertEqual(len(data), info["bytes"], name)
+            self.assertEqual(hashlib.sha256(data).hexdigest(), info["sha256"], name)
+        selected = json.loads((root / "selected_evidence.json").read_text(
+            encoding="utf-8"))
+        self.assertEqual(selected["selection"], manifest["selected"]["selection"])
+        self.assertEqual(selected["selection"], {"event_id": selected["resolved"]["event_id"]})
+        self.assertTrue(selected["resident"])
+        self.assertTrue(selected["evaluator"] == [])
+        self.assertTrue(manifest["selected"]["limits_unchanged"])
 
 if __name__ == "__main__":
     unittest.main()

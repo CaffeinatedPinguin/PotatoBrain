@@ -684,6 +684,16 @@ the current online CUSUM controls against offline PELT on real `train`/`val` tra
 per-world rows, false alarms per 1000 ticks, sensitivity, delay, bootstrap intervals and
 separate experiences/updates/replays/CPU/memory. Results and the new manifest are in
 [screening-obs-calibration.md](../docs/experiments/screening-obs-calibration.md) and
+[obs-pelt-manifest.txt](../docs/results/obs-pelt-manifest.txt). The ob3 r2 follow-up adds
+`signal_alignment_report` / `--signals --workers N` (resident-only semantic signals
+`prediction_error`, `failed_plan`, `skill_success`, `unmet_predicted_consequence`; registered
+signal<->change mapping, per-world before/after diffs, changed vs disjoint change-free control
+worlds, parallel world workers, `val` only) and keeps PELT offline without further tuning;
+`lab.obs_package --suite i1-stage6 --sample` writes a small event-selected package with
+`selected_evidence.json` into `docs/results/obs-package-sample/`, and `--suite i1d` is a prepared
+generator/instruction that clearly reports when PR #161's I1d code/results are not present in
+this base. Results/tables are in [screening-obs-calibration.md](../docs/experiments/screening-obs-calibration.md)
+and [obs-package.md](../docs/experiments/obs-package.md), hashes in
 [obs-pelt-manifest.txt](../docs/results/obs-pelt-manifest.txt).
 ## Observation export (#89)
 
