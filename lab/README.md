@@ -336,6 +336,22 @@ CLI: `python -m lab.i1_life --suite i1r --split val --worlds 3 --seeds 0,1,2 --o
 `test` is refused. Results and before/after validity are in the R2 section of
 [i1-continuation.md](../docs/experiments/i1-continuation.md).
 
+The I1d integration suite (`--suite i1d`, `evaluate_i1d`/`render_report_i1d`) runs the existing
+`Resident` through stages 1-6 with one shared latent-cause model (`LatentModel`), per-cause
+versioned known-feature SF tables (`_SFManager("latent_sf")`), gap-directed VOI acquisition and
+selective option learning from the same model's successful trajectories (`SkillI0Agent` reusing
+`lab/skill_options.learn_options`/`plan_with_options`, `reverify_options` for selective
+invalidation). Variants are `integrated`, `current` (strong control), ablations `no_sf`,
+`no_skills`, `no_gap_voi`, marked `diagnostic_model` (correct model with limited planner, not an
+agent) and marked `ceiling`. SF tables drive need-choice decisions inside the shared life with
+counted SF vs fallback decisions; `SkillI0Agent` shares one node budget per tick between option
+and I0 planning. Per-attempt JSON diagnostic failure labels cover stages 2, 4 interaction, 5 and 6
+(after and fresh, with alternative-path check) and a correct-hypothesis -> plan -> execution ->
+result table; strong fresh-learning controls are retained in stage 4. `--jobs N` runs independent
+worlds in parallel (timings under parallel/shared load are not citable); `test` is refused. See
+[i1-integration.md](../docs/experiments/i1-integration.md) and manifest
+[i1d-val-manifest.txt](../docs/results/i1d-val-manifest.txt).
+
 ## Save/resume and sensor schema (SAVE-1)
 `lab.skill_save` wraps an `I0Agent` from outside (`Resident(agent, env, needs, task)`): `save`
 writes a checksummed, versioned JSON state (models, exact memory, contexts, suspended
