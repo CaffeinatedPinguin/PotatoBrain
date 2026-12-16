@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import argparse
 import copy
+import hashlib
 import json
 import pickle
 import platform
@@ -1333,9 +1334,18 @@ def _fresh_name(name):
     return "resident"
 
 
+def _observation_hash(observations):
+    """Ordered SHA-256 of an observation stream, to check matched fresh/control streams."""
+    digest = hashlib.sha256()
+    for item, op, result in observations:
+        digest.update(repr((tuple(item), int(op), tuple(result))).encode("ascii"))
+        digest.update(b"\n")
+    return digest.hexdigest()
+
+
 def _stage5(resident: Resident, env, split: str, index: int, seed: int, probes,
             cpu_samples=None, diagnosis=None, trajectories=None,
-            fresh_builder=None, post_tasks=None):
+            fresh_builder=None, post_tasks=None, extra_meta=None):
     """Partial rule change: self-chosen changed-world tasks, probes and fresh control."""
     agent = resident.transition
     changed = env.changed
@@ -1380,41 +1390,133 @@ def _stage5(resident: Resident, env, split: str, index: int, seed: int, probes,
         ticks += one["ticks"]
         actions += one["actions"]
         checkpoint(position, solved)
+    experiences_before = experiences
+    ticks_before = ticks
+    actions_before = actions
+    solved_before = solved
+    unchanged_before = curve[-1]["unchanged_accuracy"]
+    changed_before = curve[-1]["changed_accuracy"]
+    task_observations = list(observations)
     extra_observations = []
+    matched = matched_received = post_result = None
     if post_tasks is not None:
-        extra_observations = post_tasks(agent, changed, tasks) or []
+        result = post_tasks(agent, changed, tasks)
+        if isinstance(result, dict):
+            post_result = result
+            extra_observations = list(result.get("observations", []))
+            matched = result.get("matched")
+            matched_received = list(result.get("matched_received", []))
+        else:
+            extra_observations = list(result or [])
         observations.extend(extra_observations)
         experiences += len(extra_observations)
+        actions += len(extra_observations)
+        ticks += len(extra_observations)
+    verification_actions = len(extra_observations)
+    verification_ticks = len(extra_observations)
+    recovery_before = next((entry["experiences"] for entry in curve
+                            if entry["changed_accuracy"] is not None
+                            and entry["changed_accuracy"] >= CHANGE_TARGET), None)
+    if post_tasks is not None:
+        after_entry = checkpoint(len(tasks), solved)
+        after_entry["verification"] = True
+        after_entry["unchanged_accuracy_before_verification"] = unchanged_before
+        after_entry["changed_accuracy_before_verification"] = changed_before
     recovery = next((entry["experiences"] for entry in curve
                      if entry["changed_accuracy"] is not None
                      and entry["changed_accuracy"] >= CHANGE_TARGET), None)
     fresh = (fresh_builder(changed) if fresh_builder is not None
              else _transition_agent(_fresh_name(resident.name), changed, seed,
                                     resident.components))
-    for item, op, result in observations:
+    fresh_received = []
+    for item, op, result in task_observations:
         _observe_source(fresh, item, op, result, "own")
+        fresh_received.append((item, op, result))
+    if post_tasks is not None:
+        fresh_unchanged_before = _probe_accuracy(fresh, changed, unchanged_pairs, [])
+        fresh_changed_before = _probe_accuracy(fresh, changed, changed_pairs, [])
+    for item, op, result in extra_observations:
+        _observe_source(fresh, item, op, result, "own")
+        fresh_received.append((item, op, result))
+    fresh_unchanged_after = _probe_accuracy(fresh, changed, unchanged_pairs, [])
+    fresh_changed_after = _probe_accuracy(fresh, changed, changed_pairs, [])
+    if post_tasks is None:
+        fresh_unchanged_before, fresh_changed_before = (fresh_unchanged_after,
+                                                        fresh_changed_after)
+    observed_hash = _observation_hash(observations)
+    fresh_hash = _observation_hash(fresh_received)
+    if observed_hash != fresh_hash:
+        raise RuntimeError("fresh stage5 observation stream differs from experienced")
     out = _delta(before, _counts(agent))
     fresh_counts = _counts(fresh)
+    matched_info = None
+    if post_result is not None and matched is not None:
+        matched_observed_hash = _observation_hash(extra_observations)
+        matched_received_hash = _observation_hash(matched_received)
+        matches = matched_observed_hash == matched_received_hash
+        if not matches:
+            raise RuntimeError("matched extra control stream differs from verification")
+        matched_info = {
+            "mode": "extra_experiences_without_skills",
+            "skills_library": len(getattr(matched.transition, "skills", ())),
+            "verification_experiences": len(extra_observations),
+            "verification_actions": verification_actions,
+            "verification_ticks": verification_ticks,
+            "own": post_result.get("matched_delta", {}).get("own", 0),
+            "updates": post_result.get("matched_delta", {}).get("updates", 0),
+            "lived": post_result.get("matched_delta", {}).get("lived", 0),
+            "predictions": post_result.get("matched_delta", {}).get("predictions", 0),
+            "unchanged_accuracy_before_verification": unchanged_before,
+            "changed_accuracy_before_verification": changed_before,
+            "unchanged_accuracy_after_verification": _probe_accuracy(
+                matched.transition, changed, unchanged_pairs, []),
+            "changed_accuracy_after_verification": _probe_accuracy(
+                matched.transition, changed, changed_pairs, []),
+            "observation_hash_experienced": matched_observed_hash,
+            "observation_hash_matched": matched_received_hash,
+            "observation_hash_match": matches,
+            "stream_hash_match": bool(post_result.get("stream_hash_match", matches)),
+        }
     out.update({
         "probes": len(probes), "unchanged_pairs": len(unchanged_pairs),
         "changed_pairs": len(changed_pairs), "tasks": len(tasks), "solved": solved,
         "solved_rate": solved / len(tasks) if tasks else None,
         "experiences": experiences, "ticks": ticks, "actions": actions,
+        "experiences_before_verification": experiences_before,
+        "actions_before_verification": actions_before,
+        "ticks_before_verification": ticks_before,
+        "solved_before_verification": solved_before,
         "budget_experiences": CHANGE_TASKS * skill_i0.TASK_ACTIONS,
         "verification_experiences": len(extra_observations),
+        "verification_actions": verification_actions,
+        "verification_ticks": verification_ticks,
         "target": CHANGE_TARGET,
         "unchanged_accuracy": curve[-1]["unchanged_accuracy"],
         "changed_accuracy": curve[-1]["changed_accuracy"],
+        "unchanged_accuracy_before_verification": unchanged_before,
+        "changed_accuracy_before_verification": changed_before,
+        "unchanged_accuracy_after_verification": curve[-1]["unchanged_accuracy"],
+        "changed_accuracy_after_verification": curve[-1]["changed_accuracy"],
+        "recovery_experiences_before_verification": recovery_before,
         "recovery_experiences": recovery, "curve": curve,
         "fresh_experiences": len(observations),
         "fresh_own": fresh_counts["own"],
         "fresh_updates_count": fresh_counts["updates"],
-        "fresh_unchanged_accuracy": _probe_accuracy(fresh, changed, unchanged_pairs, []),
-        "fresh_changed_accuracy": _probe_accuracy(fresh, changed, changed_pairs, []),
+        "fresh_unchanged_accuracy": fresh_unchanged_after,
+        "fresh_changed_accuracy": fresh_changed_after,
+        "fresh_unchanged_accuracy_before_verification": fresh_unchanged_before,
+        "fresh_changed_accuracy_before_verification": fresh_changed_before,
+        "fresh_unchanged_accuracy_after_verification": fresh_unchanged_after,
+        "fresh_changed_accuracy_after_verification": fresh_changed_after,
         "fresh_updates": fresh_counts["updates"],
+        "observation_hash_experienced": observed_hash,
+        "observation_hash_fresh": fresh_hash,
+        "observation_hash_match": observed_hash == fresh_hash,
         "replays": _replays(agent) - replay0,
         "cpu_us": sum(meter) / 1000.0,
     })
+    if matched_info is not None:
+        out["matched_extra_control"] = matched_info
     if diagnosis is not None:
         out["attempts"] = diagnosis
     if cpu_samples is not None:
@@ -1444,7 +1546,7 @@ def _diagnose_tasks(agent, env, task_list, reverse):
 
 def _stage6(resident: Resident, env, split: str, index: int, seed: int,
             old_probes, old_changed, cpu_samples=None, acquisition="self",
-            diagnose=False, fresh_builder=None):
+            diagnose=False, fresh_builder=None, extra_control=None):
     """New detour world: self-chosen new experiences, after-life vs fresh and controls."""
     detour = new_problem_world(split, index)
     tasks = new_problem_tasks(split, index, NEW_TASKS)
@@ -1453,11 +1555,16 @@ def _stage6(resident: Resident, env, split: str, index: int, seed: int,
     if isinstance(getattr(agent, "model", None), TrueRules):
         agent.model.env = detour
     before, replay0, meter = _counts(agent), _replays(agent), []
+    control = (getattr(extra_control, "transition", extra_control)
+               if extra_control is not None else None)
+    control_before = _counts(control) if control is not None else None
+    control_received = []
     observations, curve = [], []
     diagnosis = None
     acquirer = _make_acquirer(acquisition, seed, agent)
     state = tasks[0].start if tasks else sorted(practice_items(split, index))[0]
     after_rate = fresh_rate = None
+    fresh_stream = []
     while len(observations) < NEW_CHUNKS[-1]:
         started = time.process_time_ns()
         choice = acquirer.choose(state)
@@ -1467,6 +1574,11 @@ def _stage6(resident: Resident, env, split: str, index: int, seed: int,
         acquirer.observe(state, choice, result)
         _observe_source(agent, state, choice, result, "own")
         observations.append((state, choice, result))
+        if control is not None:
+            if hasattr(control, "stats"):
+                control.stats["lived"] += 1
+            _observe_source(control, state, choice, result, "own")
+            control_received.append((state, choice, result))
         state = result
         meter.append(time.process_time_ns() - started)
         if len(observations) in NEW_CHUNKS:
@@ -1474,8 +1586,10 @@ def _stage6(resident: Resident, env, split: str, index: int, seed: int,
             fresh = (fresh_builder(detour) if fresh_builder is not None
                      else _transition_agent(_fresh_name(resident.name), detour, seed,
                                             resident.components))
+            fresh_stream = []
             for item, op, outcome in observations:
                 _observe_source(fresh, item, op, outcome, "own")
+                fresh_stream.append((item, op, outcome))
             fresh_rate = _frozen_rate(fresh, detour, tasks, reverse)
             curve.append({"experiences": len(observations), "after_rate": after_rate,
                           "fresh_rate": fresh_rate,
@@ -1501,6 +1615,10 @@ def _stage6(resident: Resident, env, split: str, index: int, seed: int,
 
     counted = _counts(agent)
     fresh_counts = _counts(fresh)
+    observed_hash = _observation_hash(observations)
+    fresh_hash = _observation_hash(fresh_stream)
+    if observed_hash != fresh_hash:
+        raise RuntimeError("fresh stage6 observation stream differs from experienced")
     out = _delta(before, counted)
     out.update({
         "experiences": counted["lived"] - before["lived"],
@@ -1512,6 +1630,9 @@ def _stage6(resident: Resident, env, split: str, index: int, seed: int,
         "fresh_experiences": len(observations), "fresh_own": fresh_counts["own"],
         "fresh_updates_count": fresh_counts["updates"],
         "fresh_predictions": fresh_counts["predictions"],
+        "observation_hash_experienced": observed_hash,
+        "observation_hash_fresh": fresh_hash,
+        "observation_hash_match": observed_hash == fresh_hash,
         "gain_after_minus_fresh": (after_rate - fresh_rate
                                    if after_rate is not None and fresh_rate is not None
                                    else None),
@@ -1524,6 +1645,27 @@ def _stage6(resident: Resident, env, split: str, index: int, seed: int,
         "curve": curve, "replays": _replays(agent) - replay0,
         "cpu_us": sum(meter) / 1000.0,
     })
+    if control is not None:
+        control_after = _counts(control)
+        control_delta = {key: control_after[key] - control_before[key]
+                         for key in STAT_KEYS}
+        control_hash = _observation_hash(control_received)
+        if observed_hash != control_hash:
+            raise RuntimeError("matched extra control stage6 stream differs")
+        control_rate = _frozen_rate(control, detour, tasks, reverse)
+        out["matched_control"] = {
+            "mode": "extra_experiences_without_skills",
+            "skills_library": len(getattr(control, "skills", ())),
+            "experiences": len(control_received), "actions": len(control_received),
+            "ticks": len(control_received), "own": control_delta["own"],
+            "updates": control_delta["updates"], "lived": control_delta["lived"],
+            "predictions": control_delta["predictions"],
+            "solved_rate": control_rate,
+            "solved": int(round((control_rate or 0.0) * len(tasks))),
+            "observation_hash_experienced": observed_hash,
+            "observation_hash_control": control_hash,
+            "observation_hash_match": observed_hash == control_hash,
+        }
     if diagnosis is not None:
         out["diagnosis"] = diagnosis
     if cpu_samples is not None:
@@ -2791,14 +2933,36 @@ def _i1d_world(split: str, index: int, seeds, variants, suite="i1d"):
             s4_cpu = s4["policies"]["resident_discover"]["cpu_us"]
             s5_diag = []
             post_tasks = None
+            extra_control = {}
             if i1e and composite and use_skills:
-                def post_tasks(agent, changed, tasks, _log=skills_log):
+                def post_tasks(agent, changed, tasks, _log=skills_log,
+                               _control=extra_control):
+                    matched = copy.deepcopy(resident)
+                    if hasattr(matched.transition, "skills"):
+                        matched.transition.skills = ()
+                    matched.use_skills = False
                     extra = []
                     _log.append(_learn_skills_stage(
                         resident, samples, env=changed,
                         start=(tasks[0].start if tasks else None),
                         observations=extra))
-                    return extra
+                    matched_before = _counts(matched.transition)
+                    matched_received = []
+                    for item, op, result in extra:
+                        if hasattr(matched.transition, "stats"):
+                            matched.transition.stats["lived"] += 1
+                        _observe_source(matched.transition, item, op, result, "own")
+                        matched_received.append((item, op, result))
+                    matched_after = _counts(matched.transition)
+                    matched_delta = {key: matched_after[key] - matched_before[key]
+                                     for key in STAT_KEYS}
+                    _control["matched"] = matched
+                    return {"observations": extra, "matched": matched,
+                            "matched_received": matched_received,
+                            "matched_delta": matched_delta,
+                            "stream_hash_match": (
+                                _observation_hash(extra)
+                                == _observation_hash(matched_received))}
             s5 = _stage5(resident, env, split, index, seed, probes, cpu_samples=samples,
                          diagnosis=s5_diag, trajectories=trajectories,
                          fresh_builder=(fresh_transition if i1e else None),
@@ -2818,7 +2982,8 @@ def _i1d_world(split: str, index: int, seeds, variants, suite="i1d"):
                                else "self")
             s6 = _stage6(resident, env, split, index, seed, probes, changed_probes,
                          cpu_samples=samples, acquisition=acquisition, diagnose=True,
-                         fresh_builder=(fresh_transition if i1e else None))
+                         fresh_builder=(fresh_transition if i1e else None),
+                         extra_control=(extra_control.get("matched") if i1e else None))
             sf["detour"] = _sf_stage(resident, detour_env, split, index, seed, samples,
                                      budgeted=i1e)
             continuity = _continuity(resident, env, probes, detour_tasks,
@@ -3389,6 +3554,87 @@ def render_report_i1e(report: dict) -> str:
                 _span([row["stage6"]["fresh_solved_rate"] for row in group], 3),
                 _span([row["stage6"]["after_recovery_experiences"] for row in group]),
                 _span([row["stage5"].get("verification_experiences", 0) for row in group])]))
+    lines += ["", "Verification before/after checkpoint accounting (medians over worlds; "
+              "matched streams hash-checked per world).",
+              md(["variant", "seed", "chg_before", "chg_after", "fresh5_before",
+                  "fresh5_after", "exp_before", "exp_after", "act_before", "act_after",
+                  "tick_before", "tick_after", "ver_exp", "ver_act", "ver_tick",
+                  "rec_before", "rec_after", "hash5_match", "hash6_match",
+                  "matched_stream5", "matched_stream6"]),
+              md(["---"] * 21)]
+    for row in report["summary"]:
+        variant, seed = row["variant"], row["seed"]
+        group = [item for item in report["rows"]
+                 if item["variant"] == variant and item["seed"] == seed]
+        s5 = row["stage5"]
+        matched_rows = [item for item in group
+                        if item["stage5"].get("matched_extra_control")]
+        matched_stream5 = (
+            "n/a" if not matched_rows else
+            "yes" if all(item["stage5"]["matched_extra_control"]
+                         .get("observation_hash_match") for item in matched_rows)
+            else "NO")
+        matched_stream6 = (
+            "n/a" if not any(item["stage6"].get("matched_control") for item in group)
+            else "yes" if all(item["stage6"].get("matched_control", {})
+                              .get("observation_hash_match")
+                              for item in group if item["stage6"].get("matched_control"))
+            else "NO")
+        lines.append(md([
+            variant, seed,
+            _f(s5.get("changed_accuracy_before_verification")),
+            _f(s5.get("changed_accuracy_after_verification")),
+            _f(s5.get("fresh_changed_accuracy_before_verification")),
+            _f(s5.get("fresh_changed_accuracy_after_verification")),
+            _int_or_na(s5.get("experiences_before_verification")),
+            _int_or_na(s5.get("experiences")),
+            _int_or_na(s5.get("actions_before_verification")),
+            _int_or_na(s5.get("actions")),
+            _int_or_na(s5.get("ticks_before_verification")),
+            _int_or_na(s5.get("ticks")),
+            _int_or_na(s5.get("verification_experiences")),
+            _int_or_na(s5.get("verification_actions")),
+            _int_or_na(s5.get("verification_ticks")),
+            _int_or_na(s5.get("recovery_experiences_before_verification")),
+            _int_or_na(s5.get("recovery_experiences")),
+            "yes" if all(item["stage5"].get("observation_hash_match")
+                         for item in group) else "NO",
+            "yes" if all(item["stage6"].get("observation_hash_match")
+                         for item in group) else "NO",
+            matched_stream5, matched_stream6]))
+    lines += ["", "Matched extra-experience control without skills (medians over worlds; "
+              "with_skills rows carry the control).",
+              md(["variant", "seed", "ver_exp", "matched_own", "matched_upd",
+                  "matched_skills", "matched_chg_before", "matched_chg_after",
+                  "matched_det_after", "det_after", "fresh_det_after", "matched_own6",
+                  "matched_upd6", "stream5_match", "stream6_match"]),
+              md(["---"] * 15)]
+    for row in report["summary"]:
+        variant, seed = row["variant"], row["seed"]
+        group = [item for item in report["rows"]
+                 if item["variant"] == variant and item["seed"] == seed]
+        mc5 = row["stage5"].get("matched_extra_control") or {}
+        mc6 = row["stage6"].get("matched_control") or {}
+        matched5 = [item["stage5"].get("matched_extra_control")
+                    for item in group if item["stage5"].get("matched_extra_control")]
+        matched6 = [item["stage6"]["matched_control"] for item in group
+                    if item.get("stage6", {}).get("matched_control")]
+        lines.append(md([
+            variant, seed,
+            _int_or_na(row["stage5"].get("verification_experiences")),
+            _int_or_na(mc5.get("own")), _int_or_na(mc5.get("updates")),
+            _int_or_na(mc5.get("skills_library")),
+            _f(mc5.get("changed_accuracy_before_verification")),
+            _f(mc5.get("changed_accuracy_after_verification")),
+            _f(mc6.get("solved_rate")),
+            _f(row["stage6"].get("after_solved_rate")),
+            _f(row["stage6"].get("fresh_solved_rate")),
+            _int_or_na(mc6.get("own")), _int_or_na(mc6.get("updates")),
+            "n/a" if not matched5 else
+            ("yes" if all(item.get("stream_hash_match") for item in matched5) else "NO"),
+            "n/a" if not matched6 else
+            ("yes" if all(item.get("observation_hash_match") for item in matched6)
+             else "NO")]))
     lines += ["", "Experiences, updates and replays per stage (medians over worlds; skill "
               "verification experiences are included in stage5 and matched fresh totals).",
               md(["variant", "seed", "s1_own", "s2_own", "s2_upd", "s3_exp", "s5_exp",

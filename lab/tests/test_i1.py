@@ -25,8 +25,9 @@ from lab.i1_life import (CHANGE_TARGET, DIAGNOSTIC_CAUSES, NEW_CHUNKS, NEW_LEARN
                          SkillI0Agent, VARIANTS_I1C, VARIANTS_I1R, _SFNeedSource,
                          _c_episode, _continuity, _i1d_resident, _i1e_resident,
                          _i1e_signature, _learn_skills_stage, _observe_source,
-                         _play_task_source, _reverse, _replays, _stage4_r2, _stage5,
-                         _stage6, _transition_agent, _verify_reachable_skills,
+                         _observation_hash, _play_task_source, _reverse, _replays,
+                         _stage4_r2, _stage5, _stage6, _transition_agent,
+                         _verify_reachable_skills,
                          _voi_agent, evaluate_i1b, evaluate_i1c, evaluate_i1d,
                          evaluate_i1e, evaluate_i1r, render_report_i1b,
                          render_report_i1c, render_report_i1d, render_report_i1e,
@@ -1239,6 +1240,56 @@ class I1eTest(unittest.TestCase):
         self.assertEqual(learner2.total["inferred"], 1)
         self.assertIn(good["feedback_reward"], (0, 1))
 
+    def test_stage5_recomputes_checkpoint_after_verification_and_hashes_streams(self):
+        env = i1_env.world("val", 0)
+        resident = _i1e_resident("current", env, 0)
+        probes = i1_env.heldout_pairs("val", 0, i1_life.CHANGE_PROBES)
+        changed_pair = next(pair for pair in probes
+                            if env.rules.apply(*pair) != env.changed.apply(*pair))
+        item, op = changed_pair
+        result = env.changed.apply(item, op)
+        self.assertEqual(_observation_hash([]),
+                         "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855")
+        self.assertNotEqual(_observation_hash([(item, op, result)]),
+                            _observation_hash([(item, op, result)] * 2))
+
+        def post_tasks(agent, changed, tasks):
+            agent.stats["lived"] += 1
+            _observe_source(agent, item, op, result, "own")
+            return {"observations": [(item, op, result)]}
+
+        fake = {"solved": False, "ticks": 0, "actions": 0, "experiences": 0,
+                "first_drop": None}
+        with patch.object(i1_life, "_play_task_source", return_value=fake):
+            out = _stage5(resident, env, "val", 0, 0, probes,
+                          trajectories=None, post_tasks=post_tasks)
+        self.assertFalse(out["observation_hash_match"] is False)
+        self.assertTrue(out["observation_hash_match"])
+        self.assertEqual(out["observation_hash_experienced"],
+                         out["observation_hash_fresh"])
+        self.assertEqual(out["experiences_before_verification"], 0)
+        self.assertEqual(out["actions_before_verification"], 0)
+        self.assertEqual(out["ticks_before_verification"], 0)
+        self.assertEqual(out["verification_experiences"], 1)
+        self.assertEqual(out["verification_actions"], 1)
+        self.assertEqual(out["verification_ticks"], 1)
+        self.assertEqual(out["experiences"], 1)
+        self.assertEqual(out["actions"], 1)
+        self.assertEqual(out["ticks"], 1)
+        self.assertEqual(out["changed_accuracy_before_verification"], 0.0)
+        self.assertGreater(out["changed_accuracy"], 0.0)
+        self.assertEqual(out["changed_accuracy_after_verification"],
+                         out["changed_accuracy"])
+        self.assertEqual(out["curve"][-1]["changed_accuracy"], out["changed_accuracy"])
+        self.assertTrue(out["curve"][-1]["verification"])
+        self.assertEqual(out["curve"][-1]["experiences"], 1)
+        self.assertEqual(out["fresh_changed_accuracy_before_verification"], 0.0)
+        self.assertGreater(out["fresh_changed_accuracy"], 0.0)
+        self.assertEqual(out["fresh_changed_accuracy_after_verification"],
+                         out["fresh_changed_accuracy"])
+        self.assertEqual(out["fresh_experiences"], 1)
+        self.assertEqual(out["fresh_own"], 1)
+
     def test_evaluate_i1e_report_mechanisms_and_test_refusal(self):
         from lab.skill_needs import TICKS as NEEDS_TICKS
         report = evaluate_i1e("val", worlds=1, seeds=(0,),
@@ -1255,6 +1306,23 @@ class I1eTest(unittest.TestCase):
             self.assertEqual(row["stage6"]["delivered"], 0)
             self.assertEqual(row["stage5"]["own"], row["stage5"]["experiences"])
             self.assertEqual(row["stage5"]["fresh_own"], row["stage5"]["fresh_experiences"])
+            self.assertEqual(row["stage5"]["experiences"],
+                             row["stage5"]["experiences_before_verification"]
+                             + row["stage5"]["verification_experiences"])
+            self.assertEqual(row["stage5"]["actions"],
+                             row["stage5"]["actions_before_verification"]
+                             + row["stage5"]["verification_actions"])
+            self.assertEqual(row["stage5"]["ticks"],
+                             row["stage5"]["ticks_before_verification"]
+                             + row["stage5"]["verification_ticks"])
+            self.assertEqual(row["stage5"]["verification_actions"],
+                             row["stage5"]["verification_experiences"])
+            self.assertEqual(row["stage5"]["verification_ticks"],
+                             row["stage5"]["verification_experiences"])
+            self.assertTrue(row["stage5"]["observation_hash_match"])
+            self.assertTrue(row["stage6"]["observation_hash_match"])
+            self.assertEqual(len(row["stage5"]["observation_hash_experienced"]), 64)
+            self.assertEqual(len(row["stage6"]["observation_hash_experienced"]), 64)
             self.assertEqual(row["stage6"]["fresh_experiences"], NEW_LEARN)
             self.assertEqual(row["stage6"]["fresh_own"], NEW_LEARN)
             self.assertIn("attempts", row["stage2"])
@@ -1285,6 +1353,33 @@ class I1eTest(unittest.TestCase):
         self.assertIn("gap_voi", minimal["components"])
         self.assertIn("sf_known_features", with_sf["components"])
         self.assertIn("selective_skills", with_skills["components"])
+        self.assertTrue(with_skills["stage5"]["curve"][-1]["verification"])
+        self.assertEqual(with_skills["stage5"]["curve"][-1]["changed_accuracy"],
+                         with_skills["stage5"]["changed_accuracy"])
+        matched5 = with_skills["stage5"]["matched_extra_control"]
+        self.assertEqual(matched5["mode"], "extra_experiences_without_skills")
+        self.assertEqual(matched5["skills_library"], 0)
+        self.assertEqual(matched5["verification_experiences"],
+                         with_skills["stage5"]["verification_experiences"])
+        self.assertEqual(matched5["own"],
+                         with_skills["stage5"]["verification_experiences"])
+        self.assertTrue(matched5["observation_hash_match"])
+        self.assertTrue(matched5["stream_hash_match"])
+        self.assertEqual(matched5["changed_accuracy_before_verification"],
+                         with_skills["stage5"]["changed_accuracy_before_verification"])
+        self.assertEqual(matched5["changed_accuracy_after_verification"],
+                         with_skills["stage5"]["changed_accuracy_after_verification"])
+        matched6 = with_skills["stage6"]["matched_control"]
+        self.assertEqual(matched6["skills_library"], 0)
+        self.assertEqual(matched6["experiences"], NEW_LEARN)
+        self.assertEqual(matched6["actions"], NEW_LEARN)
+        self.assertEqual(matched6["ticks"], NEW_LEARN)
+        self.assertEqual(matched6["own"], NEW_LEARN)
+        self.assertTrue(matched6["observation_hash_match"])
+        self.assertGreaterEqual(matched6["solved_rate"], 0.0)
+        for other in (minimal, with_sf):
+            self.assertNotIn("matched_extra_control", other["stage5"])
+            self.assertNotIn("matched_control", other["stage6"])
         self.assertGreater(minimal["sf"]["initial"]["fallback_decisions"], 0)
         self.assertEqual(minimal["sf"]["initial"]["sf_decisions"], 0)
         diagnostic = rows["diagnostic_model"]
@@ -1300,7 +1395,9 @@ class I1eTest(unittest.TestCase):
         self.assertNotIn("pending", text)
         for marker in ("Correct composition hypothesis", "knowledge_ok", "plan_ok",
                        "feedback_obs", "Per-world ranges", "Budgeted SF",
-                       "Effective summary", "int_exp", "sk_ver_exp"):
+                       "Effective summary", "int_exp", "sk_ver_exp",
+                       "Verification before/after checkpoint accounting",
+                       "Matched extra-experience control without skills"):
             self.assertIn(marker, text)
         with self.assertRaises(ValueError):
             evaluate_i1e("test", 1, seeds=(0,))
@@ -1338,9 +1435,28 @@ class I1ePilotTest(unittest.TestCase):
             self.assertNotIn("pending", text)
             for marker in ("Correct composition hypothesis", "knowledge_ok", "plan_ok",
                            "feedback_obs", "Per-world ranges", "Budgeted SF",
-                           "Effective summary", "sk_ver_exp"):
+                           "Effective summary", "sk_ver_exp",
+                           "Verification before/after checkpoint accounting",
+                           "Matched extra-experience control without skills"):
                 self.assertIn(marker, text)
             self.assertTrue(all(row["continuity"]["ok"] for row in report["rows"]))
+            self.assertTrue(all(row["stage5"]["observation_hash_match"]
+                                and row["stage6"]["observation_hash_match"]
+                                for row in report["rows"]))
+            self.assertTrue(all(
+                row["stage5"]["actions"]
+                == row["stage5"]["actions_before_verification"]
+                + row["stage5"]["verification_actions"]
+                and row["stage5"]["ticks"]
+                == row["stage5"]["ticks_before_verification"]
+                + row["stage5"]["verification_ticks"]
+                for row in report["rows"]))
+            skills_rows = [row for row in report["rows"]
+                           if row["variant"] == "with_skills"]
+            self.assertTrue(all(row["stage5"]["matched_extra_control"]["skills_library"]
+                                == 0 for row in skills_rows))
+            self.assertTrue(all(row["stage6"]["matched_control"]["skills_library"] == 0
+                                for row in skills_rows))
             self.assertTrue(all(row["stage5"]["delivered"] == 0
                                 and row["stage6"]["delivered"] == 0
                                 for row in report["rows"]))

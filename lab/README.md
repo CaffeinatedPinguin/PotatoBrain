@@ -394,7 +394,11 @@ calls); uses public `skill_options.selective_update` from a real task start and 
 verification experiences in stage-5 and matched fresh totals; adds per-attempt knowledge/plan/
 feedback fields (`knowledge_ok`, `plan_reached`, `feedback_observed`) to interaction-C
 diagnostics. `--jobs N` runs independent worlds in parallel (timings under parallel/shared load
-are not citable); `test` is refused. Results and before/after validity are in the I1e section of
+are not citable); `test` is refused. The r2 follow-up keeps before/after stage-5 checkpoints
+around verification, counts verification actions/ticks in stage-5 accounting, adds a matched
+no-skills control with the identical extra verification and detour observation streams (hash
+checked by ordered SHA-256, mismatch raises), and regression tests for these mechanisms. Results
+and before/after validity are in the I1e section of
 [i1-integration.md](../docs/experiments/i1-integration.md) with manifest
 [i1e-val-manifest.txt](../docs/results/i1e-val-manifest.txt).
 

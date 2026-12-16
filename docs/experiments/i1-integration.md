@@ -872,3 +872,139 @@ unreachable skips.
 | 4-5 | Difficulty/fairness: ceiling 1.000, interaction C between floor and ceiling, stage-6 fresh at ceiling so the stage-6 after-life result is treated as a diagnostic; same worlds/seeds/slices/budgets and identical architecture signatures; fresh totals include matched stage-5 verification observations; experiences, updates, predictions, replays, CPU, state bytes and memory separate per stage and fresh; differences < 0.2 called inconclusive; parallel-host CPU not citable. |
 | 6-8 | Generalization/uncertainty/lifelong: held-out pairs/tasks/episodes, disjoint C and detour slices; per-world/seed JSON rows, per-seed medians and per-world min..max ranges (3 worlds, 8 C tasks and 4 detour tasks are small and flagged, no statistical interval claimed); one `Resident` through stages 1-6 plus SF/selective-update stages without reset, continuity `yes` on all 63 lives; replays 0. |
 | 9 | Next smallest test: if gap VOI is to be removed, run a larger-world comparison of `minimal` vs `no_gap_voi` on the same primary measures (both have no demonstrated loss/gain here); if `with_skills` stage-6 detour gain is pursued, test `with_skills` vs a matched extra-experience control that receives the same verification observations without options so the gain is attributed to options vs extra experience; if wrong-hypothesis attempts persist with feedback available as in `diagnostic_model`, test earlier/cheaper feedback or the `MappingLearner` hypothesis update on the same C slice; do not add new memory/planning mechanisms on this pilot. |
+
+## I1e r2 follow-up (review fixes; `val`, not citable; old results above are historical)
+
+This section addresses the owner review follow-up without editing the historical I1d or I1e numbers
+above. The experiment is the same `val` suite and variants (`minimal`, `with_sf`, `with_skills`,
+`no_gap_voi`, `current`, `diagnostic_model`, `ceiling`); `test` is still refused and no cognitive
+mechanism is added. Code changes in `lab/i1_life.py` and `lab/tests/test_i1.py`:
+
+1. `_stage5` recomputes the experienced checkpoint **after** optional skill verification
+   (`curve[-1]` is a marked verification checkpoint and includes verification experiences).
+2. Both before and after verification metrics are stored: changed/unchanged accuracy,
+   recovery experiences, experiences, actions and ticks; matched/fresh before and after fields.
+3. Verification actions and ticks enter the stage-5 accounting (`actions += verification_actions`,
+   `ticks += verification_ticks`, `verification_*` and `*_before_verification` fields) and are
+   reported per world/seed.
+4. A matched control with **additional experiences without skills** is built for each
+   `with_skills` life: a deep copy of the experienced resident immediately before verification,
+   with its skill library cleared and `use_skills=False`, receives the identical verification
+   observation stream. It is evaluated on the stage-5 before/after probes and on the same
+   stage-6 detour observation stream (frozen detour task rate), with no skills available.
+5. Identical observation streams for fresh controls are verified by ordered SHA-256 hashes:
+   stage-5 experienced vs fresh combined stream, stage-6 experienced vs fresh stream, and both
+   verification and detour streams experienced vs matched no-skills control. A mismatch raises
+   `RuntimeError`; regression tests check the hash fields, hash sensitivity to stream changes and
+   identical values in `val` rows.
+
+### Research validity (before, r2)
+
+Value: fixes the review-identified confounds (checkpoint taken before verification; missing
+before/after pair; verification actions/ticks omitted from accounting; no matched extra-experience
+control without skills; unchecked stream equality) and reruns the touched `val` pilot from JSON,
+worth low compute. Claim remains limited to this controlled `val` family; no `test`, no new
+mechanism. Shortcuts/leakage: matched control gets real env observations only, starts from the
+same pre-verification model and has no oracle/privileged data; diagnostics stay marked; `test`
+refused. Controls: recent `current`, fresh same-architecture controls, matched no-skills
+extra-experience control, marked `diagnostic_model`, marked `ceiling`. Difficulty/fairness:
+ceiling 1.0, interaction-C between floor/ceiling, stage-6 fresh at ceiling; identical streams
+hash-checked; same worlds/seeds/budgets; experiences, actions, ticks, updates, replays, CPU and
+memory reported apart; differences < 0.2 inconclusive; shared-host CPU non-citable.
+Uncertainty: 3 worlds x seeds 0,1,2, per-seed medians and min..max ranges, small pilot flagged.
+Lifelong/cost: one resident life plus matched control snapshot; continuity checked. Next test:
+if matched no-skills control matches `with_skills` stage-6 detour, attribute the gain to extra
+experiences and do not claim skills; if it stays below, skills contribute; if gap VOI remains
+< 0.2 ambiguous, do not add mechanisms.
+
+Registered decisions (fixed before this r2 run): the matched no-skills control must have
+`skills_library == 0` and identical hashes for its received verification and detour streams;
+stage-5 hashes must match between experienced and fresh and stage-6 hashes between experienced and
+fresh; any mismatch is a failure, not a result. If the matched-control stage-6 detour success is
+within 0.2 of `with_skills` (median), the `with_skills` detour gain is attributed to additional
+experiences rather than skills; if it is lower by >= 0.2, skills usage is supported on that
+measure. Existing thresholds and historical numbers are unchanged; `test` remains refused.
+
+### Results on `val` after review fixes (3 worlds x seeds 0,1,2 x 7 variants = 63 lives; new run, historical v1 above unchanged)
+
+Rendered from the r2 JSON by `lab.i1_life.render_report_i1e` in the gate container (manifest
+addendum: [i1e-val-manifest.txt](../results/i1e-val-manifest.txt)). `test` was never used; all 63
+rows have continuity `yes`, stage-5/6 `delivered=0`, `replays=0`, and matching
+experienced/fresh architecture signatures. CPU timings ran with `jobs=2` on a shared host and are
+not citable; per-row JSON contains all counters incl. CPU/state and all hashes. The effective
+medians over seeds are unchanged from the historical section: `minimal 0.250/0.125/0.500/0.600/
+0.250/1.000` (`int_exp/int_fresh/int_diag/ch_chg/det_after/det_fresh`), `with_sf` identical,
+`with_skills 0.250/0.125/0.500/0.600/1.000/1.000` with `sk_ver_exp=27`, `no_gap_voi` and
+`current 0.375/0.125/0.500/0.800/0.250/1.000`, `diagnostic_model 0.500/0.500/0.500/1.000/
+1.000/1.000`, `ceiling 0.875/0.875/0.875/1.000/1.000/1.000`; shared-host CPU medians remain
+in the same ranges (e.g. `with_skills` 426.7k/369.7k/402.9k us total, state 36.5/37.8/35.8 KB
+vs `minimal` 433.5k/358.2k/388.9k us, 28.8/28.9/33.3 KB for seeds 0/1/2).
+
+Verification before/after checkpoint accounting (medians over worlds; selected `with_skills`
+rows; all other variants have `ver_*=0` and `before == after`; every row has `hash5_match=yes`,
+`hash6_match=yes`, `matched_stream5/6=yes` where applicable):
+
+| variant | seed | chg_before | chg_after | fresh5_before | fresh5_after | exp_before | exp_after | act_before | act_after | tick_before | tick_after | ver_exp | ver_act | ver_tick | rec_before | rec_after |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| with_skills | 0 | 0.400 | 0.400 | 0.800 | 0.800 | 43 | 55 | 43 | 55 | 100 | 104 | 5 | 5 | 5 | 18 | 18 |
+| with_skills | 1 | 0.600 | 0.600 | 1.000 | 1.000 | 38 | 87 | 38 | 87 | 82 | 120 | 48 | 48 | 48 | 20 | 20 |
+| with_skills | 2 | 0.600 | 0.600 | 1.000 | 1.000 | 38 | 59 | 38 | 59 | 89 | 116 | 27 | 27 | 27 | n/a | 84 |
+
+Per-row equations hold and are tested: `experiences = experiences_before_verification +
+verification_experiences`, `actions = actions_before_verification + verification_actions`,
+`ticks = ticks_before_verification + verification_ticks`, with
+`verification_experiences == verification_actions == verification_ticks` (for all variants;
+verification actions/ticks are now in stage-5 accounting). The experienced checkpoint is
+`curve[-1]` after verification; both before/after metrics are stored. In this pilot verification
+episodes do not change probe accuracy at the reported medians, but seed-2 `recovery_experiences`
+moves from `n/a` (before checkpoint) to `84` after the recomputed verification checkpoint.
+
+Matched extra-experience control without skills (`with_skills` rows; other variants n/a):
+
+| variant | seed | ver_exp | matched_own | matched_upd | matched_skills | matched_chg_before | matched_chg_after | matched_det_after | det_after | fresh_det_after | matched_own6 | matched_upd6 | stream5_match | stream6_match |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| with_skills | 0 | 5 | 5 | 0 | 0 | 0.400 | 0.400 | 0.500 | 0.500 | 1.000 | 64 | 58 | yes | yes |
+| with_skills | 1 | 48 | 48 | 28 | 0 | 0.600 | 0.600 | 1.000 | 1.000 | 1.000 | 64 | 55 | yes | yes |
+| with_skills | 2 | 27 | 27 | 11 | 0 | 0.600 | 0.600 | 1.000 | 1.000 | 1.000 | 64 | 59 | yes | yes |
+
+### What the r2 run shows and does not show
+
+- **Review fixes 1-3 are implemented and measured.** Experienced stage-5 checkpoints are
+  recalculated after verification (`curve[-1]` marked verification); both before and after
+  changed/unchanged accuracy, recovery, experiences, actions and ticks are stored and rendered per
+  world/seed; verification actions/ticks enter accounting (`ver_act=ver_tick=ver_exp`, equations
+  tested on every row). In this pilot probe accuracy before/after stays equal (`0.400`/`0.600`),
+  while seed-2 recovery moves `n/a -> 84`, showing why recomputation matters even when medians
+  look unchanged. Verification experiences are `0..15`, `17..71`, `16..45` per-world ranges
+  (medians 5/48/27) and matched fresh controls get equal total streams (`fresh5_exp == s5_exp`
+  per row).
+- **Review fix 4: matched no-skills control explains the stage-6 detour gain as extra
+  experiences.** The deep-copied pre-verification control has `skills_library=0`, receives the
+  identical verification stream (`matched_own` 5/48/27, `matched_upd` 0/28/11; stage-5 stream
+  hash match yes on all worlds) and the identical 64 detour observations (`matched_own6=64`,
+  `stream6_match=yes`). Its stage-5 after-probes equal the experienced before/after
+  (`0.400/0.600/0.600`), and its stage-6 detour median is `0.5/1.0/1.0` per seed, identical to
+  `with_skills` `det_after` `0.5/1.0/1.0` (difference `0.0 < 0.2` on every seed). By the
+  pre-registered r2 rule this attributes the `with_skills` stage-6 detour improvement over
+  `minimal` to the additional counted experiences, **not** to skill usage; `with_skills` remains
+  an option, not default, and no new mechanism is added. Fresh detour rate is still 1.000 in all
+  rows (ceiling), so this is not a prior-life positive claim.
+- **Review fix 5: observation streams are verified identical by ordered SHA-256 hash.** Stage-5
+  experienced vs fresh combined streams, stage-6 experienced vs fresh streams, and verification
+  and detour streams experienced vs matched no-skills control all have
+  `observation_hash_match=yes` / `stream_hash_match=yes` on all 63 lives; a mismatch raises
+  `RuntimeError`. Regression tests check the hash fields, hash sensitivity to stream changes,
+  recomputed before/after checkpoint, accounting equations, matched-control `skills_library=0`
+  and the `test` refusal. Historical I1d/I1e numbers above remain untouched; this 3-world pilot is
+  still small, per-world spread remains the uncertainty measure, and shared-host CPU is not
+  citable.
+
+## Research validity (after, r2)
+
+| # | Check against the r2 runs |
+|---|---|
+| 0-1 | New knowledge: verification checkpoints are now after verification with before/after pairs, verification actions/ticks counted, matched no-skills control with identical verification+detour streams shows the `with_skills` stage-6 detour gain is explained by extra experiences (difference 0.0 per seed < 0.2), and fresh/control observation hashes match on all 63 lives. Scope is this controlled `val` family; no `test`, no new mechanism, historical results unchanged. |
+| 2-3 | Leakage/controls: matched no-skills control starts from the same pre-verification model with `skills_library=0`, real env observations only, no oracle; stream hashes verify identical fresh/control streams and raise on mismatch; `current`, fresh same-architecture, marked diagnostic/ceiling, ablation controls remain; mechanism + refusal tests cover recomputation, accounting, hash checks and matched control. |
+| 4-5 | Difficulty/fairness: same worlds/seeds/slices/budgets; ceiling 1.0, stage-6 fresh 1.0 ceiling, interaction C between floor/ceiling; verification experiences/actions/ticks and matched extra experiences included in both sides; differences <0.2 inconclusive; parallel-host CPU non-citable; no distributional interval beyond per-world ranges. |
+| 6-8 | Generalization/uncertainty/lifelong: held-out pairs/tasks/slices; per-world/seed JSON rows, per-seed medians and ranges (3 worlds, small pilot flagged); one resident life plus pre-verification deep-copy control, continuity yes all 63 lives, replays 0, state/CPU reported separately. |
+| 9 | Next smallest test: if skills usage is pursued after extra experiences are matched, test skills with a matched experience-budget control on a harder non-ceiling stage-6 task family; if verification checkpoint effect matters, test a universe where verification observations actually change probe accuracy; do not add new mechanisms on this pilot. |
