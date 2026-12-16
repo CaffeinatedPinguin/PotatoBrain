@@ -161,3 +161,5 @@
 | [results/skill/long-life-val-manifest.txt](results/skill/long-life-val-manifest.txt) | LL1 long-life `val` run: command, settings, results summary, seeds and continuity (no archive) |
 | [experiments/obs-package.md](experiments/obs-package.md) | OBS long real-trace package (p89b, p128b): real I0 `val` trace, independent per-run analysis with table/summary, owner ChatGPT instructions, limits/index, validity before/after and results (not citable) |
 | [results/obs-package-manifest.txt](results/obs-package-manifest.txt) | OBS package `val` runs (p89b, p128b): command, trace/package hashes, limits, per-seed rows and short samples (no archive) |
+| [experiments/screening-obs-calibration.md](experiments/screening-obs-calibration.md) | OBS ob2 stable-baseline CUSUM calibration on 20 independent change-free and 10 changed `val` worlds, per-world rows, PELT trigger/offline PELT tool (not citable) |
+| [results/obs-calibration-manifest.txt](results/obs-calibration-manifest.txt) | OBS ob2 calibration `train`/`val` run: command, config, per-world/seed raw rows, PELT decision (no archive) |

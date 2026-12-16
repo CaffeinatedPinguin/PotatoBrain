@@ -454,6 +454,87 @@ class AnalystTest(unittest.TestCase):
             unchanged, threshold=8.0, window=10, baseline_windows=1, all_alerts=True)
         self.assertEqual(clean["alerts"], [])
 
+    def test_cusum_window_median_baseline_mechanism(self):
+        values = [0.0] * 30 + [100.0] * 10 + [40.0] * 20
+        extracted = {"signals": {name: [] for name in obs_analyst.SIGNALS},
+                     "missing": [], "gaps": [], "wait_ticks": set(),
+                     "evaluator_ignored": 0, "pairing": {}}
+        extracted["signals"]["prediction_quality"] = [
+            {"seq": index, "tick": index, "value": value}
+            for index, value in enumerate(values)]
+        mean_report = obs_analyst._cusum_extracted(
+            extracted, threshold=2.0, window=10, baseline_windows=4,
+            allowance=0.5, all_alerts=True, baseline_mode="mean")
+        median_report = obs_analyst._cusum_extracted(
+            extracted, threshold=2.0, window=10, baseline_windows=4,
+            allowance=0.5, all_alerts=True, baseline_mode="window_median")
+        self.assertEqual(mean_report["alerts"], [])
+        self.assertTrue(median_report["alerts"])
+        self.assertEqual(median_report["alerts"][0]["signal"], "prediction_quality")
+        self.assertEqual(median_report["alerts"][0]["tick_range"][0], 40)
+        with self.assertRaises(ValueError):
+            obs_analyst._cusum_extracted(
+                extracted, threshold=2.0, window=10, baseline_windows=4,
+                baseline_mode="unknown")
+        changed = obs_analyst.synthetic_trace("success", changed=True, seed=3)
+        report = obs_analyst.cusum_detect(
+            changed, threshold=8.0, window=10, baseline_windows=4, all_alerts=True,
+            baseline_mode="window_median")
+        self.assertIn("skill_success", {a["signal"] for a in report["alerts"]})
+
+    def test_calibration_report_and_pelt_decision(self):
+        with tempfile.TemporaryDirectory() as folder:
+            report = obs_analyst.calibration_report(
+                runs_dir=folder, train_worlds=(0,), train_seeds=(0,),
+                val_worlds=(0, 1), val_seeds=(0,), changed_worlds=(0,),
+                changed_seeds=(0,), learn=4, task_count=2,
+                change_task_counts=(2, 1, 2), grid=(4.0, 30.0))
+            config = report["config"]
+            self.assertEqual(config["split"], "train+val")
+            self.assertEqual(config["thresholds"]["control"], 30.0)
+            self.assertIn(config["thresholds"]["stable"], (4.0, 30.0))
+            self.assertEqual(config["stable_baseline_mode"], "window_median")
+            self.assertEqual(config["baseline_windows"], 4)
+            self.assertEqual(config["threshold_grid"], [4.0, 30.0])
+            for method in ("stable", "control"):
+                selection = report["train_selection"][method]
+                self.assertEqual(selection["unique_runs"], 1)
+                summary = report["val_change_free_summary"][method]
+                self.assertEqual(summary["runs"], 2)
+                self.assertEqual(len(summary["ci95"]), 2)
+                self.assertIn("by_signal", summary)
+            self.assertEqual(len(report["val_change_free_rows"]), 2)
+            for row in report["val_change_free_rows"]:
+                self.assertIn("ticks", row)
+                self.assertEqual(row["experiences"]["replays"], 0)
+                self.assertIn("updates", row)
+                for method in ("stable", "control"):
+                    self.assertIn("events", row["analysis"][method])
+                    self.assertIn("cpu_us", row["analysis"][method])
+            self.assertEqual(len(report["val_changed_rows"]), 1)
+            changed = report["val_changed_rows"][0]
+            self.assertEqual(len(changed["change_ticks"]), 2)
+            for method in ("stable", "control"):
+                analysis = changed["analysis"][method]
+                for key in ("false_alarms", "sensitivity", "delay_ticks",
+                            "delay_by_signal", "detected_signals", "missed_signals"):
+                    self.assertIn(key, analysis)
+                self.assertGreaterEqual(analysis["sensitivity"], 0.0)
+                self.assertLessEqual(analysis["sensitivity"], 1.0)
+            self.assertEqual(len(report["changed_by_world"]), 1)
+            self.assertEqual(report["changed_by_world"][0]["world"], 0)
+            for method in ("stable", "control"):
+                self.assertIn(method, report["changed_by_world"][0])
+            decision = report["pelt_decision"]
+            self.assertIsInstance(decision["triggered"], bool)
+            self.assertEqual(decision["changed_runs"], 1)
+            self.assertIn("rule", decision)
+            for name in ("obs-calibration-train-w0-s0.jsonl",
+                         "obs-calibration-val-w0-s0.jsonl",
+                         "obs-calibration-val-w1-s0.jsonl",
+                         "obs-calibration-changed-w0-s0.jsonl"):
+                self.assertTrue((Path(folder) / name).exists())
+
     def test_alert_aggregation_merges_only_nearby_same_signal(self):
         def alert(signal, start, end):
             return {"signal": signal, "method": "effect", "tick_range": [start, end],
@@ -635,6 +716,19 @@ class AnalystTest(unittest.TestCase):
         events = obs_analyst.aggregate_alerts([first, second], gap=20)
         self.assertEqual(len(events), 2)
         self.assertEqual({event["run"] for event in events}, {"run-a", "run-b"})
+
+
+    def test_pelt_offline_known_change_points(self):
+        series = [0.0] * 20 + [10.0] * 20 + [0.0] * 20
+        self.assertEqual(obs_analyst.pelt_change_points(series, penalty=10.0),
+                         [20, 40])
+        self.assertEqual(obs_analyst.pelt_change_points([0.0] * 30, penalty=10.0), [])
+        self.assertEqual(obs_analyst.pelt_change_points(series, penalty=100000.0), [])
+        with self.assertRaises(ValueError):
+            obs_analyst.pelt_change_points(series, penalty=0.0)
+        bounded = [0.0] * 20 + [10.0] * 10 + [0.0] * 20
+        self.assertEqual(obs_analyst.pelt_change_points(bounded, penalty=10.0,
+                                                        min_size=4), [20, 30])
 
 
 if __name__ == "__main__":

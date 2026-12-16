@@ -536,6 +536,14 @@ with the old manifests are recorded in
 [obs-merge-manifest.txt](../docs/results/obs-merge-manifest.txt). Results and manifest:
 [screening-obs005.md](../docs/experiments/screening-obs005.md),
 [obs005-detectors-manifest.txt](../docs/results/obs005-detectors-manifest.txt).
+The ob2 calibration follow-up adds `baseline_mode="window_median"` to the existing CUSUM
+(fixed 4-window warm-up baseline, median of baseline window means), `calibration_report` /
+`--calibration` (20 independent change-free `val` worlds, 10 changed `val` worlds, per-world
+rows, bootstrap intervals, sensitivity/delay and a pre-registered PELT trigger), and
+`pelt_change_points` (small exact offline L2 PELT per Killick et al. 2012 Algorithm 2);
+`test` is refused. The negative stable-baseline result, per-world rows and PELT decision are in
+[screening-obs-calibration.md](../docs/experiments/screening-obs-calibration.md) and
+[obs-calibration-manifest.txt](../docs/results/obs-calibration-manifest.txt).
 ## Observation export (#89)
 
 `lab.obs_export` writes a deterministic read-only package for human or external-AI analysis:
@@ -544,12 +552,15 @@ fragments around analyst alerts with event ids/refs, top-level marked bounded ev
 section, separated resident/evaluator views and explicit `unavailable`/gaps), `manifest.json`
 (versions, command, seed, input hashes) and `questions.md`. Command:
 `python -m lab.obs_export --trace TRACE.jsonl --out DIR`; optional `--alerts FILE` (labelled as
-caller-provided/unverified), `--results FILE` and `--seed N` (`--pilot` prints pilot JSON). It
-runs the OBS-005 analyst over resident-only events, omits resident snapshots, redacts path/e-mail
-strings and keys, bounds the whole evidence file plus metrics/report/results lists and refuses
-`test` splits before creating output. See
-[obs-export.md](../docs/experiments/obs-export.md) and
-[obs-export-manifest.txt](../docs/results/obs-export-manifest.txt).
+caller-provided/unverified), `--results FILE`, `--seed N`, and `--event-id RUN:SEQ`, `--run RUN`,
+`--resident ID` to add a bounded `selected_evidence.json` with the context window around a
+selected event/run/resident and identifiers without raising the global limits; `--pilot` prints
+pilot JSON. It runs the OBS-005 analyst over resident-only events, omits resident snapshots,
+redacts path/e-mail strings and keys, bounds the whole evidence file plus metrics/report/results
+lists and refuses `test` splits before creating output. See
+[obs-export.md](../docs/experiments/obs-export.md),
+[obs-export-manifest.txt](../docs/results/obs-export-manifest.txt) and the selected-export
+section in [obs-package.md](../docs/experiments/obs-package.md).
 
 ## Long real-trace observation package (p89b)
 
