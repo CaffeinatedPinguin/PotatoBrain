@@ -253,8 +253,23 @@ below-ceiling hard further learning (`target_world(changed=8)`, fixed fresh/ceil
 separately while keeping legacy `state_bytes`/`model_bytes`; `--jobs N` parallelises independent
 worlds with standard-library ProcessPoolExecutor (timings in parallel gates not citable).
 See [screening-long-life.md](../docs/experiments/screening-long-life.md),
-[long-life-val-manifest.txt](../docs/results/skill/long-life-val-manifest.txt) and
-[long-life2-val-manifest.txt](../docs/results/skill/long-life2-val-manifest.txt).
+[long-life-val-manifest.txt](../docs/results/skill/long-life-val-manifest.txt),
+[long-life2-val-manifest.txt](../docs/results/skill/long-life2-val-manifest.txt) and
+[long-life3-val-manifest.txt](../docs/results/skill/long-life3-val-manifest.txt).
+LL3 (`--ll3`/`--ll3-calibrate`, `lab.long_life.evaluate_ll3`/`calibrate_ll3`) adds: source life in
+the plain skill family; `train`-only difficulty calibration of target experience budget
+(registered mean fresh held-rate criterion in [0.2,0.8], 8 worlds; selected B=48); on `val` the
+structurally different `composition_world` target family (depth-6 two-gadget open target life
+tasks, depth-8 both-gadget held tasks); self-acquired main target experiences (exactly B=48) and
+delivered diagnostic controls all with identical B=48 (yoked exact sequence, diverse random
+practice, repeat 4 pairs, privileged coverage of true held-path pairs, fresh-zero); privileged
+four-cause probes (old-fact interference with `_clean_stale`, best/active context retrieval,
+path-prediction vs planner/no-plan/large-budget planning, coverage and extra balanced practice);
+and reuse of `skill_options.learn_options`/`_verify_reachable`/`plan_with_options` on the resident
+model for selective update after one evaluator-only gadget rule change (8-bit items padded to the
+existing 16-bit API). World-parallel `--jobs`. `test` and `train` are refused by the val evaluator
+(calibration refuses val/test); LL3 results are in the LL3 sections of
+[screening-long-life.md](../docs/experiments/screening-long-life.md).
 ## I1 integrated life protocol (stages 1-3)
 ## I1 integrated life protocol (stages 1-3 and I1b)
 `lab.i1_env` defines the controlled I1 family: an unknown hidden-rule transition world plus a
