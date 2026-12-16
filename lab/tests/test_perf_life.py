@@ -95,6 +95,8 @@ class PerfLifeTest(unittest.TestCase):
         self.assertEqual(report["manifest"]["machine"], "unit-test")
         self.assertEqual(report["manifest"]["image"], "python:3.13.18-slim")
         self.assertTrue(report["manifest"]["python"])
+        self.assertTrue(report["manifest"]["loadavg_before"])
+        self.assertTrue(report["manifest"]["loadavg_after"])
         hardware = report["hardware"]
         self.assertTrue(hardware["cpu_model"])
         self.assertGreaterEqual(hardware["logical_cores"], 1)

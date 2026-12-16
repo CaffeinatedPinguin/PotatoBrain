@@ -82,6 +82,10 @@ def _read_text(path):
         return ""
 
 
+def _loadavg():
+    return _read_text("/proc/loadavg").strip() or UNKNOWN
+
+
 def hardware_info():
     cpu = _parse_cpuinfo(_read_text("/proc/cpuinfo"))
     mem = _parse_meminfo(_read_text("/proc/meminfo"))
@@ -462,6 +466,7 @@ def evaluate(split, configs=CONFIGS, ticks=DEFAULT_TICKS, seeds=(0,),
     if scale_config not in configs:
         raise ValueError("scale_config must be one of the selected configs")
     started = time.process_time_ns()
+    load_before = _loadavg()
     rows = []
     for seed in seeds:
         for name in configs:
@@ -471,6 +476,7 @@ def evaluate(split, configs=CONFIGS, ticks=DEFAULT_TICKS, seeds=(0,),
     for population in populations:
         scaling.append(_isolated_measure(
             "scaling", scale_config, split, base_seed, ticks, population))
+    load_after = _loadavg()
     summary = []
     for name in configs:
         data = [row for row in rows if row["config"] == name]
@@ -490,7 +496,8 @@ def evaluate(split, configs=CONFIGS, ticks=DEFAULT_TICKS, seeds=(0,),
         "ceiling_oracle": None,
         "manifest": {"commit": commit, "dirty": dirty, "image": image,
                      "python": platform.python_version(), "machine": machine,
-                     "platform": platform.platform()},
+                     "platform": platform.platform(),
+                     "loadavg_before": load_before, "loadavg_after": load_after},
         "hardware": hardware_info(),
         "rows": rows, "scaling": scaling, "summary": summary,
         "cpu_s": (time.process_time_ns() - started) / 1e9,

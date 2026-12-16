@@ -270,7 +270,9 @@ hardware from `/proc/cpuinfo` and `/proc/meminfo`, and manifest (Python, image, 
 machine label). `python -m lab.perf_life --split val --configs i0,i0_sf,i1 --ticks 2000
 --seeds 0,1,2 --populations 1,4,16 --machine NAME --commit ... --dirty ... --image ...
 --out lab/runs/perf-life.json`; `render_comparison(reports)` prints the machine x configuration
-table. `test` (and `train`) is refused; timings from a shared host are not citable. See
+table. Manifest records `/proc/loadavg` before/after the run. `test` (and `train`) is refused;
+timings from a shared host are not citable; the quiet-host dev-container reference is in the
+experiment doc (still not representative of Wyse). See
 [perf-life.md](../docs/experiments/perf-life.md) and
 [perf-life-ref-manifest.txt](../docs/results/perf-life-ref-manifest.txt).
 

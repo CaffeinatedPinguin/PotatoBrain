@@ -117,18 +117,22 @@ configuration); per-seed rows remain in each JSON `rows`, population scaling in 
 | 8 | Explicit lifelong cost: ticks without resets in one process, population scaling 1/4/16, disk state save/resume format, separate setup and save cost; reports what is not measured. |
 | 9 | Next smallest test: owner runs the recorded Wyse command once on a clean tree; only if P1/P6 fails, rerun at 10 000 ticks/population 20 to locate the gap. |
 
-## Results on `val` (reference only, NOT representative of Wyse)
+## Results on `val` (reference, quiet host; NOT representative of Wyse)
 
-Run 2026-12-15, commit `local` (not published), `dirty: yes`, image `python:3.13.18-slim`
+Run 2026-12-16, commit `local` (not published), `dirty: yes`, image `python:3.13.18-slim`
 (Python 3.13.18), machine label `dev-container`, inside the read-only fast-gate Docker container
 with `--network none`; the JSON was produced and summarized from the recorded report in memory
-(no file archived). Hardware read from `/proc`: Intel(R) Xeon(R) CPU E5-1650 v2 @ 3.50GHz,
-12 logical / 6 physical cores, `/proc/meminfo` MemTotal 32 824 900 KiB (~31.3 GiB; the container
-shows host `/proc` values). **Not representative of the Dell Wyse 5070; timings are not citable and no
-budget-adequacy conclusion is drawn from this host.** Configuration `i0` ran 2000 ticks per seed,
-`i0_sf` ran 2000 needs ticks after its existing 96-pair practice setup, and `i1` ran its existing
-fixed stages-1-3 life (122/121/124 ticks for seeds 0/1/2; the `--ticks` value applies to
-`i0`/`i0_sf`). Population scaling used `i0` only, 1/4/16 residents in one process.
+(no file archived). Quiet-host run: configurations and populations were measured sequentially,
+one worker process at a time, with no other AI rounds or experiments running; `/proc/loadavg`
+was `0.98 0.70 0.31 1/482` before and `1.07 0.76 0.35 1/479` after (1/5/15-min averages; the
+after value includes this run itself). Hardware read from `/proc`: Intel(R) Xeon(R) CPU E5-1650
+v2 @ 3.50GHz, 12 logical / 6 physical cores, `/proc/meminfo` MemTotal 32 824 900 KiB (~31.3 GiB;
+the container shows host `/proc` values). These timings are citable only as **reference, quiet
+host** on this dev container, **not representative of the Dell Wyse 5070**; no budget-adequacy
+conclusion is drawn from this host. Configuration `i0` ran 2000 ticks per seed, `i0_sf` ran 2000
+needs ticks after its existing 96-pair practice setup, and `i1` ran its existing fixed stages-1-3
+life (122/121/124 ticks for seeds 0/1/2; the `--ticks` value applies to `i0`/`i0_sf`). Population
+scaling used `i0` only, 1/4/16 residents in one process.
 
 Per-seed rows (`rows`; CPU is process CPU per tick in us, `total` includes setup+save CPU; RSS is
 process KiB from `/proc/self/status`, measured in one clean worker process per row; `state` is the
@@ -136,55 +140,56 @@ saved file on disk; `ticks/s` is wall throughput of the tick loop excluding setu
 
 | config | seed | ticks | exp | replays | updates | predictions | CPU mean/p95/p99/max us | total CPU ms | RSS peak KiB | state bytes | ticks/s |
 |---|---|---|---|---|---|---|---|---|---|---|---|
-| i0 | 0 | 2000 | 1536 | 0 | 181 | 87095 | 638.7/2802.4/3167.0/4553.3 | 1582.3 | 28324 | 245396 | 1561.7 |
-| i0 | 1 | 2000 | 1570 | 0 | 195 | 87818 | 648.0/2802.7/3254.5/5780.3 | 1591.3 | 28188 | 251884 | 1539.3 |
-| i0 | 2 | 2000 | 1560 | 0 | 207 | 85356 | 650.2/2856.9/3455.9/3894.8 | 1606.7 | 28208 | 253604 | 1533.9 |
-| i0_sf | 0 | 2000 | 96 | 0 | 96 | 128 | 16.3/16.0/22.7/423.4 | 424.6 | 30976 | 935383 | 26358.6 |
-| i0_sf | 1 | 2000 | 96 | 0 | 96 | 128 | 16.6/19.6/27.9/433.7 | 433.9 | 31020 | 935397 | 25252.8 |
-| i0_sf | 2 | 2000 | 96 | 0 | 96 | 120 | 17.1/27.8/30.0/428.2 | 430.8 | 30976 | 935406 | 25579.5 |
-| i1 | 0 | 122 | 115 | 0 | 85 | 1236 | 140.3/721.4/2555.6/2717.0 | 93.4 | 27628 | 53858 | 6311.3 |
-| i1 | 1 | 121 | 112 | 0 | 82 | 1505 | 154.0/936.3/2020.5/2549.9 | 91.1 | 27808 | 53860 | 5765.8 |
-| i1 | 2 | 124 | 115 | 0 | 85 | 1568 | 153.9/795.1/2176.6/2525.4 | 91.4 | 27616 | 53735 | 5784.5 |
+| i0 | 0 | 2000 | 1536 | 0 | 181 | 87095 | 629.4/2787.0/3150.2/3282.9 | 1548.6 | 28232 | 245396 | 1584.7 |
+| i0 | 1 | 2000 | 1570 | 0 | 195 | 87818 | 629.7/2800.3/3085.1/4075.8 | 1550.5 | 28220 | 251884 | 1584.0 |
+| i0 | 2 | 2000 | 1560 | 0 | 207 | 85356 | 643.6/2831.7/3455.9/4162.9 | 1586.6 | 28196 | 253604 | 1549.7 |
+| i0_sf | 0 | 2000 | 96 | 0 | 96 | 128 | 16.3/16.1/19.5/402.6 | 404.1 | 30936 | 935384 | 26622.5 |
+| i0_sf | 1 | 2000 | 96 | 0 | 96 | 128 | 16.1/15.9/19.1/395.4 | 401.5 | 31044 | 935406 | 26778.6 |
+| i0_sf | 2 | 2000 | 96 | 0 | 96 | 120 | 16.2/16.0/19.5/417.6 | 408.8 | 30936 | 935395 | 26251.6 |
+| i1 | 0 | 122 | 115 | 0 | 85 | 1236 | 141.5/765.4/2583.4/2764.8 | 89.5 | 27688 | 53858 | 6302.3 |
+| i1 | 1 | 121 | 112 | 0 | 82 | 1505 | 152.5/914.5/2048.8/2548.2 | 90.7 | 27756 | 53860 | 5877.9 |
+| i1 | 2 | 124 | 115 | 0 | 85 | 1568 | 150.8/756.1/2157.3/2513.6 | 91.0 | 27644 | 53735 | 5954.8 |
 
 Medians (from the same JSON; `i0_sf` experiences are its 96 frozen practice pairs, 0 new life
 observations; `i1` experiences/replays/updates count stages 1-3 and 0 replays, with update totals
-kept separately); setup and save CPU are separate: i0 setup ~269 ms + save ~36.8 ms per resident,
-i0_sf setup ~261 ms + save ~130.8 ms, i1 setup ~66.5 ms + save ~6.1 ms. `i1` state bytes use the
+kept separately); setup and save CPU are separate: i0 setup ~255 ms + save ~35.7 ms per resident,
+i0_sf setup ~245 ms + save ~126.1 ms, i1 setup ~66.4 ms + save ~5.8 ms. `i1` state bytes use the
 existing `skill_save` format with temporary class tags for its existing components; `i0`/`i0_sf`
-use their existing full resident save. `i0` RSS delta from pre-run baseline was 564-688 KiB;
-`i0_sf` 3352 KiB; `i1` 0-64 KiB (small state; process peak includes interpreter/imports).
+use their existing full resident save. `i0` RSS delta from pre-run baseline was 592-692 KiB;
+`i0_sf` 3352 KiB; `i1` 64-128 KiB (small state; process peak includes interpreter/imports).
 
 Population scaling (`scaling`, config `i0`, 2000 ticks per resident, one process per population):
 
 | population | total ticks | CPU mean us/tick/resident | total CPU ms | wall s | wall s/resident | ticks/s total | ticks/s/resident | RSS peak KiB | delta KiB/resident |
 |---|---|---|---|---|---|---|---|---|---|
-| 1 | 2000 | 632.3 | 1523.8 | 1.268 | 1.268 | 1577.0 | 1577.0 | 28148 | 592.0 |
-| 4 | 8000 | 659.3 | 6325.7 | 5.289 | 1.322 | 1512.5 | 378.1 | 31124 | 845.0 |
-| 16 | 32000 | 648.6 | 24972.0 | 20.812 | 1.301 | 1537.6 | 96.1 | 42192 | 910.5 |
+| 1 | 2000 | 622.0 | 1499.7 | 1.247 | 1.247 | 1603.6 | 1603.6 | 28404 | 608.0 |
+| 4 | 8000 | 644.7 | 6183.3 | 5.172 | 1.293 | 1546.9 | 386.7 | 31196 | 863.0 |
+| 16 | 32000 | 633.4 | 24498.4 | 20.324 | 1.270 | 1574.5 | 98.4 | 42192 | 899.0 |
 
 Comparison table format from `lab.perf_life.render_comparison` (one row per machine x config;
 `ticks` is the per-config median over seeds, so `i1` is 122 from 122/121/124):
 
 | machine | hardware | commit | config | ticks | CPU mean/p95/p99/max us | peak RSS MiB | state MiB | ticks/s |
 |---|---|---|---|---|---|---|---|---|
-| dev-container | Intel(R) Xeon(R) CPU E5-1650 v2 @ 3.50GHz; 12 cores; 31.3 GiB | local (dirty=yes) | i0 | 2000 | 647.97/2802.67/3254.45/4553.34 | 27.5 | 246.0 | 1539.3 |
-| dev-container | Intel(R) Xeon(R) CPU E5-1650 v2 @ 3.50GHz; 12 cores; 31.3 GiB | local (dirty=yes) | i0_sf | 2000 | 16.62/19.58/27.94/428.21 | 30.2 | 913.5 | 25579.5 |
-| dev-container | Intel(R) Xeon(R) CPU E5-1650 v2 @ 3.50GHz; 12 cores; 31.3 GiB | local (dirty=yes) | i1 | 122 | 153.93/795.13/2176.60/2549.90 | 27.0 | 52.6 | 5784.5 |
+| dev-container | Intel(R) Xeon(R) CPU E5-1650 v2 @ 3.50GHz; 12 cores; 31.3 GiB | local (dirty=yes) | i0 | 2000 | 629.72/2800.31/3150.21/4075.82 | 27.6 | 246.0 | 1584.0 |
+| dev-container | Intel(R) Xeon(R) CPU E5-1650 v2 @ 3.50GHz; 12 cores; 31.3 GiB | local (dirty=yes) | i0_sf | 2000 | 16.18/16.00/19.46/402.64 | 30.2 | 913.5 | 26622.5 |
+| dev-container | Intel(R) Xeon(R) CPU E5-1650 v2 @ 3.50GHz; 12 cores; 31.3 GiB | local (dirty=yes) | i1 | 122 | 150.84/765.36/2157.34/2548.23 | 27.0 | 52.6 | 5954.8 |
 
 ## Research validity (after)
 
-- **What it shows:** on this shared dev container, the protocol actually runs all three existing
-  configurations, measures real CPU per tick percentiles, process/worker RSS from `/proc`, disk
-  state after the existing save, throughput and 1/4/16 population scaling, and writes the JSON
-  manifest/hardware fields; per-tick CPU roughly scales linearly in population (mean 632/659/649
-  us; wall/resident 1.27/1.32/1.30 s) with 16 residents adding ~14.6 MiB RSS delta.
+- **What it shows:** on this quiet dev container (`reference, quiet host`), the protocol actually
+  runs all three existing configurations, measures real CPU per tick percentiles, process/worker
+  RSS from `/proc`, disk state after the existing save, throughput and 1/4/16 population scaling,
+  and writes the JSON manifest/hardware/load fields; per-tick CPU roughly scales linearly in
+  population (mean 622/645/633 us; wall/resident 1.25/1.29/1.27 s) with 16 residents adding
+  ~14.0 MiB RSS delta.
 - **What it does not show:** it is **not** the Wyse 5070 (different CPU, host `/proc/meminfo`
-  visible in container), **dirty** tree (`commit local`), shared container and not citable; it
-  does not show P1-P6 adequacy, which is the owner's decision after a clean run on Wyse. It does
-  not score capability, does not change thresholds/hypotheses, and `test` was refused. No
-  differences below 0.2 are interpreted as effects (this is a cost measurement, not an ability
-  comparison). `i0_sf` low tick time reflects its frozen needs policy and separate 261 ms setup
-  (not included in tick percentiles/throughput); `i1` has fixed-length life.
+  visible in container), **dirty** tree (`commit local`), and a dev container; it does not show
+  P1-P6 adequacy, which is the owner's decision after a clean run on Wyse. It does not score
+  capability, does not change thresholds/hypotheses, and `test` was refused. No differences
+  below 0.2 are interpreted as effects (this is a cost measurement, not an ability comparison).
+  `i0_sf` low tick time reflects its frozen needs policy and separate 245 ms setup (not included
+  in tick percentiles/throughput); `i1` has fixed-length life.
 - **Open risks:** only world 0, `val`, 2000 ticks (not the proposed 10 000-tick P5 run), one
   machine, dirty tree; reference timings are not transferable to Wyse. Next smallest test: owner
   runs the command above on a clean Wyse checkout, plus one 10 000-tick run for state size.
