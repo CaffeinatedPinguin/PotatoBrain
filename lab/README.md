@@ -343,7 +343,11 @@ RSS, runs population scaling in one shared tick loop (outer tick, inner resident
 per-resident state save, and marks the single `World.apply` world term as a lower bound (not
 full world cost) with explicit 30-40 % mean / 50 % hard whole-simulation limits relative to
 declared logical cores (hardware-relative assumptions; P1-P6 proposals). A single-transition
-world term is not a full future world cost. See the pf3 section of
+world term is not a full future world cost. The pf3 r2 follow-up (same file) separates process,
+resident-only and sample CPU columns, makes `world_cost` use resident-only CPU per real simulated
+tick (not sample count/sample mean), adds a sample-count != tick-count regression test, and
+flags I1d (and other non-scaling configs) multi-resident shared-tick population as not measured
+rather than extrapolating it from I0; r1 numbers remain historical. See the pf3 r2 follow-up in
 [perf-life.md](../docs/experiments/perf-life.md) and
 [perf-life-i1d-manifest.txt](../docs/results/perf-life-i1d-manifest.txt).
 

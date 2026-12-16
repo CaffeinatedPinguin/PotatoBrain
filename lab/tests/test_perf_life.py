@@ -284,6 +284,11 @@ class PerfLifeTest(unittest.TestCase):
             self.assertGreater(row["throughput_ticks_s"], 0.0)
             self.assertGreaterEqual(row["process_cpu_total_ms"], row["cpu_ticks_total_ms"])
             self.assertGreaterEqual(row["cpu_unmeasured_ms"], 0.0)
+            self.assertGreater(row["resident_cpu_ms"], 0.0)
+            self.assertGreater(row["sample_cpu_ms"], 0.0)
+            self.assertLessEqual(row["resident_cpu_ms"], row["process_cpu_total_ms"])
+            if name == "i1":
+                self.assertNotEqual(row["measurement_samples"], row["ticks"])
             self.assertGreater(row["state_save_cpu_ms"], 0.0)
             self.assertGreater(row["state_size_bytes"], 0)
             self.assertGreaterEqual(row["experiences"], 0)
@@ -305,6 +310,15 @@ class PerfLifeTest(unittest.TestCase):
         self.assertGreater(row["cpu_us_p99"], 0.0)
         self.assertGreater(row["rss_peak_kib"], 0)
         self.assertGreaterEqual(row["cpu_beyond_setup_save_ms"], 0.0)
+        self.assertGreater(row["resident_cpu_ms"], 0.0)
+        self.assertGreater(row["sample_cpu_ms"], 0.0)
+        self.assertEqual(row["sample_cpu_ms"], row["cpu_ticks_total_ms"])
+        self.assertEqual(row["process_cpu_ms"], row["process_cpu_total_ms"])
+        self.assertLessEqual(row["resident_cpu_ms"], row["process_cpu_total_ms"])
+        self.assertLessEqual(row["sample_cpu_ms"], row["process_cpu_total_ms"])
+        self.assertAlmostEqual(row["resident_cpu_us_per_real_tick"],
+                               row["resident_cpu_ms"] * 1000.0 / row["ticks"],
+                               places=6)
 
     def test_shared_tick_population_loop_is_not_sequential_replay(self):
         for row in self.report["scaling"]:
@@ -322,6 +336,12 @@ class PerfLifeTest(unittest.TestCase):
             self.assertGreaterEqual(row["cpu_unmeasured_ms"], 0.0)
             self.assertGreater(row["cpu_us_p99"], 0.0)
             self.assertGreater(row["rss_delta_per_resident_kib"], 0.0)
+            self.assertGreater(row["resident_cpu_ms_total"], 0.0)
+            self.assertGreater(row["resident_cpu_ms_per_resident"], 0.0)
+            self.assertLessEqual(row["resident_cpu_ms_total"],
+                                 row["process_cpu_total_ms"])
+            self.assertLessEqual(row["cpu_samples_total_ms"],
+                                 row["process_cpu_total_ms"])
 
     def test_world_cost_is_marked_lower_bound_not_full_world(self):
         self.assertFalse(self.report["world_tick"]["full_world_simulation_cost"])
@@ -341,6 +361,29 @@ class PerfLifeTest(unittest.TestCase):
         self.assertIn("meets_hard_limit_50", case)
         self.assertEqual(self.report["target"]["hard_load_limit"], 0.50)
         self.assertGreater(self.report["hardware"]["memory_total_kib"], 0)
+        self.assertIn("resident_cpu_us_per_real_tick",
+                      self.report["summary"][0])
+        self.assertIn("resident_cpu_us_per_real_tick",
+                      self.report["world_costs"][0]["resident_cpu_source"])
+
+    def test_world_cost_uses_real_tick_resident_cpu_and_marks_unmeasured_population(self):
+        entry = {"config": "i1d", "cpu_us_mean": 5000.0,
+                 "resident_cpu_us_per_real_tick": 100.0}
+        cost = perf_life.world_cost(
+            entry, {"logical_cores": 4}, world_tick_us=10.0, tick_rate=10.0,
+            populations=(1, 4), shares=(0.4,), measured_populations=(1,))
+        self.assertAlmostEqual(cost["resident_cpu_s_per_tick"], 0.0001)
+        self.assertIn("resident-only CPU / real ticks", cost["resident_cpu_source"])
+        self.assertEqual(cost["measured_populations"], [1])
+        self.assertEqual(cost["unmeasured_populations"], [4])
+        first, other = cost["cases"]
+        self.assertTrue(first["population_measured"])
+        self.assertFalse(other["population_measured"])
+        self.assertIn("not measured", other["measurement_status"])
+        self.assertAlmostEqual(first["cpu_s_per_clock_s"],
+                               10.0 * (0.0001 + 0.00001))
+        self.assertNotAlmostEqual(other["cpu_s_per_clock_s"],
+                                  10.0 * (4 * 0.005 + 0.00001))
 
     def test_i1d_runner_runs_actual_integrated_life_and_state(self):
         if "i1d" not in perf_life.CONFIGS:
@@ -352,6 +395,8 @@ class PerfLifeTest(unittest.TestCase):
         self.assertIn("stage6", counts["stages"])
         self.assertGreater(len(samples), 100)
         self.assertGreater(runner.real_ticks, 0)
+        self.assertNotEqual(len(samples), runner.real_ticks)
+        self.assertGreater(runner.resident_cpu_ns, 0)
         self.assertGreater(counts["experiences"], 0)
         self.assertGreater(counts["updates"], 0)
         self.assertGreater(counts["model_updates"], 0)

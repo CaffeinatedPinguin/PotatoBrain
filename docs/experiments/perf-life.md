@@ -572,3 +572,110 @@ resident capacity. The Wyse CPU/RAM must be read by the script on the owner run.
   test is the owner's clean quiet Wyse run with the command above (and a 10 000-tick state-size
   run if state is near a limit). Re-run with `dirty=no` before treating any number as final
   proof; if `i1d` max or process difference dominates, profile the stage-level outliers next.
+
+## pf3 r2 follow-up: process/resident/sample CPU, real-tick world cost, I1d population not extrapolated
+
+The pf3 r1 text and numbers above are retained unchanged as **historical** results. This
+follow-up fixes the review points; it repeats only the touched `val` protocol with a new run and
+new JSON, no new cognitive mechanism, no `test` use.
+
+### Design and decisions (registered before the r2 run)
+
+1. Report three separate CPU columns: **process CPU** (`process_cpu_total_ms`, real
+   `process_time` from before setup through run+save), **resident-only CPU**
+   (`resident_cpu_ms`, `process_time` inside the original resident's own component calls
+   transition/voi/acquirer, excluding evaluator copies/fresh/ceiling controls, world `apply`,
+   setup and state save) and **sample CPU** (`sample_cpu_ms`, sum of internal timing samples).
+   Resident-only CPU is measured directly with a transparent timer wrapper; deep-copied controls
+   are unwrapped and untimed. `resident_cpu_us_per_real_tick` uses real simulated ticks.
+2. `world_cost` uses `resident_cpu_us_per_real_tick` (resident-only CPU / real ticks), not the
+   sample mean or sample count; fallback to `cpu_us_mean` is only for legacy/unit entries and is
+   labelled `resident_cpu_source`.
+3. Add a regression test where sample count differs from real tick count (`i1d`: 977/939/969
+   samples vs 828/804/815 real ticks; `i1`: 1167/1159/1146 vs 405/408/404) and a direct test
+   that `world_cost` uses the real-tick resident field.
+4. Do not extrapolate shared-tick population for I1d from I0: multi-resident shared-tick scaling
+   is measured only for the scaling config (`i0`); `i0_sf`, `i1`, `i1d` populations > 1 are
+   flagged `population_measured=false`, `measurement_status="not measured for this config; no
+   extrapolation from another config"` and `shared_population_measured=false`. I1d N=1 is a
+   direct single-resident row only. Decisions: if process, resident-only and sample columns were
+   conflated or world cost used sample count, the corrected protocol would decide which budget
+   limit to re-measure; if I1d shared-tick scaling is needed, it must be measured directly in a
+   future shared-tick runner, not inferred from I0. P1-P6 remain proposals; shared/loaded host
+   timings are non-citable; dirty tree is not final proof.
+
+### Results on `val` r2 (2026-12-16, reference; shared loaded host, NON-CITABLE)
+
+Command (same configs, rerun after code changes): `python -m lab.perf_life --split val --configs
+i0,i0_sf,i1,i1d --ticks 2000 --seeds 0,1,2 --populations 1,4,16 --tick-rate 10 --machine
+dev-container --commit local --dirty yes --image python:3.13.18-slim --out
+lab/runs/perf-life-pf3-r2.json` in `python:3.13.18-slim` (`--network none`), summarized from
+JSON via the temporary extraction script (`json.dumps`/sha256, removed from final tests). Manifest:
+Python 3.13.18, platform `Linux-6.12.121+deb13-amd64-x86_64-with-glibc2.41`, hardware `/proc`:
+Intel(R) Xeon(R) CPU E5-1650 v2 @ 3.50GHz, 12 logical/6 physical cores, MemTotal 32 824 900 KiB,
+MemAvailable 28 027 292 KiB; loadavg before `3.52 2.30 1.55 5/770 963`, after
+`4.05 2.68 1.73 5/761 978`; uptime before `410644.46` s / after `410704.67` s; measurement
+sequential, shared-tick population true; JSON sha256
+`1b2884fa3568dc723fba459098c981893f53a96375cfe285c657e19248ff65a1`. All timings are
+non-citable reference only under shared/loaded host. World tick (single `World.apply` lower
+bound, not full world): 0.363 us mean over 2000 ticks.
+
+Per-seed rows (`ticks` = real ticks, `samples` = timing samples, `ops` = internal ops; CPU
+mean/p95/p99/max us per sample; `resident`, `sample`, `process` CPU in ms; `res us/tick` =
+resident-only CPU per real tick; save in ms, state bytes, RSS peak KiB):
+
+| config | seed | ticks | samples | ops | exp | repl | upd | pred | CPU mean/p95/p99/max us | resident ms | sample ms | process ms | res us/tick | save ms | state B | RSS peak KiB |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| i0 | 0 | 2000 | 2000 | 88812 | 1536 | 0 | 181 | 87095 | 658.0/2856.5/3221.4/6057.1 | 1280.9 | 1315.9 | 1615.7 | 640.5 | 36.8 | 245396 | 36188 |
+| i0 | 1 | 2000 | 2000 | 89583 | 1570 | 0 | 195 | 87818 | 643.8/2807.6/3092.3/4050.4 | 1253.0 | 1287.6 | 1586.4 | 626.5 | 37.3 | 251884 | 36088 |
+| i0 | 2 | 2000 | 2000 | 87123 | 1560 | 0 | 207 | 85356 | 660.4/2869.8/3488.8/3519.7 | 1286.4 | 1320.9 | 1627.4 | 643.2 | 36.5 | 253604 | 36468 |
+| i0_sf | 0 | 13000 | 13000 | 231647 | 192 | 0 | 190 | 53688 | 78.8/159.9/813.2/5031.0 | 683.9 | 1024.1 | 1697.8 | 52.6 | 510.7 | 3857409 | 39924 |
+| i0_sf | 1 | 13000 | 13000 | 231647 | 192 | 0 | 190 | 53688 | 78.1/158.7/812.3/5174.1 | 680.3 | 1015.9 | 1683.3 | 52.3 | 504.4 | 3857450 | 39492 |
+| i0_sf | 2 | 13000 | 13000 | 231647 | 192 | 0 | 190 | 53688 | 78.0/159.1/804.1/5021.8 | 677.8 | 1013.5 | 1690.5 | 52.1 | 514.1 | 3857437 | 39552 |
+| i1 | 0 | 405 | 1167 | 30776 | 331 | 0 | 190 | 30255 | 181.9/758.8/1048.4/1763.0 | 205.0 | 212.3 | 802.5 | 506.2 | 14.0 | 111508 | 36056 |
+| i1 | 1 | 408 | 1159 | 29114 | 313 | 0 | 169 | 28632 | 168.2/734.4/1085.0/1661.7 | 188.0 | 194.9 | 742.4 | 460.9 | 12.4 | 100596 | 36048 |
+| i1 | 2 | 404 | 1146 | 25104 | 332 | 0 | 167 | 24605 | 168.8/755.5/1256.4/2044.2 | 186.1 | 193.4 | 726.5 | 460.7 | 12.2 | 93368 | 36084 |
+| i1d | 0 | 828 | 977 | 15003 | 370 | 0 | 314 | 14319 | 860.4/748.2/1231.0/303801.7 | 105.6 | 840.6 | 1333.0 | 127.5 | 14.0 | 1264989 | 43264 |
+| i1d | 1 | 804 | 939 | 10073 | 460 | 0 | 405 | 9208 | 800.1/838.7/1626.9/212892.9 | 103.7 | 751.3 | 1215.8 | 128.9 | 8.4 | 655313 | 39192 |
+| i1d | 2 | 815 | 969 | 12402 | 517 | 0 | 439 | 11446 | 879.0/732.2/1347.9/271544.3 | 99.9 | 851.7 | 1378.2 | 122.6 | 14.2 | 1273533 | 42636 |
+
+`i0_sf` still has 96 setup + 96 life experiences, 94 life model updates (190 total), 1 SF
+invalidation/update node and refreshed job generation 2, `sf_ready=true` each seed. `i1d` still
+has SF builds 3/reuses 2/3/2, skill library 3/9/8, latent causes 2/1/2, observations 275/363/383.
+The three CPU columns are distinct (e.g. i1d seed 0: resident 105.6, sample 840.6, process
+1333.0 ms; process minus sample 492.3 ms).
+
+Shared-tick population (measured only for `i0`; samples = one per shared tick):
+
+| pop | shared ticks | total ticks | samples | CPU mean shared/per-resident us | process ms | resident ms total | sample ms | res share | save ms total | state B/res | wall s | wall/res s | ticks/s total | RSS peak KiB | delta/res KiB |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| 1 | 2000 | 2000 | 2000 | 657.2 / 657.2 | 1611.7 | 1274.5 | 1314.4 | 0.791 | 35.7 | 245396 | 1.317 | 1.317 | 1519.0 | 37208 | 1060 |
+| 4 | 2000 | 8000 | 2000 | 2707.8 / 677.0 | 6639.2 | 5256.5 | 5415.6 | 0.792 | 141.9 | 251973 | 5.418 | 1.355 | 1476.4 | 40324 | 1063 |
+| 16 | 2000 | 32000 | 2000 | 10679.0 / 667.4 | 26030.7 | 20758.2 | 21358.0 | 0.797 | 581.7 | 251646 | 21.364 | 1.335 | 1497.8 | 51148 | 968.5 |
+
+Real-tick world cost (resident CPU per real tick, single-transition world lower bound NOT full
+world cost; hardware-relative 12 logical-core reference arithmetic, not Wyse capacity; P1-P6
+proposals). For `i0_sf`, `i1`, `i1d` only population 1 is measured; populations 4/16 are flagged
+`population_measured=false` (**no I1d shared-population extrapolation from I0**), so those N>1
+formula rows are not population evidence:
+
+| config | measured pops | resident us/real tick | N=1 CPU s/s | N=1 % all cores | 30% fit all/one | 40% fit all/one | 50% fit all/one | unmeasured pops |
+|---|---|---|---|---|---|---|---|---|
+| i0 | 1,4,16 | 640.5 | 0.006408 | 0.053 | 562/46 | 749/62 | 936/78 | - |
+| i0_sf | 1 | 52.3 | 0.000527 | 0.004 | 6878/573 | 9171/764 | 11464/955 | 4,16 |
+| i1 | 1 | 460.9 | 0.004613 | 0.038 | 781/65 | 1041/86 | 1301/108 | 4,16 |
+| i1d | 1 | 127.5 | 0.001279 | 0.011 | 2822/235 | 3763/313 | 4704/392 | 4,16 |
+
+### Research validity (pf3 r2 after)
+
+- **What it shows:** process, resident-only and sample CPU are separate measured columns;
+  `world_cost` uses resident-only CPU divided by real ticks (`resident_cpu_source` says so);
+  shared-tick population is measured for the scaling config `i0` with separate resident/sample/
+  process accounting and per-resident save/RSS; I1d shared population is explicitly **not
+  measured** and its N>1 cases are flagged, not extrapolated from I0. Regression tests cover
+  sample count != tick count and real-tick `world_cost`.
+- **What it does not show:** it is still not Wyse 5070 data, shared-host timings are
+  non-citable, the tree is uncommitted/dirty (`commit local`), no capability/ceiling result and
+  no P1-P6 adequacy claim; resident-only CPU is direct component-call CPU, not a full OS profile;
+  I1d multi-resident shared-tick scaling remains open and must be measured directly if needed.
+  Differences < 0.2 remain uninterpreted.
