@@ -1,0 +1,26 @@
+# ab2 simpler noisy/partial abstraction val screening (not citable)
+date: 2026-12-15
+code_base_commit: 548269b52bc5a1ea9724d115e05b4d2f5a6d7e12 (working tree changes for ab2; repository tool denied git commit, so tree is dirty; recorded run was the fast gate on this tree)
+split: val
+worlds: 10
+experience: 24 discovery episodes
+application_episodes_max: 40
+success_streak: 3 consecutive successes
+noise: 0.15 (flipped probe bit)
+dropout: 0.15 (missing probe reaction, observable -1)
+seeds: 0,1,2 (model seeds)
+agents: simple,prototypes,appearance_memory,no_transfer,fresh,ceiling
+simple: existing NoPrototypeSetAgent (no stored prototype set)
+prototypes: existing PrototypeAgent (same policy/learning with stored set)
+fresh: same NoPrototypeSetAgent reset before the new application, 0 discovery episodes
+provided: ceiling (true target properties; not a learner)
+reactions: per probe one deterministic roll: <dropout -> -1 missing, <dropout+noise -> flipped bit, else true; choice reward exact
+application: B uses all fresh opaque appearance IDs from 10000000..20000000, unique across B and unseen in discovery; scene has 1 target material + 3 complement decoys (target^3); same need->material map and choice rule as discovery
+criteria: C1-C5 pre-registered in docs/experiments/screening-abstraction.md ab2 section before the recorded run
+command: python -m lab.skill_abstraction --protocol ab2 --split val --worlds 10 --seeds 0,1,2 --experience 24 --new-episodes 40 --success-streak 3 --noise 0.15 --dropout 0.15 --commit local --dirty yes --image python:3.13.18-slim --out lab/runs/abstraction2-val.json
+recorded_run: same CLI/evaluate called in lab/tests/test_skill_abstraction.py by the fast gate; JSON written to a temporary file inside the read-only container, parsed and printed as tables (raw JSON not archived/committed); final full gate reruns the same test on this working tree
+output: 180 per-world/per-seed rows, 6 summary cells, 18 per-seed cells; tables in docs/experiments/screening-abstraction.md ab2 section
+results: medians in docs/experiments/screening-abstraction.md ab2 Results; simple 0.521/0.4875 (disc/new, 53.5 threshold steps, share 0.9), prototypes 0.542/0.500 (57.5, 0.833), appearance_memory 0.625/0.525 (66.0, 0.9), no_transfer 0.646/0.2375 (censored 40, 0.233), fresh -/0.4125 (72.0, 0.967), ceiling -/1.0 (3.0, 1.0); replays 0; C3 not met, keep simple
+peak_rss_kib: 387468 (whole test process reported by the gate container, not citable)
+dirty: yes (uncommitted working tree; base commit above)
+timings: measured on shared host in the gate container; not citable

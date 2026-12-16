@@ -259,5 +259,195 @@ class MechanismTest(unittest.TestCase):
                          [r["trace_sha256"] for r in again["rows"]])
 
 
+class AB2Test(unittest.TestCase):
+    def test_ab2_refuses_test_split_and_cli_writes_nothing(self):
+        with self.assertRaises(ValueError):
+            sa.episodes2("test", 0)
+        with self.assertRaises(ValueError):
+            sa.evaluate_ab2("test", worlds=1, seeds=(0,), new_episodes=1)
+        with self.assertRaises(ValueError):
+            sa.episodes2("val", 0, noise=0.7, dropout=0.4)
+        with self.assertRaises(ValueError):
+            sa.Episode("application", 0, (1, 2, 3, 4), (0, 1, 2, 3), 0, 0, noise=1.5)
+        with tempfile.TemporaryDirectory() as tmp:
+            refused = Path(tmp) / "refused.json"
+            with contextlib.redirect_stderr(io.StringIO()):
+                code = sa.main(["--protocol", "ab2", "--split", "test",
+                                "--worlds", "1", "--seeds", "0",
+                                "--new-episodes", "1", "--out", str(refused)])
+            self.assertEqual(code, 2)
+            self.assertFalse(refused.exists())
+            accepted = Path(tmp) / "val-ab2.json"
+            code = sa.main(["--protocol", "ab2", "--split", "val", "--worlds", "1",
+                            "--seeds", "0", "--agents", "simple,ceiling",
+                            "--experience", "2", "--new-episodes", "2",
+                            "--out", str(accepted)])
+            self.assertEqual(code, 0)
+            report = json.loads(accepted.read_text(encoding="utf-8"))
+            self.assertEqual((report["split"], report["agents"]),
+                             ("val", ["simple", "ceiling"]))
+            self.assertEqual(len(report["rows"]), 2)
+            self.assertEqual(len(report["by_seed"]), 2)
+            self.assertEqual(report["new_episodes"], 2)
+
+    def test_ab2_noise_partial_reactions_and_fresh_unknown_application(self):
+        discovery, application = sa.episodes2("val", 0, noise=0.15, dropout=0.15,
+                                             new_episodes=6)
+        repeat = sa.episodes2("val", 0, noise=0.15, dropout=0.15, new_episodes=6)
+        self.assertEqual((discovery, application), repeat)
+        self.assertEqual(len(discovery), sa.EXPERIENCE)
+        self.assertEqual(len(application), 6)
+        seen = {appearance for ep in discovery for appearance in ep.appearances}
+        fresh = set()
+        for episode in application:
+            self.assertEqual(episode.kind, "application")
+            self.assertEqual((episode.noise, episode.dropout), (0.15, 0.15))
+            for appearance in episode.appearances:
+                self.assertNotIn(appearance, seen)
+                self.assertNotIn(appearance, fresh)
+                fresh.add(appearance)
+            self.assertEqual(episode.materials.count(episode.target_material), 1)
+            decoy = episode.target_material ^ (sa.MATERIALS - 1)
+            self.assertEqual(episode.materials.count(decoy), sa.OBJECTS - 1)
+            self.assertNotIn(decoy, (episode.target_material,))
+        # Missing reactions are -1 and flipped reactions invert the true probe bit.
+        missing_episode = sa.Episode("application", 0, (1, 2, 3, 4),
+                                     (0, 1, 2, 3), 0, 0, noise=0.0, dropout=1.0)
+        session = missing_episode.begin()
+        self.assertEqual(session.step(0), (0, False))
+        self.assertEqual(session.observation()[sa.OBJECTS + 3], -1)
+        flipped_episode = sa.Episode("application", 0, (1, 2, 3, 4),
+                                     (0, 1, 2, 3), 0, 0, noise=1.0, dropout=0.0)
+        session = flipped_episode.begin()
+        session.step(0)
+        true_bit = sa.SIGNATURES[0][0]
+        self.assertEqual(session.observation()[sa.OBJECTS + 3], 1 - true_bit)
+        agent = sa.NoPrototypeSetAgent(0)
+        agent.reset_life()
+        agent._ingest((0, 1, 2, 3, 0, 0, 0, -1, 4))
+        self.assertEqual(agent._partial[0], {})
+        # The deterministic noise stream actually drops and flips reactions.
+        total = dropped = flipped = correct = 0
+        for i in range(20):
+            episode = sa.Episode("application", 0, (1, 2, 3, 4), (0, 1, 2, 3), 0, i,
+                                 noise=0.25, dropout=0.25, noise_seed=i)
+            session = episode.begin()
+            for action in range(4):
+                obj, probe = divmod(action, sa.PROBES)
+                session.step(action)
+                reaction = session.observation()[sa.OBJECTS + 3]
+                total += 1
+                if reaction == -1:
+                    dropped += 1
+                elif reaction != sa.SIGNATURES[episode.materials[obj]][probe]:
+                    flipped += 1
+                else:
+                    correct += 1
+        self.assertGreater(dropped, 0)
+        self.assertGreater(flipped, 0)
+        self.assertGreater(correct, 0)
+        self.assertLess(dropped / total, 0.45)
+        self.assertLess(flipped / total, 0.45)
+
+    def test_ab2_simple_mechanism_and_threshold(self):
+        agent = sa.NoPrototypeSetAgent(0)
+        agent.reset_life()
+        agent.reset()
+        agent._taken = sa.CHOOSE_BASE
+        agent._need = 0
+        agent._chosen_sig = (0, 0)
+        agent.observe(1, True)
+        self.assertEqual(agent.need_sig[0], (0, 0))
+        self.assertEqual(agent.prototypes, set())
+        self.assertEqual(agent.prototype_updates, 0)
+        self.assertEqual(agent.updates, agent.need_updates)
+        agent._chosen_sig = (1, 1)
+        agent.observe(0, True)
+        self.assertIn((1, 1), agent.need_excluded[0])
+        self.assertEqual(agent.memory_size(), 2)
+        prototype = sa.PrototypeAgent(0)
+        prototype.reset_life()
+        prototype.reset()
+        prototype._appearances = (-1,) * sa.OBJECTS
+        prototype._record_reaction(0, 0, 1)
+        prototype._record_reaction(0, 1, 0)
+        self.assertEqual(prototype.prototypes, {(1, 0)})
+        self.assertEqual(prototype.prototype_updates, 1)
+        self.assertEqual(sa._first_streak([0, 1, 1, 1, 0], 3), 4)
+        self.assertEqual(sa._first_streak([1, 1, 1], 3), 3)
+        self.assertIsNone(sa._first_streak([1, 1, 0, 1, 1], 3))
+        report = sa.evaluate_ab2("val", worlds=1, seeds=(0,),
+                                 agents=("simple", "fresh", "no_transfer", "ceiling"),
+                                 experience=4, new_episodes=6,
+                                 noise=0.15, dropout=0.15)
+        self.assertEqual(len(report["rows"]), 4)
+        self.assertEqual(len(report["by_seed"]), 4)
+        rows = {row["agent"]: row for row in report["rows"]}
+        self.assertEqual(rows["fresh"]["discovery_experiences"], 0)
+        self.assertIsNone(rows["fresh"]["discovery_success"])
+        self.assertGreater(rows["simple"]["discovery_experiences"], 0)
+        self.assertEqual(rows["ceiling"]["new_success"], 1.0)
+        self.assertEqual(rows["ceiling"]["updates"], 0)
+        self.assertTrue(rows["ceiling"]["threshold_reached"])
+        self.assertEqual(rows["ceiling"]["new_episodes_to_threshold"], 3)
+        self.assertEqual(rows["ceiling"]["new_experiences_to_threshold"], 3)
+        for row in report["rows"]:
+            self.assertEqual(row["replays"], 0)
+            self.assertEqual(row["updates"], row["prototype_updates"]
+                             + row["need_updates"] + row["appearance_updates"])
+            self.assertLessEqual(row["new_experiences_to_threshold"],
+                                 row["new_experiences"])
+            self.assertGreater(row["cpu_us_per_step"], 0)
+            self.assertGreater(row["memory_entries"], 0)
+        summary = {entry["agent"]: entry for entry in report["summary"]}
+        self.assertTrue(summary["ceiling"]["provided"])
+        self.assertEqual(summary["ceiling"]["threshold_share"], 1.0)
+        by_seed = {entry["agent"]: entry for entry in report["by_seed"]}
+        self.assertEqual(by_seed["simple"]["seed"], 0)
+        self.assertIn("threshold_share", by_seed["simple"])
+        again = sa.evaluate_ab2("val", worlds=1, seeds=(0,),
+                                agents=("simple", "fresh", "no_transfer", "ceiling"),
+                                experience=4, new_episodes=6,
+                                noise=0.15, dropout=0.15)
+        self.assertEqual([row["trace_sha256"] for row in report["rows"]],
+                         [row["trace_sha256"] for row in again["rows"]])
+
+    def test_ab2_val_screening(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "ab2-val.json"
+            code = sa.main(["--protocol", "ab2", "--split", "val",
+                            "--worlds", "10", "--seeds", "0,1,2",
+                            "--commit", "local", "--dirty", "no",
+                            "--image", "python:3.13.18-slim", "--out", str(path)])
+            self.assertEqual(code, 0)
+            report = json.loads(path.read_text(encoding="utf-8"))
+        self.assertEqual(len(report["rows"]),
+                         10 * 3 * len(sa.AB2_ARMS))
+        self.assertEqual(len(report["summary"]), len(sa.AB2_ARMS))
+        self.assertEqual(len(report["by_seed"]), 3 * len(sa.AB2_ARMS))
+        summary = {entry["agent"]: entry for entry in report["summary"]}
+        self.assertTrue(summary["ceiling"]["provided"])
+        self.assertEqual(summary["ceiling"]["new_success"], 1.0)
+        self.assertEqual(summary["ceiling"]["updates"], 0)
+        keys = ("discovery_success", "discovery_experiences", "new_success",
+                "new_experiences", "new_experiences_to_threshold",
+                "new_episodes_to_threshold", "threshold_share", "updates",
+                "prototype_updates", "need_updates", "appearance_updates",
+                "prototypes", "memory_entries", "cpu_us_per_step", "update_cpu_us",
+                "new_update_cpu_us")
+        for entry in report["summary"]:
+            print("AB2-S", entry["agent"], entry["provided"],
+                  " | ".join(str(round(entry[key], 4)) if isinstance(entry[key], float)
+                             else str(entry[key]) for key in keys))
+        seed_keys = ("new_success", "new_experiences_to_threshold",
+                     "threshold_share", "updates", "need_updates",
+                     "prototype_updates", "memory_entries")
+        for entry in report["by_seed"]:
+            print("AB2-B", entry["agent"], entry["seed"],
+                  " | ".join(str(round(entry[key], 4)) if isinstance(entry[key], float)
+                             else str(entry[key]) for key in seed_keys))
+        print("AB2-M", json.dumps(report["manifest"], sort_keys=True))
+
+
 if __name__ == "__main__":
     unittest.main()
