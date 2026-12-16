@@ -440,6 +440,18 @@ reward, controls `no_transfer` (same discovery, empty map), `fresh`, `no_abstrac
 and [screening-voi-causal.md](../docs/experiments/screening-voi-causal.md), manifest
 [skill-voi-val-manifest.txt](../docs/results/skill/skill-voi-val-manifest.txt).
 
+SK3 r2 exposes `skill_options.selective_update(env, agent, options, start, *, limit=PLAN_LIMIT,
+ops=None)` (plus `reachable_refinement`) as the shared selective-invalidation API for I1/i1d: real
+contiguous actions, observation-only model (`ops=lab.skill.OPS` when the model has no `ops`),
+keep unchanged skills, invalidate/relearn only changed effect/initiation, stats include full
+travel/test experiences/updates and unavailable skips; `evaluate_multi` calls it. `lab.skill_abstraction
+--protocol ab5` adds `rejectable_prior`, `sticky_prior`, `no_prior`, `fresh`, `no_abstraction` and
+marked `ceiling`: object property signatures (probe-only) are stored separately from goal usefulness
+(reward-only), the prior discovery map is a rejectable hypothesis after contradictions and no
+complement rule is used on failure; reports prior rejection events/episodes/experiences, before/after
+success, property/usefulness memory, probes/info cost, updates and CPU per seed/world. See the SK3
+r2 section of `docs/experiments/screening-skill-discovery.md` and the same manifest.
+
 ## Context and evidence screening (W1/W2/W12)
 
 ## E5a material information (step 1)

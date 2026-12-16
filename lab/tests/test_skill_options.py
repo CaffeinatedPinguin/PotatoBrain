@@ -430,6 +430,45 @@ class ReachableCounterexamplesTest(unittest.TestCase):
         with self.assertRaises(ValueError):
             options.multi_change_world("val", 0, 6)
 
+    def test_selective_update_public_api_generic_ops_and_i1_compatible(self):
+        env, r = options.sk3_world("val", 0), options.roles("val", 0)
+        start = options.sk3_start_state("val", 0)
+        agent = _RecordingOptionAgent(options.OPS, seed=0, mode="options",
+                                      limit=options.DISCOVERY_LIMIT)
+        for item, op in options.practice_pairs("val", 0, 256):
+            agent.observe(item, op, env.apply(item, op))
+        agent.prepare()
+        changed = options.changed_world("val", 0)
+        updated, stats, current = options.selective_update(
+            changed, agent, options.true_options("val", 0), start)
+        self.assertEqual((stats["invalidations"], stats["relearned"]), (1, 1))
+        self.assertEqual(stats["experiences"],
+                         stats["travel_steps"] + stats["test_steps"])
+        self.assertEqual(stats["updates"], stats["experiences"])
+        self.assertEqual(len(updated), 2)
+        self.assertNotEqual(current, start)
+
+        class _Env:
+            def apply(self, item, op):
+                return (1 - item[op],) + item[op + 1:] if op == 0 else item
+
+        class _NoOpsModel:
+            def __init__(self):
+                self.observed = []
+
+            def predict(self, item, op):
+                return _Env().apply(item, op)
+
+            def observe(self, item, op, result):
+                self.observed.append((item, op, result))
+
+        option = options.Option((0,), ((0, 1),), ((0, 0),), 1)
+        generic, generic_stats, _ = options.selective_update(
+            _Env(), _NoOpsModel(), (option,), (1, 0), ops=1)
+        self.assertEqual(generic, (option,))
+        self.assertEqual((generic_stats["tests"], generic_stats["invalidations"]),
+                         (1, 0))
+
     def test_voi_full_cost_counts_travel_and_option_test_steps(self):
         env = options.sk3_world("val", 0)
         r = options.roles("val", 0)

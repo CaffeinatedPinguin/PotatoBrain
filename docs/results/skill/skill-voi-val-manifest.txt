@@ -129,3 +129,83 @@ shared VOI/full-cost unit checks (run in same container, fast gate):
 notes: 5 worlds is a small descriptive pilot with per-seed/per-world values, not
   significance; differences <0.2 reported inconclusive; no oracle or handed
   transfer rule in resident arms; no curiosity reward; val only, test refused.
+
+# SK3 r2 additions: shared selective_update API and ab5 rejectable prior
+status: run 2026-12-16 in python:3.13.18-slim gate container; HEAD b74bed8 plus
+  uncommitted round changes (dirty: yes; screening not final clean-commit proof;
+  direct Docker shell blocked, temporary in-process harness removed before gate)
+image: python:3.13.18-slim
+python: 3.13.18
+split: val (test refused by API and CLI)
+worlds: 5
+seeds: 0,1,2
+ab5 command:
+  python -m lab.skill_abstraction --protocol ab5 --split val --worlds 5 \
+    --seeds 0,1,2 --experience 24 --new-episodes 40 --noise 0.15 --dropout 0.15 \
+    --success-streak 3 --commit local --dirty yes --image python:3.13.18-slim \
+    --out lab/runs/skill-ab5-val.json
+ab5 config: 24 discovery episodes, 40 fresh application episodes; costs (1,4,10,20),
+  availability 0.7; noise/dropout 0.15; reject_after=1; arms rejectable_prior,
+  sticky_prior, no_prior, fresh, no_abstraction, ceiling; 90 rows (5x3x6).
+ab5 per-arm means:
+  rejectable_prior: disc_succ .475, disc_exp 107.6, prior_claims 3.0,
+    prior_rejection_events 3.0, prior_rejected_needs 3.0, prior_contradictions 3.0,
+    first_prior_rejection_episode 2.667, first_prior_rejection_experience 6.6,
+    success_before_prior_rejection .175, success_after_prior_rejection .536,
+    new_success .522, net -.338, probes 66.3, info_cost 430.9,
+    unnecessary_probes 32.0, threshold reached 1.0 at 41.8,
+    new_experiences 106.3, updates 33.3 (disc 7.4 + new 25.9),
+    memory_entries 41.7, property_signatures 3.6, property_updates 11.7,
+    usefulness_updates 6.7, cpu_us_per_step 28.3
+  sticky_prior: disc .475/107.6, prior_claims 3.0, prior_rej 0, contradictions 19.2,
+    new_success .423, net 5.525, probes 36.3, cost 117.7, unnecessary 5.7,
+    threshold .733 at 45.1, new_exp 76.3, updates 33.6, memory 25.1,
+    property_signatures 1.4, property_updates 2.1, usefulness_updates 1.5,
+    cpu 41.1
+  no_prior: disc .475/107.6, prior 0, new_success .545, net -3.775, probes 81.4,
+    cost 587.0, unnecessary 46.4, threshold 1.0/32.4, new_exp 121.4, updates 28.6
+    (disc 7.4 + new 21.2), memory 45.4, property_signatures 4.0,
+    property_updates 18.0, usefulness_updates 11.0, cpu 23.3
+  fresh: disc 0/n/a, prior 0, new_success .545, net -3.775, probes 81.4, cost
+    587.0, unnecessary 46.4, threshold 1.0/32.4, new_exp 121.4, updates 21.2,
+    memory 45.4, property_signatures 4.0, property_updates 18.0,
+    usefulness_updates 11.0, cpu 23.3
+  no_abstraction: disc .636/24, prior 0, new_success .455, net 9.100, probes/cost 0,
+    threshold 1.0/19.8, new_exp 40, updates 53.2, memory 53.2, cpu 6.1
+  ceiling (privileged): new_success 1.0, net 20.0, cost 0, experiences 40,
+    threshold 1.0/3.0, updates 0, memory 1.0, cpu 2.4
+ab5 per-seed (seeds 0/1/2):
+  rejectable: prior_rej 3.0/2.8/3.2, first_prior_ep 1.8/3.8/2.4 (exp 4/10/5.8),
+    succ_before .200/.144/.180, succ_after .508/.553/.547, new_success
+    .500/.530/.535, probes 67.8/68/63, cost 452.4/447.8/392.4, updates
+    33/32.8/34, memory 40/42.6/42.4
+  sticky: contradictions 20/17.4/20.2, new_success .410/.445/.415, probes
+    36.2/34.8/38.0, cost 114.4/102.2/136.4, updates 35/33.4/32.4, memory
+    24.2/24.6/26.6
+  fresh/no_prior: new_success .545 each seed, probes 81.4, cost 587.0,
+    updates fresh 21.2 / no_prior 28.6, memory 45.4
+  no_abstraction: new_success .455 each, cost 0, updates 53.2; ceiling 1.0 each
+ab5 per-world new_success (worlds 0..4):
+  rejectable .475,.608,.442,.508,.575
+  sticky .392,.458,.458,.517,.292
+  no_prior/fresh .550,.700,.450,.450,.575
+  no_abstraction .350,.475,.525,.500,.425
+  ceiling 1,1,1,1,1
+ab5 tests/checks: property store updated only by probes, usefulness only by
+  reward; direct failure test does not alter property signatures and does not
+  write complement target/values; sticky retains prior with contradictions;
+  `_complement_map` monkeypatched to raise during evaluate_ab5 and ab4; all
+  tests pass; replays 0 and test observations 0.
+shared selective-update API added in lab/skill_options.py:
+  selective_update(env, agent, options, start, *, limit=PLAN_LIMIT, ops=None)
+  -> (updated_options, stats, current): real contiguous actions, shared
+  prediction/observation, keep unchanged skills, invalidate/relearn changed
+  effect/initiation only, stats include tests/invalidations/relearned/
+  travel_steps/test_steps/experiences/updates/pairs/skipped_unreachable;
+  reachable_refinement(...) public wrapper for full-cost VOI counterexample
+  refinement; both support generic models without `.ops` (I1/i1d pass
+  ops=lab.skill.OPS per docs). Unit test covers chain-world invalidation and a
+  2-bit no-.ops model; evaluate_multi calls selective_update.
+notes: I1 harness itself not edited in this task (allowed files); API described
+  in screening-skill-discovery.md SK3 r2 as handoff for i1d; CPU under shared
+  container load non-citable; gaps <0.2 inconclusive; val only, test refused.

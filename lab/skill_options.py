@@ -224,15 +224,17 @@ def learn_options(trajectories, min_support: int = MIN_SUPPORT,
     return options, stats
 
 
-def plan_with_options(model, start, goal, options=(), limit: int = BUDGET, blind: bool = False):
+def plan_with_options(model, start, goal, options=(), limit: int = BUDGET,
+                      blind: bool = False, ops: int | None = None):
     """BFS where a primitive operation or an applicable option is one transition and node."""
     if start == goal:
         return [], 0
+    op_count = model.ops if ops is None else ops
     paths, queue, nodes = {start: []}, deque([start]), 0
     while queue and nodes < limit:
         node = queue.popleft()
         nodes += 1
-        for op in range(model.ops):
+        for op in range(op_count):
             result = model.predict(node, op)
             if result is None or result in paths:
                 continue
@@ -1152,8 +1154,9 @@ def _option_signature(items):
     return sorted((o.ops, tuple(sorted(o.initiation)), tuple(sorted(o.effect))) for o in items)
 
 
-def _paths_to(model, start, targets, limit=PLAN_LIMIT, cache=None):
+def _paths_to(model, start, targets, limit=PLAN_LIMIT, cache=None, ops=None):
     """One bounded BFS from start; shortest path to every reachable literal pattern."""
+    op_count = getattr(model, "ops", OPS) if ops is None else ops
     remaining = dict(targets)
     found, paths, queue, nodes = {}, {start: []}, deque([start]), 0
 
@@ -1175,7 +1178,7 @@ def _paths_to(model, start, targets, limit=PLAN_LIMIT, cache=None):
     while queue and nodes < limit and remaining:
         node = queue.popleft()
         nodes += 1
-        for op in range(model.ops):
+        for op in range(op_count):
             result = predict(node, op)
             if result is None or result in paths:
                 continue
@@ -1187,7 +1190,8 @@ def _paths_to(model, start, targets, limit=PLAN_LIMIT, cache=None):
     return found
 
 
-def _reachable_refine(env, agent, options, start, seed=0, use_voi=True, full_cost=False):
+def _reachable_refine(env, agent, options, start, seed=0, use_voi=True, full_cost=False,
+                      ops=None):
     """Real-action counterexample tests: navigate to a state, execute the option, observe all."""
     rng = random.Random(seed)
     current, dropped, blocked, tested = start, set(), set(), set()
@@ -1206,7 +1210,7 @@ def _reachable_refine(env, agent, options, start, seed=0, use_voi=True, full_cos
             value = dict(options[i].initiation)[bit]
             targets[(i, bit)] = tuple(
                 (b, v) for b, v in options[i].initiation if b != bit) + ((bit, 1 - value),)
-        paths = _paths_to(agent, current, targets, PLAN_LIMIT, cache=cache)
+        paths = _paths_to(agent, current, targets, PLAN_LIMIT, cache=cache, ops=ops)
         choices, paths_by_key = [], {}
         for key in targets:
             index, _ = key
@@ -1271,7 +1275,7 @@ def _reachable_refine(env, agent, options, start, seed=0, use_voi=True, full_cos
     return refined, stats, current
 
 
-def _verify_reachable(env, agent, options, start):
+def _verify_reachable(env, agent, options, start, limit=PLAN_LIMIT, ops=None):
     """Execute each option once from its real reached initiation state in the changed world."""
     current = start
     updated = []
@@ -1285,7 +1289,8 @@ def _verify_reachable(env, agent, options, start):
             target = list(current)
             for bit, value in option.initiation:
                 target[bit] = value
-            path, _ = plan_with_options(agent, current, tuple(target), (), PLAN_LIMIT)
+            path, _ = plan_with_options(agent, current, tuple(target), (), limit,
+                                        ops=ops)
         if path is None:
             stats["skipped_unreachable"] += 1
             updated.append(option)
@@ -1314,7 +1319,7 @@ def _verify_reachable(env, agent, options, start):
         if current == tuple(expected):
             updated.append(option)
             continue
-        changed = [bit for bit in range(BITS) if current[bit] != before[bit]]
+        changed = [bit for bit in range(len(before)) if current[bit] != before[bit]]
         if not changed:
             updated.append(option)
             continue
@@ -1327,6 +1332,34 @@ def _verify_reachable(env, agent, options, start):
     stats["experiences"] = stats["travel_steps"] + stats["test_steps"]
     stats["updates"] = stats["experiences"]
     return tuple(updated), stats, current
+
+
+def selective_update(env, agent, options, start, *, limit=PLAN_LIMIT, ops=None):
+    """Shared selective-invalidation API for I1/i1d: verify each stored skill by real actions.
+
+    ``env`` is a deterministic world with ``apply(item, op)``; ``agent`` is any
+    observation-only model exposing ``predict(item, op)`` and
+    ``observe(item, op, result)`` (for I1 pass ``resident.transition`` and
+    ``ops=lab.skill.OPS`` when the model has no ``ops`` attribute).  ``options``
+    is a sequence of Option-like objects (``ops``, ``initiation``, ``effect``,
+    ``support``).  Each option is reached from ``start`` by planning with
+    ``agent.predict`` (``limit`` nodes) and executed contiguously in ``env``;
+    every action is observed into ``agent``.  Unchanged effects keep the skill;
+    an observed effect mismatch invalidates and relearns only that skill's
+    effect/initiation literals from the observed before/after state.  No reset,
+    no copied world copy, no oracle.  Returns ``(updated_options, stats, current)``
+    where ``stats`` counts tests, invalidations, relearned, travel/test steps,
+    experiences/updates (full real-action cost), observed pairs and unavailable
+    (unreachable) skips.
+    """
+    return _verify_reachable(env, agent, options, start, limit=limit, ops=ops)
+
+
+def reachable_refinement(env, agent, options, start, *, seed=0, use_voi=True,
+                         full_cost=True, ops=None):
+    """Shared public wrapper for real-action VOI counterexample refinement (I1/i1d)."""
+    return _reachable_refine(env, agent, options, start, seed=seed, use_voi=use_voi,
+                             full_cost=full_cost, ops=ops)
 
 
 def _sk3_world(payload):
@@ -1916,7 +1949,7 @@ def evaluate_multi(split="val", worlds=10, tasks=TEST_TASKS, seeds=SEEDS, budget
                 reset_inv = reset_rel = 0
             else:
                 sel_agent = copy.deepcopy(sel_agent)
-                sel_options, sel_stats, sel_current = _verify_reachable(
+                sel_options, sel_stats, sel_current = selective_update(
                     env, sel_agent, sel_options, sk3_start_state(split, index))
                 sel_pairs = sel_stats.pop("pairs")
                 cumulative["selective"]["obs"] |= sel_pairs

@@ -648,6 +648,76 @@ class AB3Test(unittest.TestCase):
             self.assertNotEqual(code, 0)
             self.assertFalse(refused.exists())
 
+    def test_ab5_separates_property_usefulness_and_rejects_prior(self):
+        agent = sa.RejectablePriorAgent(0, {0: (1, 0)}, "voi", reject_after=1)
+        agent.reset_life()
+        agent.reset()
+        agent._need, agent._partial[0] = 0, {0: 1, 1: 0}
+        agent.property_signatures.add((1, 0))
+        agent.property_updates = 1
+        agent._taken, agent._spent = sa.APP3_CHOOSE, 0
+        agent.observe(0, True)
+        self.assertEqual(agent.prior_rejections, 1)
+        self.assertIn(0, agent.rejected_needs)
+        self.assertNotIn(0, agent.target_sig)
+        self.assertEqual(agent.rejected_sigs[0], {(1, 0)})
+        self.assertEqual(agent.property_signatures, {(1, 0)})
+        self.assertEqual(agent.property_updates, 1)
+        self.assertGreater(agent.usefulness_updates, 0)
+        self.assertNotIn((0, 1), agent.target_sig.values())
+        agent._partial = [{0: 1, 1: 0}, {0: 0, 1: 1}]
+        self.assertEqual(agent._fallback_choice(), 1)
+
+        sticky = sa.RejectablePriorAgent(0, {0: (1, 0)}, "voi", reject_after=None)
+        sticky.reset_life()
+        sticky.reset()
+        sticky._need, sticky._partial[0] = 0, {0: 1, 1: 0}
+        sticky._taken, sticky._spent = sa.APP3_CHOOSE, 0
+        sticky.observe(0, True)
+        self.assertEqual(sticky.prior_rejections, 0)
+        self.assertNotIn(0, sticky.rejected_needs)
+        self.assertEqual(sticky.target_sig[0], (1, 0))
+        self.assertEqual(sticky.prior_contradictions, 1)
+
+    def test_ab5_val_pilot_controls_and_test_refusal(self):
+        original = sa._complement_map
+
+        def forbidden(_):
+            raise AssertionError("handed transfer rule must not be used")
+
+        sa._complement_map = forbidden
+        try:
+            report = sa.evaluate_ab5("val", worlds=1, seeds=(0,),
+                                     experience=24, new_episodes=20)
+        finally:
+            sa._complement_map = original
+        self.assertEqual(report["protocol"], "ab5")
+        rows = {row["agent"]: row for row in report["rows"]}
+        self.assertEqual(set(rows), set(sa.AB5_ARMS))
+        self.assertEqual(rows["ceiling"]["new_success"], 1.0)
+        self.assertEqual(rows["ceiling"]["updates"], 0)
+        self.assertEqual(rows["sticky_prior"]["rejection_events"], 0)
+        self.assertGreater(rows["sticky_prior"]["prior_contradictions"], 0)
+        self.assertGreater(rows["rejectable_prior"]["rejection_events"], 0)
+        self.assertGreater(rows["rejectable_prior"]["prior_rejection_events"], 0)
+        self.assertIsNotNone(rows["rejectable_prior"]["success_after_rejection"])
+        self.assertIsNotNone(rows["rejectable_prior"]["success_after_prior_rejection"])
+        self.assertEqual(rows["sticky_prior"]["prior_rejection_events"], 0)
+        self.assertGreater(rows["rejectable_prior"]["property_signatures"], 0)
+        for row in report["rows"]:
+            self.assertEqual(row["replays"], 0)
+            self.assertGreaterEqual(row["cpu_us_per_step"], 0)
+        with self.assertRaises(ValueError):
+            sa.evaluate_ab5("test", worlds=1, seeds=(0,), new_episodes=1)
+        with tempfile.TemporaryDirectory() as tmp:
+            refused = Path(tmp) / "refused.json"
+            with contextlib.redirect_stderr(io.StringIO()):
+                code = sa.main(["--protocol", "ab5", "--split", "test",
+                                "--worlds", "1", "--seeds", "0",
+                                "--new-episodes", "1", "--out", str(refused)])
+            self.assertNotEqual(code, 0)
+            self.assertFalse(refused.exists())
+
     def test_ab3_val_screening(self):
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp) / "ab3-val.json"
