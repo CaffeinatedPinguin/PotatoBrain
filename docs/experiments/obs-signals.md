@@ -61,6 +61,20 @@ outcome and prediction with 83 bounded records (tick range 0-164) and resident-o
 [obs-i1d-package-manifest.txt](../results/obs-i1d-package-manifest.txt). Timings are not
 citable; no detector thresholds were changed.
 
+## ob4 r2 note: separate context identity from knowledge updates
+
+The round-1 trace fields `memory_updated`/`context_changed` are now derived from two distinct
+facts: `knowledge_updated` (stored pair result changed/added; `knowledge_result_before/after`)
+and `context_identity_changed` (active context/cause identity changed; `context_before/after`).
+Selected evidence emits separate derived event types `knowledge_update` and `context_change`
+(`parent_event_id`, `derived: true`) instead of one combined observed/outcome flag; old field
+names remain as compatible aliases. The new `val` pilot trace reports 120 `knowledge_updated`
+and 0 `context_identity_changed` over 318 processed observed/outcome events, which explains
+why the earlier version had mislabeled knowledge/version updates as context changes. All
+known-case semantic audit results above stay unchanged and green; detector tuning remains
+paused. See the r2 section of [obs-package.md](obs-package.md) and
+[obs-i1d-package-manifest.txt](../results/obs-i1d-package-manifest.txt).
+
 ## Research validity (before/after)
 
 Value: verifies on controlled known cases that the two signals mean what their names claim and

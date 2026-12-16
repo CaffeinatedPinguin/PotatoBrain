@@ -29,3 +29,32 @@ semantic_discrepancies: prediction_error conditions on paired predictions (missi
 semantic_checks: lab/tests/test_obs_package.py Ob4Test; cross-run/gap isolation and tick_range selection; test refusal in build_i1d_trace/obs_package CLI and selection with test world
 detector_status: CUSUM/PELT tuning paused; detector code/thresholds unchanged; PELT stays offline-only; no own AI Scientist/LLM/API; no oracle in resident
 tests: fast gate lab/tests 694 tests OK, 1 skipped
+
+# ob4 r2 review follow-up (2026-12-16), previous ob4 r1 values above unchanged
+status r2: run 2026-12-16 in Docker python:3.13.18-slim through the lab test process (harness shell blocked direct docker; canonical commands use same code paths); split val only; test refused before output; working tree uncommitted (task instruction: do not commit; shell blocks commit; pilot on dirty worktree not final proof); timings under shared load not citable; peak RSS shared high-water
+r2-command: docker run --rm --network none -e PYTHONDONTWRITEBYTECODE=1 -v "$PWD:/w" -w /w python:3.13.18-slim python -m lab.obs_package --suite i1d --split val --worlds 1 --seeds 0 --variants integrated,current --out lab/runs/obs-i1d --summary lab/runs/obs-i1d.json
+r2-attempt-command-doc: add --attempt-id <run>:attempt-<NNNN> or --run <run> to select that complete failed task attempt; omit --tick-range (attempt selection is complete by construction)
+r2-path: lab/runs/obs-i1d/selected_evidence.json (6-file package in lab/runs/obs-i1d/, git-ignored); README and ChatGPT prompt in docs/experiments/obs-package.md (ob4 r2 section)
+r2-split: val; worlds 1; seeds 0; variants integrated,current; runs 2 lives; no test split
+r2-trace: records 8654; ticks 348; bytes 2893568; runs 2; sha256 5cb10780d49d9e99e4cbb65841c64e4f67e6ee8c6412de7dc937b047694772f0
+r2-failed_runs: i1d-stage6-integrated-val-w00-s0, i1d-stage6-current-val-w00-s0
+r2-selection: run i1d-stage6-integrated-val-w00-s0; attempt_id i1d-stage6-integrated-val-w00-s0:attempt-0006; solved false; actions 8; goal [1,0,0,0,1,0,1,0]; first_seq 1287; last_seq 1334; first_tick 67; last_tick 74; resident i1d-stage6-integrated-s0; world val:0
+r2-selected: selected_evidence.json 25397 bytes sha256 eb7544bdf65d97d998c5c2150a9cce4161a488f9459b82923558e513ee528db8; complete_attempt true; sampling false; truncated false; source_record_count 48; record_count 48; types action,hypothesis,outcome,prediction; evaluator truth records 0 (resident-only)
+r2-continuity: continuous true; seq_continuous true; tick_continuous true; tick_non_decreasing true; missing_seqs 0; missing_ticks 0; record_count 48; seq_range [1287,1334]; tick_range [67,74]
+r2-event-separation: observed/outcome processed 318; knowledge_updated 120; context_identity_changed 0; knowledge_update and context_change are separate derived event types (parent_event_id, derived true) when present; old memory_updated/context_changed remain compatible aliases
+r2-selected_row: world 0 seed 0 variant integrated; stage6 after_solved_rate 0.5 (2/4), fresh_solved_rate 1.0 (4/4), gain -0.5, scratch 0.0, ceiling 1.0, target 0.5, after_recovery_experiences 32, fresh_recovery_experiences 32, old_unchanged_accuracy 0.3333333333333333, old_changed_accuracy 0.6666666666666666; experiences lived 64 delivered 0 replays 0; updates 60; predictions 48; after_causes success 2, budget_limited 2; fresh_causes success 4
+r2-seed_rows: seed 0 runs 2 records 8654 ticks 348 experiences 128 delivered 0 replays 0 updates 120 predictions 96
+r2-package: files 6; total_bytes 149594 <= 196608; deterministic true repeats 2; alerts 4 listed 4; fragments 1; evidence_bytes 94020; evidence_truncated true; selected_records 48; selected_truncated false; selected_bytes 25397; selected_complete_attempt true; selected_sampling false; evaluator_truth_records 0; export experiences/replays/updates 0/0/0; source experiences 128 delivered 0 replays 0 updates 120 predictions 96
+r2-limits: max_alerts 8; max_evaluator_records 32; max_evidence_bytes 131072; max_fragments 6; max_metric_entries 64; max_records_per_fragment 120; max_report_alerts 8; max_results_bytes 16384; padding_ticks 2 unchanged; package max_files 6; max_total_bytes 196608 unchanged; MAX_SELECTED_BYTES 65536 unchanged; new complete-attempt cap MAX_COMPLETE_ATTEMPT_BYTES 131072 for selected complete attempt only
+r2-files_sha256:
+  evidence.json 94020 24394b0dcea0a30d3c28a52a3eeedfc7527c161fc4d84f52108fa7e6d7da0ebf
+  manifest.json 2208 7cba8b95382b3ba3679bda846a54b83feed61757f57fbbb4c0257ca6139b58e5
+  metrics.json 23026 3abf90e753b1526d6270f0922b9d35b9c135d05ba90eab45daf7fca042fb8d2b
+  questions.md 1538 3fcb9c0c8fee0bfe69507f951be51faf67a058f68cecfad74715e69e6ab1bdc9
+  report.md 3405 f58951661c2d40c9d12240cd4965feb78d0139cea23f52de638556b52dc84a43
+  selected_evidence.json 25397 eb7544bdf65d97d998c5c2150a9cce4161a488f9459b82923558e513ee528db8
+r2-timing_note: export_cpu_us 2120256.58 and peak_rss_kib 102744 are shared-gate measurements under load (not citable); trace_cpu_us seed0 1961468.43 not citable
+r2-semantic-audit: all_match true; exact_match prediction_error [0.0] unmet [0]; one_bit_mismatch [0.5] [1]; prediction_after_action [0.5] []; missing_prediction [] []; unavailable_prediction [] []; observed_without_action [0.5] []; gap_breaks_pair [] []
+r2-tests: new/updated regression tests cover complete failed attempt selection (48 records complete, no sampling, sequence equality), attempt_id on every attempt event, continuity true for all attempts and false for a deliberately gapped trace (missing_seqs 1), derived knowledge_update/context_change separation on a synthetic split trace, tick_range/attempt conflict, test refusal on i1d build/CLI/export; fast gate lab/tests 695 tests OK, 1 skipped
+r2-historical: all ob4 r1/p89b/p128b/m140/ob2/ob3 numbers, thresholds, commands and sample hashes above are unchanged; old selected run sampling section is historical only
+r2-limitations: pilot n=2 lives; selected complete attempt is 48 frozen records without model updates so it cannot alone explain the stage-6 gap; context_identity_changed 0 in this pilot stage6 trace (no context identity switch); timings not citable; uncommitted worktree pilot; no test split; CUSUM/PELT tuning paused

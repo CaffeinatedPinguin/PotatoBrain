@@ -20,19 +20,23 @@ DEFAULT_LIMITS = {"max_fragments": 8, "max_records_per_fragment": 160,
 FILES = ("report.md", "metrics.json", "evidence.json", "manifest.json", "questions.md")
 SELECTED_FILE = "selected_evidence.json"
 MAX_SELECTED_BYTES = 65536
+MAX_COMPLETE_ATTEMPT_BYTES = 131072
 _CONTEXT_KEYS = ("context_before", "context_after", "context_changed",
-                 "memory_updated", "result_before", "source")
+                 "context_identity_changed", "memory_updated",
+                 "knowledge_updated", "result_before",
+                 "knowledge_result_before", "knowledge_result_after",
+                 "source", "attempt_id")
 DATA_KEYS = {
     "observed": ("item", "op", "result", "observation") + _CONTEXT_KEYS,
-    "prediction": ("item", "op", "prediction", "context", "cause"),
+    "prediction": ("item", "op", "prediction", "context", "cause", "attempt_id"),
     "hypothesis": ("plan", "expected", "item", "goal", "path", "source",
-                   "context"),
+                   "context", "attempt_id"),
     "action": ("action", "proposed", "forced", "item", "goal", "path",
-               "source", "context", "cause"),
+               "source", "context", "cause", "attempt_id"),
     "outcome": ("item", "op", "result", "reward", "done") + _CONTEXT_KEYS,
     "episode": ("index", "size", "walls", "start", "heading", "query_pos",
                 "query_heading", "tour", "target", "optimal", "budget", "seed"),
-    "unavailable": ("what", "reason", "missing"),
+    "unavailable": ("what", "reason", "missing", "attempt_id"),
 }
 ENVELOPE = ("v", "kind", "run", "world", "resident", "tick", "seq", "type", "view", "ref", "model")
 _PATH_RE = re.compile(r"(?<![\w])/(?:[^\s\"'<>]+)|[A-Za-z]:\\[^\s\"'<>]+")
@@ -51,6 +55,10 @@ def _sanitize(value):
 
 def _dumps(data):
     return json.dumps(_sanitize(data), indent=2, sort_keys=True) + "\n"
+
+
+def _compact_dumps(data):
+    return json.dumps(_sanitize(data), sort_keys=True, separators=(",", ":"))
 
 
 def _limits(overrides=None):
@@ -90,11 +98,11 @@ def _selection(selection):
     if not isinstance(selection, dict):
         raise ValueError("selection must be an object")
     unknown = set(selection) - {"event_id", "run", "resident", "tick_range",
-                                "tick_start", "tick_end"}
+                                "tick_start", "tick_end", "attempt_id"}
     if unknown:
         raise ValueError(f"unknown selection key(s): {sorted(unknown)}")
     clean = {key: str(value) for key, value in selection.items()
-             if key in ("event_id", "run", "resident")
+             if key in ("event_id", "run", "resident", "attempt_id")
              and value is not None and str(value) != ""}
     has_range = selection.get("tick_range") is not None and selection.get(
         "tick_range") != ""
@@ -110,7 +118,39 @@ def _selection(selection):
                                            selection["tick_end"]])
     if not clean:
         raise ValueError("selection needs event_id, run, resident and/or tick_range")
+    if "attempt_id" in clean and any(key in clean for key in ("event_id", "tick_range")):
+        raise ValueError("attempt_id selects one complete attempt; omit event_id/tick_range")
     return clean
+
+
+def _record_attempt_id(record):
+    data = record.get("data") or {}
+    return data.get("attempt_id", record.get("attempt_id"))
+
+
+def verify_attempt_continuity(records, attempt_id=None):
+    """Check no seq or tick gaps inside one complete attempt."""
+    selected = [record for record in records
+                if attempt_id is None or _record_attempt_id(record) == attempt_id]
+    seqs = sorted({record["seq"] for record in selected})
+    ticks = sorted({record["tick"] for record in selected})
+    seq_missing = ((seqs[-1] - seqs[0] + 1 - len(seqs)) if seqs else 0)
+    tick_missing = ((ticks[-1] - ticks[0] + 1 - len(ticks)) if ticks else 0)
+    ordered_ticks = [record["tick"] for record in sorted(
+        selected, key=lambda item: (item["seq"], item["tick"]))]
+    monotonic = all(left <= right for left, right in zip(ordered_ticks, ordered_ticks[1:]))
+    return {
+        "attempt_id": attempt_id,
+        "record_count": len(selected),
+        "seq_range": [seqs[0], seqs[-1]] if seqs else None,
+        "tick_range": [ticks[0], ticks[-1]] if ticks else None,
+        "seq_continuous": bool(seqs) and seq_missing == 0,
+        "tick_continuous": bool(ticks) and tick_missing == 0,
+        "tick_non_decreasing": monotonic,
+        "missing_seqs": seq_missing, "missing_ticks": tick_missing,
+        "continuous": bool(seqs and ticks and seq_missing == 0
+                           and tick_missing == 0 and monotonic),
+    }
 
 
 def _spread(items, count):
@@ -152,12 +192,44 @@ def _sample_selection(ordered, limit):
     return chosen[:limit]
 
 
+def _derived_records(public):
+    if public is None:
+        return []
+    data = public.get("data") or {}
+    out = [public]
+    base_id = public["event_id"]
+    if data.get("knowledge_updated"):
+        derived = dict(public)
+        derived["type"] = "knowledge_update"
+        derived["event_id"] = f"{base_id}:knowledge_update"
+        derived["parent_event_id"] = base_id
+        derived["derived"] = True
+        derived["data"] = {key: data[key] for key in (
+            "attempt_id", "item", "op", "knowledge_result_before",
+            "knowledge_result_after", "knowledge_updated") if key in data}
+        out.append(derived)
+    if data.get("context_identity_changed"):
+        derived = dict(public)
+        derived["type"] = "context_change"
+        derived["event_id"] = f"{base_id}:context_change"
+        derived["parent_event_id"] = base_id
+        derived["derived"] = True
+        derived["data"] = {key: data[key] for key in (
+            "attempt_id", "context_before", "context_after",
+            "context_identity_changed") if key in data}
+        out.append(derived)
+    return out
+
+
 def _selected_evidence(records, gaps, selection, limits):
     sel = _selection(selection)
     tick_bounds = sel.get("tick_range")
+    attempt_id = sel.get("attempt_id")
     filtered = [record for record in records
                 if ("run" not in sel or record["run"] == sel["run"])
                 and ("resident" not in sel or record["resident"] == sel["resident"])
+                and (attempt_id is None
+                     or _record_attempt_id(record) == attempt_id)
                 and (tick_bounds is None
                      or tick_bounds[0] <= record["tick"] <= tick_bounds[1])]
     if not filtered:
@@ -173,7 +245,12 @@ def _selected_evidence(records, gaps, selection, limits):
             raise ValueError("event_id must match exactly one record")
         anchor = matches[0]
     limit = limits["max_records_per_fragment"]
-    if anchor is not None:
+    complete_attempt = attempt_id is not None
+    continuity = verify_attempt_continuity(filtered, attempt_id) if complete_attempt else None
+    if complete_attempt:
+        chosen = sorted(filtered, key=lambda record: (record["tick"], record["seq"]))
+        truncated = False
+    elif anchor is not None:
         by_seq = {record["seq"]: record for record in filtered}
         lo_tick = anchor["tick"] - limits["padding_ticks"]
         hi_tick = anchor["tick"] + limits["padding_ticks"]
@@ -206,7 +283,9 @@ def _selected_evidence(records, gaps, selection, limits):
         public = _public_record(record, evaluator=record["view"] == "evaluator")
         if public is None:
             continue
-        (evaluator if record["view"] == "evaluator" else resident).append(public)
+        target_list = evaluator if record["view"] == "evaluator" else resident
+        for item in _derived_records(public):
+            target_list.append(item)
         if record["type"] == "unavailable":
             unavailable_seqs.append(record["seq"])
     identities = {(record["run"], record["world"], record["resident"])
@@ -225,6 +304,8 @@ def _selected_evidence(records, gaps, selection, limits):
                 "seq_range": seq_range, "tick_range": tick_range}
     if "tick_range" in sel:
         resolved["requested_tick_range"] = sel["tick_range"]
+    if attempt_id is not None:
+        resolved["attempt_id"] = attempt_id
     if anchor is not None:
         resolved.update(event_id=f"{anchor['run']}:{anchor['seq']}",
                         seq=anchor["seq"], tick=anchor["tick"],
@@ -235,15 +316,23 @@ def _selected_evidence(records, gaps, selection, limits):
         "selection": sel, "resolved": resolved,
         "context_window_ticks": limits["padding_ticks"],
         "matched_records": matched, "record_count": len(resident) + len(evaluator),
-        "truncated": truncated, "max_selected_records": limit,
+        "source_record_count": len(chosen),
+        "truncated": truncated, "max_selected_records": None if complete_attempt else limit,
+        "complete_attempt": complete_attempt, "sampling": not complete_attempt,
+        "continuity": continuity,
         "resident": resident, "evaluator": evaluator,
         "evaluator_note": "evaluator view only: evaluator-only truth, never resident evidence",
         "unavailable_seqs": unavailable_seqs, "gaps": scoped_gaps,
     }
+    max_bytes = MAX_COMPLETE_ATTEMPT_BYTES if complete_attempt else MAX_SELECTED_BYTES
+    dumps = _compact_dumps if complete_attempt else _dumps
     while True:
-        text = _dumps(document)
-        if len(text.encode("utf-8")) <= MAX_SELECTED_BYTES:
+        text = dumps(document)
+        if len(text.encode("utf-8")) <= max_bytes:
             break
+        if complete_attempt:
+            raise ValueError(
+                f"complete attempt evidence exceeds {MAX_COMPLETE_ATTEMPT_BYTES} bytes")
         resident = document["resident"]
         prediction = next((index for index in range(len(resident) - 1, -1, -1)
                            if resident[index].get("type") == "prediction"), None)
@@ -270,6 +359,9 @@ def _public_record(record, evaluator=False):
         out["data"] = ({k: data[k] for k in allowed if k in data}
                        if allowed else dict(data))
     out["event_id"] = f"{record['run']}:{record['seq']}"
+    attempt = _record_attempt_id(record)
+    if attempt is not None:
+        out["attempt_id"] = attempt
     out["status"] = "unavailable" if record["type"] == "unavailable" else "available"
     if evaluator:
         out["evaluator_only"] = True
@@ -542,6 +634,8 @@ def _command(seed, has_alerts, has_results, selection=None):
             text += " --run <run>"
         if "resident" in selection:
             text += " --resident <resident>"
+        if "attempt_id" in selection:
+            text += " --attempt-id <attempt_id>"
         if "tick_range" in selection:
             text += " --tick-range <start>:<end>"
     return text
@@ -710,9 +804,15 @@ def build_package(records, *, raw_bytes, alerts=None, results=None, seed=None,
             "file": SELECTED_FILE, "selection": selected_doc["selection"],
             "matched_records": selected_doc["matched_records"],
             "record_count": selected_doc["record_count"],
+            "source_record_count": selected_doc["source_record_count"],
             "truncated": selected_doc["truncated"],
+            "complete_attempt": selected_doc["complete_attempt"],
+            "sampling": selected_doc["sampling"],
+            "continuity": selected_doc["continuity"],
             "bytes": len(selected_text.encode("utf-8")),
-            "max_selected_bytes": MAX_SELECTED_BYTES,
+            "max_selected_bytes": (MAX_COMPLETE_ATTEMPT_BYTES
+                                   if selected_doc["complete_attempt"]
+                                   else MAX_SELECTED_BYTES),
             "limits_unchanged": True,
         }
     report_text = _report(metrics, evidence_summary, limits)
@@ -735,10 +835,16 @@ def build_package(records, *, raw_bytes, alerts=None, results=None, seed=None,
         "aux_inputs": aux_hashes or {}, "limits": limits,
     }
     if selected_doc is not None:
-        manifest["selected"] = {"file": SELECTED_FILE,
-                                "selection": selected_doc["selection"],
-                                "max_selected_bytes": MAX_SELECTED_BYTES,
-                                "limits_unchanged": True}
+        manifest["selected"] = {
+            "file": SELECTED_FILE,
+            "selection": selected_doc["selection"],
+            "complete_attempt": selected_doc["complete_attempt"],
+            "sampling": selected_doc["sampling"],
+            "continuity": selected_doc["continuity"],
+            "max_selected_bytes": (MAX_COMPLETE_ATTEMPT_BYTES
+                                    if selected_doc["complete_attempt"]
+                                    else MAX_SELECTED_BYTES),
+            "limits_unchanged": True}
     preliminary = {"report.md": report_text, "metrics.json": metrics_text,
                    "evidence.json": evidence_text, "questions.md": questions_text}
     if selected_text is not None:
@@ -853,6 +959,8 @@ def main(argv=None):
                         help="select evidence for one run")
     parser.add_argument("--resident", "--select-resident", dest="resident",
                         help="select evidence for one resident")
+    parser.add_argument("--attempt-id", "--select-attempt", dest="attempt_id",
+                        help="select one complete task attempt")
     parser.add_argument("--tick-range", "--select-ticks", dest="tick_range",
                         help="select records in tick range start:end")
     parser.add_argument("--tick-start", "--start-tick", dest="tick_start", type=int)
@@ -866,7 +974,8 @@ def main(argv=None):
         if args.trace is None or args.out is None:
             parser.error("--trace and --out are required")
         selection = {key: value for key, value in (
-            ("event_id", args.event_id), ("run", args.run), ("resident", args.resident),
+            ("event_id", args.event_id), ("run", args.run),
+            ("resident", args.resident), ("attempt_id", args.attempt_id),
             ("tick_range", args.tick_range), ("tick_start", args.tick_start),
             ("tick_end", args.tick_end)) if value is not None}
         export_file(args.trace, args.out, alerts_path=args.alerts,

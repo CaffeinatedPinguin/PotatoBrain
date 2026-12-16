@@ -782,7 +782,11 @@ I1d stage-6 lives with plan/action/result and memory/context fields. The ob4 fol
 `semantic_signal_audit()` known-case checks for `prediction_error` and
 `unmet_predicted_consequence`, scopes semantic extraction per run and breaks pairings across
 sequence gaps; `--tick-range`/`--tick-start`/`--tick-end` (and selection `tick_range`) bound
-selected evidence without raising global limits. Detector tuning (CUSUM/PELT) stays paused.
+selected evidence without raising global limits. The ob4 r2 follow-up makes the default
+`--suite i1d` package export one complete failed task attempt (`selection.attempt_id`, all
+records with `attempt_id` in `(tick, seq)` order, no sampling/truncation, verified
+`continuity` seq/tick gaps, 128 KiB complete-attempt cap) and splits `knowledge_update` from
+`context_change` event types in selected evidence. Detector tuning (CUSUM/PELT) stays paused.
 Results/tables are in [screening-obs-calibration.md](../docs/experiments/screening-obs-calibration.md),
 [obs-signals.md](../docs/experiments/obs-signals.md) and
 [obs-package.md](../docs/experiments/obs-package.md), hashes in
