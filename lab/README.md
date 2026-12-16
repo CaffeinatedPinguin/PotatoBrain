@@ -556,7 +556,11 @@ fallback decisions), separate consequence-table entries and bounded per-weight p
 forced approximate completion and stable-refresh debounce for frequent knowledge changes, a
 non-saturated hidden 4-tick need-weight switch task family where weighted_plan and replan stay
 below the marked privileged true-rule oracle by >= 0.2, and a local-vs-full SF memory/quality
-check. Results in the lcsf section of
+check using whole-structure bytes and measured SF-vs-fallback tick counts (lcsf exact SF 31/240,
+fallback 209/240, fallback score not attributed to SF); inactive-context jobs are suspended,
+synchronous paths are diagnostic-only markers, approximate completions are marked
+exact/current=false, and the val run can execute worlds in parallel (`--lcsf-workers`). Results
+in the lcsf section of
 [screening-latent-cause.md](../docs/experiments/screening-latent-cause.md) and
 [lcsf-val-manifest.txt](../docs/results/skill/lcsf-val-manifest.txt).
 

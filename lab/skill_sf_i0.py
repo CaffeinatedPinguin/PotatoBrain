@@ -489,6 +489,7 @@ def coupled_needs_task(env, split, index, max_level=MAX_LEVEL, attempts=32):
 
 
 def _solve_full(bundle):
+    """Synchronous reference solve for diagnostics/controls only; resident paths use BudgetSFJob."""
     job = skill_sf.SuccessorSolveSet(
         bundle["nexts"], bundle["actions"], bundle["features"], BASES)
     started = time.process_time_ns()

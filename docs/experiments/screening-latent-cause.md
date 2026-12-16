@@ -723,28 +723,50 @@ per-seed means over `val` worlds 0-3 (8 rows per arm), 96 practice observations,
 (`oracle=0`), weight/tracker changes 59. CPU microseconds are shared-container timings and are
 **not citable**.
 
-| arm | score | alive | failures | refills | memory cells | table cells | local cells | consequence builds | policy builds | solve nodes | fallback ticks | revalue cells | act CPU us (not citable) |
-|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
-| weighted_plan | .2542 | .0042 | 120.25 | 119.5 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 6581.8 |
-| replan | .2542 | .0042 | 120.0 | 119.75 | 552960 | 0 | 0 | 0 | 0 | 0 | 0 | 16797312 | 3782482.9 |
-| full_sf | .2542 | .0042 | 120.25 | 119.5 | 29952 | 29952 | 0 | 1 | 60 | 0 | 0 | 135936 | 1017872.7 |
-| local_sf | .2542 | .0042 | 120.25 | 119.5 | 4.5 | 0 | 4.5 | 0 | 0 | 0 | 0 | 0 | 16497.3 |
-| lcsf | .2542 | .0042 | 120.25 | 119.5 | 7488 | 7488 | 0 | 1 | 4 | 121322.25 | 240 | 9216 | 753423.2 |
-| oracle (marked) | .5000 | .0042 | 120.0 | 119.75 | 552960 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 5659.9 |
+| arm | score | alive | failures | refills | memory cells | memory bytes | table cells | local cells | consequence builds | policy builds | solve nodes | sf used ticks | fallback ticks | revalue cells | act CPU us (not citable) |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| weighted_plan | .2542 | .0042 | 120.25 | 119.5 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | ~8.2 ms |
+| replan | .2542 | .0042 | 120.0 | 119.75 | 552960 | 63684.8 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 16797312 | ~4.5 s |
+| full_sf | .2542 | .0042 | 120.25 | 119.5 | 29952 | 343109.5 | 29952 | 0 | 1 | 60 | 0 | 240 | 0 | 135936 | ~1.28 s |
+| local_sf | .2542 | .0042 | 120.25 | 119.5 | 4.5 | 55175.0 | 0 | 4.5 | 0 | 0 | 0 | 240 | 0 | 0 | ~18.9 ms |
+| lcsf | .2542 | .0042 | 120.25 | 119.5 | 8640.0 | 367183.3 | 7488 | 0 | 1 | 0.5 | 106730.25 | 31 | 209 | 1152 | ~832 ms |
+| oracle (marked) | .5000 | .0042 | 120.0 | 119.75 | 552960 | 611629.5 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | ~6.4 ms |
 
-Model fit CPU is 5257.7 us for non-oracle arms; local work is 15344 simulated steps with 240
-calls and 4.5 cached action cells; lcsf per-tick nodes mean 505.5 and max 512 (combined max
-512), `cache_entries=1`, `cache_weights=0`, `cache_evictions=0`, `fallback_requests=240`,
-`solve_cpu_us=623705.9`, `policy_cpu_us=114216.8` (not citable). All learned arms have identical
-per-seed/per-world scores: .2541667 on every world 0-3 and both seeds; `oracle` .5 on every
-world/seed (`privileged=true`, ceiling marked). The marked `oracle` is not a floor (0.5 > 0.2)
-and not 1; calibration: `oracle_minus_best_control = .2458 >= 0.2`,
+Values are from the r2 rerun on 2026-12-16 with `workers=2` (parallel `val` worlds 0-3 as
+separate processes), same settings as registered above; all JSON-derived. The r2 fixes are:
+inactive-context jobs stay suspended in `advance` (never stepped with the active model),
+`bundle` passes the remaining combined prep+GPI budget, selecting a previously used weight
+keeps its cached policy, synchronous paths are explicit diagnostics only (`_diagnostic_sync_build`,
+`_diagnostic_solve_full`, `diagnostic_sync` marker/counter; zero calls in the tick-budget
+decision path), and approximate completions carry `approximate=true, exact=false, current=false`
+and are not used as exact predictions or counted as SF usage.
+
+`memory_bytes` is the whole serialized structure size (pickle protocol 4): full_sf =
+shared nexts/features/actions + full tables + policy (343,109.5 B); local_sf = the entire
+`TruncatedLocalPolicy` object including nexts/features/actions/weights/cache (55,175.0 B,
+ratio .1608 = 6.22x smaller, 83.9% fewer bytes); replan/oracle = shared + all layers
+(63,684.8 B / 611,629.5 B); lcsf = whole manager state including latent model and cache
+(367,183.3 B); weighted_plan stores 0. Cell counts are still reported separately: local 4.5 vs
+full 29,952 cells (ratio .00015), so the whole-structure byte comparison is much less extreme
+than cells alone and is the number used for the memory conclusion. Local work is 15,344 simulated
+steps with 240 calls. Model fit CPU is ~10.5 ms for non-oracle arms; lcsf per-tick nodes mean
+444.7 and max 512 (combined max 512), `cache_entries=1`, `cache_weights=0.5`,
+`cache_evictions=0`, `fallback_requests=209`, `solve_nodes=106730.25`,
+`solve_cpu_us=809035.4`, `policy_cpu_us=4387.5` (not citable, parallel/shared container).
+
+SF usage vs fallback is measured explicitly: full_sf and local_sf use their SF/local policy on
+240/240 ticks; the lcsf arm used exact SF on only **31/240 ticks (12.9%)** and the weight-aware
+fallback on **209/240 ticks (87.1%)** (`sf_used_ticks=31`, `fallback_ticks=209`; per-seed rows
+identical). Therefore the lcsf score .2542 is a fallback-dominated result and is **not**
+attributed to SF; it happens to equal weighted_plan .2542. Reusing cached policies on
+re-selected weights reduced lcsf policy builds to median 0.5 per run and allowed the 31 exact
+SF ticks; `consequence_builds=1` still shows one consequence bundle per run within budget.
+All learned arms have identical per-seed/per-world scores: .2541667 on every world 0-3 and both
+seeds; `oracle` .5 on every world/seed (`privileged=true`, ceiling marked). The marked `oracle`
+is not a floor (0.5 > 0.2) and not 1; calibration: `oracle_minus_best_control = .2458 >= 0.2`,
 `ceiling_separates_controls=true`, `ceiling_saturated=false`, `floor=false`; every learned arm
 is -0.2458 below the oracle (>0.2), and all learned-arm differences are 0 (<0.2, inconclusive,
-no superiority claim between weighted_plan/replan/full_sf/local_sf/lcsf). The lcsf arm stayed on
-its weight-aware fallback all 240 ticks because the 4-tick weight changes kept the resumable GPI
-policy job pending (`fallback_ticks=240`); its consequence job still built tables once
-(`consequence_builds=1`) within the per-tick budget (max 512) and every tick returned a decision.
+no superiority claim between weighted_plan/replan/full_sf/local_sf/lcsf).
 
 ### Mechanism checks (per check world, JSON `checks`/`mechanism`)
 
@@ -755,21 +777,29 @@ budgeted finish equals the unlimited `_solve_full` policy), `same_tables` and `s
 with evictions > 0), `progress_terminated`, `progress_budget_ok` and `progress_restarts_bounded`
 (restarts <= 2). `revalue_consequence_recomputed_max = 0`: a weight-only change recomputed only
 the GPI policy, never the consequence bundle; the lcsf run has `consequence_builds=1` while
-`policy_builds=4` and `full_sf` has `consequence_builds=1` with `policy_builds=60`. Bounded
-check (cache caps 2/2 in the check) reports task entries <= 2, weight policies <= 2, task and
-weight evictions >= 1, and the manager default caps are 4 entries / 4 weights. Frequent-change
-check forced at least one approximate completion (`progress_forced_finishes_min >= 1`), kept
-restarts <= 2 and finished within the 8000-step limit; the unit regression also checks partial
-stepwise job save/resume exactness and the frequent-change forced approximation counter.
-`test` is refused by `evaluate_lcsf` and the CLI; the local/unit tests also cover the stepwise
-budget, cache LRU, weight-only recomputation count and frequent-change termination.
+median `policy_builds=0.5` (some worlds built/cached a policy) and `full_sf` has
+`consequence_builds=1` with `policy_builds=60`. Bounded check (cache caps 2/2 in the check)
+reports task entries <= 2, weight policies <= 2, task and weight evictions = 2, and the manager
+default caps are 4 entries / 4 weights; re-selecting a cached weight reuses the old policy
+object without recomputation. Frequent-change check forced at least one approximate completion
+(`progress_forced_finishes_min = 1`), kept restarts = 2 and finished within the 8000-step limit;
+the approximate bundle is marked `approximate=true, exact=false, current=false` and is not used
+as an exact prediction. Regression tests also cover inactive-context suspension, combined
+prep+GPI budget with remaining budget, partial stepwise job save/resume exactness, diagnostic
+sync markers, SF-vs-fallback tick counts, whole-structure bytes and parallel-world execution.
+`test` is refused by `evaluate_lcsf` and the CLI; all local/unit tests cover the stepwise budget,
+cache LRU, weight-only recomputation count and frequent-change termination.
 
 ### Answers to owner questions (short)
 
 1. **Stepwise `BudgetSFJob` in the context cache.** `_SFManager` no longer calls `_solve_full`
-   synchronously: `_build`/jobs use `BudgetSFJob` stepped by `advance(budget)`/`bundle(budget)`
-   with save-whitelisted job state; every tick returns a fallback decision immediately while
-   nodes stay within the budget. The standalone check equals the unlimited policy exactly.
+   synchronously: job steps use `BudgetSFJob` stepped by `advance(budget)`/`bundle(budget)`
+   with save-whitelisted job state; every tick returns a decision while nodes stay within the
+   combined per-tick budget (remaining budget passed to GPI). `advance` only steps the ACTIVE
+   context and suspends inactive jobs; the standalone check equals the unlimited policy
+   exactly. Synchronous builds are explicit diagnostics only (`_diagnostic_sync_build`,
+   `_diagnostic_solve_full`, `diagnostic_sync` marker/counter; zero calls in the tick-budget
+   decision path).
 2. **Bounded memory for many tasks and weights.** Consequence tables are cached by
    `(context, task, representation, max_level)` with an LRU cap (default 4) and policies by
    weight inside the entry with an LRU cap (default 4), with counters and eviction; check with
@@ -777,24 +807,27 @@ budget, cache LRU, weight-only recomputation count and frequent-change terminati
    this).
 3. **Weight change != consequence recomputation.** Tables and transition cache are shared
    across weights; changing weights only runs resumable `GPISolve` (policy job) or updates the
-   pending job's weights. Check rows have zero consequence recomputations; lcsf/full_sf policy
-   builds grow with weight changes while `consequence_builds` stays 1.
+   pending job's weights; re-selecting a cached weight reuses its policy object. Check rows
+   have zero consequence recomputations; lcsf/full_sf policy builds grow with weight changes
+   while `consequence_builds` stays 1.
 4. **Frequent knowledge changes cannot loop forever.** Restarts are capped at 2 and a stable
    refresh requires `settle_ticks=4`; after the cap the current job finishes as a marked
    approximation (`forced_finishes`, `approximate_completions`) and a global burst cap limits
    new starts. The check and unit test terminate within the limit with restarts <= 2 and forced
-   approximations recorded, never exceeding the per-tick budget.
+   approximations recorded, never exceeding the per-tick budget; approximate completions are
+   marked `approximate=true, exact=false, current=false` and not used as exact predictions.
 5. **Task family where simple strong controls do not reach the optimum.** The hidden 4-tick
    alternating weight family gives weighted_plan and replan .2542 versus marked true-rule oracle
    .5 (gap .2458 >= .2, oracle not floor and <1); the ceiling is marked privileged and the
-   family is not saturated. All learned arms tie on this family (inconclusive), so it separates
-   the strong simple controls from the ceiling but does not show an SF advantage yet.
+   family is not saturated. All learned arms tie on this family (inconclusive); lcsf used exact
+   SF on only 31/240 ticks and fallback on 209/240, so its .2542 score is fallback-dominated and
+   not attributed to SF; no SF advantage is shown.
 6. **Local SF memory vs quality.** Local truncated SF (horizon 8, 4.5 cached action cells, 240
-   calls, 15344 simulated steps, ~16.5 ms act CPU not citable) matches full SF quality on this
-   family (.2542 vs .2542, gap 0 < 0.2) with memory ratio 4.5/29952 = 0.00015 (about 6,657x
-   fewer cells); the registered criterion says continue local SF when quality loss < 0.2, with
-   the caveat that both are below the oracle ceiling so this is no-loss/memory evidence, not a
-   quality win.
+   calls, 15344 simulated steps) matches full SF quality on this family (.2542 vs .2542, gap 0
+   < 0.2) with whole-structure bytes 55,175 B vs full 343,109.5 B (ratio .1608, 83.9% fewer
+   bytes; cells ratio 4.5/29,952 = .00015). The registered criterion says continue local SF
+   when quality loss < 0.2, with the caveat that both are below the oracle ceiling so this is
+   no-loss/memory evidence, not a quality win; lcsf whole manager state is 367,183.3 B.
 
 ### Research validity (after)
 
@@ -803,5 +836,5 @@ budget, cache LRU, weight-only recomputation count and frequent-change terminati
 | 0-1 | Answers all six scope questions with mechanism checks and a non-saturated `val` task family; limited to 4 worlds, seeds 0-1, 240 ticks, level 2, hidden 4-tick weights and the 0.2 rule; no `test`, general intelligence, architecture selection or publication claim. |
 | 2-3 | Observation-only boundary held (only items/levels/actions/scalar reward; no schedule/phase/rule label in learners); `oracle` is marked privileged and not a learner; `test` refused; strong controls weighted_plan, replan, full_sf, local_sf, lcsf and marked oracle share worlds, practice stream, task, budget and schedule; weight-only reuse checked against consequence build counts and identical tables/cache. |
 | 4-5 | Ceiling non-saturated: oracle .5 (not 1, not floor), best control .2542, gap .2458 >= .2; learned-arm ties (<.2) are inconclusive and not ranked; experiences 96 (oracle 0), replays 0, model updates 96, weight changes 59, consequence/policy builds, solve nodes, memory/table/local/cache cells and CPU fields reported separately; timing values are shared-container and not citable. |
-| 6-7 | Held out: `val` worlds 0-3, seeds 0-1, per-world/per-seed rows and per-seed summary in JSON; deterministic scores across seeds/worlds here; no timeouts/missing rows. |
-| 8-9 | One manager/stream per run without resets; budgeted job state save/resume exact in unit test, frequent changes terminate with capped restarts/forced approximation; lcsf needs-policy stayed on fallback during 4-tick changes and did not beat weighted_plan. Limitation: dirty working tree (no commit), short 240-tick lcsf run, hidden schedule oracle privileged. Next smallest test: use this family for the next big experiment with a predictive weight learner or longer horizon if SF is to approach the marked ceiling; otherwise keep the budgeted-cache/LRU/local-memory pieces; never tune on `test`. |
+| 6-7 | Held out: `val` worlds 0-3, seeds 0-1, per-world/per-seed rows and per-seed summary in JSON; deterministic scores across seeds/worlds here; parallel world workers=2; no timeouts/missing rows; SF-vs-fallback ticks measured (lcsf 31 exact SF / 209 fallback; fallback score not attributed to SF); memory compared both as cells and whole-structure bytes. |
+| 8-9 | One manager/stream per run without resets; inactive-context jobs suspended, budgeted job state save/resume exact in unit test, frequent changes terminate with capped restarts/forced approximation, approximations marked exact/current=false; lcsf used exact SF only 31/240 ticks and did not beat weighted_plan. Limitation: dirty working tree (no commit), short 240-tick lcsf run, hidden schedule oracle privileged. Next smallest test: use this family for the next big experiment with a predictive weight learner or longer horizon if SF is to approach the marked ceiling; otherwise keep the budgeted-cache/LRU/local-memory pieces; never tune on `test`. |
