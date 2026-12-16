@@ -5,23 +5,30 @@ import contextlib
 import inspect
 import io
 import json
+import pickle
 import tempfile
 import unittest
 from pathlib import Path
 from unittest.mock import patch
 
 from lab import e5a_voi, i1_env, i1_life, skill_i0
-from lab.e5a_voi import (AlwaysAgent, CHOOSE, CheapestOnceAgent, NeverAgent,
-                         PrivilegedVoiAgent, ScriptedVoiAgent, ThresholdAgent)
+from lab.e5a_voi import (AlwaysAgent, CHOOSE, CheapestOnceAgent, LearnedVoiAgent,
+                         ModelVoiAgent, NeverAgent, PrivilegedVoiAgent, ScriptedVoiAgent,
+                         ThresholdAgent)
 from lab.i1_env import (C_TASKS, CompositeSession, InteractionSession, VOI_ACTIONS,
                         composite_success, composite_tasks, interaction_tasks)
-from lab.i1_life import (FrozenVoi, RandomVoi, Resident, SelfAcquirer, _c_episode,
-                         _observe_source, _replays, _transition_agent, _voi_agent,
-                         evaluate_i1b, render_report_i1b, resolve_components)
-from lab.skill_belief import TrackedContext
+from lab.i1_life import (CHANGE_TARGET, NEW_CHUNKS, NEW_LEARN, NEW_TARGET, FrozenVoi,
+                         GapVoiAcquirer, I1C_COMPONENTS, MappingLearner, RandomExplorer,
+                         RandomVoi, Resident, SelfAcquirer, VARIANTS_I1C, VARIANTS_I1R,
+                         _c_episode, _continuity, _observe_source, _reverse, _replays,
+                         _stage4_r2, _stage5, _stage6, _transition_agent, _voi_agent,
+                         evaluate_i1b, evaluate_i1c, evaluate_i1r, render_report_i1b,
+                         render_report_i1c, render_report_i1r, resolve_components)
+from lab.skill_belief import BeliefAgent, TrackedContext
 from lab.skill_agents import ModelAgent
 from lab.skill_context import ContextAgent
-from lab.skill_i0 import TrueRules
+from lab.skill_i0 import I0Agent, TrueRules
+from lab.skill_latent import LatentCauseAgent
 
 
 class I1EnvironmentTest(unittest.TestCase):
@@ -302,15 +309,16 @@ class I1bTest(unittest.TestCase):
         self.assertEqual((agent.stats["own"], agent.stats["delivered"]), (1, 1))
         resident = Resident("self", env, 0)
         self.assertIsInstance(resident.acquirer, SelfAcquirer)
-        self.assertFalse(hasattr(resident.acquirer, "model"))
+        self.assertFalse(hasattr(resident.acquirer, "memory"))
+        self.assertIs(resident.acquirer.transition, resident.transition)
+        start = i1_env.knowledge_stream("val", 0, 1)[0][0]
         meter = []
-        i1_life._self_acquire(resident, env, 8,
-                              i1_env.knowledge_stream("val", 0, 1)[0][0], meter)
+        i1_life._self_acquire(resident, env, 8, start, meter)
         self.assertEqual(resident.transition.stats["own"], 8)
         self.assertEqual(resident.transition.stats["delivered"], 0)
         self.assertEqual(resident.transition.stats["lived"], 8)
         self.assertEqual(len(meter), 8)
-        self.assertGreater(len(resident.acquirer.memory), 0)
+        self.assertGreater(len(resident.acquirer.known(start)), 0)
 
     def test_interaction_requires_coupled_a_and_b_and_disjoint_pools(self):
         tasks = interaction_tasks("val", 0, C_TASKS)
@@ -443,9 +451,19 @@ class I1bTest(unittest.TestCase):
         self.assertIsInstance(_voi_agent("delivered", 0, ("context",)), NeverAgent)
         self.assertIsInstance(_voi_agent("delivered", 0, ("voi",)),
                               e5a_voi.LearnedVoiAgent)
-        for bad in (("sf",), ("latent_cause",), ("discovered_skills",), ("unknown",)):
+        for bad in (("sf",), ("discovered_skills",), ("unknown",),
+                    ("consequence",), ("context", "latent_cause")):
             with self.assertRaises(ValueError):
                 resolve_components(bad)
+        self.assertIn("latent_cause", resolve_components(("voi", "latent_cause")))
+        self.assertIsInstance(_transition_agent("base", i1_env.world("val", 0), 0,
+                                                ("voi", "latent_cause")).model,
+                              LatentCauseAgent)
+        self.assertIsInstance(_transition_agent("belief", i1_env.world("val", 0), 0,
+                                                ("voi", "belief")).model, BeliefAgent)
+        self.assertIsInstance(_voi_agent("base_voi_latent_consequence", 0,
+                                         ("voi", "latent_cause", "consequence")),
+                              ModelVoiAgent)
         calls = []
         original = i1_life._voi_agent
 
@@ -482,6 +500,314 @@ class I1bTest(unittest.TestCase):
             report = json.loads(accepted.read_text(encoding="utf-8"))
             text = render_report_i1b(report)
             self.assertNotIn("pending", text)
+
+
+class I1rTest(unittest.TestCase):
+    def test_shared_transition_memory_and_gap_voi_acquirer(self):
+        env = i1_env.world("val", 0)
+        resident = Resident("current", env, 0, I1C_COMPONENTS["current"])
+        item, op = i1_env.knowledge_stream("val", 0, 1)[0]
+        result = env.apply(item, op)
+        _observe_source(resident.transition, item, op, result, "own")
+        self.assertFalse(hasattr(resident.acquirer, "memory"))
+        self.assertEqual(resident.acquirer.known(item).get(op), result)
+        _observe_source(resident.transition, item, op, result, "own")
+        self.assertNotIn("memory", resident.acquirer.__dict__)
+        # Gap VOI uses e5a_voi._voi_gain and chooses a valid missing pair.
+        gap = GapVoiAcquirer(0, resident.transition)
+        calls = []
+        original = e5a_voi._voi_gain
+        def spy(*args):
+            calls.append(args)
+            return original(*args)
+        with patch.object(i1_life.e5a_voi, "_voi_gain", spy):
+            choice = gap.choose(item)
+        self.assertIn(choice, range(i1_life.OPS))
+        self.assertGreater(len(calls), 0)
+        self.assertFalse(hasattr(gap, "memory"))
+        explore = RandomExplorer(0, resident.transition)
+        self.assertIn(explore.choose(item), range(i1_life.OPS))
+
+    def test_mapping_learner_and_discover_episode_without_delivered_rule(self):
+        learner = MappingLearner()
+        for inferred, flip in ((0, 0), (1, 0), (0, 1), (1, 1)):
+            required = inferred ^ flip
+            chosen = learner.choose(inferred, flip)
+            learner.observe(inferred, flip, chosen, int(chosen == required))
+        self.assertEqual(learner.best(), "xor_flip")
+        self.assertEqual(learner.choose(0, 1), 1)
+        self.assertEqual(learner.choose(1, 0), 1)
+        self.assertEqual(learner.choose(1, 1), 0)
+        snapshot = learner.snapshot()
+        self.assertEqual(snapshot["best"], "xor_flip")
+        self.assertGreaterEqual(snapshot["correct"]["xor_flip"],
+                               max(v for k, v in snapshot["correct"].items()
+                                   if k != "xor_flip"))
+        env = i1_env.world("val", 0)
+        tasks = interaction_tasks("val", 0, C_TASKS)
+        flip_task = next(task for task in tasks if task.flip() == 1)
+        row = _c_episode(flip_task, "interaction", I0Agent(TrueRules(env), 0),
+                         PrivilegedVoiAgent(), "voi", "target", learn=False,
+                         mapping_learner=learner)
+        self.assertEqual(row["success"], 1)
+        self.assertEqual(row["mapped"], row["inferred"] ^ row["flip"])
+        self.assertEqual(row["mapped"], 1 - row["inferred"])
+        # Without a pre-learned learner, the delivered rule is not used: choose() default inferred.
+        fresh_learner = MappingLearner()
+        self.assertEqual(fresh_learner.choose(0, 1), 0)
+
+    def test_fresh_learning_control_and_stage4_r2_policies(self):
+        env = i1_env.world("val", 0)
+        tasks = interaction_tasks("val", 0, C_TASKS)
+        task = tasks[0]
+        frozen = I0Agent(ModelAgent(0), 0)
+        _c_episode(task, "interaction", frozen, LearnedVoiAgent(0), "voi", "target",
+                   learn=False)
+        self.assertEqual(frozen.stats["updates"], 0)
+        self.assertEqual(len(getattr(frozen.model, "_results", {})), 0)
+        learner_a = I0Agent(ModelAgent(0), 0)
+        out = _c_episode(task, "interaction", learner_a, LearnedVoiAgent(0), "voi",
+                         "target", learn=True)
+        self.assertGreater(learner_a.stats["lived"], 0)
+        self.assertGreater(len(getattr(learner_a.model, "_results", {})), 0)
+        resident = Resident("current", env, 0, I1C_COMPONENTS["current"])
+        stage = _stage4_r2(resident, env, "val", 0, 0)
+        self.assertEqual(stage["tasks"], C_TASKS)
+        self.assertTrue({
+            "resident_delivered", "resident_discover", "both_independent",
+            "fresh_learning_delivered", "fresh_learning_discover", "ceiling",
+        } <= set(stage["policies"]))
+        self.assertIn("mapping", stage["policies"]["resident_discover"])
+        self.assertIn("mapping", stage["policies"]["fresh_learning_discover"])
+        self.assertNotIn("mapping", stage["policies"]["resident_delivered"])
+        self.assertEqual(stage["policies"]["ceiling"]["success"], 1.0)
+        self.assertEqual(stage["policies"]["fresh_learning_delivered"]["success"]
+                         <= 1.0, True)
+        self.assertEqual(out["delivered"], 0)
+
+    def test_evaluate_i1r_report_and_test_refusal(self):
+        report = evaluate_i1r("val", worlds=1, seeds=(0,),
+                              variants=("self", "explore", "gap_voi"))
+        self.assertEqual(len(report["rows"]), 3)
+        self.assertEqual(len(report["summary"]), 3)
+        self.assertTrue(all(row["continuity"]["ok"] for row in report["rows"]))
+        self.assertTrue(all(row["stage5"]["delivered"] == 0
+                            and row["stage6"]["delivered"] == 0
+                            for row in report["rows"]))
+        self.assertTrue(all("stage4_r2" in row["stages_run"] for row in report["rows"]))
+        text = render_report_i1r(report)
+        self.assertNotIn("pending", text)
+        for marker in ("resident_discover", "fresh_learning_discover",
+                       "best_mapping", "det_after", "ch_chg"):
+            self.assertIn(marker, text)
+        with self.assertRaises(ValueError):
+            evaluate_i1r("test", 1, seeds=(0,))
+        with tempfile.TemporaryDirectory() as tmp:
+            refused = Path(tmp) / "refused.json"
+            with contextlib.redirect_stderr(io.StringIO()):
+                code = i1_life.main(["--suite", "i1r", "--split", "test",
+                                     "--out", str(refused)])
+            self.assertNotEqual(code, 0)
+            self.assertFalse(refused.exists())
+
+
+class I1rPilotTest(unittest.TestCase):
+    def test_val_i1r_pilot_report(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            output = Path(tmp) / "i1r-val.json"
+            code = i1_life.main([
+                "--suite", "i1r", "--split", "val", "--worlds", "3", "--seeds", "0,1,2",
+                "--variants", ",".join(VARIANTS_I1R),
+                "--commit", "unknown", "--dirty", "yes",
+                "--image", "python:3.13.18-slim", "--out", str(output)])
+            self.assertEqual(code, 0)
+            report = json.loads(output.read_text(encoding="utf-8"))
+            self.assertEqual(len(report["rows"]),
+                             3 * 3 * len(VARIANTS_I1R))
+            self.assertEqual(len(report["summary"]),
+                             3 * len(VARIANTS_I1R))
+            text = render_report_i1r(report)
+            self.assertNotIn("pending", text)
+            self.assertTrue(all(row["continuity"]["ok"] for row in report["rows"]))
+            self.assertTrue(all(row["stage5"]["delivered"] == 0
+                                and row["stage6"]["delivered"] == 0
+                                for row in report["rows"]))
+            ceiling = [row["stage4_r2"]["policies"]["ceiling"]
+                       for row in report["rows"]]
+            self.assertTrue(all(policy["success"] == 1.0 for policy in ceiling))
+            self.assertTrue(all(row["stage4_r2"]["policies"]["resident_discover"]["success"]
+                                <= 1.0 for row in report["rows"]))
+
+
+class I1cTest(unittest.TestCase):
+    def test_stage5_partial_change_is_self_observed_and_measured(self):
+        env = i1_env.world("val", 0)
+        resident = Resident("base_voi", env, 0, I1C_COMPONENTS["base_voi"])
+        for item, op in i1_env.knowledge_stream("val", 0):
+            _observe_source(resident.transition, item, op, env.apply(item, op), "own")
+        probes = i1_env.heldout_pairs("val", 0, i1_life.CHANGE_PROBES)
+        before = resident.transition.stats["lived"]
+        out = _stage5(resident, env, "val", 0, 0, probes)
+        self.assertEqual(resident.stages, ["stage5"])
+        self.assertGreater(out["unchanged_pairs"], 0)
+        self.assertGreater(out["changed_pairs"], 0)
+        self.assertGreater(out["experiences"], 0)
+        self.assertEqual(out["own"], out["experiences"])
+        self.assertEqual(out["delivered"], 0)
+        self.assertGreater(out["updates"], 0)
+        self.assertEqual(out["fresh_experiences"], out["experiences"])
+        self.assertEqual(resident.transition.stats["lived"] - before, out["experiences"])
+        self.assertEqual(len(out["curve"]), i1_life.CHANGE_TASKS + 1)
+        recovery = out["recovery_experiences"]
+        if recovery is not None:
+            hit = next(e for e in out["curve"] if e["experiences"] == recovery)
+            self.assertGreaterEqual(hit["changed_accuracy"], CHANGE_TARGET)
+            self.assertTrue(all(e["changed_accuracy"] is None
+                                or e["changed_accuracy"] < CHANGE_TARGET
+                                for e in out["curve"] if e["experiences"] < recovery))
+        self.assertTrue(0.0 <= out["fresh_unchanged_accuracy"] <= 1.0)
+        self.assertTrue(0.0 <= out["fresh_changed_accuracy"] <= 1.0)
+
+        # The ceiling follows the marked changed rules and solves both probe sets.
+        ceiling = Resident("ceiling", env, 0, I1C_COMPONENTS["ceiling"])
+        c_out = _stage5(ceiling, env, "val", 0, 0, probes)
+        self.assertEqual(c_out["unchanged_accuracy"], 1.0)
+        self.assertEqual(c_out["changed_accuracy"], 1.0)
+
+    def test_stage6_detour_is_self_observed_with_fresh_controls(self):
+        env = i1_env.world("val", 0)
+        detour = i1_env.new_problem_world("val", 0)
+        resident = Resident("base", env, 0, I1C_COMPONENTS["base"])
+        probes = i1_env.heldout_pairs("val", 0, i1_life.CHANGE_PROBES)
+        changed = [pair for pair in probes
+                   if env.rules.apply(*pair) != env.changed.apply(*pair)]
+        before = resident.transition.stats["lived"]
+        out = _stage6(resident, env, "val", 0, 0, probes, changed)
+        self.assertEqual(resident.stages, ["stage6"])
+        self.assertEqual(out["new_experiences"], NEW_LEARN)
+        self.assertEqual(out["experiences"], NEW_LEARN)
+        self.assertEqual(out["own"], NEW_LEARN)
+        self.assertEqual(out["delivered"], 0)
+        self.assertEqual(resident.transition.stats["lived"] - before, NEW_LEARN)
+        self.assertEqual([e["experiences"] for e in out["curve"]], list(NEW_CHUNKS))
+        self.assertEqual(out["ceiling_solved_rate"], 1.0)
+        self.assertTrue(0.0 <= out["after_solved_rate"] <= 1.0)
+        self.assertTrue(0.0 <= out["fresh_solved_rate"] <= 1.0)
+        self.assertTrue(0.0 <= out["scratch_solved_rate"] <= 1.0)
+        # Every stored transition observed by the fresh model comes from the detour world.
+        stored = resident.transition.model._results
+        self.assertGreater(sum(len(v) for v in stored.values()), 0)
+        for op, results in stored.items():
+            for item, result in results.items():
+                self.assertEqual(result, detour.apply(item, op))
+        if out["after_recovery_experiences"] is not None:
+            hit = next(e for e in out["curve"]
+                       if e["experiences"] == out["after_recovery_experiences"])
+            self.assertGreaterEqual(hit["after_rate"], NEW_TARGET)
+        if out["fresh_recovery_experiences"] is not None:
+            hit = next(e for e in out["curve"]
+                       if e["experiences"] == out["fresh_recovery_experiences"])
+            self.assertGreaterEqual(hit["fresh_rate"], NEW_TARGET)
+
+    def test_save_restore_continuity_and_learning_mechanism(self):
+        env = i1_env.world("val", 0)
+        resident = Resident("base_voi_latent", env, 0, I1C_COMPONENTS["base_voi_latent"])
+        for item, op in i1_env.knowledge_stream("val", 0, 8):
+            _observe_source(resident.transition, item, op, env.apply(item, op), "own")
+        detour = i1_env.new_problem_world("val", 0)
+        tasks = i1_env.new_problem_tasks("val", 0, 1)
+        reverse = _reverse(detour)
+        probes = i1_env.heldout_pairs("val", 0, 16)
+        result = _continuity(resident, env, probes, tasks, reverse, detour)
+        self.assertTrue(result["ok"])
+        self.assertEqual(result["probe_matches"], len(probes))
+        self.assertGreater(result["state_bytes"], 0)
+        restored = pickle.loads(pickle.dumps(resident))
+        item, op = probes[0]
+        result_truth = env.apply(item, op)
+        _observe_source(resident.transition, item, op, result_truth, "own")
+        _observe_source(restored.transition, item, op, result_truth, "own")
+        self.assertEqual(resident.transition.predict(item, op),
+                         restored.transition.predict(item, op))
+        self.assertEqual(resident.transition.model.active,
+                         restored.transition.model.active)
+        self.assertEqual(resident.transition.model.switches,
+                         restored.transition.model.switches)
+        self.assertEqual(resident.transition.stats["lived"],
+                         restored.transition.stats["lived"])
+        self.assertEqual(resident.voi.estimates, restored.voi.estimates)
+
+    def test_evaluate_i1c_report_ablation_and_test_refusal(self):
+        report = evaluate_i1c("val", worlds=1, seeds=(0,),
+                              variants=("base_voi", "base_voi_latent_consequence",
+                                        "random", "ceiling"))
+        self.assertEqual(len(report["rows"]), 4)
+        self.assertEqual(len(report["summary"]), 4)
+        self.assertEqual(set(report["components"]), {
+            "base_voi", "base_voi_latent_consequence", "random", "ceiling"})
+        self.assertEqual(report["rows"][0]["stages_run"],
+                         ["stage1", "stage2", "stage3", "stage4", "stage5", "stage6"])
+        for row in report["rows"]:
+            self.assertTrue(row["continuity"]["ok"])
+            self.assertIn("latent", row["memory"])
+            self.assertGreater(row["state_bytes"], 0)
+            self.assertGreaterEqual(row["cpu_us_max"], row["cpu_us_p95"])
+            self.assertGreaterEqual(row["cpu_us_p99"], row["cpu_us_p95"])
+            self.assertIn("curve", row["stage5"])
+            self.assertIn("curve", row["stage6"])
+            self.assertEqual(row["stage5"]["delivered"], 0)
+            self.assertEqual(row["stage6"]["delivered"], 0)
+        ceiling = next(row for row in report["rows"] if row["variant"] == "ceiling")
+        self.assertTrue(ceiling["privileged"])
+        self.assertEqual(ceiling["stage6"]["after_solved_rate"], 1.0)
+        self.assertEqual(ceiling["stage5"]["unchanged_accuracy"], 1.0)
+        self.assertEqual(ceiling["stage5"]["changed_accuracy"], 1.0)
+        text = render_report_i1c(report)
+        self.assertNotIn("pending", text)
+        for marker in ("ch_changed", "det_after", "det_gain", "cpu_p99", "state_bytes",
+                       "continuity", "Cumulative marginal table", "Per-world ranges"):
+            self.assertIn(marker, text)
+        with self.assertRaises(ValueError):
+            evaluate_i1c("test", 1, seeds=(0,))
+        with tempfile.TemporaryDirectory() as tmp:
+            refused = Path(tmp) / "refused.json"
+            with contextlib.redirect_stderr(io.StringIO()):
+                code = i1_life.main(["--suite", "i1c", "--split", "test",
+                                     "--out", str(refused)])
+            self.assertNotEqual(code, 0)
+            self.assertFalse(refused.exists())
+
+
+class I1cPilotTest(unittest.TestCase):
+    def test_val_i1c_pilot_report(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            output = Path(tmp) / "i1c-val.json"
+            code = i1_life.main([
+                "--suite", "i1c", "--split", "val", "--worlds", "3", "--seeds", "0,1,2",
+                "--variants", ",".join(VARIANTS_I1C),
+                "--commit", "unknown", "--dirty", "yes",
+                "--image", "python:3.13.18-slim", "--out", str(output)])
+            self.assertEqual(code, 0)
+            report = json.loads(output.read_text(encoding="utf-8"))
+            self.assertEqual(len(report["rows"]),
+                             3 * 3 * len(VARIANTS_I1C))
+            self.assertEqual(len(report["summary"]),
+                             3 * len(VARIANTS_I1C))
+            text = render_report_i1c(report)
+            self.assertNotIn("pending", text)
+            for marker in ("ch_unchanged", "det_fresh", "cpu_p99", "state_bytes",
+                           "continuity", "Cumulative marginal table", "latent_causes"):
+                self.assertIn(marker, text)
+            self.assertTrue(all(row["privileged"] == (row["variant"] == "ceiling")
+                                for row in report["rows"]))
+            self.assertTrue(all(row["continuity"]["ok"] for row in report["rows"]))
+            self.assertTrue(all(row["stage5"]["delivered"] == 0
+                                and row["stage6"]["delivered"] == 0
+                                for row in report["rows"]))
+            ceiling = [row for row in report["summary"]
+                       if row["variant"] == "ceiling"]
+            self.assertTrue(all(row["stage6"]["after_solved_rate"] == 1.0
+                                for row in ceiling))
 
 
 class I1bPilotTest(unittest.TestCase):

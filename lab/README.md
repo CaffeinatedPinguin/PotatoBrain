@@ -277,6 +277,38 @@ refuse `test`. CLI:
 or `python -m lab.i1_life --suite i1b --split val --worlds 5 --seeds 0,1,2 --out lab/runs/i1b-val.json`;
 manifest `docs/results/i1b-val-manifest.txt`.
 
+The I1c continuation suite (`--suite i1c`, `lab.i1_life.evaluate_i1c`/`render_report_i1c`) runs one
+self-acquired `Resident` through stages 1-6: unchanged frozen stage 4, stage 5 partial `CHANGED=2`
+adaptation (`target_tasks`, unchanged/changed held-out probes, recovery experiences, fresh control
+with the same observations, marked changed-rule ceiling) and stage 6 new detour problem with
+self-chosen new experiences, frozen evaluation at 16/32/64, fresh/scratch/marked new-world ceiling
+controls and old-world retention. Stepwise component variants are `base` (ModelAgent + planner),
+`base_voi` (+LearnedVoiAgent), `base_voi_latent` (+LatentCauseAgent from `lab/skill_latent.py`),
+`base_voi_latent_consequence` (+ModelVoiAgent/ConsequenceModel from `lab/e5a_voi.py`), `belief`
+(BeliefAgent control), `current` (TrackedContext + LearnedVoiAgent strong control), `random` and
+marked `ceiling`. `resolve_components` attaches `context`, `belief`, `voi`, `consequence`,
+`latent_cause`; `sf` (its `lab/skill_sf_i0.py` is absent) and `discovered_skills` remain reserved.
+Each row reports stages, experiences/updates/predictions/own/delivered/replays separately,
+whole-life CPU mean/p95/p99/max, state bytes, transition/VOI/latent memory and save/restore
+continuity; `render_report_i1c` adds per-world ranges and the cumulative marginal table. See
+[i1-continuation.md](../docs/experiments/i1-continuation.md) and manifest
+[i1c-val-manifest.txt](../docs/results/i1c-val-manifest.txt). CLI:
+`python -m lab.i1_life --suite i1c --split val --worlds 3 --seeds 0,1,2 --out lab/runs/i1c-val.json`;
+`test` is refused.
+
+The R2 continuation (`--suite i1r`, `evaluate_i1r`/`render_report_i1r`) adds (a) stage-4 interaction
+self-discovery without the delivered mapping rule via a transparent public-reward `MappingLearner`
+(`resident_discover`, hypotheses `inferred/xor_flip/const0/const1`) alongside the delivered-rule
+integration control (marked demonstration only) and `both_independent`; (b) strong fresh-learning
+controls `fresh_learning_delivered`/`fresh_learning_discover` (`learn=True` during C with fresh
+transitions/VOI); (c) acquisition variants `self` (observed-frontier `SelfAcquirer`), `explore`
+(uniform random) and `gap_voi` (knowledge-gap `e5a_voi._voi_gain` ranking of missing planning
+transitions), all with shared transition memory (acquirers read the resident model, no copied
+transition dictionary; `observe` no-op); and (d) stages 5-6 through the same `Resident` object.
+CLI: `python -m lab.i1_life --suite i1r --split val --worlds 3 --seeds 0,1,2 --out lab/runs/i1r-val.json`;
+`test` is refused. Results and before/after validity are in the R2 section of
+[i1-continuation.md](../docs/experiments/i1-continuation.md).
+
 ## Save/resume and sensor schema (SAVE-1)
 `lab.skill_save` wraps an `I0Agent` from outside (`Resident(agent, env, needs, task)`): `save`
 writes a checksummed, versioned JSON state (models, exact memory, contexts, suspended

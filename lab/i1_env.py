@@ -163,6 +163,8 @@ class CompositeSession:
             if action >= CHOOSE:
                 self._chosen = action - CHOOSE
                 self._voi_done = True
+            elif getattr(self._voi, "_done", False):
+                self._voi_done = True
             self._ticks += 1
         else:
             op = action - VOI_ACTIONS
@@ -277,6 +279,8 @@ class InteractionSession:
             self._voi.step(action)
             if action >= CHOOSE:
                 self._chosen = action - CHOOSE
+                self._voi_done = True
+            elif getattr(self._voi, "_done", False):
                 self._voi_done = True
             self._ticks += 1
         else:
