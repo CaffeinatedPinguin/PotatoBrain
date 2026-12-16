@@ -455,3 +455,240 @@ process, not citable), Python 3.13.18.
 | 4-5 | Range: simple 0.521/0.488, prototypes 0.542/0.500, appearance 0.625/0.525, no_transfer 0.646/0.238, fresh -/0.413, ceiling -/1.0; no learner at 1.0, no_transfer near floor on B; same worlds/streams/actions/budget/reward; experiences, replays (0), update components (simple 0/8/0, prototypes 4/9/0, appearance 4/9/36, no_transfer 0/0/53, fresh 0/8/0, ceiling 0), memory (12/16/52.5/53/12/1) and decision/update CPU separate and not citable; ceiling gets true properties as provided knowledge. |
 | 6-7 | Held out: fresh opaque appearance IDs unique to B, new 1-target/3-complement-decoy scene, noisy/partial reactions, 10 independent worlds x 3 model seeds; 180 per-world/per-seed rows and per-seed table reported; threshold reached share and censored values reported; deterministic traces repeat; differences <0.2 (all fresh/appearance/prototype comparisons) inconclusive; no test tuning. |
 | 8-9 | One uninterrupted life per world carries need->signature knowledge from discovery into fresh-object application with 12-16 memory entries, 8-13 updates, 0 replays and ~53-58 threshold steps (simple/prototypes); no full world resident. Pre-registered C3 failed; next smallest discriminator is a genuinely new application reward relation (e.g. complement/avoidance choice using the same learned property) or systematic partial probe availability, not more seeds of this scene; if that fails report negative rather than widen scope. |
+
+# ab3 screening: new application of the learned property with paid/unavailable tests and VOI (`val`, not citable)
+
+Run 2026-12-16 on the checked-out task branch, image `python:3.13.18-slim` (Python
+3.13.18); shared host/Docker, CPU timings are not citable; raw JSON stays outside git in
+`lab/runs/` (not committed); commit, worlds, seeds and command are in the new
+[manifest](../results/skill/abstraction3-val-manifest.txt). The ab1 and ab2 sections
+above are unchanged.
+
+## ab3 Design
+
+**Question and difference from existing experiments.** Can a resident use a property it
+learned while solving a discovery need (which material satisfies a need, grounded in 2-bit
+probe reactions) for a *new* goal that was never rewarded during discovery: choose the
+material that is the bitwise complement of that need's discovery material (avoid/oppose
+the discovery material rather than approach it), on two globally fresh objects, when
+testing an object costs public payoff units and is sometimes unavailable? Does the
+existing value-of-information mechanism decide whether to test, and how many new
+experiences to a success threshold does this take versus fresh, no-abstraction,
+appearance-memory and simple-heuristic controls? Existing experiments do not answer this:
+ab1/ab2 (`lab/skill_abstraction.py`, sections above) apply the same need->material choice
+rule on new appearances/scenes without paid/unavailable tests or a new goal relation;
+`lab/e5a_voi.py` (`screening-e5a4.md`) has the general two-object VOI choice with public
+costs/hidden reliabilities but no learned material abstraction or new-application
+transfer; `lab/e5a*.py` (`screening-e5a*.md`) key properties by appearance/grid probes;
+`lab/skill_analogy.py` (`screening-u2a-analogy.md`) renames an 8-bit rule world. No new
+agent mechanism is added beyond composing the existing simplest resident
+(`NoPrototypeSetAgent`) with the existing `e5a_voi` belief/VOI functions and reliability
+estimator.
+
+**Sources actually read this round (fetched 2026-12-16, not inferred).**
+- Value of information, Wikipedia (<https://en.wikipedia.org/wiki/Value_of_information>):
+  VOI is the amount a decision maker would be willing to pay for information before
+  making a decision; imperfect information (e.g. a forecast) is distinct from perfect
+  information, VOI can never be negative, and observing multiple evidences has
+  diminishing/non-additive value; it is computed from the utility with and without the
+  information. We use only this high-level expected-gain-minus-cost decision, not a
+  theorem about our noisy task.
+- Transfer learning, Wikipedia (<https://en.wikipedia.org/wiki/Transfer_learning>):
+  knowledge learned on a source task is reused to improve learning on a related target
+  task; the article notes positive and negative transfer (including Zoph et al. 2020
+  that pre-training can hurt accuracy). This motivates the fresh/no-abstraction controls
+  and reporting a negative/inconclusive outcome rather than assuming a benefit.
+
+**One mechanism (`voi`) and new application.** Discovery is the unchanged ab2 stream:
+24 noisy/partial discovery episodes (`noise=0.15` flipped, `dropout=0.15` missing `-1`)
+with the existing `NoPrototypeSetAgent` (need->signature map, no stored prototype set),
+giving the learned discovery material signature `s` for each need. The new application
+(40 episodes max) has **two objects** with globally fresh opaque appearance IDs
+(disjoint pool `20,000,000..30,000,000`, unique across application and unseen in
+discovery) and exactly two materials: the target is the complement `m ^ 3` of the
+discovery need material `m` (its signature is the bitwise complement of `s`), and the
+other object is the discovery need material `m` (the decoy). Object order is shuffled.
+The resident computes the expected target signature as the complement of its learned
+discovery signature, so the discovery property is reused for a new reward relation
+(complement/avoidance) rather than the old approach rule. Each application episode has
+four one-use probe actions `(object, probe)` with public integer costs drawn from
+`(1, 4, 10, 20)` and public availability flags (each available with probability 0.7);
+budget is 5 steps (up to four probes plus the final choice). Probe reactions use the ab2
+per-probe noise/dropout model; a probe of an available action costs its public cost
+even when the reaction is missing. Terminal reward is `20 * success - probe_cost`
+(`20` is the existing `e5a_voi.PAYOFF`; success is exact choice of the complement
+object). The `ApplicationVoiAgent` uses `e5a_voi._update_belief` and
+`e5a_voi._voi_gain` on the binary belief "object 0 is the target" with the public cost
+and an online reliability estimate from an `e5a_voi.LearnedVoiAgent` counter updated
+from its own episode outcomes; it probes the available unused action with the largest
+positive expected net VOI and otherwise chooses directly. Thus it should test when the
+abstracted signature alone cannot tell which fresh object is the target and testing is
+worth its cost, and refuse/avoid tests that are unavailable or priced above expected
+gain (no oracle; the target map comes from discovery, reliability from own outcomes).
+An unknown-target fallback (fresh before any target signature exists) probes the
+cheapest available bits to identify one object and learns the target signature from the
+choice outcome (success -> chosen signature, failure -> its complement).
+
+**Controls on identical worlds/seeds/episodes.** `voi` is the mechanism above (existing
+`NoPrototypeSetAgent` discovery, then `ApplicationVoiAgent` VOI policy). `fresh` is the
+same `ApplicationVoiAgent` class with **zero** discovery episodes and an empty target
+map (same application stream/costs/availability). `no_abstraction` runs the existing
+`NoTransferAgent` discovery (appearance->need lookup) and then an application
+appearance->need lookup that never probes (no property abstraction). `appearance_memory`
+runs the existing `AppearanceMemoryAgent` discovery (our current E5a-style solution) and
+then the same complement target map with a non-VOI confirm policy that probes until an
+object's full signature matches the expected target and ignores costs (current
+solution as a strong control). `heuristic` uses the same discovered target map and
+public costs/availability but probes the cheapest available action once (the existing
+`e5a_voi` `cheapest_once` idea) with no VOI, then chooses. `ceiling` is marked provided:
+it receives the true target object, chooses directly with 0 probes, 0 cost and 0
+updates, and is reported separately, not as a learner. No arm sees material labels,
+target/true properties, phase flags or the hidden world; `ceiling` is the only
+privileged arm.
+
+**Measures.** Discovery success/steps; application `new_success`, total `new_experiences`
+and steps/episodes to the first 3-success streak within 40 episodes
+(`new_experiences_to_threshold`, `new_episodes_to_threshold`, `threshold_share`;
+censored values reported), mean net payoff `net = 20*new_success - info_cost/40`,
+`probes`, `info_cost`, `probe_episodes`, `no_probe_episodes`, `unnecessary_probes`
+(probes whose true net VOI at the evaluator's public-cost/true-reliability belief is
+<=0), `available_probes`, `replays` (0, no replay buffer), update components
+(prototype/need/reliability/appearance), discovered prototypes, appearance entries,
+peak memory entries, decision CPU/step (total and new phase) and update CPU/episode
+(total and new phase), per-world/per-seed rows, per-seed medians and trace hashes.
+Differences < 0.2 in a rate or share are inconclusive; cost/CPU timings are not
+citable.
+
+## ab3 Research validity (before)
+
+| # | Answer |
+|---|---|
+| 0 | Information value: whether learned material-property knowledge transfers to a qualitatively new complement/avoidance goal on fresh objects when tests are paid and sometimes unavailable, whether the existing VOI policy chooses tests appropriately and saves new experiences versus fresh/no-abstraction/simple controls, and whether it beats/saves cost versus non-VOI current appearance memory. One small val pilot (6 arms x 10 worlds x 3 seeds, 24 discovery + 40 application episodes max) worth one run; no architecture matrix or tuning. |
+| 1 | Claim and limits: supports only this four-material two-probe noisy/partial synthetic task with a two-object complement relation, public costs `(1,4,10,20)` and availability 0.7 on val; not general transfer, real-world property use, systematic noise, other cost/reliability distributions, lifelong world competence or general intelligence. A negative or <0.2 difference is a valid result. |
+| 2 | Shortcuts/leakage: observations contain only two opaque fresh appearance IDs, need code, last probe action/reaction, steps left, public four costs and four availability flags; no material/signature/target label, phase/kind flag or true reliability; discovery material is mapped to the complement target by the world, not given; application appearance IDs are globally fresh and disjoint from discovery/other episodes; probe reactions are noisy/partial like ab2 and reward reveals only net success/cost; `ceiling` is marked provided; `test` is refused in `episodes3`/`evaluate_ab3`/CLI; resident agents have no `set_episode`/`privileged`/`provided`. |
+| 3 | Controls: same-policy `fresh` (zero discovery), `no_abstraction` (appearance->need lookup, no probing), `appearance_memory` (current E5a-style solution, non-VOI confirm policy), `heuristic` (same learned map and public costs, cheapest-once probe, no VOI), plus marked provided `ceiling`; not only random. Same worlds, streams, observations, actions, budget, costs, availability and reward for all non-provided arms. |
+| 4 | Discriminating difficulty: target order is shuffled (chance 0.5), costs can exceed expected gain (e.g. 10/20 vs ~7 payoff units at prior), some probes unavailable, reactions noisy/partial (15% missing + 15% flipped), so learners should be between floor and ceiling; if all learners are at floor/ceiling or ceiling is not marked 1.0 the comparison is inconclusive. |
+| 5 | Fair comparison: discovery/application streams, noises, seeds, costs/availability and budget identical for all arms; fresh has the same application stream with zero discovery; no tuning budget; supervision (only marked ceiling) separate; reported separately: experiences/steps, replays (0), update components, memory entries, decision CPU, update CPU, info cost and probes. |
+| 6 | Held out: globally fresh opaque appearances unique to application, complement/avoidance penalty goal not rewarded in discovery, new two-object scene with public costs/availability, new worlds/seeds; one synthetic family only; val only, never test. |
+| 7 | Outcomes/uncertainty: 10 worlds x 3 model seeds = 30 lives per arm; per-world/per-seed rows and per-seed medians, threshold share and censoring, probe/non-probe and unnecessary-probe counts; deterministic traces repeat; differences <0.2 inconclusive; CPU timings on shared host not citable. |
+| 8 | Lifelong/cost: one uninterrupted life per world carries the need->signature map from discovery into the new application without reset; no full world resident; real experiences, replays (0), update components, memory, probe cost and CPU reported separately; no offline training. |
+| 9 | Pre-registered criteria (before the recorded val run; differences >=0.2 are decision-relevant): C1 mechanism: complement target differs from discovery material, application appearances fresh/unique, public costs/availability and one-use probes, `test` refusal, high-cost/unavailable direct choice, low-cost probing, fresh target learning, and no-oracle residents hold in unit tests. C2 transfer: `voi` beats `fresh` by >=0.2 `new_success` OR uses <=80% of fresh median `new_experiences_to_threshold`, and beats `no_abstraction` by >=0.2 `new_success` (with `threshold_share` reported); else report negative/inconclusive. C3 VOI cost decision: `voi` has median `unnecessary_probes` <=80% of `appearance_memory` and median `info_cost` <=80% of `appearance_memory` while `new_success` is within 0.2 of it; else report negative. C4 VOI versus simple heuristic: claim no VOI superiority unless `voi` beats `heuristic` by >=0.2 `new_success` OR <=80% threshold steps (or >=0.2 net); otherwise report inconclusive/negative about VOI beyond cheapest-once. C5 range: `ceiling` is marked provided with `new_success=1`, 0 probes/updates, `threshold_share=1`; no learner at 1.0 and learners above floor 0.5; else inconclusive. If a criterion fails, report it and do not widen scope or tune thresholds after results. |
+
+## ab3 Results on `val`
+
+Recorded 2026-12-16 from the JSON report produced by the CLI in
+`lab/tests/test_skill_abstraction.py` (fast gate 514 s including all lab tests; same
+CLI/`evaluate_ab3` call as the manifest command; raw JSON stays outside git). 180
+per-world/per-seed rows, 6 summary cells, 18 per-seed cells. Medians over 30 lives per
+arm. Columns: `disc` = discovery success (24 noisy/partial episodes; `disc_exp` = its
+steps), `new` = application success, `net` = mean terminal payoff per application
+episode (`20*success - probe_cost`), `thr_exp`/`thr_ep` = application steps/episodes to
+first 3-success streak (censored at 40), `thr_share` = share reaching it, `probes` =
+application probes per life, `cost` = paid probe costs per life, `p_ep`/`no_p` =
+episodes with/without a probe, `no_p_max` = max no-probe episodes in a life, `unnec` =
+probes with true VOI <= 0, `unnec_max` = max per life, `upd` = total writes split
+`pupd`/`nupd`/`rupd`/`aupd` = prototype/need/reliability/appearance, `mem` = peak
+memory entries, `cpu` = decision CPU us/step, `ucpu` = update-branch CPU us/episode
+(shared host; timings not citable). Replays are 0 for every arm and row. Application
+experiences per life = probes + 40 choices (so medians `new_exp` are 80.0, 92.0, 40.0,
+133.0, 83.0, 40.0 in table order); discovery experiences medians are 106.0
+(voi/heuristic), 47.0 (appearance_memory), 24.0 (no_abstraction), 0 (fresh/ceiling),
+matching the unchanged ab2 discovery stream above.
+
+| agent | given | disc | new | net | thr_exp | thr_ep | thr_share | probes | cost | p_ep | no_p | no_p_max | unnec | unnec_max | upd | pupd | nupd | rupd | aupd | mem | cpu | ucpu |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| voi | no | 0.5208 | 0.6625 | 10.6375 | 11.5 | 5.5 | 1.000 | 40.0 | 114.5 | 33.5 | 6.5 | 15 | 3.0 | 28 | 36.0 | 0.0 | 7.5 | 29.0 | 0.0 | 18.5 | 11.67 | 1.290 |
+| fresh | no | - | 0.5875 | 5.1625 | 35.0 | 10.0 | 1.000 | 52.0 | 299.0 | 35.0 | 5.0 | 9 | 19.5 | 31 | 27.0 | 0.0 | 4.0 | 23.0 | 0.0 | 20.0 | 11.46 | 1.651 |
+| no_abstraction | no | 0.6458 | 0.4875 | 9.7500 | 12.0 | 12.0 | 1.000 | 0.0 | 0.0 | 0.0 | 40.0 | 40 | 0.0 | 0 | 53.0 | 0.0 | 0.0 | 0.0 | 53.0 | 53.0 | 4.48 | 1.320 |
+| appearance_memory | no | 0.6250 | 0.6750 | -6.6125 | 11.5 | 4.0 | 1.000 | 93.0 | 807.0 | 40.0 | 0.0 | 1 | 69.0 | 76 | 99.5 | 4.0 | 12.0 | 76.0 | 7.0 | 24.0 | 10.09 | 2.211 |
+| heuristic | no | 0.5208 | 0.6750 | 9.1875 | 13.0 | 6.0 | 1.000 | 43.0 | 184.0 | 40.0 | 0.0 | 1 | 8.5 | 30 | 38.0 | 0.0 | 7.5 | 32.0 | 0.0 | 18.5 | 9.15 | 1.357 |
+| ceiling (provided) | yes | - | 1.0000 | 20.0000 | 3.0 | 3.0 | 1.000 | 0.0 | 0.0 | 0.0 | 40.0 | 40 | 0.0 | 0 | 0.0 | 0.0 | 0.0 | 0.0 | 0.0 | 1.0 | 1.58 | 0.000 |
+
+Per-seed medians over 10 worlds (model seeds 0/1/2; columns: new, net, thr_exp, thr_ep,
+thr_share, probes, cost, no_p, unnec, upd, rupd, mem; deterministic ceiling repeats):
+
+| agent | seed | new | net | thr_exp | thr_ep | thr_share | probes | cost | no_p | unnec | upd | rupd | mem |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| voi | 0 | 0.6625 | 10.6375 | 10.0 | 5.0 | 1.0 | 39.5 | 117.5 | 7.0 | 2.0 | 35.0 | 28.0 | 18.5 |
+| voi | 1 | 0.6875 | 10.9500 | 12.5 | 5.5 | 1.0 | 41.0 | 132.0 | 5.5 | 3.5 | 36.5 | 29.0 | 20.0 |
+| voi | 2 | 0.6500 | 9.9625 | 12.0 | 6.5 | 1.0 | 39.0 | 97.5 | 7.0 | 3.0 | 37.5 | 29.0 | 18.0 |
+| fresh | 0 | 0.5875 | 5.1125 | 36.5 | 11.0 | 1.0 | 51.5 | 299.0 | 5.0 | 19.5 | 27.0 | 23.0 | 20.0 |
+| fresh | 1 | 0.5875 | 5.2000 | 29.0 | 8.0 | 1.0 | 52.0 | 299.5 | 5.0 | 19.5 | 26.5 | 22.5 | 20.0 |
+| fresh | 2 | 0.5875 | 5.1625 | 29.0 | 8.0 | 1.0 | 51.5 | 297.5 | 4.5 | 19.5 | 26.5 | 22.5 | 20.0 |
+| no_abstraction | 0 | 0.4875 | 9.7500 | 12.0 | 12.0 | 1.0 | 0.0 | 0.0 | 40.0 | 0.0 | 52.5 | 0.0 | 52.5 |
+| no_abstraction | 1 | 0.4875 | 9.7500 | 12.0 | 12.0 | 1.0 | 0.0 | 0.0 | 40.0 | 0.0 | 54.0 | 0.0 | 54.0 |
+| no_abstraction | 2 | 0.4875 | 9.7500 | 12.0 | 12.0 | 1.0 | 0.0 | 0.0 | 40.0 | 0.0 | 52.5 | 0.0 | 52.5 |
+| appearance_memory | 0 | 0.6750 | -8.1750 | 13.0 | 4.0 | 1.0 | 95.0 | 852.5 | 0.0 | 71.0 | 103.0 | 76.0 | 24.0 |
+| appearance_memory | 1 | 0.6875 | -6.3250 | 11.0 | 3.0 | 1.0 | 92.0 | 820.5 | 0.0 | 69.0 | 98.5 | 76.0 | 24.0 |
+| appearance_memory | 2 | 0.7000 | -6.1125 | 12.5 | 4.0 | 1.0 | 92.5 | 790.5 | 0.0 | 69.0 | 98.5 | 75.5 | 24.0 |
+| heuristic | 0 | 0.7000 | 9.0625 | 12.0 | 5.5 | 1.0 | 41.5 | 187.5 | 0.0 | 8.0 | 38.5 | 32.0 | 18.0 |
+| heuristic | 1 | 0.6750 | 9.5000 | 13.0 | 5.5 | 1.0 | 43.0 | 184.5 | 0.0 | 9.0 | 38.0 | 31.0 | 20.0 |
+| heuristic | 2 | 0.6375 | 8.1125 | 20.0 | 8.5 | 1.0 | 42.5 | 181.0 | 0.0 | 9.5 | 38.5 | 32.0 | 18.0 |
+| ceiling (provided) | 0/1/2 | 1.0000 | 20.0000 | 3.0 | 3.0 | 1.0 | 0.0 | 0.0 | 40.0 | 0.0 | 0.0 | 0.0 | 1.0 |
+
+Process manifest peak RSS in the recorded fast gate: 388,624 KiB (whole test process,
+not citable), Python 3.13.18. Per-world/per-seed rows (180) are in the JSON report.
+
+### ab3 What the results show and what they do not
+
+- **C1 (mechanism/new application) met.** Unit tests verify the complement target, fresh
+  unique appearances, public costs/availability, one-use probes, `test` refusal, VOI
+  choosing a probe at low cost and choosing directly at cost 100 or with all probes
+  unavailable, VOI using the existing `e5a_voi` functions/estimator, fresh target
+  signature learning, and no privileged resident agents. In the recorded lives `voi`
+  probed in a median 33.5/40 episodes and chose without probing in 6.5 (max 15),
+  showing the VOI decision not to test when available probes are priced above expected
+  gain; all arms respected availability.
+- **C2 (transfer): partial / not met as registered.** Against `fresh`, `voi` cuts median
+  new experiences to the 3-success threshold from 35.0 to 11.5 (32.9 %, <=80 %) while
+  `new_success` is 0.6625 vs 0.5875 (+0.075, <0.2, inconclusive) and net 10.64 vs 5.16.
+  Against `no_abstraction`, `voi` has `new_success` 0.6625 vs 0.4875 (+0.175, below the
+  pre-registered +0.2 band; inconclusive/negative on that clause), threshold steps 11.5
+  vs 12.0 (95.8 %, not <=80 %) and threshold episodes 5.5 vs 12.0 (no_abstraction uses
+  one step/episode); therefore the pre-registered conjunction is not fully met and no
+  stronger transfer claim is made. `fresh` also learns the target map in application
+  (4 need updates, 0.5875 new success) and pays much higher cost (299 vs 114.5).
+- **C3 (VOI cost decision) met against current appearance memory.** `voi` reaches
+  `new_success` 0.6625 vs `appearance_memory` 0.6750 (-0.0125, within 0.2), with median
+  `info_cost` 114.5 vs 807.0 (14.2 %, <=80 %) and `unnecessary_probes` 3.0 vs 69.0
+  (4.3 %, <=80 %). `appearance_memory` has negative net (-6.61) because its non-VOI
+  confirm policy probes despite `(10, 20)` costs; `voi` has positive net 10.64.
+- **C4 (VOI versus simple heuristic).** `voi` new success 0.6625 vs `heuristic` 0.6750
+  (-0.0125, <0.2, inconclusive); threshold steps 11.5 vs 13.0 (88.5 %, not <=80 %); net
+  10.6375 vs 9.1875 (+1.45 payoff units, above the literal pre-registered absolute 0.2
+  net clause, but only 7.3 % of the 20-unit payoff scale), with lower info cost (114.5
+  vs 184.0), fewer probes (40 vs 43) and fewer unnecessary probes (3.0 vs 8.5). So the
+  only pre-registered clause passed is the small net advantage; there is no >=0.2
+  success or <=80 % threshold-step advantage over the cheap one-probe heuristic.
+- **C5 (range/ceiling) met.** Marked `ceiling` is provided with `new_success=1.0`, 0
+  probes/cost/updates, `threshold_share=1.0`, net 20.0; no learner saturates at 1.0
+  (best 0.6750) and property-abstraction learners are above the 0.5 chance floor
+  (0.5875-0.6750); `no_abstraction` is at chance (0.4875).
+- **Costs separately (medians).** Application new experiences = probes + 40 choices:
+  `voi` 80 steps (40 probes, cost 114.5), `fresh` 92 (52, 299.0), `no_abstraction` 40
+  (0, 0.0), `appearance_memory` 133 (93, 807.0), `heuristic` 83 (43, 184.0), `ceiling`
+  40 (0, 0.0); replays 0 everywhere. Updates `voi` 36 (0 prototype + 7.5 need + 29
+  reliability + 0 appearance), `fresh` 27 (0/4/23/0), `no_abstraction` 53 (0/0/0/53),
+  `appearance_memory` 99.5 (4/12/76/7), `heuristic` 38 (0/7.5/32/0), `ceiling` 0.
+  Peak memory 18.5/20/53/24/18.5/1 entries; decision CPU 11.67/11.46/4.48/10.09/9.15/1.58
+  us/step and update CPU 1.29/1.65/1.32/2.21/1.36/0.00 us/episode (shared host,
+  not citable). Per-row sums of update components hold; medians of components need not
+  add exactly to the median of the sum.
+- **Not shown.** One synthetic four-material/two-probe family with one complement
+  application relation, costs `(1,4,10,20)`, availability 0.7 and 15 % missing + 15 %
+  flipped probe reactions on val; no general transfer, no other cost/reliability
+  distributions, no systematic noise, no new reward relation beyond complement choice,
+  no world/lifelong resident, no architecture selection. Differences <0.2 in rates or
+  shares (e.g. `voi` vs `fresh` success +0.075, vs `heuristic` -0.0125) are
+  inconclusive, not evidence of equality or superiority; raw CPU timings are not
+  citable.
+
+## ab3 Research validity (after)
+
+| # | Answer |
+|---|---|
+| 0-1 | The val pilot shows an observation-only resident can carry a discovery-learned material signature into a new complement/avoidance choice on globally fresh objects with public probe costs/availability, using the existing `e5a_voi` belief/VOI functions: it reaches 0.6625 application success (ceiling 1.0, chance/floor ~0.5), cuts new experiences to the 3-success threshold to 11.5 vs fresh 35.0 (32.9 %), and cuts info cost/unnecessary probes to 114.5/3.0 vs current appearance memory 807.0/69.0 with net 10.64 vs -6.61. It does not show >=0.2 success transfer over no_abstraction (+0.175, below band), a >=0.2 success or <=80 % threshold-step advantage over the cheap one-probe heuristic (net +1.45 only, 7.3 % of payoff scale), general transfer, other costs/noise, or world competence; <0.2 rate differences are inconclusive. |
+| 2-3 | Observation-only boundary holds: two opaque fresh appearance IDs, need, last probe action/reaction, steps left, public costs and availability only; no material/signature/target label, phase flag or reliability; application IDs disjoint/unique; probe reactions noisy/partial; exact terminal net reward only; `ceiling` is the only marked provided oracle; `test` refused in `episodes3`/`evaluate_ab3`/CLI; resident agents have no privileged/set_episode. Controls `fresh`, `no_abstraction`, `appearance_memory`, `heuristic` and marked `ceiling` run on identical worlds/streams/actions/budget/costs/availability; tests verify mechanism decisions, costs/availability, target learning, complement/fresh scenes and refusal. |
+| 4-5 | Range: `voi` 0.6625, `fresh` 0.5875, `no_abstraction` 0.4875, `appearance_memory` 0.6750, `heuristic` 0.6750, provided `ceiling` 1.0; no learner saturates, costs sometimes exceed expected gain (no-probe decisions 6.5/40 median, max 15), so learners sit between floor and ceiling. Fair: same worlds/streams/actions/reward/budget/costs/availability; experiences, replays 0, update components, memory and CPU split separately; costs/net and probes reported separately; ceiling provided only. |
+| 6-7 | Held out: complement/avoidance target never rewarded in discovery, globally fresh opaque appearances, new two-object scene with public costs/availability, 10 independent worlds x 3 model seeds; 180 per-world/per-seed rows and 18 per-seed medians reported; threshold share 1.0 all arms (no censoring in these lives), probe/non-probe and unnecessary-probe counts reported; deterministic traces repeat; common random worlds across arms; CPU shared host not citable; val only, never test. |
+| 8-9 | One uninterrupted life per world carries need->signature knowledge from 24 noisy discovery episodes into the new application with 18-24 peak memory entries for abstraction arms, 27-99.5 updates, 0 replays, 40-133 new experiences and ~9-12 us/step decision CPU; no full world resident. Pre-registered outcomes: C1 met, C2 only partial/not met vs no_abstraction +0.175 (<0.2), C3 met (cost/unnecessary probes), C4 only literal small net +1.45 (success/threshold inconclusive), C5 met. Next smallest discriminator: test one higher-cost/availability regime or a second qualitatively different use of the same discovered property with a stronger no-probe/state-machine control, not more seeds of this scene and not a widened platform; if that fails report negative rather than widen scope. |

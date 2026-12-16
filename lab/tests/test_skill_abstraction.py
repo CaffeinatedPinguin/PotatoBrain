@@ -449,5 +449,216 @@ class AB2Test(unittest.TestCase):
         print("AB2-M", json.dumps(report["manifest"], sort_keys=True))
 
 
+def app_episode(need=0, appearances=(10, 11), materials=(0, 3), target_material=3,
+                index=0, costs=(1, 4, 10, 20), available=(True,) * 4, **kwargs):
+    return sa.AppEpisode(need, appearances, materials, target_material, index,
+                         costs, available, **kwargs)
+
+
+class AB3Test(unittest.TestCase):
+    def test_ab3_refuses_test_split_and_cli_writes_nothing(self):
+        with self.assertRaises(ValueError):
+            sa.episodes3("test", 0)
+        with self.assertRaises(ValueError):
+            sa.evaluate_ab3("test", worlds=1, seeds=(0,), new_episodes=1)
+        with self.assertRaises(ValueError):
+            sa.episodes3("val", 0, noise=0.8, dropout=0.3)
+        with self.assertRaises(ValueError):
+            app_episode(costs=(0, 1, 1, 1))
+        with self.assertRaises(ValueError):
+            app_episode(available=(1, 1, 1, 1))
+        with tempfile.TemporaryDirectory() as tmp:
+            refused = Path(tmp) / "refused.json"
+            with contextlib.redirect_stderr(io.StringIO()):
+                code = sa.main(["--protocol", "ab3", "--split", "test",
+                                "--worlds", "1", "--seeds", "0",
+                                "--new-episodes", "1", "--out", str(refused)])
+            self.assertEqual(code, 2)
+            self.assertFalse(refused.exists())
+            accepted = Path(tmp) / "val-ab3.json"
+            code = sa.main(["--protocol", "ab3", "--split", "val", "--worlds", "1",
+                            "--seeds", "0", "--agents",
+                            "voi,fresh,no_abstraction,appearance_memory,heuristic,ceiling",
+                            "--experience", "2", "--new-episodes", "2",
+                            "--out", str(accepted)])
+            self.assertEqual(code, 0)
+            report = json.loads(accepted.read_text(encoding="utf-8"))
+            self.assertEqual((report["split"], report["agents"]),
+                             ("val", list(sa.AB3_ARMS)))
+            self.assertEqual(len(report["rows"]), len(sa.AB3_ARMS))
+            self.assertEqual(len(report["by_seed"]), len(sa.AB3_ARMS))
+            self.assertEqual(report["new_episodes"], 2)
+
+    def test_ab3_new_application_complement_cost_availability(self):
+        discovery, application = sa.episodes3("val", 0, noise=0.15, dropout=0.15,
+                                              new_episodes=6)
+        repeat = sa.episodes3("val", 0, noise=0.15, dropout=0.15, new_episodes=6)
+        self.assertEqual((discovery, application), repeat)
+        self.assertEqual(len(discovery), sa.EXPERIENCE)
+        need_material = {}
+        for episode in discovery:
+            need_material.setdefault(episode.need, episode.target_material)
+            self.assertEqual(need_material[episode.need], episode.target_material)
+            self.assertEqual((episode.noise, episode.dropout), (0.15, 0.15))
+        seen = {a for ep in discovery for a in ep.appearances}
+        fresh = set()
+        for episode in application:
+            self.assertEqual(episode.kind, "application")
+            self.assertEqual((episode.noise, episode.dropout), (0.15, 0.15))
+            for appearance in episode.appearances:
+                self.assertNotIn(appearance, seen)
+                self.assertNotIn(appearance, fresh)
+                fresh.add(appearance)
+            source = need_material[episode.need]
+            self.assertNotEqual(episode.target_material, source)
+            self.assertEqual(episode.target_material, source ^ (sa.MATERIALS - 1))
+            self.assertEqual(episode.materials.count(episode.target_material), 1)
+            self.assertEqual(episode.materials.count(source), 1)
+            self.assertEqual(sa.SIGNATURES[episode.target_material],
+                             tuple(1 - b for b in sa.SIGNATURES[source]))
+            self.assertEqual(len(episode.costs), sa.APP3_CHOOSE)
+            self.assertTrue(all(c in sa.APP3_COST_OPTIONS for c in episode.costs))
+            self.assertTrue(all(isinstance(a, bool) for a in episode.available))
+        missing = app_episode(costs=(1, 2, 4, 8), noise=0.0, dropout=1.0)
+        session = missing.begin()
+        self.assertEqual(len(session.observation()), sa.APP3_OBSERVATION_SIZE)
+        self.assertEqual(session.step(0), (0, False))
+        self.assertEqual(session.observation()[sa.APP3_OBJECTS + 2], -1)
+        self.assertEqual(session.step(sa.APP3_CHOOSE + 1), (19, True))
+        flipped = app_episode(costs=(1, 2, 4, 8), noise=1.0, dropout=0.0)
+        session = flipped.begin()
+        session.step(0)
+        self.assertEqual(session.observation()[sa.APP3_OBJECTS + 2],
+                         1 - sa.SIGNATURES[0][0])
+        session = app_episode(costs=(1, 2, 4, 8)).begin()
+        session.step(0)
+        with self.assertRaises(ValueError):
+            session.step(0)
+        unavailable = app_episode(available=(False, True, True, True))
+        with self.assertRaises(ValueError):
+            unavailable.begin().step(0)
+        wrong = app_episode()
+        session = wrong.begin()
+        session.step(0)
+        self.assertEqual(session.step(sa.APP3_CHOOSE)[0], -1)
+        resident = sa.ApplicationVoiAgent(0, {0: (1, 1)}, "voi")
+        self.assertFalse(getattr(resident, "privileged", False))
+        self.assertFalse(getattr(resident, "provided", False))
+        self.assertFalse(hasattr(resident, "set_episode"))
+        lookup = sa.AppLookupAgent(0)
+        self.assertFalse(getattr(lookup, "privileged", False))
+        ceiling = sa.AppCeilingAgent()
+        self.assertTrue(ceiling.privileged and ceiling.provided)
+
+    def test_ab3_voi_cost_availability_and_target_learning(self):
+        high = app_episode(appearances=(101, 102), costs=(100, 100, 100, 100))
+        agent = sa.ApplicationVoiAgent(0, {0: (1, 1)}, "voi")
+        agent.reset_life()
+        agent.reset()
+        self.assertGreaterEqual(agent.act(high.begin().observation()),
+                                sa.APP3_CHOOSE)
+        self.assertLessEqual(sa._voi_gain(0.5, 0, agent._q(0), 100), 0)
+        low = app_episode(appearances=(101, 102), costs=(1, 1, 1, 1))
+        agent.reset()
+        action = agent.act(low.begin().observation())
+        self.assertLess(action, sa.APP3_CHOOSE)
+        obj, probe = divmod(action, sa.PROBES)
+        self.assertGreater(sa._voi_gain(0.5, obj, agent._q(probe), 1), 0)
+        self.assertGreater(agent.probes, 0)
+        self.assertGreater(agent.info_cost, 0)
+        blocked = app_episode(appearances=(101, 102), costs=(1, 1, 1, 1),
+                              available=(False,) * 4)
+        agent.reset()
+        self.assertGreaterEqual(agent.act(blocked.begin().observation()),
+                                sa.APP3_CHOOSE)
+        heuristic = sa.ApplicationVoiAgent(0, {0: (1, 1)}, "heuristic")
+        heuristic.reset_life()
+        heuristic.reset()
+        priced = app_episode(appearances=(101, 102), costs=(8, 4, 1, 2),
+                             available=(False, True, True, True))
+        session = priced.begin()
+        first = heuristic.act(session.observation())
+        self.assertEqual(first, 2)
+        session.step(first)
+        self.assertGreaterEqual(heuristic.act(session.observation()),
+                                sa.APP3_CHOOSE)
+        played = app_episode(appearances=(101, 102), costs=(1, 1, 1, 1))
+        session = played.begin()
+        agent.reset()
+        done = False
+        while not done:
+            action = agent.act(session.observation())
+            reward, done = session.step(action)
+            agent.observe(reward, done)
+        self.assertGreater(agent.reliability_updates, 0)
+        self.assertEqual(agent.updates,
+                         agent.need_updates + agent.reliability_updates)
+        fresh = sa.ApplicationVoiAgent(0, {}, "voi")
+        fresh.reset_life()
+        fresh.reset()
+        fresh._need, fresh._partial[0] = 0, {0: 0, 1: 0}
+        fresh._taken, fresh._spent = sa.APP3_CHOOSE, 0
+        fresh.observe(sa.VOI_PAYOFF, True)
+        self.assertEqual(fresh.target_sig[0], (0, 0))
+        self.assertEqual(fresh.need_updates, 1)
+        fresh.reset()
+        fresh._need, fresh._partial[0] = 1, {0: 1, 1: 0}
+        fresh._taken, fresh._spent = sa.APP3_CHOOSE, 0
+        fresh.observe(0, True)
+        self.assertEqual(fresh.target_sig[1], (0, 1))
+
+    def test_ab3_val_screening(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "ab3-val.json"
+            code = sa.main(["--protocol", "ab3", "--split", "val",
+                            "--worlds", "10", "--seeds", "0,1,2",
+                            "--commit", "local", "--dirty", "no",
+                            "--image", "python:3.13.18-slim", "--out", str(path)])
+            self.assertEqual(code, 0)
+            report = json.loads(path.read_text(encoding="utf-8"))
+        self.assertEqual(len(report["rows"]), 10 * 3 * len(sa.AB3_ARMS))
+        self.assertEqual(len(report["summary"]), len(sa.AB3_ARMS))
+        self.assertEqual(len(report["by_seed"]), 3 * len(sa.AB3_ARMS))
+        summary = {entry["agent"]: entry for entry in report["summary"]}
+        self.assertTrue(summary["ceiling"]["provided"])
+        self.assertEqual(summary["ceiling"]["new_success"], 1.0)
+        self.assertEqual(summary["ceiling"]["updates"], 0)
+        self.assertEqual(summary["ceiling"]["threshold_share"], 1.0)
+        for row in report["rows"]:
+            self.assertEqual(row["replays"], 0)
+            self.assertEqual(row["updates"], row["discovery_updates"]
+                             + row["new_updates"])
+            self.assertEqual(row["updates"], row["prototype_updates"]
+                             + row["need_updates"] + row["reliability_updates"]
+                             + row["appearance_updates"])
+            self.assertGreater(row["memory_entries"], 0)
+            self.assertGreater(row["cpu_us_per_step"], 0)
+        keys = ("discovery_success", "new_success", "net",
+                "new_experiences_to_threshold", "new_episodes_to_threshold",
+                "threshold_share", "probes", "info_cost", "probe_episodes",
+                "no_probe_episodes", "no_probe_episodes_max", "unnecessary_probes",
+                "unnecessary_probes_max", "updates",
+                "discovery_updates", "new_updates", "prototype_updates",
+                "need_updates", "reliability_updates", "appearance_updates",
+                "memory_entries", "cpu_us_per_step", "update_cpu_us")
+        for entry in report["summary"]:
+            print("AB3-S", entry["agent"], entry["provided"],
+                  " | ".join(str(round(entry[key], 4))
+                             if isinstance(entry[key], float) else str(entry[key])
+                             for key in keys))
+        for entry in report["by_seed"]:
+            print("AB3-B", entry["agent"], entry["seed"],
+                  " | ".join(str(round(entry[key], 4))
+                             if isinstance(entry[key], float) else str(entry[key])
+                             for key in ("new_success", "net",
+                                         "new_experiences_to_threshold",
+                                         "new_episodes_to_threshold",
+                                         "threshold_share", "probes", "info_cost",
+                                         "no_probe_episodes", "unnecessary_probes",
+                                         "updates", "reliability_updates",
+                                         "memory_entries")))
+        print("AB3-M", json.dumps(report["manifest"], sort_keys=True))
+
+
 if __name__ == "__main__":
     unittest.main()

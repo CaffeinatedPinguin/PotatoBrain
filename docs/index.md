@@ -64,8 +64,9 @@
 | [results/skill/s5-dependencies-val-manifest.txt](results/skill/s5-dependencies-val-manifest.txt) | S5 dependency `val` runs: commit, image, commands, seeds (no archive) |
 | [experiments/screening-n1-needs.md](experiments/screening-n1-needs.md) | N1 screening: two decaying needs, goal choice and plan length (not citable) |
 | [results/skill/n1-needs-val-manifest.txt](results/skill/n1-needs-val-manifest.txt) | N1 needs `val` run: commit, image, command, seeds (no archive) |
-| [experiments/screening-abstraction.md](experiments/screening-abstraction.md) | ab1/ab2 screening: behavioural material abstraction, controls and refusal; ab2 simpler noisy/partial reactions, unknown objects, transfer application and new-experience threshold (not citable) |
+| [experiments/screening-abstraction.md](experiments/screening-abstraction.md) | ab1/ab2/ab3 screening: behavioural material abstraction, controls and refusal; ab2 simpler noisy/partial reactions, unknown objects, transfer application and new-experience threshold; ab3 new complement/avoidance application with paid/unavailable tests and VOI (not citable) |
 | [results/skill/abstraction2-val-manifest.txt](results/skill/abstraction2-val-manifest.txt) | ab2 `val` run: commit/image/command, noise/dropout, seeds, arms and summary (no archive) |
+| [results/skill/abstraction3-val-manifest.txt](results/skill/abstraction3-val-manifest.txt) | ab3 `val` run: commit/image/command, complement application, costs/availability, arms and summary (no archive) |
 | [experiments/screening-i0.md](experiments/screening-i0.md) | I0 screening: one resident stream, plan invalidation with causes, shared tick budget incl. needs deferral and bounded prediction verification (Thinker/needs/I0), unfinished item-search restart, first bottleneck (not citable) |
 | [experiments/screening-obs002.md](experiments/screening-obs002.md) | OBS-002 Event Recorder pilot: bounded buffer, storage/replay, loss policy and cadence (not citable) |
 | [results/obs002-manifest.txt](results/obs002-manifest.txt) | OBS-002 Event Recorder pilot command and settings (no archive) |
