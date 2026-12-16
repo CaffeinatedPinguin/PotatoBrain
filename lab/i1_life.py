@@ -14,6 +14,7 @@ from __future__ import annotations
 import argparse
 import copy
 import json
+import pickle
 import platform
 import random
 import resource
@@ -23,30 +24,55 @@ from pathlib import Path
 
 from lab import e5a_voi, skill_i0
 from lab.env import SPLITS
-from lab.e5a_voi import (AlwaysAgent, CheapestOnceAgent, LearnedVoiAgent, NeverAgent,
-                         PrivilegedVoiAgent, ScriptedVoiAgent, ThresholdAgent)
-from lab.i1_env import (A_ASSESS, A_TASKS, B_ASSESS, B_EPISODES, C_TASKS, DEPTH,
+from lab.e5a_voi import (AlwaysAgent, CheapestOnceAgent, LearnedVoiAgent, ModelVoiAgent,
+                         NeverAgent, PrivilegedVoiAgent, ScriptedVoiAgent, ThresholdAgent)
+from lab.i1_env import (A_ASSESS, A_TASKS, B_ASSESS, B_EPISODES, C_TASKS, CHANGED, DEPTH,
                         HELDOUT, KNOWLEDGE, VOI_ACTIONS, CompositeSession,
                         EpisodeSlice, InteractionSession, a_tasks, composite_success,
                         composite_tasks, heldout_pairs, interaction_success,
-                        interaction_tasks, knowledge_stream, world)
+                        interaction_tasks, knowledge_stream, new_problem_tasks,
+                        new_problem_world, world)
 from lab.skill import OPS, practice_items
 from lab.skill_agents import ModelAgent
-from lab.skill_belief import TrackedContext
+from lab.skill_belief import BeliefAgent, TrackedContext
 from lab.skill_eval import _median
 from lab.skill_i0 import (I0Agent, RandomI0, TrueRules, _checkpoint, _distances,
                           _exact, _memory_stats, _observe, _play_task, _reverse)
+from lab.skill_latent import LatentCauseAgent
+from lab.skill_transfer import target_tasks
 
 VARIANTS = ("resident", "overwrite", "scratch", "no_voi", "always", "threshold",
             "cheapest_once", "scripted", "random", "ceiling")
 VARIANTS_I1B = ("delivered", "self", "random", "ceiling")
+I1C_LEARNERS = ("base", "base_voi", "base_voi_latent", "base_voi_latent_consequence",
+                "belief", "current")
+VARIANTS_I1C = I1C_LEARNERS + ("random", "ceiling")
+VARIANTS_I1R = ("self", "explore", "gap_voi")
+I1C_COMPONENTS = {
+    "base": (),
+    "base_voi": ("voi",),
+    "base_voi_latent": ("voi", "latent_cause"),
+    "base_voi_latent_consequence": ("voi", "latent_cause", "consequence"),
+    "belief": ("voi", "belief"),
+    "current": ("context", "voi"),
+    "random": (),
+    "ceiling": (),
+}
 C_FAMILIES = ("conjunction", "interaction")
-COMPONENT_NAMES = ("context", "voi", "sf", "latent_cause", "discovered_skills")
+COMPONENT_NAMES = ("context", "belief", "voi", "consequence", "sf", "latent_cause",
+                   "discovered_skills")
 DEFAULT_COMPONENTS = ("context", "voi")
-RESERVED_COMPONENTS = ("sf", "latent_cause", "discovered_skills")
+RESERVED_COMPONENTS = ("sf", "discovered_skills")
 UNKNOWN = "unknown"
 STAT_KEYS = ("lived", "delivered", "updates", "predictions", "own")
 VOI_BLOCK = 5
+CHANGE_PROBES = 48
+CHANGE_TASKS = 8
+CHANGE_TARGET = 0.8
+NEW_LEARN = 64
+NEW_TASKS = 4
+NEW_CHUNKS = (16, 32, 64)
+NEW_TARGET = 0.5
 
 
 class RandomVoi:
@@ -94,6 +120,11 @@ def resolve_components(components=None):
     unknown = chosen - set(COMPONENT_NAMES)
     if unknown:
         raise ValueError(f"unknown components: {', '.join(sorted(unknown))}")
+    memory = sorted(chosen & {"context", "belief", "latent_cause"})
+    if len(memory) > 1:
+        raise ValueError(f"choose one memory component: {', '.join(memory)}")
+    if "consequence" in chosen and "voi" not in chosen:
+        raise ValueError("consequence requires voi")
     pending = sorted(chosen & set(RESERVED_COMPONENTS))
     if pending:
         raise ValueError(f"components registered but not attached in this round: "
@@ -109,14 +140,23 @@ def _transition_agent(name: str, env, seed: int, components=None):
         return I0Agent(TrueRules(env), seed)
     if name == "overwrite":
         return I0Agent(ModelAgent(seed), seed)
-    model = TrackedContext(seed) if "context" in active else ModelAgent(seed)
+    if "latent_cause" in active:
+        model = LatentCauseAgent(seed)
+    elif "belief" in active:
+        model = BeliefAgent(seed)
+    elif "context" in active:
+        model = TrackedContext(seed)
+    else:
+        model = ModelAgent(seed)
     return I0Agent(model, seed)
 
 
 def _voi_agent(name: str, seed: int, components=None):
     active = resolve_components(components)
-    if name in ("resident", "overwrite", "scratch", "delivered", "self"):
-        return LearnedVoiAgent(seed) if "voi" in active else NeverAgent()
+    if name in ("resident", "overwrite", "scratch", "delivered", "self") + I1C_LEARNERS:
+        if "voi" not in active:
+            return NeverAgent()
+        return ModelVoiAgent(seed) if "consequence" in active else LearnedVoiAgent(seed)
     if name == "no_voi":
         return NeverAgent()
     if name == "always":
@@ -134,22 +174,56 @@ def _voi_agent(name: str, seed: int, components=None):
     raise ValueError(f"unknown variant {name!r}")
 
 
+def _active_model(model):
+    if model is None:
+        return None
+    if hasattr(model, "causes"):
+        if not model.causes:
+            return None
+        model = model.causes[model.active].model
+    while hasattr(model, "models"):
+        model = model.models[model.current]
+    return model
+
+
+def _op_observations(model, op):
+    active = _active_model(model)
+    return len(getattr(active, "_results", {}).get(op, {})) if active is not None else 0
+
+
 class SelfAcquirer:
-    """Active transition observer choosing actions from its own observed transitions only."""
-    def __init__(self, seed: int = 0):
+    """Active observer sharing the world model's exact transition observations (no copy)."""
+    def __init__(self, seed: int = 0, transition=None):
         self.rng = random.Random(seed)
-        self.memory: dict = {}
+        self.transition = transition
+
+    def _model(self):
+        if self.transition is None:
+            return None
+        return getattr(self.transition, "model", self.transition)
+
+    def known(self, state):
+        model = self._model()
+        if model is None:
+            return {}
+        out = {}
+        for op in range(OPS):
+            result = _model_exact(model, state, op)
+            if result is not None:
+                out[op] = result
+        return out
 
     def choose(self, state):
-        known = self.memory.get(state, {})
+        known = self.known(state)
         untried = [op for op in range(OPS) if op not in known]
         if untried:
             return self.rng.choice(untried)
+        model = self._model()
         best, best_score = [], -1
         for op in range(OPS):
             result = known[op]
             score = sum(1 for other in range(OPS)
-                        if other not in self.memory.get(result, {}))
+                        if _model_exact(model, result, other) is None)
             if score > best_score:
                 best, best_score = [op], score
             elif score == best_score:
@@ -157,7 +231,102 @@ class SelfAcquirer:
         return self.rng.choice(best)
 
     def observe(self, state, op, result):
-        self.memory.setdefault(state, {})[op] = result
+        """The shared world model already stores the transition; nothing is duplicated."""
+        pass
+
+
+class RandomExplorer:
+    """Simple exploration floor: uniform random operation, no memory."""
+    def __init__(self, seed: int = 0, transition=None):
+        self.rng = random.Random(seed)
+        self.transition = transition
+
+    def choose(self, state):
+        return self.rng.randrange(OPS)
+
+    def observe(self, state, op, result):
+        pass
+
+
+class GapVoiAcquirer(SelfAcquirer):
+    """Knowledge-gap-directed acquisition scoring missing transitions with e5a_voi VOI."""
+    def _gain(self, state, op):
+        model = self._model()
+        q = 1.0 if _op_observations(model, op) == 0 else 0.75
+        return e5a_voi._voi_gain(0.5, 0, q, 1.0)
+
+    def _gap_score(self, state):
+        model = self._model()
+        return sum(self._gain(state, op) for op in range(OPS)
+                   if _model_exact(model, state, op) is None)
+
+    def choose(self, state):
+        model = self._model()
+        known = self.known(state)
+        untried = [op for op in range(OPS) if op not in known]
+        if untried:
+            if model is None:
+                return self.rng.choice(untried)
+            gains = [(self._gain(state, op), op) for op in untried]
+            best = max(gain for gain, _ in gains)
+            tied = [op for gain, op in gains if abs(gain - best) <= 1e-9]
+            return self.rng.choice(tied)
+        scored = [(self._gap_score(known[op]), op) for op in range(OPS)]
+        best = max(score for score, _ in scored)
+        tied = [op for score, op in scored if abs(score - best) <= 1e-9]
+        return self.rng.choice(tied)
+
+
+class MappingLearner:
+    """Public-reward learner over four candidate mappings (inferred, flip) -> object."""
+    HYPOTHESES = ("inferred", "xor_flip", "const0", "const1")
+
+    def __init__(self):
+        self.correct = {name: 0 for name in self.HYPOTHESES}
+        self.total = {name: 0 for name in self.HYPOTHESES}
+
+    @staticmethod
+    def predict(hypothesis, inferred, flip):
+        inferred = 0 if inferred is None else int(bool(inferred))
+        flip = int(bool(flip))
+        if hypothesis == "inferred":
+            return inferred
+        if hypothesis == "xor_flip":
+            return inferred ^ flip
+        if hypothesis == "const0":
+            return 0
+        if hypothesis == "const1":
+            return 1
+        raise ValueError(f"unknown hypothesis {hypothesis!r}")
+
+    def best(self):
+        return max(self.HYPOTHESES,
+                   key=lambda name: (self.correct[name], -self.HYPOTHESES.index(name)))
+
+    def choose(self, inferred, flip):
+        if inferred is None:
+            return 0
+        return self.predict(self.best(), inferred, flip)
+
+    def observe(self, inferred, flip, chosen, reward):
+        if inferred is None:
+            return
+        required = int(chosen) if int(reward) else 1 - int(chosen)
+        for name in self.HYPOTHESES:
+            self.total[name] += 1
+            self.correct[name] += int(self.predict(name, inferred, flip) == required)
+
+    def snapshot(self):
+        return {"best": self.best(),
+                "correct": dict(self.correct), "total": dict(self.total)}
+
+
+def _make_acquirer(kind: str, seed: int, transition):
+    if kind == "explore":
+        return RandomExplorer(seed, transition)
+    if kind == "gap_voi":
+        return GapVoiAcquirer(seed, transition)
+    return SelfAcquirer(seed, transition)
 
 
 class Resident:
@@ -169,7 +338,7 @@ class Resident:
         self.components = resolve_components(components)
         self.transition = _transition_agent(name, env, seed, self.components)
         self.voi = _voi_agent(name, seed, self.components)
-        self.acquirer = SelfAcquirer(seed)
+        self.acquirer = SelfAcquirer(seed, self.transition)
         self.stages: list[str] = []
 
 
@@ -186,25 +355,38 @@ def _replays(agent):
     return int(getattr(getattr(agent, "model", None), "replays", 0))
 
 
+def _model_exact(model, item, op):
+    if model is not None and hasattr(model, "causes"):
+        if not model.causes:
+            return None
+        active = model.causes[model.active].model
+        return getattr(active, "_results", {}).get(op, {}).get(item)
+    return _exact(model, item, op) if model is not None else None
+
+
 def _observe_source(agent, item, op, result, source: str):
     """Observe one transition and count own vs delivered at the source."""
     model = getattr(agent, "model", None)
-    before = _exact(model, item, op) if model is not None else None
+    before = _model_exact(model, item, op)
     context = getattr(model, "current", None)
+    cause = (getattr(model, "active", None), len(getattr(model, "causes", ())))
     agent.observe(item, op, result)
     stats = getattr(agent, "stats", None)
     if stats is not None:
         stats[source] = stats.get(source, 0) + 1
-        after = _exact(model, item, op) if model is not None else None
+        after = _model_exact(model, item, op)
+        new_cause = (getattr(model, "active", None), len(getattr(model, "causes", ())))
         if after != before or (context is not None
-                               and getattr(model, "current", None) != context):
+                               and getattr(model, "current", None) != context) \
+                or (cause[1] and new_cause != cause):
             stats["updates"] += 1
 
 
-def _self_acquire(resident: Resident, env, count: int, start_item, meter):
+def _self_acquire(resident: Resident, env, count: int, start_item, meter,
+                  observations=None, acquirer=None, agent=None):
     """Self-directed knowledge acquisition through the resident's observer component."""
-    agent = resident.transition
-    acquirer = resident.acquirer
+    agent = resident.transition if agent is None else agent
+    acquirer = resident.acquirer if acquirer is None else acquirer
     state = start_item
     for _ in range(count):
         started = time.process_time_ns()
@@ -214,12 +396,14 @@ def _self_acquire(resident: Resident, env, count: int, start_item, meter):
             agent.stats["lived"] += 1
         acquirer.observe(state, choice, result)
         _observe_source(agent, state, choice, result, "own")
+        if observations is not None:
+            observations.append((state, choice, result))
         state = result
         meter.append(time.process_time_ns() - started)
 
 
 def _stage1(resident: Resident, env, stream, heldout, learn: bool = True,
-            start_item=None, source=None):
+            start_item=None, source=None, cpu_samples=None):
     """Deliver or self-acquire knowledge observations; report counters and held-out accuracy."""
     agent = resident.transition
     before, replay0, meter = _counts(agent), _replays(agent), []
@@ -250,11 +434,14 @@ def _stage1(resident: Resident, env, stream, heldout, learn: bool = True,
         "replays": _replays(agent) - replay0,
         "cpu_us": sum(meter) / 1000.0,
     })
+    if cpu_samples is not None:
+        cpu_samples.extend(value / 1000.0 for value in meter)
     resident.stages.append("stage1")
     return out
 
 
-def _play_task_source(agent, env, task, reverse, learn, meter, source):
+def _play_task_source(agent, env, task, reverse, learn, meter, source,
+                      observations=None):
     agent.start_task()
     item, dist = task.start, _distances(reverse, task.goal)
     actions = ticks = experiences = 0
@@ -270,6 +457,8 @@ def _play_task_source(agent, env, task, reverse, learn, meter, source):
                 stats["lived"] += 1
             if learn:
                 _observe_source(agent, item, op, result, source)
+                if observations is not None:
+                    observations.append((item, op, result))
                 experiences += 1
             if first_drop is None and dist.get(result, 99) < dist.get(item, 99):
                 first_drop = ticks + 1
@@ -285,7 +474,7 @@ def _play_task_source(agent, env, task, reverse, learn, meter, source):
             "experiences": experiences, "first_drop": first_drop}
 
 
-def _stage2(resident: Resident, env, task_list, reverse, source=None):
+def _stage2(resident: Resident, env, task_list, reverse, source=None, cpu_samples=None):
     agent = resident.transition
     before, replay0, meter = _counts(agent), _replays(agent), []
     solved = experiences = ticks = actions = 0
@@ -308,11 +497,14 @@ def _stage2(resident: Resident, env, task_list, reverse, source=None):
         "replays": _replays(agent) - replay0,
         "cpu_us": sum(meter) / 1000.0,
     })
+    if cpu_samples is not None:
+        cpu_samples.extend(value / 1000.0 for value in meter)
     resident.stages.append("stage2")
     return out
 
 
-def _run_voi(agent, env, split: str, episodes: int, block: int = VOI_BLOCK):
+def _run_voi(agent, env, split: str, episodes: int, block: int = VOI_BLOCK,
+             cpu_samples=None):
     """Run existing VOI agents on one episode slice; count ticks/updates per episode."""
     total_ticks = total_updates = timeouts = 0
     success = net = info_cost = probes = unnecessary = 0.0
@@ -334,7 +526,10 @@ def _run_voi(agent, env, split: str, episodes: int, block: int = VOI_BLOCK):
             observation = session.observation()
             started = time.process_time_ns()
             action = agent.act(observation)
-            act_ns += time.process_time_ns() - started
+            took = time.process_time_ns() - started
+            act_ns += took
+            if cpu_samples is not None:
+                cpu_samples.append(took / 1000.0)
             if action < e5a_voi.CHOOSE:
                 obj, prop = divmod(action, e5a_voi.P)
                 q = episode.reliabilities[prop]
@@ -353,7 +548,10 @@ def _run_voi(agent, env, split: str, episodes: int, block: int = VOI_BLOCK):
                 peak = max(peak, int(agent.memory_size()))
         success_ep = int(chosen == episode.hidden)
         updates = getattr(agent, "updates", 0) - start_updates
-        train_ns += getattr(agent, "train_ns", 0) - start_train
+        trained = getattr(agent, "train_ns", 0) - start_train
+        train_ns += trained
+        if cpu_samples is not None and trained:
+            cpu_samples.append(trained / 1000.0)
         timeout = int(chosen is None)
         total_ticks += ticks
         total_updates += updates
@@ -401,9 +599,9 @@ def _run_voi(agent, env, split: str, episodes: int, block: int = VOI_BLOCK):
 
 
 def _stage3(resident: Resident, life_env, assess_env, split: str,
-            episodes: int, assess_episodes: int):
+            episodes: int, assess_episodes: int, cpu_samples=None):
     voi = resident.voi
-    result = _run_voi(voi, life_env, split, episodes)
+    result = _run_voi(voi, life_env, split, episodes, cpu_samples=cpu_samples)
     after = _run_voi(FrozenVoi(copy.deepcopy(voi)), assess_env, split, assess_episodes)
     fresh = _run_voi(FrozenVoi(_voi_agent(resident.name, resident.seed,
                                           resident.components)),
@@ -471,7 +669,8 @@ def _note_transition(agent_a, item, op, result, learn):
         stats["own"] = stats.get("own", 0) + 1
 
 
-def _c_episode(task, family, agent_a, voi_agent, choice_mode, plan_mode, learn=True):
+def _c_episode(task, family, agent_a, voi_agent, choice_mode, plan_mode, learn=True,
+               cpu_samples=None, mapping_learner=None):
     """Run one composite/interaction C episode with acquired components or a named control."""
     session = CompositeSession(task) if family == "conjunction" else InteractionSession(task)
     env, start = task.world, task.transition.start
@@ -487,13 +686,14 @@ def _c_episode(task, family, agent_a, voi_agent, choice_mode, plan_mode, learn=T
     before = _counts(agent_a) if agent_a is not None else {k: 0 for k in STAT_KEYS}
     replay0 = _replays(agent_a) if agent_a is not None else 0
     meter, ticks, actions, transitions, voi_ticks, nodes = [], 0, 0, 0, 0, 0
-    inferred = None
+    inferred = mapped = None
+    last_reward = 0
     coupled = family == "interaction" and plan_mode == "target"
 
     def timed_step(action):
-        nonlocal ticks, actions, voi_ticks
+        nonlocal ticks, actions, voi_ticks, last_reward
         started = time.process_time_ns()
-        _, done = session.step(action)
+        last_reward, done = session.step(action)
         meter.append(time.process_time_ns() - started)
         ticks += 1
         actions += 1
@@ -555,8 +755,12 @@ def _c_episode(task, family, agent_a, voi_agent, choice_mode, plan_mode, learn=T
             item = result
             transitions += 1
             meter.append(time.process_time_ns() - started)
-            mapped = inferred ^ int(item != goal)
+            flip = int(item != goal)
+            mapped = (mapping_learner.choose(inferred, flip)
+                      if mapping_learner is not None else inferred ^ flip)
             timed_step(e5a_voi.CHOOSE + mapped)
+            if mapping_learner is not None and item == task.target():
+                mapping_learner.observe(inferred, flip, mapped, last_reward)
 
     success = (composite_success(task, session) if family == "conjunction"
                else interaction_success(task, session))
@@ -566,6 +770,8 @@ def _c_episode(task, family, agent_a, voi_agent, choice_mode, plan_mode, learn=T
     else:
         delta = {key: 0 for key in STAT_KEYS}
         replays = 0
+    if cpu_samples is not None:
+        cpu_samples.extend(value / 1000.0 for value in meter)
     unfinished = not session._done
     return {
         "success": int(success), "hidden": task.episode.hidden,
@@ -576,7 +782,8 @@ def _c_episode(task, family, agent_a, voi_agent, choice_mode, plan_mode, learn=T
         "voi_ticks": voi_ticks, "predictions": delta["predictions"],
         "updates": delta["updates"], "lived": delta["lived"],
         "own": delta["own"], "delivered": delta["delivered"],
-        "replays": replays, "nodes": nodes,
+        "replays": replays, "nodes": nodes, "inferred": inferred,
+        "mapped": mapped, "reward": last_reward,
         "cpu_us": sum(meter) / 1000.0,
     }
 
@@ -638,7 +845,8 @@ def _stage4_policies(resident: Resident, env, seed: int):
     }
 
 
-def _stage4(resident: Resident, env, split: str, index: int, seed: int):
+def _stage4(resident: Resident, env, split: str, index: int, seed: int,
+            cpu_samples=None):
     """Evaluate disjoint C-conjunction and C-interaction families in a frozen post-life probe."""
     jump = A_TASKS + A_ASSESS
     pools = {
@@ -652,7 +860,8 @@ def _stage4(resident: Resident, env, split: str, index: int, seed: int):
         for name, policy in policies.items():
             results = [
                 _c_episode(task, family, policy["a"], policy["voi"],
-                           policy["choice"], policy["plan"], learn=False)
+                           policy["choice"], policy["plan"], learn=False,
+                           cpu_samples=(cpu_samples if name == "resident" else None))
                 for task in pools[family]
             ]
             policies_out[name] = _summarize_c(results)
@@ -663,6 +872,529 @@ def _stage4(resident: Resident, env, split: str, index: int, seed: int):
         }
     resident.stages.append("stage4")
     return out
+
+
+def _stage4_r2(resident: Resident, env, split: str, index: int, seed: int,
+               cpu_samples=None):
+    """Interaction C: delivered-rule demo, self-discovered mapping and fresh-learning controls."""
+    jump = A_TASKS + A_ASSESS
+    tasks = interaction_tasks(split, index, C_TASKS, offset=jump + C_TASKS)
+
+    def fresh():
+        return (_transition_agent("resident", env, seed, resident.components),
+                _voi_agent("resident", seed, resident.components))
+
+    a1, v1 = fresh()
+    a2, v2 = fresh()
+    policies = {
+        "resident_delivered": {
+            "a": copy.deepcopy(resident.transition), "voi": copy.deepcopy(resident.voi),
+            "choice": "voi", "plan": "target", "learn": False, "mapping": False},
+        "resident_discover": {
+            "a": copy.deepcopy(resident.transition), "voi": copy.deepcopy(resident.voi),
+            "choice": "voi", "plan": "target", "learn": False, "mapping": True},
+        "both_independent": {
+            "a": copy.deepcopy(resident.transition), "voi": copy.deepcopy(resident.voi),
+            "choice": "voi", "plan": "goal_only", "learn": False, "mapping": False},
+        "fresh_learning_delivered": {
+            "a": a1, "voi": v1, "choice": "voi", "plan": "target",
+            "learn": True, "mapping": False},
+        "fresh_learning_discover": {
+            "a": a2, "voi": v2, "choice": "voi", "plan": "target",
+            "learn": True, "mapping": True},
+        "ceiling": {
+            "a": I0Agent(TrueRules(env), seed), "voi": PrivilegedVoiAgent(),
+            "choice": "oracle", "plan": "target", "learn": False, "mapping": False},
+    }
+    out = {}
+    for name, policy in policies.items():
+        learner = MappingLearner() if policy["mapping"] else None
+        results = [
+            _c_episode(task, "interaction", policy["a"], policy["voi"],
+                       policy["choice"], policy["plan"], learn=policy["learn"],
+                       cpu_samples=(cpu_samples if name == "resident_discover" else None),
+                       mapping_learner=learner)
+            for task in tasks
+        ]
+        summary = _summarize_c(results)
+        if learner is not None:
+            summary["mapping"] = learner.snapshot()
+        out[name] = summary
+    resident.stages.append("stage4_r2")
+    return {"tasks": len(tasks), "policies": out}
+
+
+def _percentile(values, q):
+    ordered = sorted(values)
+    index = min(len(ordered) - 1, max(0, int(round(q * (len(ordered) - 1)))))
+    return ordered[index]
+
+
+def _cpu_distribution(samples):
+    if not samples:
+        return {"n": 0, "mean": 0.0, "p95": 0.0, "p99": 0.0, "max": 0.0}
+    return {"n": len(samples), "mean": sum(samples) / len(samples),
+            "p95": _percentile(samples, 0.95), "p99": _percentile(samples, 0.99),
+            "max": max(samples)}
+
+
+def _probe_accuracy(agent, env, pairs, meter):
+    if not pairs:
+        return None
+    hits = 0
+    for item, op in pairs:
+        started = time.process_time_ns()
+        prediction = agent.predict(item, op)
+        meter.append(time.process_time_ns() - started)
+        hits += int(prediction == env.apply(item, op))
+    return hits / len(pairs)
+
+
+def _fresh_name(name):
+    if name in ("random", "ceiling"):
+        return name
+    return "resident"
+
+
+def _stage5(resident: Resident, env, split: str, index: int, seed: int, probes,
+            cpu_samples=None):
+    """Partial rule change: self-chosen changed-world tasks, probes and fresh control."""
+    agent = resident.transition
+    changed = env.changed
+    if isinstance(getattr(agent, "model", None), TrueRules):
+        agent.model.env = changed
+    changed_set = {pair for pair in probes
+                   if env.rules.apply(*pair) != changed.apply(*pair)}
+    changed_pairs = [pair for pair in probes if pair in changed_set]
+    unchanged_pairs = [pair for pair in probes if pair not in changed_set]
+    tasks = target_tasks(split, index, CHANGED, DEPTH, CHANGE_TASKS)
+    reverse = _reverse(changed)
+    before, replay0, meter = _counts(agent), _replays(agent), []
+    observations, curve = [], []
+    start_lived = before["lived"]
+
+    def checkpoint(task_index, solved):
+        unchanged = _probe_accuracy(agent, changed, unchanged_pairs, meter)
+        altered = _probe_accuracy(agent, changed, changed_pairs, meter)
+        entry = {"task": task_index, "experiences": _counts(agent)["lived"] - start_lived,
+                 "unchanged_accuracy": unchanged, "changed_accuracy": altered,
+                 "solved": solved}
+        curve.append(entry)
+        return entry
+
+    checkpoint(-1, 0)
+    solved = experiences = ticks = actions = 0
+    for position, task in enumerate(tasks):
+        one = _play_task_source(agent, changed, task, reverse, True, meter, "own",
+                                observations=observations)
+        solved += int(one["solved"])
+        experiences += one["experiences"]
+        ticks += one["ticks"]
+        actions += one["actions"]
+        checkpoint(position, solved)
+    recovery = next((entry["experiences"] for entry in curve
+                     if entry["changed_accuracy"] is not None
+                     and entry["changed_accuracy"] >= CHANGE_TARGET), None)
+    fresh = _transition_agent(_fresh_name(resident.name), changed, seed, resident.components)
+    for item, op, result in observations:
+        _observe_source(fresh, item, op, result, "own")
+    out = _delta(before, _counts(agent))
+    out.update({
+        "probes": len(probes), "unchanged_pairs": len(unchanged_pairs),
+        "changed_pairs": len(changed_pairs), "tasks": len(tasks), "solved": solved,
+        "solved_rate": solved / len(tasks) if tasks else None,
+        "experiences": experiences, "ticks": ticks, "actions": actions,
+        "budget_experiences": CHANGE_TASKS * skill_i0.TASK_ACTIONS,
+        "target": CHANGE_TARGET,
+        "unchanged_accuracy": curve[-1]["unchanged_accuracy"],
+        "changed_accuracy": curve[-1]["changed_accuracy"],
+        "recovery_experiences": recovery, "curve": curve,
+        "fresh_experiences": len(observations),
+        "fresh_unchanged_accuracy": _probe_accuracy(fresh, changed, unchanged_pairs, []),
+        "fresh_changed_accuracy": _probe_accuracy(fresh, changed, changed_pairs, []),
+        "fresh_updates": _counts(fresh)["updates"],
+        "replays": _replays(agent) - replay0,
+        "cpu_us": sum(meter) / 1000.0,
+    })
+    if cpu_samples is not None:
+        cpu_samples.extend(value / 1000.0 for value in meter)
+    resident.stages.append("stage5")
+    return out
+
+
+def _frozen_rate(agent, env, task_list, reverse):
+    if not task_list:
+        return None
+    snapshot = copy.deepcopy(agent)
+    solved = 0
+    for task in task_list:
+        solved += int(_play_task(snapshot, env, task, reverse, False, None)["solved"])
+    return solved / len(task_list)
+
+
+def _stage6(resident: Resident, env, split: str, index: int, seed: int,
+            old_probes, old_changed, cpu_samples=None, acquisition="self"):
+    """New detour world: self-chosen new experiences, after-life vs fresh and controls."""
+    detour = new_problem_world(split, index)
+    tasks = new_problem_tasks(split, index, NEW_TASKS)
+    reverse = _reverse(detour)
+    agent = resident.transition
+    if isinstance(getattr(agent, "model", None), TrueRules):
+        agent.model.env = detour
+    before, replay0, meter = _counts(agent), _replays(agent), []
+    observations, curve = [], []
+    acquirer = _make_acquirer(acquisition, seed, agent)
+    state = tasks[0].start if tasks else sorted(practice_items(split, index))[0]
+    after_rate = fresh_rate = None
+    while len(observations) < NEW_CHUNKS[-1]:
+        started = time.process_time_ns()
+        choice = acquirer.choose(state)
+        result = detour.apply(state, choice)
+        if hasattr(agent, "stats"):
+            agent.stats["lived"] += 1
+        acquirer.observe(state, choice, result)
+        _observe_source(agent, state, choice, result, "own")
+        observations.append((state, choice, result))
+        state = result
+        meter.append(time.process_time_ns() - started)
+        if len(observations) in NEW_CHUNKS:
+            after_rate = _frozen_rate(agent, detour, tasks, reverse)
+            fresh = _transition_agent(_fresh_name(resident.name), detour, seed,
+                                      resident.components)
+            for item, op, outcome in observations:
+                _observe_source(fresh, item, op, outcome, "own")
+            fresh_rate = _frozen_rate(fresh, detour, tasks, reverse)
+            curve.append({"experiences": len(observations), "after_rate": after_rate,
+                          "fresh_rate": fresh_rate,
+                          "after_solved": int(round((after_rate or 0.0) * len(tasks))),
+                          "fresh_solved": int(round((fresh_rate or 0.0) * len(tasks)))})
+    scratch = _transition_agent("resident", detour, seed, resident.components)
+    scratch_rate = _frozen_rate(scratch, detour, tasks, reverse)
+    ceiling_rate = _frozen_rate(I0Agent(TrueRules(detour), seed), detour, tasks, reverse)
+    old_changed_set = set(old_changed)
+    old_unchanged = [pair for pair in old_probes if pair not in old_changed_set]
+    if resident.name == "ceiling":
+        old_u = old_c = None
+    else:
+        old_u = _probe_accuracy(agent, env.changed, old_unchanged, meter)
+        old_c = _probe_accuracy(agent, env.changed, old_changed, meter)
+
+    def reached(entry, key):
+        return entry[key] is not None and entry[key] >= NEW_TARGET
+
+    counted = _counts(agent)
+    out = _delta(before, counted)
+    out.update({
+        "experiences": counted["lived"] - before["lived"],
+        "new_experiences": NEW_LEARN, "tasks": len(tasks),
+        "after_solved_rate": after_rate, "fresh_solved_rate": fresh_rate,
+        "scratch_solved_rate": scratch_rate, "ceiling_solved_rate": ceiling_rate,
+        "after_solved": int(round((after_rate or 0.0) * len(tasks))),
+        "fresh_solved": int(round((fresh_rate or 0.0) * len(tasks))),
+        "gain_after_minus_fresh": (after_rate - fresh_rate
+                                   if after_rate is not None and fresh_rate is not None
+                                   else None),
+        "target": NEW_TARGET,
+        "after_recovery_experiences": next(
+            (entry["experiences"] for entry in curve if reached(entry, "after_rate")), None),
+        "fresh_recovery_experiences": next(
+            (entry["experiences"] for entry in curve if reached(entry, "fresh_rate")), None),
+        "old_unchanged_accuracy": old_u, "old_changed_accuracy": old_c,
+        "curve": curve, "replays": _replays(agent) - replay0,
+        "cpu_us": sum(meter) / 1000.0,
+    })
+    if cpu_samples is not None:
+        cpu_samples.extend(value / 1000.0 for value in meter)
+    resident.stages.append("stage6")
+    return out
+
+
+def _memory_i1c(resident: Resident):
+    memory = _memory(resident)
+    model = getattr(resident.transition, "model", None)
+    latent = {}
+    if hasattr(model, "causes"):
+        latent = {"causes": len(model.causes), "active": model.active,
+                  "switches": model.switches, "creates": model.creates,
+                  "rejected": model.rejected, "pending": len(model.pending)}
+    if hasattr(model, "beliefs"):
+        latent["beliefs"] = len(model.beliefs)
+    memory["latent"] = latent
+    return memory
+
+
+def _continuity(resident: Resident, env, probes, tasks, reverse, detour_env):
+    """Save/restore the whole resident and compare continuation of the restored copy."""
+    started = time.process_time_ns()
+    data = pickle.dumps(resident)
+    save_ns = time.process_time_ns() - started
+    started = time.process_time_ns()
+    restored = pickle.loads(data)
+    restore_ns = time.process_time_ns() - started
+    left, right = copy.deepcopy(resident), restored
+    matches = sum(left.transition.predict(item, op) == right.transition.predict(item, op)
+                  for item, op in probes)
+    observation = (-1, 0) + tuple(env.voi.costs)
+    try:
+        voi_match = left.voi.act(observation) == right.voi.act(observation)
+    except RuntimeError:
+        voi_match = (getattr(left.voi, "_hidden", None)
+                     == getattr(right.voi, "_hidden", None))
+    task_equal = True
+    if tasks:
+        first = tasks[0]
+        a = _play_task(left.transition, detour_env, first, reverse, False, None)
+        b = _play_task(right.transition, detour_env, first, reverse, False, None)
+        task_equal = ((a["solved"], a["ticks"], a["actions"])
+                      == (b["solved"], b["ticks"], b["actions"]))
+    return {"ok": bool(matches == len(probes) and voi_match and task_equal),
+            "probe_matches": matches, "probes": len(probes), "voi_match": voi_match,
+            "task_equal": task_equal, "state_bytes": len(data),
+            "save_us": save_ns / 1000.0, "restore_us": restore_ns / 1000.0}
+
+
+def evaluate_i1c(split: str, worlds: int = 5, seeds=(0, 1, 2), variants=VARIANTS_I1C,
+                 commit: str = UNKNOWN, dirty: str = UNKNOWN, image: str = UNKNOWN) -> dict:
+    """Self-directed continuation stages 1-6 with stepwise component ablations."""
+    if split not in SPLITS or split == "test":
+        raise ValueError("only train or val are allowed; the test split is refused")
+    seeds, variants = tuple(seeds), tuple(variants)
+    if (worlds < 1 or not seeds or any(not isinstance(seed, int) for seed in seeds)
+            or not variants or any(name not in VARIANTS_I1C for name in variants)):
+        raise ValueError("worlds must be positive, seeds integers and variants known")
+    started_cpu = time.process_time()
+    rows = []
+    for index in range(worlds):
+        env = world(split, index)
+        stream = knowledge_stream(split, index, KNOWLEDGE)
+        heldout = heldout_pairs(split, index, HELDOUT)
+        pool = a_tasks(split, index, A_TASKS + A_ASSESS, env.rules)
+        life_tasks, assess_tasks = pool[:A_TASKS], pool[A_TASKS:A_TASKS + A_ASSESS]
+        reverse = _reverse(env.rules)
+        base_voi, stride = e5a_voi.E5aVoi("standard"), B_EPISODES + B_ASSESS
+        life_b = EpisodeSlice(base_voi, index * stride)
+        assess_b = EpisodeSlice(base_voi, index * stride + B_EPISODES)
+        pool_items = sorted(practice_items(split, index))
+        probes = heldout_pairs(split, index, CHANGE_PROBES)
+        changed_probes = [pair for pair in probes
+                          if env.rules.apply(*pair) != env.changed.apply(*pair)]
+        detour_env = new_problem_world(split, index)
+        detour_tasks = new_problem_tasks(split, index, NEW_TASKS)
+        detour_reverse = _reverse(detour_env)
+        for seed in seeds:
+            for name in variants:
+                components = I1C_COMPONENTS[name]
+                resident = Resident(name, env, seed, components)
+                samples = []
+                start_item = pool_items[seed % len(pool_items)]
+                s1 = _stage1(resident, env, stream, heldout, learn=True,
+                             start_item=start_item, source="delivered", cpu_samples=samples)
+                s2 = _stage2(resident, env, life_tasks, reverse, source="own",
+                             cpu_samples=samples)
+                s2["assess_tasks"] = len(assess_tasks)
+                s2["assess_after"] = _checkpoint(resident.transition, env,
+                                                  assess_tasks, reverse)
+                s2["assess_after_hits"] = int(round(s2["assess_after"] * len(assess_tasks)))
+                s2["assess_fresh"] = _checkpoint(
+                    _transition_agent(_fresh_name(name), env, seed, components),
+                    env, assess_tasks, reverse)
+                s2["assess_fresh_hits"] = int(round(s2["assess_fresh"] * len(assess_tasks)))
+                s3 = _stage3(resident, life_b, assess_b, split, B_EPISODES, B_ASSESS,
+                             cpu_samples=samples)
+                stage4 = _stage4(resident, env, split, index, seed, cpu_samples=samples)
+                s4_replays = sum(f["resident"]["replays"] for f in stage4.values())
+                s4_cpu = sum(f["resident"]["cpu_us"] for f in stage4.values())
+                s5 = _stage5(resident, env, split, index, seed, probes,
+                             cpu_samples=samples)
+                s6 = _stage6(resident, env, split, index, seed, probes, changed_probes,
+                             cpu_samples=samples)
+                continuity = _continuity(resident, env, probes,
+                                         detour_tasks, detour_reverse, detour_env)
+                cpu = _cpu_distribution(samples)
+                rows.append({
+                    "variant": name, "world": index, "seed": seed,
+                    "scripted": False, "privileged": name == "ceiling",
+                    "components": sorted(resident.components),
+                    "stages_run": list(resident.stages),
+                    "stage1": s1, "stage2": s2, "stage3": s3, "stage4": stage4,
+                    "stage5": s5, "stage6": s6,
+                    "memory": _memory_i1c(resident),
+                    "cpu_us": s1["cpu_us"] + s2["cpu_us"] + s3["cpu_us"]
+                              + s4_cpu + s5["cpu_us"] + s6["cpu_us"],
+                    "cpu_samples": cpu["n"], "cpu_us_mean": cpu["mean"],
+                    "cpu_us_p95": cpu["p95"], "cpu_us_p99": cpu["p99"],
+                    "cpu_us_max": cpu["max"],
+                    "state_bytes": continuity["state_bytes"],
+                    "continuity": continuity,
+                    "replays": s1["replays"] + s2["replays"] + s3["replays"]
+                               + s4_replays + s5["replays"] + s6["replays"],
+                })
+    summary = []
+    for name in variants:
+        for seed in seeds:
+            group = [row for row in rows
+                     if row["variant"] == name and row["seed"] == seed]
+            entry = {"variant": name, "seed": seed, "runs": len(group),
+                     "privileged": name == "ceiling",
+                     "components": sorted(I1C_COMPONENTS[name])}
+            for stage in ("stage1", "stage2", "stage3", "stage4", "stage5", "stage6"):
+                entry[stage] = _tree_median([row[stage] for row in group])
+            for key in ("cpu_us", "cpu_samples", "cpu_us_mean", "cpu_us_p95",
+                        "cpu_us_p99", "cpu_us_max", "state_bytes", "replays"):
+                entry[key] = _median(row[key] for row in group)
+            entry["continuity_ok"] = all(row["continuity"]["ok"] for row in group)
+            entry["memory"] = {
+                "transition": {key: _median(row["memory"]["transition"][key]
+                                            for row in group)
+                               for key in sorted(group[0]["memory"]["transition"])},
+                "voi": {key: _median(row["memory"]["voi"][key] for row in group)
+                        for key in sorted(group[0]["memory"]["voi"])},
+            }
+            summary.append(entry)
+    return {
+        "split": split, "worlds": worlds, "seeds": list(seeds),
+        "variants": list(variants), "components": {
+            name: list(I1C_COMPONENTS[name]) for name in variants},
+        "privileged": ["ceiling"], "scripted": [],
+        "stages": ["stage1", "stage2", "stage3", "stage4", "stage5", "stage6"],
+        "settings": {"knowledge": KNOWLEDGE, "heldout": HELDOUT,
+                     "a_tasks": A_TASKS, "a_assess": A_ASSESS, "depth": DEPTH,
+                     "b_episodes": B_EPISODES, "b_assess": B_ASSESS,
+                     "voi_block": VOI_BLOCK, "task_actions": skill_i0.TASK_ACTIONS,
+                     "task_ticks": skill_i0.TASK_TICKS, "c_tasks": C_TASKS,
+                     "change_probes": CHANGE_PROBES, "change_tasks": CHANGE_TASKS,
+                     "change_target": CHANGE_TARGET, "new_learn": NEW_LEARN,
+                     "new_tasks": NEW_TASKS, "new_chunks": list(NEW_CHUNKS),
+                     "new_target": NEW_TARGET},
+        "manifest": {"commit": commit, "dirty": dirty, "image": image,
+                     "python": platform.python_version()},
+        "cpu_s": time.process_time() - started_cpu,
+        "peak_rss_kib": _peak_rss_kib(),
+        "rows": rows, "summary": summary,
+    }
+
+
+def evaluate_i1r(split: str, worlds: int = 3, seeds=(0, 1, 2), variants=VARIANTS_I1R,
+                 commit: str = UNKNOWN, dirty: str = UNKNOWN, image: str = UNKNOWN) -> dict:
+    """R2 continuation: self-discovered C interaction, fresh-learning control, gap VOI and stages 5-6."""
+    if split not in SPLITS or split == "test":
+        raise ValueError("only train or val are allowed; the test split is refused")
+    seeds, variants = tuple(seeds), tuple(variants)
+    if (worlds < 1 or not seeds or any(not isinstance(seed, int) for seed in seeds)
+            or not variants or any(name not in VARIANTS_I1R for name in variants)):
+        raise ValueError("worlds must be positive, seeds integers and variants known")
+    started_cpu = time.process_time()
+    rows = []
+    for index in range(worlds):
+        env = world(split, index)
+        stream = knowledge_stream(split, index, KNOWLEDGE)
+        heldout = heldout_pairs(split, index, HELDOUT)
+        pool = a_tasks(split, index, A_TASKS + A_ASSESS, env.rules)
+        life_tasks, assess_tasks = pool[:A_TASKS], pool[A_TASKS:A_TASKS + A_ASSESS]
+        reverse = _reverse(env.rules)
+        base_voi, stride = e5a_voi.E5aVoi("standard"), B_EPISODES + B_ASSESS
+        life_b = EpisodeSlice(base_voi, index * stride)
+        assess_b = EpisodeSlice(base_voi, index * stride + B_EPISODES)
+        pool_items = sorted(practice_items(split, index))
+        probes = heldout_pairs(split, index, CHANGE_PROBES)
+        changed_probes = [pair for pair in probes
+                          if env.rules.apply(*pair) != env.changed.apply(*pair)]
+        detour_env = new_problem_world(split, index)
+        detour_tasks = new_problem_tasks(split, index, NEW_TASKS)
+        detour_reverse = _reverse(detour_env)
+        for seed in seeds:
+            for name in variants:
+                resident = Resident("current", env, seed, DEFAULT_COMPONENTS)
+                resident.acquirer = _make_acquirer(name, seed, resident.transition)
+                samples = []
+                start_item = pool_items[seed % len(pool_items)]
+                s1 = _stage1(resident, env, stream, heldout, learn=True,
+                             start_item=start_item, source="delivered", cpu_samples=samples)
+                s2 = _stage2(resident, env, life_tasks, reverse, source="own",
+                             cpu_samples=samples)
+                s2["assess_tasks"] = len(assess_tasks)
+                s2["assess_after"] = _checkpoint(resident.transition, env,
+                                                  assess_tasks, reverse)
+                s2["assess_after_hits"] = int(round(s2["assess_after"] * len(assess_tasks)))
+                s2["assess_fresh"] = _checkpoint(
+                    _transition_agent("resident", env, seed, resident.components),
+                    env, assess_tasks, reverse)
+                s2["assess_fresh_hits"] = int(round(s2["assess_fresh"] * len(assess_tasks)))
+                s3 = _stage3(resident, life_b, assess_b, split, B_EPISODES, B_ASSESS,
+                             cpu_samples=samples)
+                s4 = _stage4_r2(resident, env, split, index, seed, cpu_samples=samples)
+                s4_cpu = s4["policies"]["resident_discover"]["cpu_us"]
+                s5 = _stage5(resident, env, split, index, seed, probes, cpu_samples=samples)
+                s6 = _stage6(resident, env, split, index, seed, probes, changed_probes,
+                             cpu_samples=samples, acquisition=name)
+                continuity = _continuity(resident, env, probes, detour_tasks,
+                                         detour_reverse, detour_env)
+                cpu = _cpu_distribution(samples)
+                rows.append({
+                    "variant": name, "acquisition": name, "world": index, "seed": seed,
+                    "privileged": False, "components": sorted(resident.components),
+                    "stages_run": list(resident.stages),
+                    "stage1": s1, "stage2": s2, "stage3": s3, "stage4_r2": s4,
+                    "stage5": s5, "stage6": s6,
+                    "memory": _memory_i1c(resident),
+                    "cpu_us": (s1["cpu_us"] + s2["cpu_us"] + s3["cpu_us"] + s4_cpu
+                               + s5["cpu_us"] + s6["cpu_us"]),
+                    "cpu_samples": cpu["n"], "cpu_us_mean": cpu["mean"],
+                    "cpu_us_p95": cpu["p95"], "cpu_us_p99": cpu["p99"],
+                    "cpu_us_max": cpu["max"],
+                    "state_bytes": continuity["state_bytes"],
+                    "continuity": continuity,
+                    "replays": s1["replays"] + s2["replays"] + s3["replays"]
+                               + s5["replays"] + s6["replays"],
+                })
+    summary = []
+    for name in variants:
+        for seed in seeds:
+            group = [row for row in rows
+                     if row["variant"] == name and row["seed"] == seed]
+            entry = {"variant": name, "seed": seed, "runs": len(group),
+                     "acquisition": name, "components": sorted(DEFAULT_COMPONENTS)}
+            for stage in ("stage1", "stage2", "stage3", "stage5", "stage6"):
+                entry[stage] = _tree_median([row[stage] for row in group])
+            for key in ("cpu_us", "cpu_samples", "cpu_us_mean", "cpu_us_p95",
+                        "cpu_us_p99", "cpu_us_max", "state_bytes", "replays"):
+                entry[key] = _median(row[key] for row in group)
+            entry["continuity_ok"] = all(row["continuity"]["ok"] for row in group)
+            summary.append(entry)
+    return {
+        "split": split, "worlds": worlds, "seeds": list(seeds),
+        "variants": list(variants), "components": sorted(DEFAULT_COMPONENTS),
+        "privileged": [], "scripted": [],
+        "stages": ["stage1", "stage2", "stage3", "stage4_r2", "stage5", "stage6"],
+        "settings": {"knowledge": KNOWLEDGE, "heldout": HELDOUT,
+                     "a_tasks": A_TASKS, "a_assess": A_ASSESS, "depth": DEPTH,
+                     "b_episodes": B_EPISODES, "b_assess": B_ASSESS,
+                     "voi_block": VOI_BLOCK, "task_actions": skill_i0.TASK_ACTIONS,
+                     "task_ticks": skill_i0.TASK_TICKS, "c_tasks": C_TASKS,
+                     "change_probes": CHANGE_PROBES, "change_tasks": CHANGE_TASKS,
+                     "change_target": CHANGE_TARGET, "new_learn": NEW_LEARN,
+                     "new_tasks": NEW_TASKS, "new_chunks": list(NEW_CHUNKS),
+                     "new_target": NEW_TARGET},
+        "manifest": {"commit": commit, "dirty": dirty, "image": image,
+                     "python": platform.python_version()},
+        "cpu_s": time.process_time() - started_cpu, "peak_rss_kib": _peak_rss_kib(),
+        "rows": rows, "summary": summary,
+    }
+
+
+def _tree_median(values):
+    present = [value for value in values if value is not None]
+    if not present:
+        return None
+    if all(isinstance(value, bool) for value in present):
+        return _median(int(value) for value in present)
+    if all(isinstance(value, (int, float)) for value in present):
+        return _median(present)
+    if all(isinstance(value, dict) for value in present):
+        keys = sorted({key for value in present for key in value})
+        return {key: _tree_median([value.get(key) for value in present])
+                for key in keys}
+    return None
 
 
 def evaluate_i1b(split: str, worlds: int = 10, seeds=(0, 1, 2), variants=VARIANTS_I1B,
@@ -1026,13 +1758,230 @@ def render_report_i1b(report: dict) -> str:
     return "\n".join(lines)
 
 
+def _span(values, digits=2):
+    values = [float(value) for value in values if value is not None]
+    if not values:
+        return "n/a"
+    if len(values) == 1 or abs(max(values) - min(values)) < 10 ** (-digits - 6):
+        return f"{values[0]:.{digits}f}"
+    return f"{min(values):.{digits}f}..{max(values):.{digits}f}"
+
+
+def _int_or_na(value, digits=0):
+    if value is None:
+        return "n/a"
+    return f"{value:.{digits}f}"
+
+
+def _seed_values(report, variant, seed, stage, key):
+    values = []
+    for row in report["rows"]:
+        if row["variant"] != variant or row["seed"] != seed:
+            continue
+        value = row[stage].get(key) if isinstance(row[stage], dict) else None
+        values.append(value)
+    return values
+
+
+def render_report_i1c(report: dict) -> str:
+    """Deterministic tables from the I1c continuation JSON (no manual numbers)."""
+    lines = [
+        f"split={report['split']} worlds={report['worlds']} "
+        f"seeds={report['seeds']} variants={report['variants']}",
+        "| variant | seed | k_acc | k_own | k_del | A_solved | A_after | A_fresh | "
+        "B_succ | B_after | B_fresh | s4_int_res | s4_int_both | s4_ceiling |",
+        "|---|---|---|---|---|---|---|---|---|---|---|---|---|---|",
+    ]
+    for row in report["summary"]:
+        k, a, b, s4 = row["stage1"], row["stage2"], row["stage3"], row["stage4"]
+        inter = s4["interaction"]["resident"]
+        lines.append(
+            f"| {row['variant']} | {row['seed']} | {_f(k['knowledge_accuracy'])} | "
+            f"{k.get('own', 0):.0f} | {k['delivered']:.0f} | {_f(a['solved_rate'])} | "
+            f"{_f(a['assess_after'])} | {_f(a['assess_fresh'])} | {_f(b['success'])} | "
+            f"{_f(b['assess_success_after'])} | {_f(b['assess_success_fresh'])} | "
+            f"{_f(inter['success'])} | "
+            f"{_f(s4['interaction']['controls']['both_independent']['success'])} | "
+            f"{_f(s4['interaction']['controls']['ceiling']['success'])} |")
+    lines += [
+        "",
+        "| variant | seed | ch_unchanged | ch_changed | ch_rec_exp | ch_exp | "
+        "ch_fresh_unch | ch_fresh_chg | det_after | det_fresh | det_scratch | det_ceil | "
+        "det_after_rec | det_fresh_rec | old_unch | old_chg |",
+        "|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|",
+    ]
+    for row in report["summary"]:
+        s5, s6 = row["stage5"], row["stage6"]
+        lines.append(
+            f"| {row['variant']} | {row['seed']} | {_f(s5['unchanged_accuracy'])} | "
+            f"{_f(s5['changed_accuracy'])} | "
+            f"{_int_or_na(s5['recovery_experiences'])} | {s5['experiences']:.0f} | "
+            f"{_f(s5['fresh_unchanged_accuracy'])} | "
+            f"{_f(s5['fresh_changed_accuracy'])} | {_f(s6['after_solved_rate'])} | "
+            f"{_f(s6['fresh_solved_rate'])} | {_f(s6['scratch_solved_rate'])} | "
+            f"{_f(s6['ceiling_solved_rate'])} | "
+            f"{_int_or_na(s6['after_recovery_experiences'])} | "
+            f"{_int_or_na(s6['fresh_recovery_experiences'])} | "
+            f"{_f(s6['old_unchanged_accuracy'])} | "
+            f"{_f(s6['old_changed_accuracy'])} |")
+    lines += [
+        "",
+        "| variant | seed | cpu_us_total | cpu_mean | cpu_p95 | cpu_p99 | cpu_max | "
+        "cpu_n | state_bytes | save_us | restore_us | continuity | replays | "
+        "contexts | obs | log | voi_counts | voi_mem | latent_causes |",
+        "|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|",
+    ]
+    for row in report["summary"]:
+        continued = "yes" if row["continuity_ok"] else "NO"
+        mem = row["memory"]
+        t, v = mem["transition"], mem["voi"]
+        latent_values = []
+        for raw in report["rows"]:
+            if raw["variant"] == row["variant"] and raw["seed"] == row["seed"]:
+                extra = raw["memory"].get("latent", {})
+                latent_values.append(extra.get("causes", extra.get("beliefs", 0)))
+        lines.append(
+            f"| {row['variant']} | {row['seed']} | {row['cpu_us']:.1f} | "
+            f"{row['cpu_us_mean']:.2f} | {row['cpu_us_p95']:.2f} | "
+            f"{row['cpu_us_p99']:.2f} | {row['cpu_us_max']:.2f} | "
+            f"{row['cpu_samples']:.0f} | {row['state_bytes']:.0f} | "
+            f"{_median(raw['continuity']['save_us'] for raw in report['rows'] if raw['variant'] == row['variant'] and raw['seed'] == row['seed']):.1f} | "
+            f"{_median(raw['continuity']['restore_us'] for raw in report['rows'] if raw['variant'] == row['variant'] and raw['seed'] == row['seed']):.1f} | "
+            f"{continued} | {row['replays']:.0f} | {t['contexts']:.1f} | "
+            f"{t['observations']:.1f} | {t['log']:.1f} | {v['counts']:.0f} | "
+            f"{v['memory_size']:.1f} | "
+            f"{_median(latent_values) if latent_values else 0:.1f} |")
+    lines += [
+        "",
+        "Per-world ranges (min..max over worlds for each variant/seed; stage 5 recovery "
+        "experiences budget is " + str(report["settings"]["change_tasks"]
+                                       * report["settings"]["task_actions"]) + "; "
+        "stage 6 new experiences " + str(report["settings"]["new_learn"]) + ").",
+        "",
+        "| variant | seed | ch_changed_acc | ch_rec_exp | det_after | det_gain | "
+        "det_after_rec | det_fresh_rec | old_chg |",
+        "|---|---|---|---|---|---|---|---|---|",
+    ]
+    for row in report["summary"]:
+        variant, seed = row["variant"], row["seed"]
+        lines.append(
+            f"| {variant} | {seed} | "
+            f"{_span(_seed_values(report, variant, seed, 'stage5', 'changed_accuracy'), 3)} | "
+            f"{_span(_seed_values(report, variant, seed, 'stage5', 'recovery_experiences'))} | "
+            f"{_span(_seed_values(report, variant, seed, 'stage6', 'after_solved_rate'), 3)} | "
+            f"{_span(_seed_values(report, variant, seed, 'stage6', 'gain_after_minus_fresh'), 3)} | "
+            f"{_span(_seed_values(report, variant, seed, 'stage6', 'after_recovery_experiences'))} | "
+            f"{_span(_seed_values(report, variant, seed, 'stage6', 'fresh_recovery_experiences'))} | "
+            f"{_span(_seed_values(report, variant, seed, 'stage6', 'old_changed_accuracy'), 3)} |")
+    lines += [
+        "",
+        "Cumulative marginal table: each ladder component row vs the previous ladder "
+        "component (same seed, medians over worlds; negative means fewer experiences needed).",
+        "",
+        "| variant | seed | d_ch_rec_exp | d_det_after_rec | det_gain | d_det_gain |",
+        "|---|---|---|---|---|---|",
+    ]
+    ladder = ("base", "base_voi", "base_voi_latent", "base_voi_latent_consequence")
+    cells = {(row["variant"], row["seed"]): row for row in report["summary"]}
+    for name in ladder:
+        if not any(row["variant"] == name for row in report["summary"]):
+            continue
+        previous = ladder[ladder.index(name) - 1] if ladder.index(name) else None
+        for seed in report["seeds"]:
+            current = cells.get((name, seed))
+            if current is None:
+                continue
+            prior = cells.get((previous, seed)) if previous else None
+            def delta(stage, key):
+                value = current[stage].get(key)
+                if value is None or prior is None:
+                    return "n/a"
+                old = prior[stage].get(key)
+                if old is None:
+                    return "n/a"
+                return f"{value - old:.3f}"
+            gain = current["stage6"].get("gain_after_minus_fresh")
+            d_gain = delta("stage6", "gain_after_minus_fresh")
+            lines.append(
+                f"| {name} | {seed} | {delta('stage5', 'recovery_experiences')} | "
+                f"{delta('stage6', 'after_recovery_experiences')} | "
+                f"{_f(gain)} | {d_gain} |")
+    return "\n".join(lines)
+
+
+def _mode(values):
+    values = [value for value in values if value is not None]
+    if not values:
+        return "n/a"
+    counts = {}
+    for value in values:
+        counts[value] = counts.get(value, 0) + 1
+    return max(counts, key=lambda value: (counts[value], str(value)))
+
+
+def render_report_i1r(report: dict) -> str:
+    """Deterministic compact tables for the R2 continuation JSON."""
+    lines = [
+        f"split={report['split']} worlds={report['worlds']} seeds={report['seeds']} "
+        f"variants={report['variants']}",
+        "| variant | seed | k_acc | A_sol | A_after | B_succ | ch_unch | ch_chg | "
+        "ch_rec | det_after | det_fresh | det_after_rec | cpu_us | state_bytes | cont |",
+        "|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|",
+    ]
+    for variant in report["variants"]:
+        for seed in report["seeds"]:
+            rows = [row for row in report["rows"]
+                    if row["variant"] == variant and row["seed"] == seed]
+            lines.append(
+                f"| {variant} | {seed} | "
+                f"{_f(_median(row['stage1']['knowledge_accuracy'] for row in rows))} | "
+                f"{_f(_median(row['stage2']['solved_rate'] for row in rows))} | "
+                f"{_f(_median(row['stage2']['assess_after'] for row in rows))} | "
+                f"{_f(_median(row['stage3']['success'] for row in rows))} | "
+                f"{_f(_median(row['stage5']['unchanged_accuracy'] for row in rows))} | "
+                f"{_f(_median(row['stage5']['changed_accuracy'] for row in rows))} | "
+                f"{_int_or_na(_median(row['stage5']['recovery_experiences'] for row in rows if row['stage5']['recovery_experiences'] is not None) if any(row['stage5']['recovery_experiences'] is not None for row in rows) else None)} | "
+                f"{_f(_median(row['stage6']['after_solved_rate'] for row in rows))} | "
+                f"{_f(_median(row['stage6']['fresh_solved_rate'] for row in rows))} | "
+                f"{_int_or_na(_median(row['stage6']['after_recovery_experiences'] for row in rows if row['stage6']['after_recovery_experiences'] is not None) if any(row['stage6']['after_recovery_experiences'] is not None for row in rows) else None)} | "
+                f"{_median(row['cpu_us'] for row in rows):.1f} | "
+                f"{_median(row['state_bytes'] for row in rows):.0f} | "
+                f"{'yes' if all(row['continuity']['ok'] for row in rows) else 'NO'} |")
+    lines += [
+        "",
+        "| variant | seed | policy | succ | h0 | h1 | f0 | f1 | upd | own | best_mapping |",
+        "|---|---|---|---|---|---|---|---|---|---|---|",
+    ]
+    policies = ("resident_delivered", "resident_discover", "both_independent",
+                "fresh_learning_delivered", "fresh_learning_discover", "ceiling")
+    for variant in report["variants"]:
+        for seed in report["seeds"]:
+            rows = [row for row in report["rows"]
+                    if row["variant"] == variant and row["seed"] == seed]
+            for policy in policies:
+                cells = [row["stage4_r2"]["policies"][policy] for row in rows]
+                best = _mode(cell.get("mapping", {}).get("best")
+                             for cell in cells if "mapping" in cell)
+                best = best if any("mapping" in cell for cell in cells) else "-"
+                lines.append(
+                    f"| {variant} | {seed} | {policy} | "
+                    f"{_f(_median(cell['success'] for cell in cells))} | "
+                    f"{_f(_median(cell['hidden0_success'] for cell in cells))} | "
+                    f"{_f(_median(cell['hidden1_success'] for cell in cells))} | "
+                    f"{_f(_median(cell['flip0_success'] for cell in cells if cell['flip0_success'] is not None) if any(cell['flip0_success'] is not None for cell in cells) else None)} | "
+                    f"{_f(_median(cell['flip1_success'] for cell in cells if cell['flip1_success'] is not None) if any(cell['flip1_success'] is not None for cell in cells) else None)} | "
+                    f"{_median(cell['updates'] for cell in cells):.0f} | "
+                    f"{_median(cell['own'] for cell in cells):.0f} | {best} |")
+    return "\n".join(lines)
+
+
 def main(argv=None) -> int:
     parser = argparse.ArgumentParser(prog="python -m lab.i1_life", description=__doc__)
     parser.add_argument("--split", choices=SPLITS, default="val")
     parser.add_argument("--worlds", type=int, default=10)
     parser.add_argument("--seeds", default="0,1,2")
     parser.add_argument("--variants", default=None)
-    parser.add_argument("--suite", choices=("i1", "i1b"), default="i1")
+    parser.add_argument("--suite", choices=("i1", "i1b", "i1c", "i1r"), default="i1")
     parser.add_argument("--components", default=None,
                         help="comma list for i1b ablation interface")
     parser.add_argument("--commit", default=UNKNOWN)
@@ -1043,8 +1992,10 @@ def main(argv=None) -> int:
         args = parser.parse_args(argv)
     except SystemExit as exit_code:
         return int(exit_code.code)
+    default_variants = {"i1": VARIANTS, "i1b": VARIANTS_I1B, "i1c": VARIANTS_I1C,
+                        "i1r": VARIANTS_I1R}
     variants = (args.variants if args.variants is not None
-                else ",".join(VARIANTS if args.suite == "i1" else VARIANTS_I1B))
+                else ",".join(default_variants[args.suite]))
     components = (None if args.components is None
                   else [part.strip() for part in args.components.split(",") if part.strip()])
     try:
@@ -1052,6 +2003,12 @@ def main(argv=None) -> int:
         seeds = [int(part) for part in args.seeds.split(",") if part.strip()]
         if args.suite == "i1b":
             report = evaluate_i1b(args.split, args.worlds, seeds, names, components,
+                                  args.commit, args.dirty, args.image)
+        elif args.suite == "i1c":
+            report = evaluate_i1c(args.split, args.worlds, seeds, names,
+                                  args.commit, args.dirty, args.image)
+        elif args.suite == "i1r":
+            report = evaluate_i1r(args.split, args.worlds, seeds, names,
                                   args.commit, args.dirty, args.image)
         else:
             report = evaluate(args.split, args.worlds, seeds, names,
