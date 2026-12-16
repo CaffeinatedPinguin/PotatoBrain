@@ -555,10 +555,10 @@ container and are **not citable**. Differences <0.2 are inconclusive.
 | context | B | .1595 | .25 | 1.000 | 10512 | 194600 | 2/0/0 | 0 | 16/234/10512 | 293342 | 94.0 |
 | context | A2 | .1571 | .125 | 1.000 | 11024 | 212700 | 3/0/0 | 0 | 16/232/11024 | 298385 | 97.5 |
 | latent | A1 | .4381 | .25 | 1.000 | 10000 | 0 | 1/0/0 | 0 | 2/54/0 | 15692 | 10.0 |
-| latent | B | .4381 | .375 | 1.000 | 10512 | 0 | 2/0/0 | 0 | 3/93.5/0 | 25680 | 10.0 |
+| latent | B | .4381 | .375 | 1.000 | 10512 | 0 | 2/0/1 | 0 | 3/93.5/0 | 25680 | 10.0 |
 | latent | A2 | .4381 | .25 | 1.000 | 11024 | 0 | 2/1/2 | 0 | 3/93.5/0 | 25736 | 10.1 |
 | latent cap2 | A1 | .4381 | .25 | 1.000 | 10000 | 0 | 1/0/0 | 0 | 2/54/0 | 15692 | 9.94 |
-| latent cap2 | B | .4381 | .375 | 1.000 | 10512 | 0 | 2/0/0 | 0 | 2/64/0 | 20594 | 9.96 |
+| latent cap2 | B | .4381 | .375 | 1.000 | 10512 | 0 | 2/0/1 | 0 | 2/64/0 | 20594 | 9.96 |
 | latent cap2 | A2 | .4381 | .25 | 1.000 | 11024 | 0 | 2/1/2 | 0 | 2/64/0 | 20628 | 10.0 |
 | fresh | A1/B/A2 | .0167 | 0 | 0 | 0 | 0 | 1/0/0 | 0 | 1/0/0 | 8846 | 0 |
 | ceiling | A1/B/A2 | .5786 | 1.000 | 1.000 | 0 | 0 | 0/0/0 | 0 | marked | 0 | 0 |
@@ -566,12 +566,13 @@ container and are **not citable**. Differences <0.2 are inconclusive.
 Per-world final `A2` task scores (worlds 0..7): overwrite .579/.579/.019/.017/.017/.579/.582/.017;
 context .579/.579/.298/.017/.017/.579/.017/.017; latent .579/.579/.298/.017/.017/.579/.582/.017;
 latent_cap2 identical to latent on these cells except world 5 (3 evictions/4 creates/1 SF prune);
-fresh .298? actually fresh world 0 .298, others .0167 (all life-free); ceiling
-.579/.579/.573/.575/.564/.579/.582/.579. Latent vs overwrite gap is .139 (<0.2, inconclusive);
-latent vs context .281 (>0.2) and vs fresh .421 (>0.2); latent vs ceiling gap .140 (<0.2,
-inconclusive). Transition block is floor-like (0-.5 vs ceiling 1). Latent has 0 replays,
-10-25 KB state vs context 270-298 KB + 194-213k replays; latent cap2 evicted causes in long
-(aggregate labels A:6, B:1) yet kept A2 score .4381 (recreation works, no orphan tables).
+fresh .298 (world 0), .017 elsewhere (all life-free); ceiling
+.579/.579/.573/.575/.564/.579/.582/.579. Latent vs overwrite final A2 gap is .139
+(.4381 vs .2988 < .2, inconclusive); latent vs context .281 (>0.2) and vs fresh .421 (>0.2);
+latent vs ceiling gap .140 (<0.2, inconclusive). Transition block is floor-like (0-.5 vs
+ceiling 1). Latent has 0 replays, 10-25 KB state vs context 270-298 KB + 194-213k replays;
+latent cap2 evicted causes in long (aggregate labels A:6, B:1) yet kept A2 score .4381
+(recreation works, no orphan tables).
 
 ### `contexts` (6 contexts > capacity, 672 experiences; cap 2 ablation)
 
@@ -624,17 +625,18 @@ in contexts; fresh 1 build; marked ceiling 0.
    long worlds.
 8. **Problem-solving comparison.** Main measured task is the N1 needs `mix` problem (plus
    coarse 4-task transition block), 8 independent worlds, 11,024 experiences (>10k ticks).
-   Latent .4381 vs overwrite .4381 (tie) and .4381 vs context .1571 / fresh .0167 (gaps >0.2) on
-   final long A2; latent vs overwrite final A2 gap .139 and vs ceiling .140 are <0.2 and
-   inconclusive; transition block is floor-like. Latent avoids context's ~200k replays and 10x
-   state size but costs more CPU/state bytes than overwrite; no universal superiority is claimed.
+   Latent .4381 vs overwrite .2988 (median gap .139 <0.2, inconclusive) and .4381 vs context
+   .1571 / fresh .0167 (gaps >0.2) on final long A2; latent vs ceiling .5786 gap .140 is <0.2
+   and inconclusive; transition block is floor-like. Latent avoids context's ~200k replays and
+   10x state size but costs more CPU/state bytes than overwrite; no universal superiority is
+   claimed.
 
 ## Research validity (after)
 
 | # | Check against the recorded runs |
 |---|---|
-| 0-1 | Answers the bounded questions: persistent ids/version/cache/eviction/continuity mechanisms hold, and latent+SF matches overwrite on the N1 `mix` task while clearly exceeding context/fresh (but final latent-vs-overwrite gap .139 and vs ceiling .140 are inconclusive, and transition block is floor-like). Limited to 8 `val` worlds, seed 0, these tasks/streams; not architecture selection, general intelligence, `test` or publication. |
+| 0-1 | Answers the bounded questions: persistent ids/version/cache/eviction/continuity mechanisms hold, and on final long A2 latent+SF scores .4381 vs overwrite .2988 (gap .139 <0.2, inconclusive) and exceeds context .1571 / fresh .0167 (gaps >0.2), with latent vs ceiling gap .140 also inconclusive; transition block is floor-like. Limited to 8 `val` worlds, seed 0, these tasks/streams; not architecture selection, general intelligence, `test` or publication. |
 | 2-3 | Observation-only held for every learner; `fresh` 0 life observations; `ceiling` marked true-rule oracle; evicted labels evaluator post-hoc; `test` refused. Strong controls: overwrite, W1 context with replay count, fresh, marked ceiling; capacity ablation cap 2; existing resumable SF. |
-| 4-5 | Difficulty: N1 ceiling .5786 unsaturated, latent/overwrite .4381, context .1571, fresh .0167; differences <0.2 marked inconclusive; 4-task transition block coarse/floor-like reported honestly. Same streams/tasks/worlds/seeds for all; experiences, replays, builds/reuses/switches/prunes, state bytes, pairs/log, CPU (shared load, not citable) separated; fresh 0 experiences, oracle 0. |
+| 4-5 | Difficulty: N1 ceiling .5786 unsaturated, latent A2 .4381 (overwrite A1/B .4381, A2 .2988), context .1571, fresh .0167; differences <0.2 marked inconclusive; 4-task transition block coarse/floor-like reported honestly. Same streams/tasks/worlds/seeds for all; experiences, replays, builds/reuses/switches/prunes, state bytes, pairs/log, CPU (shared load, not citable) separated; fresh 0 experiences, oracle 0. |
 | 6-7 | Held out: 8 `val` worlds, seed 0 (all arms deterministic; no model-seed variation measured), 6 contexts > capacity, unseen probe pairs; no `test`/new task family. Per-world long rows in manifest/doc, per-world/per-phase rows in JSON (not archived); no timeouts/missing rows; differences <0.2 inconclusive. |
 | 8-9 | One manager per run without reset; midpoint save/resume exact for 8/8 long worlds; latent 0 replays, 2-3 SF builds/1 reuse, 15-26 KB long state vs context 270-298 KB and ~200k replays; contexts cap2 shows prunes/evictions. Next smallest: changed dynamics/weights schedule separating stale/refreshed SF and a larger held-out task block; do not run `test` without a registered protocol. |
