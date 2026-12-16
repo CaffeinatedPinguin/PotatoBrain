@@ -156,7 +156,25 @@ class ResumableTest(unittest.TestCase):
             self.assertTrue(check[key], key)
         self.assertGreater(check["invalidations"], 0)
         self.assertGreater(check["generation_after"], check["generation_before"])
+        self.assertEqual(check["update_nodes"], check["invalidations"])
         self.assertLessEqual(check["max_tick_nodes"], 5)
+
+    def test_budget_update_charges_all_pending_restarts_within_budget(self):
+        env, task, model = _model(pairs=24, max_level=2)
+        job = sf_i0.BudgetSFJob(
+            model.predict, task, max_level=2, weights=sf_i0.HARD_WEIGHTS)
+        for _ in range(4):
+            job.restart()
+        job.step(2)
+        self.assertEqual(job.last_breakdown["update"], 2)
+        self.assertEqual(job.last_nodes, 2)
+        self.assertEqual(sum(job.last_breakdown.values()), 2)
+        job.step(5)
+        self.assertEqual(job.nodes["update"], 4)
+        self.assertGreaterEqual(job.cpu_ns["update"], 0)
+        while not job.done:
+            job.step(13)
+            self.assertLessEqual(job.last_nodes, 13)
 
     def test_budgeted_needs_source_answers_every_tick_within_budget(self):
         env, task, model = _model(pairs=24, max_level=2)
@@ -205,6 +223,11 @@ class ResumableTest(unittest.TestCase):
         self.assertTrue(report["consistency_rows"])
         self.assertTrue(report["scaling_rows"])
         self.assertIn("sf_i0_minus_weighted_plan", report["calibration"])
+        self.assertIn("ceiling_saturated", report["calibration"])
+        self.assertIn("ceiling_separates_controls", report["calibration"])
+        for entry in report["scaling_summary"]:
+            self.assertIn("ceiling_saturated", entry)
+            self.assertIn("floor", entry)
         self.assertTrue(report["consistency_summary"]["all_true"])
         self.assertTrue(any(row.get("kind") == "budget_job" for row in report["budget_rows"]))
         job = next(row for row in report["budget_rows"] if row.get("kind") == "budget_job")

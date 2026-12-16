@@ -252,16 +252,19 @@ class BudgetSFJob:
         self.cpu_ns = {key: 0 for key in BUDGET_KEYS}
         self.last_nodes = self.last_breakdown = self.last_cpu_ns = None
         self.generation = self.ticks = 0
+        self._update_pending = self._update_cpu_pending_ns = 0
         self.restart()
 
     def restart(self):
+        started = time.process_time_ns()
         self.stage = "transitions"
         self.transitions = skill_sf.TransitionJob(self.predict, self.task)
         self.item_next = self.states = self.actions = self.solve = self.gpi = None
         self.tables = self.policy = None
         self.done, self.generation = False, getattr(self, "generation", 0) + 1
-        self._update_pending = getattr(self, "_update_pending", 0) + (
-            1 if self.generation > 1 else 0)
+        if self.generation > 1:
+            self._update_pending += 1
+            self._update_cpu_pending_ns += time.process_time_ns() - started
 
     def _stage_step(self, budget):
         if self.stage == "transitions":
@@ -301,11 +304,15 @@ class BudgetSFJob:
             self.policy, self.done = self.gpi.policy, True
 
     def step(self, budget):
-        breakdown, cpu_ns = {key: 0 for key in BUDGET_KEYS}, {key: 0.0 for key in BUDGET_KEYS}
+        breakdown, cpu_ns = {key: 0 for key in BUDGET_KEYS}, {key: 0 for key in BUDGET_KEYS}
         used = 0
         if self._update_pending and used < budget:
-            self._update_pending, used = 0, used + 1
-            breakdown["update"] += 1
+            charged = min(self._update_pending, budget - used)
+            self._update_pending -= charged
+            cpu_ns["update"] += self._update_cpu_pending_ns
+            self._update_cpu_pending_ns = 0
+            breakdown["update"] += charged
+            used += charged
         while used < budget and not self.done:
             self._finish_stage()
             if self.done:
@@ -977,6 +984,8 @@ def _consistency_summary(rows):
         summary[flag] = f"{sum(bool(row[flag]) for row in rows)}/{len(rows)}"
     summary["all_true"] = all(all(bool(row[flag]) for flag in flags) for row in rows)
     summary["invalidations_median"] = median([row["invalidations"] for row in rows])
+    summary["update_nodes_median"] = median([row["update_nodes"] for row in rows])
+    summary["update_cpu_us_median"] = median([row["update_cpu_us"] for row in rows])
     summary["ticks_to_done_median"] = median([row["ticks_to_done"] for row in rows])
     summary["rows"] = len(rows)
     return summary
@@ -1093,8 +1102,32 @@ def evaluate_sf2(split, worlds=10, seeds=(0, 1, 2), practice_pairs=PRACTICE, tic
             gap = by_arm["sf_i0"]["score"] - by_arm[arm]["score"]
             calibration[f"sf_i0_minus_{arm}"] = gap
             calibration[f"inconclusive_sf_i0_vs_{arm}"] = abs(gap) < 0.2
-        calibration["oracle"] = by_arm.get("oracle", {}).get("score")
-        calibration["oracle_below_one"] = (calibration["oracle"] or 0.0) < 1.0
+        oracle = by_arm.get("oracle", {}).get("score")
+        controls = [by_arm[arm]["score"] for arm in HARD_ARMS
+                    if arm != "oracle" and arm in by_arm]
+        best_control = max(controls) if controls else None
+        calibration["oracle"] = oracle
+        calibration["oracle_below_one"] = (oracle or 0.0) < 1.0
+        calibration["best_control"] = best_control
+        calibration["ceiling_separates_controls"] = (
+            oracle is not None and best_control is not None
+            and oracle - best_control >= 0.2)
+        calibration["ceiling_saturated"] = (
+            oracle is not None and best_control is not None
+            and oracle - best_control < 0.2)
+        calibration["floor"] = oracle is not None and oracle <= 0.2
+    for entry in scaling_summary:
+        oracle = entry.get("oracle_score")
+        controls = [entry.get(key) for key in
+                    ("full_score", "local_score", "weighted_plan_score")
+                    if entry.get(key) is not None]
+        best = max(controls) if controls else None
+        entry["best_control"] = best
+        entry["ceiling_separates_controls"] = (
+            oracle is not None and best is not None and oracle - best >= 0.2)
+        entry["ceiling_saturated"] = (
+            oracle is not None and best is not None and oracle - best < 0.2)
+        entry["floor"] = oracle is not None and oracle <= 0.2
     return {
         "experiment": "sf2_followup", "split": split, "worlds": worlds,
         "seeds": list(seeds), "practice": practice_pairs, "ticks": ticks,
