@@ -354,6 +354,77 @@ class VoiEnvironmentTest(unittest.TestCase):
         self.assertEqual(report["rows"][-1]["agent"], "ceiling")
         self.assertEqual(report["rows"][-1]["success"], 1.0)
 
+    def test_separate_cost_and_reliability_change_ablations(self):
+        cost = e5a_voi.E5aVoi("cost_change")
+        before = cost.episode("val", e5a_voi.CHANGE_AT - 1)
+        after = cost.episode("val", e5a_voi.CHANGE_AT)
+        self.assertEqual((before.costs, before.reliabilities),
+                         ((1, 1, 4, 1), (0.5, 0.90, 0.95, 0.5)))
+        self.assertEqual((after.costs, after.reliabilities),
+                         ((1, 4, 1, 1), (0.5, 0.90, 0.95, 0.5)))
+        reliability = e5a_voi.E5aVoi("reliability_change")
+        before = reliability.episode("val", e5a_voi.CHANGE_AT - 1)
+        after = reliability.episode("val", e5a_voi.CHANGE_AT)
+        self.assertEqual((before.costs, before.reliabilities),
+                         ((1, 1, 4, 1), (0.5, 0.90, 0.95, 0.5)))
+        self.assertEqual((after.costs, after.reliabilities),
+                         ((1, 1, 4, 1), (0.5, 0.5, 0.90, 0.80)))
+        for variant in ("cost_change", "reliability_change"):
+            with self.assertRaises(ValueError):
+                e5a_voi.E5aVoi(variant, costs=(1, 1, 1, 1))
+            with self.assertRaises(ValueError):
+                e5a_voi.evaluate("test", episodes=1, seeds=(0,),
+                                 agents=("stale",), variant=variant)
+            report = e5a_voi.evaluate("val", episodes=55, seeds=(0,),
+                                      agents=("learned", "stale"), variant=variant)
+            names = [phase["name"] for phase in report["change_phases"]["phases"]]
+            self.assertEqual(names, list(e5a_voi.CHANGE_NAMES[variant]))
+            self.assertEqual(report["change_phases"]["change_at"], e5a_voi.CHANGE_AT)
+            for row in report["rows"]:
+                self.assertEqual(row["change"]["change_at"], e5a_voi.CHANGE_AT)
+                self.assertIn("post", row["change"])
+                self.assertEqual(len(row["worlds"]), 55)
+        with tempfile.TemporaryDirectory() as tmp:
+            refused = Path(tmp) / "refused.json"
+            with contextlib.redirect_stderr(io.StringIO()):
+                code = e5a_voi.main(["--split", "test", "--variant",
+                                     "reliability_change", "--episodes", "1",
+                                     "--seeds", "0", "--agents", "stale",
+                                     "--out", str(refused)])
+            self.assertNotEqual(code, 0)
+            self.assertFalse(refused.exists())
+
+    def test_stale_agent_reopens_old_noise_belief_for_verification(self):
+        agent = e5a_voi.StaleVoiAgent(0)
+        self.assertTrue(agent.stale)
+        self.assertTrue(agent.learning)
+        self.assertFalse(hasattr(agent, "set_episode"))
+        self.assertFalse(hasattr(agent, "set_reliabilities"))
+        agent.counts = [[0, 100] for _ in range(e5a_voi.P)]
+        agent._last_seen = [0] * e5a_voi.P
+        agent._episode = 0
+        self.assertLess(agent._q(0), 0.6)
+        agent._episode = 80
+        self.assertGreater(agent._q(0), 0.8)
+        agent._last_seen = [80] * e5a_voi.P
+        self.assertLess(agent._q(0), 0.6)
+        costs = (1, 1, 1, 1)
+        learned = e5a_voi.LearnedVoiAgent(0)
+        learned.counts = [[0, 100] for _ in range(e5a_voi.P)]
+        self.assertGreaterEqual(learned.act((-1, 0) + costs), e5a_voi.CHOOSE)
+        stale = e5a_voi.StaleVoiAgent(0)
+        stale.counts = [[0, 100] for _ in range(e5a_voi.P)]
+        stale._last_seen = [0] * e5a_voi.P
+        stale._episode = 80
+        self.assertLess(stale.act((-1, 0) + costs), e5a_voi.CHOOSE)
+        report = e5a_voi.evaluate("val", episodes=30, seeds=(0,),
+                                  agents=("learned", "stale"), variant="standard")
+        rows = {row["agent"]: row for row in report["rows"]}
+        self.assertIn("stale-learned", report["paired"])
+        self.assertGreater(rows["stale"]["memory_size"],
+                           rows["learned"]["memory_size"])
+        self.assertEqual(rows["stale"]["experiences"], rows["stale"]["ticks"])
+
 
 if __name__ == "__main__":
     unittest.main()

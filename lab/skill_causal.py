@@ -26,10 +26,13 @@ from lab.env import SPLITS, derive_seed
 
 STOP_THRESHOLD, BUDGET = 0.9, 12
 OBSERVE = 0
+CARRY = 0.5
+PARTIAL_BLOCK = 10
 WORLD_KEYS = ("explanation", "counterfactual", "interventions", "cost")
 VARIANTS = {
     "pair": {"variables": ("x", "y"), "costs": {"x": 1, "y": 2}},
     "chain": {"variables": ("x", "m", "y"), "costs": {"x": 1, "m": 2, "y": 3}},
+    "partial": {"variables": ("x", "m", "y"), "costs": {"x": 1, "m": 2, "y": 3}},
 }
 
 
@@ -67,7 +70,11 @@ _HYPS = {
         _hypothesis("fork", ("m",), {"x": ("m", None), "y": ("m", None)}),
     ),
 }
-AGENT_NAMES = ("causal", "correlational", "random", "voi", "ceiling")
+# The `partial` variant uses the chain hypotheses but switches between forward
+# (problem 1) and fork (problem 2, sharing the m->y edge) in blocks.
+_HYPS["partial"] = _HYPS["chain"]
+AGENT_NAMES = ("causal", "correlational", "random", "voi", "memory", "memory_voi",
+               "ceiling")
 
 
 def _check_split(split):
@@ -233,7 +240,10 @@ class CausalWorld:
         if not isinstance(index, int) or isinstance(index, bool) or index < 0:
             raise ValueError("episode index must be a non-negative integer")
         seed = derive_seed("skill-causal", self.variant, split, index)
-        index_hyp = index % len(self.hypotheses)
+        if self.variant == "partial":
+            index_hyp = 0 if (index // PARTIAL_BLOCK) % 2 == 0 else 2
+        else:
+            index_hyp = index % len(self.hypotheses)
         hyp = self.hypotheses[index_hyp]
         context_rng = random.Random(derive_seed(seed, "context"))
         context = _sample(hyp, self.variables, None, self.noise, context_rng)
@@ -417,6 +427,34 @@ class VoiCausalAgent(CausalAgent):
         return self._random.choice(candidates)
 
 
+class _PersistentCausal:
+    """Carries the structure posterior across problems, mixed with a uniform
+    prior so the carried model is checked rather than blindly trusted."""
+    persistent = True
+
+    def reset(self):
+        previous = list(getattr(self, "posterior", ()))
+        super().reset()
+        if previous:
+            count, uniform = len(previous), 1.0 / len(previous)
+            self.posterior = [CARRY * weight + (1.0 - CARRY) * uniform
+                              for weight in previous]
+
+
+class MemoryCausalAgent(_PersistentCausal, CausalAgent):
+    """Persistent structural learner with expected-accuracy-gain interventions."""
+
+    def __init__(self, seed=0, variant="pair", noise=0.1):
+        super().__init__(seed, variant, noise)
+
+
+class MemoryVoiCausalAgent(_PersistentCausal, VoiCausalAgent):
+    """One choice rule: net VOI over the carried structure memory and public costs."""
+
+    def __init__(self, seed=0, variant="pair", noise=0.1):
+        super().__init__(seed, variant, noise)
+
+
 class RandomInterventionAgent(CausalAgent):
     """Random intervention control with the same learner and stopping rule."""
 
@@ -466,6 +504,8 @@ AGENT_FACTORIES = {
     "correlational": lambda seed, variant, noise: CorrelationalAgent(seed, variant, noise),
     "random": lambda seed, variant, noise: RandomInterventionAgent(seed, variant, noise),
     "voi": lambda seed, variant, noise: VoiCausalAgent(seed, variant, noise),
+    "memory": lambda seed, variant, noise: MemoryCausalAgent(seed, variant, noise),
+    "memory_voi": lambda seed, variant, noise: MemoryVoiCausalAgent(seed, variant, noise),
     "ceiling": lambda seed, variant, noise: PrivilegedCausalAgent(seed, variant, noise),
 }
 
@@ -548,6 +588,23 @@ def evaluate_agent(world, agent, split, episodes):
         memory_sum / episodes, trace.hexdigest(), timeouts, tuple(worlds))
 
 
+def partial_summary(worlds, block=PARTIAL_BLOCK):
+    """Means over problem-1 (even blocks) and partially changed problem-2 blocks."""
+    groups = {"base": [], "changed": []}
+    for index, world in enumerate(worlds):
+        key = "base" if (index // block) % 2 == 0 else "changed"
+        groups[key].append(world)
+    def means(chunk):
+        if not chunk:
+            return {key: 0.0 for key in ("explanation", "counterfactual",
+                                         "interventions", "cost")}
+        return {key: sum(w[offset] for w in chunk) / len(chunk)
+                for offset, key in enumerate(WORLD_KEYS)}
+    return {"block": block, "base_episodes": len(groups["base"]),
+            "changed_episodes": len(groups["changed"]),
+            "base": means(groups["base"]), "changed": means(groups["changed"])}
+
+
 def run(world, agents, split, episodes, seeds, block=None):
     _check_split(split)
     agents, seeds = tuple(agents), tuple(seeds)
@@ -578,6 +635,9 @@ def run(world, agents, split, episodes, seeds, block=None):
                 "updates": result.updates, "cpu_us_per_act": result.cpu_us_per_act,
                 "train_cpu_us": result.train_cpu_us, "memory_size": result.memory_size,
                 "timeouts": result.timeouts, "trace_sha256": result.trace_sha256,
+                "persistent": bool(getattr(agent, "persistent", False)),
+                "partial": (partial_summary(result.worlds)
+                            if world.variant == "partial" else None),
                 "worlds": result.worlds, "curve": curve,
             })
     return rows
