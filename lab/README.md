@@ -240,10 +240,15 @@ stored context to separate storage from access. Variants are `context`, `overwri
 control); the true-rules ceiling is marked privileged and `test` is refused. `continuity` saves mid-life with
 `lab.skill_save` and compares actions and full `state_hash` against the uninterrupted run.
 LL2 adds variant `latent` (existing `lab.skill_latent.LatentCauseAgent` via a thin adapter:
-bounded causes, no log/replay) and `--diagnostics`: privileged evaluator probes for state facts
-vs access, self-directed recovery (family B), below-ceiling hard further learning
-(`target_world(changed=8)`, fixed fresh/ceiling) and stale-entry cleanup interference; memory
-reports canonical `state_bytes` (pickle fallback for latent) plus uniform `model_bytes`.
+bounded causes, no log/replay), one-factor controls `context_noverify` (prediction verification
+off), `context_noplan` (existing one-step `lab.skill_agents._one_step` instead of Thinker search)
+and `context_shared` (evaluator-scheduled dense shared experience stream), plus `--diagnostics`:
+privileged evaluator probes for state facts vs access, self-directed recovery (family B),
+below-ceiling hard further learning (`target_world(changed=8)`, fixed fresh/ceiling, registered
+`HARD_BUDGET=32`) and stale-entry cleanup interference; memory reports uniform
+`persistent_bytes` (model only) and `planning_bytes` (temporary Thinker/search/plan state)
+separately while keeping legacy `state_bytes`/`model_bytes`; `--jobs N` parallelises independent
+worlds with standard-library ProcessPoolExecutor (timings in parallel gates not citable).
 See [screening-long-life.md](../docs/experiments/screening-long-life.md),
 [long-life-val-manifest.txt](../docs/results/skill/long-life-val-manifest.txt) and
 [long-life2-val-manifest.txt](../docs/results/skill/long-life2-val-manifest.txt).

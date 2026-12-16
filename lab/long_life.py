@@ -6,16 +6,20 @@ on the early observed pairs, further learning on a new held-out world against a 
 memory/state growth and per-tick CPU (mean/p99/max).  All variants share the first 32 practice
 observations; ``idle`` then gets no new observations for the same number of ticks as ``context``
 and ``overwrite`` (time vs experience control).  LL2 adds the existing ``LatentCauseAgent``
-(bounded causes, no log) as variant ``latent`` and optional evaluator-only diagnostics
-separating state facts, access, self-directed recovery, hard further learning and stale-entry
-cleanup.  No phase/world label raises to the agent; true-rules ceilings and diagnostics are
-evaluation-only privileges.  ``test`` is refused.
+(bounded causes, no log) as variant ``latent``, thin one-factor controls
+(``context_noverify``, ``context_noplan``, ``context_shared``), optional evaluator-only
+diagnostics separating state facts, access, self-directed recovery, hard further learning
+(budget 32) and stale-entry cleanup, separate ``persistent_bytes``/``planning_bytes`` memory
+counters, and parallel independent worlds via ``--jobs``/``ProcessPoolExecutor``.  No
+phase/world label reaches the agent; true-rules ceilings and diagnostics are evaluation-only
+privileges.  ``test`` is refused.
 """
 from __future__ import annotations
-import argparse, copy, json, math, pickle, platform, sys, tempfile, time
+import argparse, copy, json, math, os, pickle, platform, random, sys, tempfile, time
 from pathlib import Path
-from lab.env import SPLITS
-from lab.skill import detour_world, world
+from lab.env import SPLITS, derive_seed
+from lab.skill import OPS, detour_world, items, world
+from lab.skill_agents import _one_step
 from lab.skill_eval import _median as _raw_median
 from lab.skill_i0 import (CHANGED, DEPTH, I0Agent, NEW_LEARN, NEW_TASKS, TASK_TICKS, UNKNOWN,
                           _checkpoint, _memory_stats, _new_model, _observe, _play_tasks,
@@ -34,13 +38,14 @@ PHASE_TICKS = 1000
 CHECK_TASKS = 4
 LIFE_TASKS = 12
 FURTHER_CHANGED = 4
-HARD_CHANGED, HARD_LEARN, HARD_TASKS = 8, 96, 4
+HARD_CHANGED, HARD_LEARN, HARD_TASKS, HARD_BUDGET = 8, 96, 4, 32
 LEARN_STEPS = (0, 16, 32, 64, 96)
 PROBE_PAIRS, RECOVERY_PAIRS, RECOVERY_ROUNDS = 32, 8, 4
 RECOVERY_FAMILY = "B"
 SCHEDULE = ("A", "B", "detour", "A", "B", "detour", "A", "B", "detour", "A")
 VARIANTS = ("context", "overwrite", "idle")
-AVAILABLE_VARIANTS = VARIANTS + ("latent",)
+AVAILABLE_VARIANTS = VARIANTS + ("latent", "context_noverify", "context_noplan",
+                                 "context_shared")
 MODEL_NAMES = {"context": "i0_context", "overwrite": "i0_overwrite", "idle": "i0_context"}
 FAMILIES = ("A", "B", "detour")
 
@@ -72,12 +77,31 @@ class _LatentModel(LatentCauseAgent):
             cause.model.prepare()
 
 
+class _NoVerifyAgent(I0Agent):
+    """I0 without prediction verification/invalidation (planning/context unchanged)."""
+    def _predictions_changed(self):
+        return False
+
+
+class _NoPlanAgent(I0Agent):
+    """I0 with the existing one-step predictor instead of Thinker search planning."""
+    def decide(self, item, goal):
+        self.last_path, self.last_nodes = "noplan", 0
+        self.last_path_nodes = {}
+        self.last_verify_nodes = self.last_verify_ns = self._tick_nodes = 0
+        if item == goal:
+            return None
+        actor = type("_Actor", (), {"predict": self.predict, "rng": self.rng})()
+        return _one_step(actor, item, goal)
+
+
 def _median(values):
     values = [value for value in values if value is not None]
     return _raw_median(values) if values else None
 
 
-def _make_plan(split, index, check_tasks, new_learn, new_tasks, extra=False):
+def _make_plan(split, index, check_tasks, new_learn, new_tasks, extra=False,
+               shared=False):
     envs = {"A": world(split, index), "B": target_world(split, index, CHANGED),
             "detour": detour_world(split, index, DEPTH)}
     life, held, revs = {}, {}, {}
@@ -109,13 +133,35 @@ def _make_plan(split, index, check_tasks, new_learn, new_tasks, extra=False):
                      "pairs": practice(split, index, LEARN + HARD_LEARN)[LEARN:],
                      "tasks": tasks(split, index, DEPTH, HARD_TASKS, env=env_h),
                      "probes": probes}})
+    if shared:
+        pool = [(item, op) for item in items() for op in range(OPS)]
+        streams = {}
+        for family in FAMILIES:
+            order = list(pool)
+            random.Random(derive_seed("ll2-shared-stream", split, index,
+                                      family)).shuffle(order)
+            streams[family] = order
+        plan["shared"] = streams
     return plan
 
 
-def _make_agent(variant, env, seed):
+def _fresh_model(variant, env, seed):
     if variant == "latent":
-        return I0Agent(_LatentModel(seed), seed)
-    return _new_model(MODEL_NAMES[variant], env, seed)
+        return _LatentModel(seed)
+    name = "i0_overwrite" if variant == "overwrite" else "i0_context"
+    return _new_model(name, env, seed).model
+
+
+def _wrap_agent(variant, model, seed):
+    if variant == "context_noverify":
+        return _NoVerifyAgent(model, seed)
+    if variant == "context_noplan":
+        return _NoPlanAgent(model, seed)
+    return I0Agent(model, seed)
+
+
+def _make_agent(variant, env, seed):
+    return _wrap_agent(variant, _fresh_model(variant, env, seed), seed)
 
 
 def _new_runner(split, index, seed, variant):
@@ -137,7 +183,7 @@ def _finish_task(resident):
     resident.task = None
 
 
-def _tick(resident, plan, learn, phase_ticks=PHASE_TICKS, tracker=None):
+def _tick(resident, plan, learn, phase_ticks=PHASE_TICKS, tracker=None, shared=False):
     state, agent, tick = resident.ll_state, resident.agent, resident.ll_state["tick"]
     if tick < LEARN:
         item, op = plan["pairs_a"][tick]
@@ -172,11 +218,19 @@ def _tick(resident, plan, learn, phase_ticks=PHASE_TICKS, tracker=None):
     if op is not None:
         result = resident.env.apply(task_state.item, op)
         agent.stats["lived"] += 1
-        if learn:
+        if learn and not shared:
             _observe(agent, task_state.item, op, result)
             if tracker is not None:
                 tracker.setdefault(family, {})[(task_state.item, op)] = result
         task_state.item, task_state.actions = result, task_state.actions + 1
+    if shared and learn:
+        env = plan["envs"][family]
+        stream = plan["shared"][family]
+        s_item, s_op = stream[(tick - LEARN) % len(stream)]
+        s_result = env.apply(s_item, s_op)
+        _observe(agent, s_item, s_op, s_result)
+        if tracker is not None:
+            tracker.setdefault(family, {})[(s_item, s_op)] = s_result
     task_state.age += 1
     state["tick"] = tick + 1
     return op
@@ -215,6 +269,20 @@ def _memory_info(agent):
 def _model_bytes(model):
     try:
         return len(pickle.dumps(model))
+    except Exception:
+        return None
+
+
+def _planning_bytes(agent):
+    state = {"thinker": getattr(agent, "thinker", None),
+             "last_path": getattr(agent, "last_path", None),
+             "last_nodes": getattr(agent, "last_nodes", 0),
+             "last_path_nodes": getattr(agent, "last_path_nodes", {}),
+             "last_verify_nodes": getattr(agent, "last_verify_nodes", 0),
+             "last_verify_ns": getattr(agent, "last_verify_ns", 0),
+             "tick_nodes": getattr(agent, "_tick_nodes", 0)}
+    try:
+        return len(pickle.dumps(state))
     except Exception:
         return None
 
@@ -356,7 +424,7 @@ def _hard_learning_probe(agent_model, variant, seed, plan):
             previous = step
             _prepare(working)
             unseen_curve.append(_accuracy(working, probes, env))
-            runner = I0Agent(working, seed)
+            runner = _wrap_agent(variant, working, seed)
             task_curve.append(_play_tasks(runner, env, tasks, rev, False, None)
                               ["solved_rate"])
         histories[name] = {
@@ -368,14 +436,20 @@ def _hard_learning_probe(agent_model, variant, seed, plan):
                                        if rate is not None and rate >= 0.8), None)}
     ceiling = _play_tasks(_new_model("ceiling", env, 0), env, tasks, rev, False,
                           None)["solved_rate"]
+    index = LEARN_STEPS.index(HARD_BUDGET)
+    at_budget = {name: {"tasks": histories[name]["tasks"][index],
+                        "unseen": histories[name]["unseen"][index]}
+                 for name in histories}
     return {"changed": HARD_CHANGED, "depth": DEPTH, "steps": list(LEARN_STEPS),
             "task_count": len(tasks), "histories": histories,
+            "budget": HARD_BUDGET, "at_budget": at_budget,
             "ceiling": {"tasks": ceiling, "privileged": True}, "privileged": True}
 
 
-def _rate_model(model, seed, env, tasks, rev):
+def _rate_model(model, variant, seed, env, tasks, rev):
     _prepare(model)
-    return _play_tasks(I0Agent(model, seed), env, tasks, rev, False, None)["solved_rate"]
+    return _play_tasks(_wrap_agent(variant, model, seed), env, tasks, rev,
+                       False, None)["solved_rate"]
 
 
 def _cleanup_probe(agent_model, variant, seed, plan):
@@ -403,11 +477,11 @@ def _cleanup_probe(agent_model, variant, seed, plan):
     for item, op in pairs:
         before_model.observe(item, op, env.apply(item, op))
     return {
-        "fresh": _rate_model(fresh, seed, env, tasks, rev),
-        "practice_only": _rate_model(practice, seed, env, tasks, rev),
-        "after_life": _rate_model(raw, seed, env, tasks, rev),
-        "clean_after": _rate_model(cleaned_after.model, seed, env, tasks, rev),
-        "clean_before": _rate_model(before_model, seed, env, tasks, rev),
+        "fresh": _rate_model(fresh, variant, seed, env, tasks, rev),
+        "practice_only": _rate_model(practice, variant, seed, env, tasks, rev),
+        "after_life": _rate_model(raw, variant, seed, env, tasks, rev),
+        "clean_after": _rate_model(cleaned_after.model, variant, seed, env, tasks, rev),
+        "clean_before": _rate_model(before_model, variant, seed, env, tasks, rev),
         "removed_after": removed_after, "removed_before": removed_before,
         "new_facts_in_state": facts, "new_active_exact": active_exact,
         "tasks": len(tasks), "pairs": len(pairs), "privileged": True}
@@ -496,6 +570,8 @@ def _checkpoint_eval(resident, plan, tick, variant, seed, interval_ns, check_tas
         "retrieval_diagnostic": _stored_context_diagnostic(agent, plan),
         "further": _further_eval(agent, variant, seed, plan["further"]),
         "memory": {**memory, "state_bytes": _state_bytes(resident),
+                   "persistent_bytes": _model_bytes(model),
+                   "planning_bytes": _planning_bytes(agent),
                    "model_bytes": _model_bytes(model),
                    "state_encoding": "pickle" if hasattr(model, "causes") else "json"},
         "cpu_interval": _cpu_stats(interval_ns),
@@ -550,6 +626,10 @@ def _summarize(rows, variants, ticks):
                 "state_bytes": _median([e["memory"]["state_bytes"] for e in entries]),
                 "model_bytes": _median([e["memory"].get("model_bytes")
                                         for e in entries]),
+                "persistent_bytes": _median([e["memory"].get("persistent_bytes")
+                                             for e in entries]),
+                "planning_bytes": _median([e["memory"].get("planning_bytes")
+                                           for e in entries]),
                 "cpu_mean_us": _median([e["cpu_interval"]["mean_us"] for e in entries]),
                 "cpu_p99_us": _median([e["cpu_interval"]["p99_us"] for e in entries]),
                 "cpu_max_us": _median([e["cpu_interval"]["max_us"] for e in entries]),
@@ -569,28 +649,22 @@ def _summarize(rows, variants, ticks):
     return summary
 
 
-def evaluate(split, worlds=1, seeds=(0, 1, 2), variants=VARIANTS, ticks=TICKS,
-             checkpoint=CHECKPOINT, phase_ticks=PHASE_TICKS, new_learn=NEW_LEARN,
-             new_tasks=NEW_TASKS, check_tasks=CHECK_TASKS, commit=UNKNOWN,
-             dirty=UNKNOWN, image=UNKNOWN, diagnostics=False):
-    if split != "val":
-        raise ValueError("only val is allowed; train and test are refused")
-    seeds, variants = tuple(seeds), tuple(variants)
-    if (worlds < 1 or not seeds or any(not isinstance(seed, int) for seed in seeds)
-            or not variants or any(name not in AVAILABLE_VARIANTS for name in variants)
-            or ticks < 1 or checkpoint < 1 or phase_ticks < 1 or check_tasks < 1
-            or new_learn < 0 or new_tasks < 0):
-        raise ValueError("invalid dimensions, seeds or variants")
+def _evaluate_indices(split, indices, seeds, variants, ticks, checkpoint,
+                      phase_ticks, new_learn, new_tasks, check_tasks, diagnostics,
+                      shared, commit, dirty, image):
     rows, ceilings = [], []
-    for index in range(worlds):
+    need_shared = shared or any(name.endswith("_shared") for name in variants)
+    for index in indices:
         plan = _make_plan(split, index, check_tasks, new_learn, new_tasks,
-                          extra=diagnostics)
+                          extra=diagnostics, shared=need_shared)
         ceilings.append(_ceiling_world(plan, index, check_tasks))
         for seed in seeds:
             for name in variants:
                 resident = _new_runner(split, index, seed, name)
                 tracker = {family: {} for family in FAMILIES} if diagnostics else None
                 learn, interval, all_ns, curves = name != "idle", [], [], []
+                use_shared = shared or name.endswith("_shared")
+                verify_nodes = 0
                 for tick in range(ticks + 1):
                     if tick % checkpoint == 0 or tick == ticks:
                         curves.append(_checkpoint_eval(
@@ -600,8 +674,11 @@ def evaluate(split, worlds=1, seeds=(0, 1, 2), variants=VARIANTS, ticks=TICKS,
                     if tick == ticks:
                         break
                     started = time.process_time_ns()
-                    _tick(resident, plan, learn, phase_ticks, tracker=tracker)
+                    _tick(resident, plan, learn, phase_ticks, tracker=tracker,
+                          shared=use_shared)
                     elapsed = time.process_time_ns() - started
+                    verify_nodes += int(getattr(resident.agent,
+                                                "last_verify_nodes", 0) or 0)
                     interval.append(elapsed)
                     all_ns.append(elapsed)
                 _finish_task(resident)
@@ -616,26 +693,65 @@ def evaluate(split, worlds=1, seeds=(0, 1, 2), variants=VARIANTS, ticks=TICKS,
                     "updates": agent.stats["updates"], "replays": 0,
                     "lived": agent.stats["lived"],
                     "predictions": agent.stats["predictions"],
+                    "verify_nodes": verify_nodes,
                     "tasks_started": resident.ll_state["tasks_started"],
                     "tasks_solved": resident.ll_state["tasks_solved"],
                     "invalidations": getattr(agent, "invalidations", 0),
+                    "invalidation_causes": dict(getattr(agent, "invalidation_causes", {})),
                     "cpu_us_mean": cpu["mean_us"], "cpu_us_p99": cpu["p99_us"],
                     "cpu_us_max": cpu["max_us"], "cpu_total_ms": sum(all_ns) / 1e6,
                     "curves": curves, "privileged": False}
                 if diagnostics:
                     row["diagnostics"] = _diagnose(agent, plan, name, seed, tracker)
                 rows.append(row)
+    return rows, ceilings
+
+
+def _evaluate_job(args):
+    return _evaluate_indices(*args)
+
+
+def evaluate(split, worlds=1, seeds=(0, 1, 2), variants=VARIANTS, ticks=TICKS,
+             checkpoint=CHECKPOINT, phase_ticks=PHASE_TICKS, new_learn=NEW_LEARN,
+             new_tasks=NEW_TASKS, check_tasks=CHECK_TASKS, commit=UNKNOWN,
+             dirty=UNKNOWN, image=UNKNOWN, diagnostics=False, world_ids=None,
+             shared=False, jobs=1):
+    if split != "val":
+        raise ValueError("only val is allowed; train and test are refused")
+    seeds, variants = tuple(seeds), tuple(variants)
+    indices = (list(range(worlds)) if world_ids is None else list(world_ids))
+    if (worlds < 1 or not indices or any(not isinstance(index, int) or index < 0
+                                         for index in indices)
+            or not seeds or any(not isinstance(seed, int) for seed in seeds)
+            or not variants or any(name not in AVAILABLE_VARIANTS for name in variants)
+            or ticks < 1 or checkpoint < 1 or phase_ticks < 1 or check_tasks < 1
+            or new_learn < 0 or new_tasks < 0 or not isinstance(jobs, int) or jobs < 1):
+        raise ValueError("invalid dimensions, seeds or variants")
+    args = (split, seeds, variants, ticks, checkpoint, phase_ticks, new_learn,
+            new_tasks, check_tasks, diagnostics, shared, commit, dirty, image)
+    if jobs > 1 and len(indices) > 1:
+        from concurrent.futures import ProcessPoolExecutor
+        work = [(args[0], [index], *args[1:]) for index in indices]
+        with ProcessPoolExecutor(max_workers=min(jobs, len(indices))) as pool:
+            parts = list(pool.map(_evaluate_job, work))
+        rows = [row for part in parts for row in part[0]]
+        ceilings = [ceiling for part in parts for ceiling in part[1]]
+    else:
+        rows, ceilings = _evaluate_indices(args[0], indices, *args[1:])
     return {
-        "split": split, "worlds": worlds, "seeds": list(seeds),
+        "split": split, "worlds": len(indices), "seeds": list(seeds),
         "variants": list(variants), "ticks": ticks, "checkpoint": checkpoint,
         "phase_ticks": phase_ticks, "learn": LEARN, "depth": DEPTH,
         "task_ticks": TASK_TICKS, "check_tasks": check_tasks,
         "further_changed": FURTHER_CHANGED, "new_learn": new_learn,
         "new_tasks": new_tasks, "schedule": list(SCHEDULE), "families": list(FAMILIES),
-        "diagnostics_enabled": bool(diagnostics), "hard_changed": HARD_CHANGED,
-        "hard_learn": HARD_LEARN, "hard_tasks": HARD_TASKS,
-        "learn_steps": list(LEARN_STEPS), "probe_pairs": PROBE_PAIRS,
-        "recovery_pairs": RECOVERY_PAIRS, "recovery_rounds": RECOVERY_ROUNDS,
+        "diagnostics_enabled": bool(diagnostics), "shared_stream": bool(
+            shared or any(name.endswith("_shared") for name in variants)),
+        "hard_changed": HARD_CHANGED, "hard_learn": HARD_LEARN,
+        "hard_tasks": HARD_TASKS, "hard_budget": HARD_BUDGET,
+        "learn_steps": list(LEARN_STEPS),
+        "probe_pairs": PROBE_PAIRS, "recovery_pairs": RECOVERY_PAIRS,
+        "recovery_rounds": RECOVERY_ROUNDS, "jobs": jobs,
         "privileged": ["ceiling_true_rules", "per_context_retrieval_diagnostic"],
         "manifest": {"commit": commit, "dirty": dirty, "image": image,
                      "python": platform.python_version()},
@@ -693,6 +809,7 @@ def main(argv=None):
     parser.add_argument("--check-tasks", type=int, default=CHECK_TASKS)
     parser.add_argument("--continuity", action="store_true")
     parser.add_argument("--diagnostics", action="store_true")
+    parser.add_argument("--jobs", type=int, default=1)
     for flag in ("--commit", "--dirty", "--image"):
         parser.add_argument(flag, default=UNKNOWN)
     parser.add_argument("--out", required=True, help="output JSON report")
@@ -703,7 +820,7 @@ def main(argv=None):
         report = evaluate(args.split, args.worlds, seeds, variants, args.ticks,
                           args.checkpoint, args.phase_ticks, args.new_learn,
                           args.new_tasks, args.check_tasks, args.commit, args.dirty,
-                          args.image, diagnostics=args.diagnostics)
+                          args.image, diagnostics=args.diagnostics, jobs=args.jobs)
         if args.continuity:
             variant = "context" if "context" in variants else variants[0]
             report["continuity"] = continuity(

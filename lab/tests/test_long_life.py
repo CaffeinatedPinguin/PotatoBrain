@@ -214,13 +214,14 @@ class LongLifeTest(unittest.TestCase):
         self.assertEqual(ow["active_predict"], ow["facts_in_state"])
         fast_plan = {
             **plan,
-            "hard": {**plan["hard"], "tasks": plan["hard"]["tasks"][:2]},
             "further": {**plan["further"], "tasks": plan["further"]["tasks"][:1]}}
         hard = long_life._hard_learning_probe(overwrite.agent.model, "overwrite",
                                               0, fast_plan)
         self.assertTrue(hard["privileged"])
         self.assertTrue(hard["ceiling"]["privileged"])
         self.assertEqual(hard["ceiling"]["tasks"], 1.0)
+        self.assertEqual(hard["budget"], long_life.HARD_BUDGET)
+        self.assertLess(hard["at_budget"]["fresh"]["tasks"], 1.0)
         self.assertLess(hard["histories"]["fresh"]["tasks"][0], 0.8)
         self.assertEqual(len(hard["histories"]["fresh"]["tasks"]),
                          len(long_life.LEARN_STEPS))
@@ -253,6 +254,50 @@ class LongLifeTest(unittest.TestCase):
                 "--out", str(out)])
             self.assertEqual(code, 2)
             self.assertFalse(out.exists())
+
+    def test_context_controls_and_persistent_planning_memory_split(self):
+        plan = long_life._make_plan("val", 0, 1, 8, 1, extra=True, shared=True)
+        normal = long_life._new_runner("val", 0, 0, "context").agent
+        noverify = long_life._new_runner("val", 0, 0, "context_noverify").agent
+        for agent in (normal, noverify):
+            agent.start_task()
+            agent.thinker.plan_predictions = ((plan["pairs_a"][0][0], 0, (9,)),)
+        self.assertTrue(normal._predictions_changed())
+        self.assertFalse(noverify._predictions_changed())
+        noplan = long_life._new_runner("val", 0, 0, "context_noplan")
+        for _ in range(long_life.LEARN):
+            long_life._tick(noplan, plan, True)
+        long_life._tick(noplan, plan, True)
+        self.assertEqual(noplan.agent.last_path, "noplan")
+        self.assertGreater(noplan.agent.stats["predictions"], 0)
+        shared = long_life._new_runner("val", 0, 0, "context_shared")
+        for _ in range(long_life.LEARN):
+            long_life._tick(shared, plan, True, tracker=None, shared=True)
+        tracker = {"A": {}, "B": {}, "detour": {}}
+        long_life._tick(shared, plan, True, tracker=tracker, shared=True)
+        self.assertIn(plan["shared"]["A"][0], tracker["A"])
+        resident = long_life._new_runner("val", 0, 0, "context")
+        for _ in range(long_life.LEARN):
+            long_life._tick(resident, plan, True)
+        resident.agent.model.prepare()
+        persistent = long_life._model_bytes(resident.agent.model)
+        resident.agent.start_task()
+        live_planning = long_life._planning_bytes(resident.agent)
+        bare = copy.deepcopy(resident.agent)
+        bare.end_task()
+        self.assertEqual(long_life._model_bytes(bare.model), persistent)
+        self.assertGreater(live_planning, long_life._planning_bytes(bare))
+        report = long_life.evaluate(
+            "val", 2, seeds=(0,), variants=("overwrite",), ticks=40,
+            checkpoint=40, phase_ticks=40, new_learn=8, new_tasks=1,
+            check_tasks=1, jobs=2)
+        self.assertEqual(report["worlds"], 2)
+        self.assertEqual([row["world"] for row in report["rows"]], [0, 1])
+        self.assertIn("persistent_bytes", report["rows"][0]["curves"][-1]["memory"])
+        self.assertIn("planning_bytes", report["rows"][0]["curves"][-1]["memory"])
+        with self.assertRaises(ValueError):
+            long_life.evaluate("test", 2, seeds=(0,),
+                               variants=("context_noverify",), jobs=2)
 
     def test_refusals_and_cli_write_no_output_for_test(self):
         for split in ("test", "train"):
