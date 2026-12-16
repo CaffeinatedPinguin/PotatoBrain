@@ -58,55 +58,119 @@ def _item(code: int) -> Item:
     return tuple((code >> bit) & 1 for bit in range(BITS))
 
 
+class TransitionJob:
+    """Resumable ``model_transitions``: each step spends at most ``budget`` PlanCache nodes."""
+    def __init__(self, predict, task):
+        self.predict, self.task = predict, task
+        self.cache, self.item_next = PlanCache(predict, task.bits), [None] * (1 << BITS)
+        self.code, self.need, self.row, self.last_nodes = 0, 0, [], 0
+        self.done = self.code >= (1 << BITS)
+
+    def step(self, budget):
+        used = 0
+        while self.code < (1 << BITS) and used < budget:
+            item = _item(self.code)
+            key = (self.task.bits[self.need], item)
+            before = self.cache.nodes
+            path = self.cache.path(item, self.need, limit=max(1, budget - used))
+            spent = self.cache.nodes - before
+            if spent == 0 and key in self.cache.pending:
+                break
+            used += spent
+            if path is None and key in self.cache.pending:
+                continue
+            nxt = self.predict(item, path[0] if path else 0)
+            self.row.append(self.code if nxt is None else _code(nxt))
+            self.need += 1
+            if self.need == 2:
+                self.item_next[self.code], self.code, self.need, self.row = (
+                    tuple(self.row), self.code + 1, 0, [])
+        self.last_nodes, self.done = used, self.code >= (1 << BITS)
+        return self.done
+
+
 def model_transitions(predict, task):
     """Item transitions of the two need choices under ``predict`` and their plan cache."""
-    cache, rows = PlanCache(predict, task.bits), []
-    for code in range(1 << BITS):
-        item, row = _item(code), []
-        for need in range(2):
-            path = cache.path(item, need)
-            nxt = predict(item, path[0] if path else 0)
-            row.append(code if nxt is None else _code(nxt))
-        rows.append(tuple(row))
-    return rows, cache
+    job = TransitionJob(predict, task)
+    while not job.done:
+        job.step(2 * (1 << BITS))
+    return job.item_next, job.cache
+
+
+class StateTableJob:
+    """Resumable ``state_tables``: one state cell per work node."""
+    def __init__(self, item_next, task, max_level=MAX_LEVEL):
+        self.item_next, self.max_level = item_next, max_level
+        self.count, self.level2 = max_level + 1, (max_level + 1) ** 2
+        self.total = (1 << BITS) * self.level2
+        self.nexts, self.features = [None] * self.total, [None] * self.total
+        self.first, self.second, self.index, self.last_nodes = (
+            task.bits[0], task.bits[1], 0, 0)
+        self.done = self.total == 0
+
+    def step(self, budget):
+        used = 0
+        while self.index < self.total and used < budget:
+            state = self.index
+            code, rem = divmod(state, self.level2)
+            l0, l1 = divmod(rem, self.count)
+            d0, d1 = max(l0 - 1, 0), max(l1 - 1, 0)
+            self.features[state] = (int(d0 > 0 and d1 > 0), int(d0 > 0), int(d1 > 0))
+            row = []
+            for ncode in self.item_next[code]:
+                n0 = (self.max_level if ((code >> self.first) & 1) == 0
+                      and ((ncode >> self.first) & 1) else d0)
+                n1 = (self.max_level if ((code >> self.second) & 1) == 0
+                      and ((ncode >> self.second) & 1) else d1)
+                row.append(ncode * self.level2 + n0 * self.count + n1)
+            self.nexts[state], self.index, used = tuple(row), state + 1, used + 1
+        self.last_nodes, self.done = used, self.index >= self.total
+        return self.done
 
 
 def state_tables(item_next, task, max_level=MAX_LEVEL):
     """Constrained need-transition table and observable feature vectors per state."""
-    count, level2 = max_level + 1, (max_level + 1) ** 2
-    total = (1 << BITS) * level2
-    nexts, features = [None] * total, [None] * total
-    first, second = task.bits
-    for code in range(1 << BITS):
-        for l0 in range(count):
-            d0 = max(l0 - 1, 0)
-            for l1 in range(count):
-                d1, state = max(l1 - 1, 0), code * level2 + l0 * count + l1
-                features[state] = (int(d0 > 0 and d1 > 0), int(d0 > 0), int(d1 > 0))
-                row = []
-                for ncode in item_next[code]:
-                    n0 = max_level if ((code >> first) & 1) == 0 and ((ncode >> first) & 1) else d0
-                    n1 = max_level if ((code >> second) & 1) == 0 and ((ncode >> second) & 1) else d1
-                    row.append(ncode * level2 + n0 * count + n1)
-                nexts[state] = tuple(row)
-    return nexts, features
+    job = StateTableJob(item_next, task, max_level)
+    while not job.done:
+        job.step(len(job.nexts))
+    return job.nexts, job.features
+
+
+class BaseActionJob:
+    """Resumable ``base_actions``: one state of the four base policies per work node."""
+    def __init__(self, nexts, cache, max_level=MAX_LEVEL):
+        self.nexts, self.cache = nexts, cache
+        self.count, self.level2 = max_level + 1, (max_level + 1) ** 2
+        self.actions = {name: bytearray(len(nexts)) for name in BASES}
+        self.lengths, self.code, self.index, self.last_nodes = None, -1, 0, 0
+        self.done = len(nexts) == 0
+
+    def step(self, budget):
+        used = 0
+        while self.index < len(self.nexts) and used < budget:
+            state = self.index
+            code, rem = divmod(state, self.level2)
+            l0, l1 = divmod(rem, self.count)
+            if code != self.code:
+                self.code = code
+                self.lengths = [None if (p := self.cache.path(_item(code), i)) is None
+                                else len(p) for i in range(2)]
+            pair = [max(l0 - 1, 0), max(l1 - 1, 0)]
+            self.actions["need0"][state], self.actions["need1"][state] = 0, 1
+            self.actions["greedy"][state] = select_need(
+                "greedy", pair, self.lengths, None, 0)
+            self.actions["plan"][state] = select_need("plan", pair, self.lengths, None, 0)
+            self.index, used = state + 1, used + 1
+        self.last_nodes, self.done = used, self.index >= len(self.nexts)
+        return self.done
 
 
 def base_actions(nexts, cache, max_level=MAX_LEVEL):
     """State -> need choices of the four stationary base policies."""
-    count, level2 = max_level + 1, (max_level + 1) ** 2
-    lengths = [[None if (p := cache.path(_item(code), i)) is None else len(p) for i in range(2)]
-               for code in range(1 << BITS)]
-    actions = {name: bytearray(len(nexts)) for name in BASES}
-    for code in range(1 << BITS):
-        for l0 in range(count):
-            for l1 in range(count):
-                pair = [max(l0 - 1, 0), max(l1 - 1, 0)]
-                state = code * level2 + l0 * count + l1
-                actions["need0"][state], actions["need1"][state] = 0, 1
-                actions["greedy"][state] = select_need("greedy", pair, lengths[code], None, 0)
-                actions["plan"][state] = select_need("plan", pair, lengths[code], None, 0)
-    return actions
+    job = BaseActionJob(nexts, cache, max_level)
+    while not job.done:
+        job.step(len(nexts))
+    return job.actions
 
 
 class SuccessorSolve:
@@ -243,20 +307,81 @@ def successors(nexts, actions, features, bases=BASES):
     return result, times
 
 
+class GPISolve:
+    """Resumable ``gpi_policy``: one state cell per work node."""
+    def __init__(self, nexts, table, bases, weights):
+        self.nexts, self.tables, self.weights = nexts, [table[name] for name in bases], tuple(weights)
+        self.policy, self.index = bytearray(len(nexts)), 0
+        self.done, self.last_nodes = len(nexts) == 0, 0
+
+    def step(self, budget):
+        w = self.weights
+        used = 0
+        while self.index < len(self.nexts) and used < budget:
+            state = self.index
+            n0, n1 = self.nexts[state]
+            best, choice = None, 0
+            for psi in self.tables:
+                for need, nxt in ((0, n0), (1, n1)):
+                    value = psi[nxt]
+                    score = sum(value[d] * w[d] for d in range(len(w)))
+                    if best is None or score > best:
+                        best, choice = score, need
+            self.policy[state], self.index, used = choice, state + 1, used + 1
+        self.last_nodes, self.done = used, self.index >= len(self.nexts)
+        return self.done
+
+
 def gpi_policy(nexts, table, bases, weights):
     """GPI need choice per state from SF tables and one new weight vector."""
-    w0, w1, w2 = weights
-    action, tables = bytearray(len(nexts)), [table[name] for name in bases]
-    for state, (n0, n1) in enumerate(nexts):
+    job = GPISolve(nexts, table, bases, weights)
+    if not job.done:
+        job.step(len(nexts))
+    return job.policy
+
+
+class TruncatedLocalPolicy:
+    """On-demand truncated-horizon GPI policy without a stored successor table.
+
+    ``__getitem__(state)`` follows each base policy for at most ``horizon`` steps from the
+    immediate next state and discounts the observable features; ``work`` counts simulated steps.
+    """
+    def __init__(self, nexts, actions, features, bases, weights, horizon, gamma=GAMMA):
+        self.nexts, self.features = nexts, features
+        self.bases, self.weights, self.horizon, self.gamma = tuple(bases), tuple(weights), horizon, gamma
+        self.actions = {name: actions[name] for name in self.bases}
+        self.dim, self.calls, self.work, self.cache = len(weights), 0, 0, {}
+
+    def _value(self, node, base):
+        total, factor, actions = [0.0] * self.dim, 1.0, self.actions[base]
+        for _ in range(self.horizon):
+            if node is None:
+                break
+            features = self.features[node]
+            for d in range(self.dim):
+                total[d] += factor * features[d]
+            node = self.nexts[node][actions[node]]
+            factor *= self.gamma
+            self.work += 1
+        return total
+
+    def __getitem__(self, state):
+        self.calls += 1
+        if state in self.cache:
+            return self.cache[state]
         best, choice = None, 0
-        for psi in tables:
+        n0, n1 = self.nexts[state]
+        for base in self.bases:
             for need, nxt in ((0, n0), (1, n1)):
-                value = psi[nxt]
-                score = value[0] * w0 + value[1] * w1 + value[2] * w2
+                value = self._value(nxt, base)
+                score = sum(value[d] * self.weights[d] for d in range(self.dim))
                 if best is None or score > best:
                     best, choice = score, need
-        action[state] = choice
-    return action
+        self.cache[state] = choice
+        return choice
+
+    def memory_cells(self):
+        return len(self.cache)
 
 
 def value_layers(nexts, features, weights, ticks=TICKS):

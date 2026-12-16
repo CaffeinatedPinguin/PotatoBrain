@@ -273,3 +273,161 @@ act CPU/nodes/RSS). 6-8: `val` worlds 0-9, seeds 0-2, per-seed rows above, no ti
 not citable, RSS shared-process; save/resume exact. 9: next test unchanged: a harder unsaturated
 needs task where the simple `weighted_plan` deadline rule fails, keeping the same shared budget
 and accounting; otherwise stop SF-I0 score work and keep resumable/update/save pieces.
+
+## SF follow-up (sf2): hard coupled needs, one budget, consistency and scaling
+
+### Design (registered before this round's run)
+
+Question: on a needs task where the existing simple need-aware control fails, does the existing
+SF/GPI machinery gain >= 0.2 over it; can model preparation, SF table solving, GPI and
+knowledge-change updates share one per-tick node budget without blocking decisions; are unfinished
+SF computations invalidated on knowledge change; and how do full tables and one simple local
+representation scale? This differs from `lab/skill_needs.py` (N1 fixed/greedy/plan), `lab/skill_sf.py`
+(exact SF on N1), `lab/skill_sf_dynamic.py` (weight change only), `lab/skill_sf_i0.py` (pre-solved
+tables, separate prep/update checks) and `lab/skill_sf_extend.py`/`skill_sf_transfer.py` (feature
+extension/transfer): here the embedded task contains coupled needs, all SF work is one resumable
+budgeted job and knowledge changes invalidate partial work.
+
+Literature actually read this round (abstracts fetched 2026-12-15):
+- Barreto et al., *Successor Features for Transfer in Reinforcement Learning*,
+  https://arxiv.org/abs/1606.05312: "successor features, a value function representation that
+  decouples the dynamics of the environment from the rewards" and "generalized policy improvement
+  ... that considers a set of policies rather than a single one"; transfer assumes "the reward
+  function changes between tasks but the environment's dynamics remain the same".
+- Barreto et al., *Transfer in Deep Reinforcement Learning Using Successor Features and Generalised
+  Policy Improvement*, https://arxiv.org/abs/1901.10964: SF/GPI relaxes linear feature rewards to
+  "any set of tasks that only differ in the reward function". No other external source was read
+  this round; no claim depends on unread papers.
+
+One simplest mechanism: reuse `SuccessorSolveSet`, `PlanCache`, `FeatureModelAgent` and the same
+GPI need choice. `lab/skill_sf.py` now splits existing preparation/GPI loops into resumable jobs
+(`TransitionJob`, `StateTableJob`, `BaseActionJob`, `GPISolve`) and existing functions delegate to
+them, so there is one implementation. `BudgetSFJob` in `lab/skill_sf_i0.py` chains prep -> solve
+-> GPI under one node budget per tick and charges an update unit on restart; `SFI0Agent.observe`
+detects a knowledge change (exact contradiction/context change) and restarts the unfinished job
+from the current model. `TruncatedLocalPolicy` is the single local approximation: on-demand
+horizon-8 discounted GPI over the same bases, storing no SF table (only a per-visited-state action
+cache). Coupled task generator (`coupled_needs_task`) picks a seeded start and two refillable bits
+where the shorter refill path also flips the other need 0->1 while the longer path does not; fallback
+is the ordinary `needs_task`. Controls: existing `weighted_plan` (need-aware), `fixed`, from-scratch
+`replan`, marked privileged true-rule `oracle` ceiling, base task where no coupled pair is found,
+full tables vs local truncated policy, and the existing SF (full) as strong control for local.
+Criteria fixed before the run: hard-task SF advantage requires `sf_i0 - weighted_plan >= 0.2` on
+the mean score over seeded coupled worlds; differences < 0.2 are inconclusive; oracle must be < 1
+to avoid saturation; budget checks require every tick total prep+solve+GPI+update <= `BUDGET` and
+exact table/policy equality; consistency requires partial-before, invalidated, multi-tick,
+budget_ok and fresh-model equality all true; scaling reports tables cells/bytes/solve nodes/CPU
+and full/local/weighted_plan/oracle scores per `max_level` (same 0.2 rule for quality gaps).
+Same `val` worlds/seeds 0-2, practice 96, ticks 120, `MAX_LEVEL=3`, hidden model seed 0,
+`HARD_WEIGHTS=(0,1,1)`, `BUDGET=16`, `test` refused; timings on shared containers not citable.
+
+#### Research validity (before)
+
+| # | Answer |
+|---|---|
+| 0 | Information value: settles whether SF/GPI beats the existing need-aware rule on coupled needs, whether one truthful per-tick budget including preparation/update is attainable, whether knowledge changes invalidate partial SF work, and how full vs one local representation scale. Small 10-world `val` pilot; cheap and separates failure modes. |
+| 1 | Claim limited to this toy needs world, selected coupled tasks, one learned model seed, fixed weights and 0.2 rule. Does not show general intelligence, feature discovery, `test`, full I0 lifelong stream, or scaling in item bits (BITS fixed 8). |
+| 2 | Shortcuts/leakage: residents see observations, levels, actions and scalar reward; oracle only as marked `privileged=true` ceiling; task selection uses true rules only as evaluator task definition like `needs_task`; no oracle, change tick, hidden world state or scripted recipe in a resident; `test` refused in API and CLI. |
+| 3 | Strong controls: existing `weighted_plan` (need-aware), `fixed`, from-scratch `replan`, marked `oracle`; base-task fallback when no coupling; full SF table vs local truncated SF; budget equality against unlimited solve; fresh-model equality after invalidation. |
+| 4 | Discriminating difficulty: oracle < 1 required; if coupled tasks still saturate both SF and `weighted_plan`, a tie is reported as inconclusive/negative, not as SF success. Per-tick work cap is exact; local quality gap reported even if memory saves. |
+| 5 | Fair comparison: same worlds/task, practice 96, frozen model seed 0, action set, ticks and budget; experiences, replays, model updates, prep/solve/GPI/update nodes and CPU, table cells/bytes, local calls/work/cache and per-seed rows reported separately. |
+| 6 | Generalization: held out `val` worlds 0-9, seeds 0-2, unseen coupled tasks and changed-rule observations; no `test` or new world family. Scaling axis is `max_level` 1-4 on the same worlds; bits stay 8. |
+| 7 | Outcomes/uncertainty: per-world/per-seed rows and medians over seeds; all seeds finish; timings under shared container not citable; RSS shared-process. |
+| 8 | Lifelong cost: resumable job with no reset across ticks and invalidation on new knowledge; full accounting of prep/solve/GPI/update; limits: toy needs phase, no full I0 task stream, local horizon fixed at 8. |
+| 9 | Next smallest test: if SF does not beat `weighted_plan` on coupled tasks, stop SF need-choice work and keep budgeted/invalidation pieces; if it does, test whether advantage holds with learned rather than selected task families and more than two needs, keeping one budget and consistency checks. |
+
+### Results on `val` (2026-12-15 run, commit `local`, dirty `yes`, python:3.13.18-slim, not citable)
+
+Command/settings and extraction script: [sf-i0-2-val-manifest.txt](../results/skill/sf-i0-2-val-manifest.txt)
+(10 worlds, seeds 0-2, practice 96, 120 ticks, `max_level=3`, `BUDGET=16`, weights `(0,1,1)`,
+scaling levels 1-4, `test` refused; timings measured in the shared container, not citable).
+The run was produced inside the fast-gate container by the extraction script in the manifest
+(JSON-derived printout; no raw JSON artifact persisted, as with the earlier `val` run).
+
+**Question 1 — hard coupled tasks.** The registered coupled-task search selected **0/10**
+worlds (all budget/main rows carry `task=hard_fallback`): no seeded start/bits pair in these
+`val` worlds satisfied the strict shorter-path-refills-both and longer-path-does-not condition,
+so every world used the ordinary `needs_task` fallback. On that fallback task (median over
+seeds 0-2 of per-seed means over 10 worlds, `replays=0`, 96 practice experiences):
+
+| arm | score | gap vs sf_i0 | interpretation |
+|---|---|---|---|
+| sf_i0 | 0.5083 | 0.0 | marked control (existing SF) |
+| replan | 0.5083 | 0.0 | inconclusive (< 0.2) |
+| oracle (ceiling) | 0.5083 | 0.0 | privileged; oracle < 1 (unsaturated) |
+| weighted_plan (need-aware) | 0.5058 | +0.0025 | inconclusive (< 0.2) |
+| fixed | 0.5058 | +0.0025 | inconclusive (< 0.2) |
+
+This is a **negative/limited result for question 1**: the generator did not find a coupled task
+on `val` under its pre-registered rule, and on the fallback task SF/GPI shows no advantage over
+the existing need-aware `weighted_plan` control (`+0.0025 < 0.2`); the ceiling is unsaturated
+(0.5083 < 1) but all arms are far from it. Costs remain separated: SF stores 53248 table cells /
+607871 bytes, `weighted_plan`/`fixed` store 0; main SF prep/solve costs are in the budget row
+below and per-arm CPU/nodes/memory fields in the JSON.
+
+**Questions 2-3 — one budget and non-blocking decisions.** `BudgetSFJob` runs preparation,
+SF table solve and GPI under one per-tick node budget; `sf_budget` needs source always answers
+a need choice each tick (fallback `weighted_plan` until ready) from the leftover tick budget.
+
+| check | value |
+|---|---|
+| budgeted job completion (per world, median over seeds; seeds repeat deterministically) | ticks 5593, total nodes 89479.4 = prep 12296.2 + solve 73087.2 + GPI 4096 + update 0 |
+| max nodes in any tick / budget | 16 / 16; `budget_ok` 30/30, `equal_tables` 30/30, `equal_policy` 30/30 |
+| job CPU breakdown (us, not citable) | prep 369942.3, solve 91486.7, GPI 59653.5, update 0.0 |
+| job memory | 53248 cells, 607871 bytes |
+| `sf_budget` needs run | score 0.5058, alive 0.0633, failures 59.4, refills 59.7, experiences 96, replays 0, updates 0, fallback_ticks 120, prep_nodes 1879.8, solve/GPI/update nodes 0 (still preparing), max tick 16/16, nodes max 12, combined max 16, act CPU 151658.8 us |
+| per-seed (all seeds) | seed 0/1/2 budget job identical (deterministic job; no seed-dependent input); needs score 0.5058 each, combined max 16 each |
+
+Non-blocking is shown by: every needs tick returned and applied a decision within `BUDGET`
+(combined path+SF max 16, fallback ticks 120 while the job is still in preparation), and the
+standalone budgeted job completed exactly the unlimited tables/policies over 5593 ticks.
+(Existing I0 `Thinker.decide` retains its documented `None` wait action when a search is
+unfinished; the needs source never blocks.)
+
+**Question 4 — consistency after knowledge change.** Re-observing the same 96 practice pairs
+under `changed_world` after starting a partial budgeted job invalidated and restarted it from
+the current model, over multiple ticks:
+
+| check | value |
+|---|---|
+| rows (worlds x seeds) | 30 |
+| partial_before / invalidated / multi_tick | 30/30 / 30/30 / 30/30 |
+| budget_ok / equal_tables / equal_policy | 30/30 / 30/30 / 30/30 |
+| invalidations per run median | 47.5 (one restart per changed stored result) |
+| ticks to completion after refresh median | 5483 |
+| experiences / replays / updates | 96 / 0 / 4096-state table rebuild; discarded partial work charged to update/prep |
+
+All runs finish; the refreshed tables and GPI policy equal a fresh model solve/policy exactly,
+and no tick exceeded the budget. Per-world/per-seed raw rows are emitted by the manifest
+extraction script (the consistency summary has `all_true=true`).
+
+**Question 5 — scaling and one local representation.** Full exact SF tables grow with
+`max_level` (states `256*(L+1)^2`, cells `13*states`, JSON bytes); the single local
+representation `TruncatedLocalPolicy` (horizon 8, on-demand GPI, no stored SF table, only a
+small visited-state action cache) is compared on the same base task, worlds and seeds:
+
+| max_level | states | table cells | state bytes | solve nodes | prep CPU us | solve CPU us | full score | local score | weighted_plan | oracle | local work | local cache cells | full CPU us | local CPU us |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| 1 | 1024 | 13312 | 57385 | 19586 | 316572.6 | 17533.0 | 0.0000 | 0.0000 | 0.0000 | 0.0000 | 211.2 | 3.3 | 829.3 | 1126.3 |
+| 2 | 2304 | 29952 | 292568.4 | 41793.6 | 311823.3 | 37564.7 | 0.2558 | 0.2558 | 0.2538 | 0.2558 | 275.2 | 4.3 | 836.9 | 1214.2 |
+| 3 | 4096 | 53248 | 607871 | 73087.2 | 325296.3 | 66082.2 | 0.5088 | 0.5088 | 0.5067 | 0.5088 | 390.4 | 6.1 | 849.4 | 1359.9 |
+| 4 | 6400 | 83200 | 1031172 | 113480.4 | 341958.6 | 103383.0 | 0.7558 | 0.7558 | 0.7554 | 0.7563 | 633.6 | 9.9 | 857.7 | 1646.7 |
+
+(medians over seeds 0-2 of per-world means, 10 worlds; per-seed rows are in the JSON and are
+identical across seeds here because the compared policies are deterministic once the frozen
+model is fixed; timings not citable). Full cells/bytes/solve nodes/CPU grow steadily with state
+count (cells ~13x states, bytes ~16x states from L=1 to L=4); the local policy stores no SF
+table (only 3.3-9.9 cached action cells for ~120 visited ticks), pays more per-action CPU at
+higher levels (1126 -> 1647 us vs full 829 -> 858 us), and matches full score at horizon 8
+within < 0.2 (all local_minus_full = 0.0); full vs weighted_plan gaps are <= 0.0021
+(inconclusive), oracle is only slightly above full at L=4 (0.0004) and equal/at 0 for others.
+
+### Research validity (after)
+
+| # | Answer |
+|---|---|
+| 0-1 | Answers the five follow-up questions with a negative/limited Q1 result and positive mechanism results: Q1 coupled search found 0/10 val worlds, fallback task SF 0.5083 vs weighted_plan 0.5058 (gap 0.0025 < 0.2, inconclusive), oracle 0.5083 < 1; no SF advantage shown on selected/fallback tasks. Q2 one-budget job matches unlimited tables/policy 30/30 within 16 nodes/tick. Q3 needs decision returns action every tick within budget (fallback while preparing); job finishes over 5593 ticks. Q4 partial jobs invalidated and refreshed exactly 30/30, multi-tick. Q5 full tables scale as 13*cells*states (~1.03 MB JSON at L=4) while local horizon-8 stores sparse actions (3.3-9.9 cells), costs more per action, matches score (gap 0.0). |
+| 2-3 | No oracle in residents; oracle marked privileged ceiling (0.5083, <1); `test` refused; coupled selection uses true rules only as task definition, fallback base task; strong controls fixed, weighted_plan, replan, full SF and local SF; same worlds/seed/practice/ticks/budget. |
+| 4-5 | All scores far below 1 (0.508 max) so unsaturated; SF vs weighted_plan/replan/fixed all <0.2 inconclusive; budget cap exact 16; full vs local equal; costs separated per arm and per phase; per-seed rows in JSON and summary. |
+| 6-8 | `val` worlds 0-9, seeds 0-2, changed-rule observations, no `test`/new family; scaling only in max_level (BITS fixed 8); timings not citable, RSS shared-process; lifelong cost is one stream with no reset and invalidation. |
+| 9 | Next smallest test: better coupled-task generator (or explicitly constructed coupled world) because 0/10 found; keep one-budget/invalidation/local representation as working pieces; do not run score tuning on `test`. |
