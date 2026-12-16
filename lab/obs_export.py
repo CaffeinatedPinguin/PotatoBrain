@@ -128,28 +128,214 @@ def _record_attempt_id(record):
     return data.get("attempt_id", record.get("attempt_id"))
 
 
-def verify_attempt_continuity(records, attempt_id=None):
-    """Check no seq or tick gaps inside one complete attempt."""
-    selected = [record for record in records
-                if attempt_id is None or _record_attempt_id(record) == attempt_id]
-    seqs = sorted({record["seq"] for record in selected})
-    ticks = sorted({record["tick"] for record in selected})
-    seq_missing = ((seqs[-1] - seqs[0] + 1 - len(seqs)) if seqs else 0)
-    tick_missing = ((ticks[-1] - ticks[0] + 1 - len(ticks)) if ticks else 0)
-    ordered_ticks = [record["tick"] for record in sorted(
-        selected, key=lambda item: (item["seq"], item["tick"]))]
-    monotonic = all(left <= right for left, right in zip(ordered_ticks, ordered_ticks[1:]))
+_DERIVED_TYPES = ("knowledge_update", "context_change")
+
+
+def _is_derived(record):
+    return bool(record.get("derived", False)) or record.get("type") in _DERIVED_TYPES
+
+
+def _event_id(record):
+    if record.get("event_id") is not None:
+        return record["event_id"]
+    if record.get("run") is not None and record.get("seq") is not None:
+        return f"{record['run']}:{record['seq']}"
+    return None
+
+
+def verify_attempt_continuity(records, attempt_id=None, bounds=None, *,
+                              expected_count=None, expected_first_seq=None,
+                              expected_last_seq=None, expected_first_tick=None,
+                              expected_last_tick=None, check_derived=True,
+                              derived_expected=False, **kwargs):
+    """Check source completeness/bounds/order/duplicates and derived consistency."""
+    if isinstance(bounds, int) and not isinstance(bounds, bool):
+        if expected_count is None:
+            expected_count = bounds
+        bounds = None
+    bounds = dict(bounds or {})
+
+    def pick(explicit, names):
+        if explicit is not None:
+            return explicit
+        for name in names:
+            if name in bounds and bounds[name] is not None:
+                return bounds[name]
+            if name in kwargs and kwargs[name] is not None:
+                return kwargs[name]
+        return None
+
+    expected_count = pick(expected_count, (
+        "record_count", "source_record_count", "expected_count", "count",
+        "expected_records", "expected_source_count", "source_count"))
+    first_seq = pick(expected_first_seq, (
+        "first_seq", "first_source_seq", "start_seq", "first_index",
+        "source_first_index", "expected_first_index", "first_source_index"))
+    last_seq = pick(expected_last_seq, (
+        "last_seq", "last_source_seq", "end_seq", "last_index",
+        "source_last_index", "expected_last_index", "last_source_index"))
+    first_tick = pick(expected_first_tick, ("first_tick", "start_tick"))
+    last_tick = pick(expected_last_tick, ("last_tick", "end_tick"))
+    matched = [record for record in records
+               if attempt_id is None or _record_attempt_id(record) == attempt_id]
+    source = [record for record in matched if not _is_derived(record)]
+    derived = [record for record in matched if _is_derived(record)]
+
+    keys = [(record.get("run"), record["seq"]) for record in source]
+    seq_counts = Counter(record["seq"] for record in source)
+    id_counts = Counter(_event_id(record) for record in source
+                        if _event_id(record) is not None)
+    duplicate_seqs = sorted(seq for seq, count in seq_counts.items() if count > 1)
+    duplicate_ids = sorted(event_id for event_id, count in id_counts.items()
+                           if count > 1)
+    duplicate_count = len(source) - len(set(keys))
+    seq_values = [record["seq"] for record in source]
+    tick_values = [record["tick"] for record in source]
+    seq_set, tick_set = set(seq_values), set(tick_values)
+    seq_order_ok = all(left["seq"] < right["seq"]
+                       for left, right in zip(source, source[1:]))
+    tick_non_decreasing = all(left["tick"] <= right["tick"]
+                              for left, right in zip(source, source[1:]))
+
+    def missing_values(values, low, high, fallback):
+        if low is None and high is None and not fallback:
+            return []
+        observed = set(values)
+        if low is None:
+            low = min(observed) if observed else None
+        if high is None:
+            high = max(observed) if observed else None
+        if low is None or high is None or high < low:
+            return []
+        return [value for value in range(low, high + 1) if value not in observed]
+
+    missing_seq_values = missing_values(seq_values, first_seq, last_seq, True)
+    missing_tick_values = missing_values(tick_values, first_tick, last_tick, True)
+    missing_first_seq = first_seq is not None and first_seq not in seq_set
+    missing_last_seq = last_seq is not None and last_seq not in seq_set
+    missing_first_tick = first_tick is not None and first_tick not in tick_set
+    missing_last_tick = last_tick is not None and last_tick not in tick_set
+    missing_first = missing_first_seq or missing_first_tick
+    missing_last = missing_last_seq or missing_last_tick
+    seq_low = first_seq if first_seq is not None else (
+        min(seq_set) if seq_set else None)
+    seq_high = last_seq if last_seq is not None else (
+        max(seq_set) if seq_set else None)
+    tick_low = first_tick if first_tick is not None else (
+        min(tick_set) if tick_set else None)
+    tick_high = last_tick if last_tick is not None else (
+        max(tick_set) if tick_set else None)
+    missing_middle = (
+        any(value not in (seq_low, seq_high) for value in missing_seq_values)
+        or any(value not in (tick_low, tick_high) for value in missing_tick_values)
+        or (expected_count is not None
+            and len(set(keys)) < int(expected_count)
+            and not missing_first and not missing_last))
+    count_ok = (expected_count is None
+                or (len(source) == int(expected_count)
+                    and len(set(keys)) == int(expected_count)))
+
+    derived_errors = []
+    source_by_id = {}
+    for record in source:
+        event_id = _event_id(record)
+        if event_id is not None:
+            source_by_id[event_id] = record
+    derived_id_counts = Counter(_event_id(record) for record in derived
+                                if _event_id(record) is not None)
+    derived_parent_counts = Counter(
+        (record.get("parent_event_id"), record.get("type")) for record in derived)
+    for event_id, count in sorted(derived_id_counts.items()):
+        if count > 1:
+            derived_errors.append(f"duplicate derived event_id {event_id}")
+    for (parent_id, type_name), count in sorted(derived_parent_counts.items(),
+                                                key=lambda item: str(item[0])):
+        if count > 1:
+            derived_errors.append(
+                f"duplicate derived {type_name} for {parent_id}")
+    derived_pairs = set()
+    if check_derived:
+        for record in derived:
+            type_name = record.get("type")
+            parent_id = record.get("parent_event_id")
+            event_id = _event_id(record)
+            if type_name not in _DERIVED_TYPES:
+                derived_errors.append(f"unknown derived type {type_name!r}")
+            if not parent_id or parent_id not in source_by_id:
+                derived_errors.append(
+                    f"orphan derived event {event_id!r} parent {parent_id!r}")
+                continue
+            derived_pairs.add((parent_id, type_name))
+            parent = source_by_id[parent_id]
+            if record.get("seq") != parent.get("seq") or record.get("tick") != parent.get("tick"):
+                derived_errors.append(
+                    f"derived {event_id!r} seq/tick differs from parent {parent_id!r}")
+            for field in ("run", "world", "resident"):
+                if field in record and field in parent and record[field] != parent[field]:
+                    derived_errors.append(
+                        f"derived {event_id!r} {field} differs from parent {parent_id!r}")
+            if _record_attempt_id(record) != _record_attempt_id(parent):
+                derived_errors.append(
+                    f"derived {event_id!r} attempt_id differs from parent {parent_id!r}")
+            parent_data = parent.get("data") or {}
+            if type_name == "knowledge_update" and not parent_data.get("knowledge_updated"):
+                derived_errors.append(
+                    f"derived {event_id!r} lacks parent knowledge_updated flag")
+            if type_name == "context_change" and not parent_data.get("context_identity_changed"):
+                derived_errors.append(
+                    f"derived {event_id!r} lacks parent context_identity_changed flag")
+            if event_id is not None and event_id != f"{parent_id}:{type_name}":
+                derived_errors.append(
+                    f"derived {event_id!r} has wrong event_id for parent {parent_id!r}")
+        if derived_expected:
+            for parent_id, parent in sorted(source_by_id.items()):
+                data = parent.get("data") or {}
+                if data.get("knowledge_updated") and (parent_id, "knowledge_update") not in derived_pairs:
+                    derived_errors.append(
+                        f"missing derived knowledge_update for {parent_id}")
+                if data.get("context_identity_changed") and (parent_id, "context_change") not in derived_pairs:
+                    derived_errors.append(
+                        f"missing derived context_change for {parent_id}")
+    derived_ok = not derived_errors
+    seq_missing = len(missing_seq_values)
+    tick_missing = len(missing_tick_values)
+    seq_continuous = bool(seq_set) and seq_missing == 0 and not missing_first_seq \
+        and not missing_last_seq
+    tick_continuous = bool(tick_set) and tick_missing == 0 and not missing_first_tick \
+        and not missing_last_tick
+    order_ok = seq_order_ok and tick_non_decreasing
+    continuous = bool(
+        source and seq_continuous and tick_continuous and order_ok
+        and count_ok and duplicate_count == 0 and derived_ok
+        and not missing_first and not missing_last and not missing_middle)
     return {
         "attempt_id": attempt_id,
-        "record_count": len(selected),
-        "seq_range": [seqs[0], seqs[-1]] if seqs else None,
-        "tick_range": [ticks[0], ticks[-1]] if ticks else None,
-        "seq_continuous": bool(seqs) and seq_missing == 0,
-        "tick_continuous": bool(ticks) and tick_missing == 0,
-        "tick_non_decreasing": monotonic,
+        "record_count": len(source),
+        "source_record_count": len(source),
+        "derived_record_count": len(derived),
+        "total_record_count": len(source) + len(derived),
+        "seq_range": [min(seq_set), max(seq_set)] if seq_set else None,
+        "tick_range": [min(tick_set), max(tick_set)] if tick_set else None,
+        "expected_count": expected_count,
+        "expected_first_seq": first_seq, "expected_last_seq": last_seq,
+        "expected_first_tick": first_tick, "expected_last_tick": last_tick,
+        "count_ok": count_ok,
+        "seq_continuous": seq_continuous, "tick_continuous": tick_continuous,
+        "tick_non_decreasing": tick_non_decreasing, "order_ok": order_ok,
+        "incorrect_order": not order_ok,
         "missing_seqs": seq_missing, "missing_ticks": tick_missing,
-        "continuous": bool(seqs and ticks and seq_missing == 0
-                           and tick_missing == 0 and monotonic),
+        "missing_seq_values": missing_seq_values,
+        "missing_tick_values": missing_tick_values,
+        "missing_first_seq": missing_first_seq,
+        "missing_last_seq": missing_last_seq,
+        "missing_first_tick": missing_first_tick,
+        "missing_last_tick": missing_last_tick,
+        "missing_first": missing_first, "missing_last": missing_last,
+        "missing_middle": missing_middle,
+        "duplicates": duplicate_count > 0, "duplicate_count": duplicate_count,
+        "duplicate_seqs": duplicate_seqs, "duplicate_event_ids": duplicate_ids,
+        "derived_ok": derived_ok, "derived_errors": derived_errors,
+        "continuous": continuous,
     }
 
 
@@ -221,7 +407,7 @@ def _derived_records(public):
     return out
 
 
-def _selected_evidence(records, gaps, selection, limits):
+def _selected_evidence(records, gaps, selection, limits, attempt_bounds=None):
     sel = _selection(selection)
     tick_bounds = sel.get("tick_range")
     attempt_id = sel.get("attempt_id")
@@ -246,7 +432,6 @@ def _selected_evidence(records, gaps, selection, limits):
         anchor = matches[0]
     limit = limits["max_records_per_fragment"]
     complete_attempt = attempt_id is not None
-    continuity = verify_attempt_continuity(filtered, attempt_id) if complete_attempt else None
     if complete_attempt:
         chosen = sorted(filtered, key=lambda record: (record["tick"], record["seq"]))
         truncated = False
@@ -288,6 +473,11 @@ def _selected_evidence(records, gaps, selection, limits):
             target_list.append(item)
         if record["type"] == "unavailable":
             unavailable_seqs.append(record["seq"])
+    continuity = None
+    if complete_attempt:
+        continuity = verify_attempt_continuity(
+            resident + evaluator, attempt_id, bounds=attempt_bounds,
+            derived_expected=True)
     identities = {(record["run"], record["world"], record["resident"])
                   for record in chosen}
     seq_range = [min((r["seq"] for r in chosen), default=0),
@@ -316,7 +506,10 @@ def _selected_evidence(records, gaps, selection, limits):
         "selection": sel, "resolved": resolved,
         "context_window_ticks": limits["padding_ticks"],
         "matched_records": matched, "record_count": len(resident) + len(evaluator),
-        "source_record_count": len(chosen),
+        "source_record_count": (continuity["source_record_count"]
+                                if continuity is not None else len(chosen)),
+        "derived_record_count": (continuity["derived_record_count"]
+                                 if continuity is not None else 0),
         "truncated": truncated, "max_selected_records": None if complete_attempt else limit,
         "complete_attempt": complete_attempt, "sampling": not complete_attempt,
         "continuity": continuity,
@@ -642,7 +835,8 @@ def _command(seed, has_alerts, has_results, selection=None):
 
 
 def build_package(records, *, raw_bytes, alerts=None, results=None, seed=None,
-                  limits=None, aux_hashes=None, command=None, selection=None):
+                  limits=None, aux_hashes=None, command=None, selection=None,
+                  attempt_bounds=None):
     """Build deterministic package contents (dict of file name -> text)."""
     if any("test" in str(record.get("world", "")).split(":") for record in records):
         raise ValueError("test split is refused; use val or synthetic traces")
@@ -653,7 +847,8 @@ def build_package(records, *, raw_bytes, alerts=None, results=None, seed=None,
     limits = _limits(limits)
     selected_doc = selected_text = None
     if selection is not None:
-        selected_doc, selected_text = _selected_evidence(records, gaps, selection, limits)
+        selected_doc, selected_text = _selected_evidence(
+            records, gaps, selection, limits, attempt_bounds=attempt_bounds)
     analyst_report = obs_analyst.detect_changes(records)
     review = obs_analyst.evidence_review(records)
     metric_cap = limits["max_metric_entries"]
@@ -865,16 +1060,17 @@ def write_package(out_dir, files):
 
 
 def export_records(records, raw_bytes, out_dir, *, alerts=None, results=None, seed=None,
-                   limits=None, aux_hashes=None, command=None, selection=None):
+                   limits=None, aux_hashes=None, command=None, selection=None,
+                   attempt_bounds=None):
     files = build_package(records, raw_bytes=raw_bytes, alerts=alerts, results=results,
                           seed=seed, limits=limits, aux_hashes=aux_hashes, command=command,
-                          selection=selection)
+                          selection=selection, attempt_bounds=attempt_bounds)
     write_package(out_dir, files)
     return files
 
 
 def export_file(trace_path, out_dir, *, alerts_path=None, results_path=None, seed=None,
-                limits=None, selection=None):
+                limits=None, selection=None, attempt_bounds=None):
     raw = Path(trace_path).read_bytes()
     records = trace.read_jsonl(raw.decode("utf-8").splitlines())
     alerts = results = None
@@ -893,7 +1089,7 @@ def export_file(trace_path, out_dir, *, alerts_path=None, results_path=None, see
     command = _command(seed, alerts_path is not None, results_path is not None, selection)
     return export_records(records, raw, out_dir, alerts=alerts, results=results,
                           seed=seed, limits=limits, aux_hashes=aux_hashes, command=command,
-                          selection=selection)
+                          selection=selection, attempt_bounds=attempt_bounds)
 
 
 def _peak_rss_kib():

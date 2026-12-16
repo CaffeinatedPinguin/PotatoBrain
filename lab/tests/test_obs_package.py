@@ -448,6 +448,124 @@ class Ob4Test(unittest.TestCase):
                              .get("context_identity_changed", False))
             self.assertTrue(split["continuity"]["continuous"])
 
+    def test_attempt_completeness_bounds_duplicates_order_and_derived(self):
+        def make_attempt():
+            buffer = io.StringIO()
+            writer = trace.TraceWriter(buffer, "r3-run", "synthetic:val", "res3",
+                                       clock=None)
+            for index in range(10):
+                writer.event("action", 5 + index, {
+                    "action": index % 2, "attempt_id": "attempt-r3"})
+            return trace.read_jsonl(buffer.getvalue().splitlines())
+        records = make_attempt()
+        bounds = {"first_seq": 0, "last_seq": 9, "first_tick": 5,
+                  "last_tick": 14, "record_count": 10}
+        clean = obs_export.verify_attempt_continuity(
+            records, "attempt-r3", bounds)
+        self.assertTrue(clean["continuous"], clean)
+        self.assertEqual(clean["source_record_count"], 10)
+        self.assertTrue(clean["count_ok"])
+        self.assertTrue(clean["order_ok"])
+        self.assertFalse(clean["duplicates"])
+        self.assertFalse(clean["missing_first"])
+        self.assertFalse(clean["missing_last"])
+        self.assertFalse(clean["missing_middle"])
+        self.assertTrue(clean["derived_ok"])
+        missing_first = obs_export.verify_attempt_continuity(
+            records[1:], "attempt-r3", bounds)
+        self.assertFalse(missing_first["continuous"])
+        self.assertTrue(missing_first["missing_first"])
+        self.assertTrue(missing_first["missing_first_seq"])
+        self.assertTrue(missing_first["missing_first_tick"])
+        self.assertFalse(missing_first["missing_last"])
+        missing_last = obs_export.verify_attempt_continuity(
+            records[:-1], "attempt-r3", bounds)
+        self.assertFalse(missing_last["continuous"])
+        self.assertTrue(missing_last["missing_last"])
+        self.assertTrue(missing_last["missing_last_seq"])
+        self.assertTrue(missing_last["missing_last_tick"])
+        missing_middle = obs_export.verify_attempt_continuity(
+            records[:5] + records[6:], "attempt-r3", bounds)
+        self.assertFalse(missing_middle["continuous"])
+        self.assertTrue(missing_middle["missing_middle"])
+        self.assertFalse(missing_middle["missing_first"])
+        self.assertFalse(missing_middle["missing_last"])
+        self.assertEqual(missing_middle["missing_seqs"], 1)
+        duplicate_record = json.loads(json.dumps(records[5]))
+        duplicated = records[:6] + [duplicate_record] + records[6:]
+        duplicate = obs_export.verify_attempt_continuity(
+            duplicated, "attempt-r3", bounds)
+        self.assertFalse(duplicate["continuous"])
+        self.assertTrue(duplicate["duplicates"])
+        self.assertEqual(duplicate["duplicate_seqs"], [5])
+        self.assertFalse(duplicate["count_ok"])
+        out_of_order = records[:3] + [records[4], records[3]] + records[5:]
+        unordered = obs_export.verify_attempt_continuity(
+            out_of_order, "attempt-r3", bounds)
+        self.assertFalse(unordered["continuous"])
+        self.assertTrue(unordered["incorrect_order"])
+        self.assertFalse(unordered["order_ok"])
+        self.assertTrue(unordered["count_ok"])
+        raw_missing = "".join(
+            json.dumps(record, sort_keys=True, separators=(",", ":")) + "\n"
+            for record in records[1:]).encode("utf-8")
+        files = obs_export.build_package(
+            records[1:], raw_bytes=raw_missing,
+            selection={"attempt_id": "attempt-r3"}, attempt_bounds=bounds)
+        selected = json.loads(files["selected_evidence.json"])
+        self.assertFalse(selected["continuity"]["continuous"])
+        self.assertTrue(selected["continuity"]["missing_first"])
+
+        buffer = io.StringIO()
+        writer = trace.TraceWriter(buffer, "r3-derived", "synthetic:val", "res3",
+                                   clock=None)
+        writer.event("observed", 0, {
+            "item": [0, 0], "op": 0, "result": [1, 0],
+            "attempt_id": "attempt-derived", "knowledge_updated": True,
+            "context_identity_changed": False, "knowledge_result_before": None,
+            "knowledge_result_after": [1, 0]})
+        derived_raw = buffer.getvalue().encode("utf-8")
+        derived_records = trace.read_jsonl(buffer.getvalue().splitlines())
+        derived_bounds = {"first_seq": 0, "last_seq": 0, "first_tick": 0,
+                          "last_tick": 0, "record_count": 1}
+        derived_package = obs_export.build_package(
+            derived_records, raw_bytes=derived_raw,
+            selection={"attempt_id": "attempt-derived"},
+            attempt_bounds=derived_bounds)
+        derived_selected = json.loads(derived_package["selected_evidence.json"])
+        self.assertTrue(derived_selected["continuity"]["continuous"])
+        self.assertEqual(derived_selected["source_record_count"], 1)
+        self.assertEqual(derived_selected["derived_record_count"], 1)
+        self.assertEqual(derived_selected["record_count"], 2)
+        resident = derived_selected["resident"]
+        derived = next(record for record in resident if record.get("derived"))
+        source = next(record for record in resident if not record.get("derived"))
+        self.assertEqual(
+            derived["parent_event_id"], source["event_id"])
+        check_mixed = obs_export.verify_attempt_continuity(
+            resident, "attempt-derived", derived_bounds)
+        self.assertTrue(check_mixed["continuous"])
+        orphan = json.loads(json.dumps(derived))
+        orphan["parent_event_id"] = "missing:0"
+        orphan["event_id"] = "missing:0:knowledge_update"
+        orphan_result = obs_export.verify_attempt_continuity(
+            resident + [orphan], "attempt-derived", derived_bounds)
+        self.assertFalse(orphan_result["continuous"])
+        self.assertFalse(orphan_result["derived_ok"])
+        mismatch = json.loads(json.dumps(derived))
+        mismatch["tick"] = 1
+        mismatch_result = obs_export.verify_attempt_continuity(
+            resident + [mismatch], "attempt-derived", derived_bounds)
+        self.assertFalse(mismatch_result["continuous"])
+        self.assertFalse(mismatch_result["derived_ok"])
+        missing_derived = obs_export.verify_attempt_continuity(
+            [source], "attempt-derived", derived_bounds, derived_expected=True)
+        self.assertFalse(missing_derived["continuous"])
+        self.assertFalse(missing_derived["derived_ok"])
+        source_only = obs_export.verify_attempt_continuity(
+            [source], "attempt-derived", derived_bounds)
+        self.assertTrue(source_only["continuous"])
+
     def test_i1d_selected_attempt_mechanism_and_package_refuses_test(self):
         records, raw, rows = obs_package.build_i1d_trace(
             "val", 1, (0,), ("integrated", "current"))

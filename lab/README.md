@@ -786,7 +786,11 @@ selected evidence without raising global limits. The ob4 r2 follow-up makes the 
 `--suite i1d` package export one complete failed task attempt (`selection.attempt_id`, all
 records with `attempt_id` in `(tick, seq)` order, no sampling/truncation, verified
 `continuity` seq/tick gaps, 128 KiB complete-attempt cap) and splits `knowledge_update` from
-`context_change` event types in selected evidence. Detector tuning (CUSUM/PELT) stays paused.
+`context_change` event types in selected evidence. The r3 follow-up makes
+`verify_attempt_continuity()` check completeness against independent attempt bounds
+(first/last seq/tick and expected source count), detecting missing first/last/middle records,
+duplicates and wrong order, and checks derived events against their source parents without
+counting them as source records. Detector tuning (CUSUM/PELT) stays paused.
 Results/tables are in [screening-obs-calibration.md](../docs/experiments/screening-obs-calibration.md),
 [obs-signals.md](../docs/experiments/obs-signals.md) and
 [obs-package.md](../docs/experiments/obs-package.md), hashes in

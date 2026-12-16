@@ -863,3 +863,65 @@ and historical round-1 results unchanged; **pause** detector tuning; **reject** 
 inside a selected complete attempt, conflating context identity with knowledge updates, and
 raising global report/package limits (only the documented 128 KiB complete-attempt cap is
 new for that selected file).
+
+## ob4 r3 (OB5 review follow-up): independent bounds and source completeness (2026-12-16)
+
+All earlier ob4 r1/r2 results and limits are historical and unchanged. Minimal change:
+`lab/obs_export.py` `verify_attempt_continuity()` now checks source completeness against
+independently recorded bounds (`first_seq`/`last_seq`, `first_tick`/`last_tick`,
+`record_count` from the builder's `attempts` metadata, passed as `attempt_bounds` into
+package/selection export) instead of trusting only the exported records. It reports
+`count_ok`, `missing_first` (`missing_first_seq`/`missing_first_tick`), `missing_last`,
+`missing_middle`, `missing_seqs`/`missing_ticks`, duplicate detection (`duplicates`,
+`duplicate_seqs`, `duplicate_event_ids`), order detection (`order_ok`, `incorrect_order`,
+`tick_non_decreasing`) and combined `continuous`; the selected complete-attempt document and
+its metrics/manifest carry this result. Derived records (`derived: true` or type
+`knowledge_update`/`context_change`) are excluded from source completeness counts
+(`source_record_count`, `derived_record_count`, `total_record_count`) and are validated
+against their source parents (event id, parent/tick/seq/attempt/run/world/resident, matching
+parent flag, duplicates, orphan and missing expected derived types). Existing export limits
+and historical results are unchanged; CUSUM/PELT is untouched.
+
+**Research validity (before/after, concise).** Value: a complete-attempt export can no longer
+look complete when the first, last or middle source record is missing, duplicated or
+reordered, because the independent attempt bounds/count are checked, and derived event types
+are verified separately from source accounting. Claim/limits: supports those completeness
+checks and regression behavior on `val`/synthetic traces; does not prove resident failure
+causes, causality/calibration or capability beyond `val`. Controls: clean attempt with
+independent bounds, missing first/last/middle, duplicate, reordered, gapped-sequence, derived
+orphan/mismatch/missing/source-count-exclusion cases and existing event/tick-range/sample
+tests; `test` remains refused. Generalization: only `val`/synthetic tests, no `test`. Decision:
+keep independent-bound source completeness and derived validation; no detector tuning, no new
+mechanism.
+
+### Results on `val` — ob4 r3 (2026-12-16 gate run, small pilot)
+
+Repeated the touched small `val` I1d package test through the same path with `attempt_bounds`
+taken from the independently stored attempt metadata; values from the printed summary JSON,
+not memory. Selected complete failed attempt remains
+`i1d-stage6-integrated-val-w00-s0:attempt-0006`: independent bounds expected count 48,
+first/last seq 1287/1334, first/last tick 67/74; source record count 48, derived record
+count 0, total record count 48, `count_ok: true`, `order_ok: true`,
+`incorrect_order: false`, `duplicates: false`, `missing_first/last/middle: false`,
+`missing_seqs: 0`, `missing_ticks: 0`, `derived_ok: true`, `derived_errors: []`,
+`continuous: true`; 48 source records and `sampling: false`, `truncated: false`,
+`complete_attempt: true` preserved. Package 6 files, 151 808 bytes total (limit 196 608),
+selected_evidence.json 26 013 bytes; deterministic 2 builds; export experiences/replays/
+updates 0/0/0; source experiences 128, delivered 0, replays 0, updates 120, predictions 96;
+trace 2 runs, 8654 records, 348 ticks, 2 893 568 bytes, SHA-256
+`5cb10780d49d9e99e4cbb65841c64e4f67e6ee8c6412de7dc937b047694772f0`. Selected-file SHA-256
+`0ef703f11b959d49954517a7eae5b899c96d40cebb2f8d02986c13b627f0c129`; package file hashes in
+the r3 manifest section. Export CPU 2 206 255.8 us and peak RSS 102 308 KiB are shared-gate
+measurements (not citable). Full gate (lab, runtime, training, bench): ALL-OK; earlier fast
+attempts in this round hit the 900 s host timeout under shared load, full gate completed
+green.
+
+### Research validity (after) — ob4 r3
+
+What the result shows: the selected complete attempt now passes completeness checks against
+independently recorded bounds/count (48 source records, seq/tick ranges and expected count),
+detects missing first/last/middle, duplicates and wrong order on synthetic regression traces,
+and verifies derived `knowledge_update`/`context_change` records against source parents while
+excluding them from source counts (source 1 + derived 1 = total 2 with expected source count
+1). It does not show anything new about the resident's failure cause, capability or detector
+calibration; old r1/r2 numbers remain historical and CUSUM/PELT remains paused.

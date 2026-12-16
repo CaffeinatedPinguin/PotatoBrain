@@ -217,9 +217,10 @@ def _touch_attempt(tracer, attempt, tick, seq):
     info = tracer._attempt_info.setdefault(attempt, {
         "attempt_id": attempt, "run": tracer.writer.run,
         "world": tracer.writer.world, "resident": tracer.writer.resident,
-        "solved": False, "actions": 0, "goal": None,
+        "solved": False, "actions": 0, "goal": None, "record_count": 0,
         "first_seq": seq, "last_seq": seq,
         "first_tick": tick, "last_tick": tick})
+    info["record_count"] = int(info.get("record_count", 0)) + 1
     info["first_seq"] = seq if info["first_seq"] is None else min(info["first_seq"], seq)
     info["last_seq"] = seq if info["last_seq"] is None else max(info["last_seq"], seq)
     info["first_tick"] = tick if info["first_tick"] is None else min(info["first_tick"], tick)
@@ -303,7 +304,7 @@ class _SharedTracedI0(trace_adapters.TracedI0):
         tracer._attempt_info[attempt] = {
             "attempt_id": attempt, "run": tracer.writer.run,
             "world": tracer.writer.world, "resident": tracer.writer.resident,
-            "solved": False, "actions": 0, "goal": None,
+            "solved": False, "actions": 0, "goal": None, "record_count": 0,
             "first_seq": None, "last_seq": None,
             "first_tick": None, "last_tick": None}
         return result
@@ -317,7 +318,7 @@ class _SharedTracedI0(trace_adapters.TracedI0):
             info = tracer._attempt_info.setdefault(attempt, {
                 "attempt_id": attempt, "run": tracer.writer.run,
                 "world": tracer.writer.world, "resident": tracer.writer.resident,
-                "solved": False, "actions": 0, "goal": None,
+                "solved": False, "actions": 0, "goal": None, "record_count": 0,
                 "first_seq": None, "last_seq": None,
                 "first_tick": None, "last_tick": None})
             goal = self._attempt_goal
@@ -762,7 +763,7 @@ def build_conversation_package(records, raw_bytes, *, source=None, limits=None,
 def build_i1_selected_package(records, raw_bytes, *, selection, results=None, seed=None,
                               limits=None,
                               max_total_bytes=PACKAGE_LIMITS["max_total_bytes"],
-                              command=None):
+                              command=None, attempt_bounds=None):
     """Build the bounded export with selected evidence; global limits stay unchanged."""
     if not isinstance(max_total_bytes, int) or max_total_bytes < 1:
         raise ValueError("max_total_bytes must be a positive integer")
@@ -772,7 +773,7 @@ def build_i1_selected_package(records, raw_bytes, *, selection, results=None, se
     for _ in range(20):
         files = obs_export.build_package(records, raw_bytes=raw_bytes, results=results,
                                          seed=seed, limits=effective, command=command,
-                                         selection=selection)
+                                         selection=selection, attempt_bounds=attempt_bounds)
         if len(files) > PACKAGE_LIMITS["max_files"]:
             raise ValueError("package file limit exceeded")
         total = sum(len(text.encode("utf-8")) for text in files.values())
@@ -853,8 +854,9 @@ def run_i1_package(split="val", worlds=3, seeds=(0, 1, 2), variants=("self",), *
         if selection_tick_range is not None:
             raise ValueError("attempt_id selects one complete attempt; "
                              "omit tick_range")
-        if not any(item["attempt_id"] == selection_attempt
-                   for item in selected.get("attempts", [])):
+        selected_attempt = next((item for item in selected.get("attempts", [])
+                                 if item["attempt_id"] == selection_attempt), None)
+        if selected_attempt is None:
             raise ValueError("selection attempt not in selected run")
         selection["attempt_id"] = selection_attempt
     if selection_tick_range is not None:
@@ -894,7 +896,8 @@ def run_i1_package(split="val", worlds=3, seeds=(0, 1, 2), variants=("self",), *
         started = time.process_time_ns()
         files, total = build_i1_selected_package(
             records, raw, selection=selection, results=results,
-            max_total_bytes=max_total_bytes, command=command, limits=limits)
+            max_total_bytes=max_total_bytes, command=command, limits=limits,
+            attempt_bounds=selected_attempt)
         export_ns += time.process_time_ns() - started
         outputs.append(files)
     deterministic = outputs[0] == outputs[1]
