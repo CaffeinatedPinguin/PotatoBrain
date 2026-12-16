@@ -1,0 +1,45 @@
+# CAL6 difficulty calibration train + val screening (not citable timings)
+commit: 2ceae59fb7fdaedd00634c9892ebb73316074eeb (worktree; exact commit/dirty recorded in JSON manifest); dirty: yes; image: python:3.13.18-slim; python: 3.13.18; shared host, CPU timings not citable
+splits: train calibration worlds 0..7 x seeds 0,1,2 (24 runs/level) then frozen val verification worlds 0..4 x seeds 0,1,2 (15 runs/level)
+levels: control4 (detour depth 4, blocks 1, exact existing new_problem_world/new_problem_tasks regression control), detour5..detour8 (detour depth 5..8, blocks 1; outside-practice tasks first, then verified pattern states when fewer than NEW_TASKS), two_block8 (composition depth 8, blocks 2, existing composition_world/composition_tasks)
+settings: NEW_LEARN=64 self-chosen observations via existing SelfAcquirer/_self_acquire; NEW_TASKS=4; fresh components ("context","voi"), existing Resident default transition; frozen evaluation via existing _frozen_rate; TASK_ACTIONS/TASK_TICKS/node budgets from existing skill_i0; scratch=zero-experience floor; oracle=marked evaluation-only I0Agent(TrueRules) ceiling; test refused by API and CLI
+criterion: complete level (NEW_TASKS tasks in every evaluated train world) whose pooled fresh solved rate over all train worlds, seeds and tasks is in [0.30,0.80]; among passing levels choose rate closest to 0.50 (tie by registered order); otherwise best complete level closest to 0.50 with calibrated=false
+decision: calibrated=true; passing=[detour6,detour7]; selected_level=detour6; selected_rate=0.6666666666666666; best=null
+val decision: frozen detour6 pooled fresh rate 0.4666666666666667 in [0.30,0.80]; oracle_rate=1.0; scratch_rate=0.0; control4 regression fresh 1.0 (existing stage-6 depth-4 fresh pilot repeated)
+train summary (level runs tasks solved fresh min..max wilson95 oracle scratch complete in_range; per_seed frozen/solved/tasks):
+control4 runs=24 tasks=96 solved=96 fresh=1.000 1.000..1.000 wilson=0.962..1.000 oracle=1.000 scratch=0.010 complete=yes in_range=no per_seed={0:32/32,1:32/32,2:32/32}
+detour5 runs=24 tasks=96 solved=92 fresh=0.958 0.000..1.000 wilson=0.898..0.984 oracle=1.000 scratch=0.000 complete=yes in_range=no per_seed={0:32/32,1:28/32,2:32/32}
+detour6 runs=24 tasks=96 solved=64 fresh=0.667 0.000..1.000 wilson=0.568..0.753 oracle=1.000 scratch=0.000 complete=yes in_range=yes per_seed={0:28/32,1:24/32,2:12/32}
+detour7 runs=24 tasks=96 solved=32 fresh=0.333 0.000..1.000 wilson=0.247..0.432 oracle=1.000 scratch=0.000 complete=yes in_range=yes per_seed={0:12/32,1:8/32,2:12/32}
+detour8 runs=24 tasks=48 solved=4 fresh=0.083 0.000..1.000 wilson=0.033..0.196 oracle=1.000 scratch=0.000 complete=no in_range=no per_seed={0:2/16,1:2/16,2:0/16}
+two_block8 runs=24 tasks=96 solved=20 fresh=0.208 0.000..1.000 wilson=0.139..0.300 oracle=1.000 scratch=0.000 complete=yes in_range=no per_seed={0:4/32,1:16/32,2:0/32}
+all levels: all tasks reachable and marked oracle solved rate 1.000; scratch floor 0.000 except control4 0.010 (1/96 train task)
+val summary (free level seed runs tasks solved fresh min..max wilson95 oracle scratch; per_seed frozen):
+control4 seed0 runs=5 tasks=20 solved=20 fresh=1.000 1.000..1.000 wilson=0.940..1.000 oracle=1.000 scratch=0.000
+control4 seed1 runs=5 tasks=20 solved=20 fresh=1.000 1.000..1.000 wilson=0.940..1.000 oracle=1.000 scratch=0.000
+control4 seed2 runs=5 tasks=20 solved=20 fresh=1.000 1.000..1.000 wilson=0.940..1.000 oracle=1.000 scratch=0.000
+detour6 seed0 runs=5 tasks=20 solved=12 fresh=0.600 0.000..1.000 oracle=1.000 scratch=0.000
+detour6 seed1 runs=5 tasks=20 solved=8 fresh=0.400 0.000..1.000 oracle=1.000 scratch=0.000
+detour6 seed2 runs=5 tasks=20 solved=8 fresh=0.400 0.000..1.000 oracle=1.000 scratch=0.000
+detour6 pooled: runs=15 tasks=60 solved=28 fresh=0.467 min=0.000 max=1.000 wilson=0.346..0.591 oracle=1.000 scratch=0.000
+val raw rows detour6 (seed world tasks solved fresh oracle scratch exp own del upd pred rep cpu_us state_bytes contexts observations):
+0 0 4 0 0.000 1.000 0.000 64 64 0 64 0 0 67156.7 15786 1 64
+0 1 4 4 1.000 1.000 0.000 64 64 0 62 0 0 18826.5 15440 1 62
+0 2 4 4 1.000 1.000 0.000 64 64 0 64 0 0 18860.0 15548 1 64
+0 3 4 4 1.000 1.000 0.000 64 64 0 60 0 0 18450.7 15417 1 60
+0 4 4 0 0.000 1.000 0.000 64 64 0 62 0 0 38542.6 15440 1 62
+1 0 4 0 0.000 1.000 0.000 64 64 0 62 0 0 53041.1 15872 1 62
+1 1 4 0 0.000 1.000 0.000 64 64 0 60 0 0 36177.8 15509 1 60
+1 2 4 4 1.000 1.000 0.000 64 64 0 61 0 0 18459.6 15580 1 61
+1 3 4 0 0.000 1.000 0.000 64 64 0 39 0 0 29521.2 14545 1 39
+1 4 4 4 1.000 1.000 0.000 64 64 0 60 0 0 17839.5 15509 1 60
+2 0 4 0 0.000 1.000 0.000 64 64 0 63 0 0 27308.0 15837 1 63
+2 1 4 4 1.000 1.000 0.000 64 64 0 61 0 0 18665.7 15593 1 61
+2 2 4 4 1.000 1.000 0.000 64 64 0 63 0 0 18517.0 15718 1 63
+2 3 4 0 0.000 1.000 0.000 64 64 0 58 0 0 36552.1 15533 1 58
+2 4 4 0 0.000 1.000 0.000 64 64 0 61 0 0 27672.1 15576 1 61
+val control4 raw rows: seeds 0,1,2 x worlds 0..4 all tasks=4 solved=4 fresh=1.000 oracle=1.000 scratch=0.000 exp=64 own=64 del=0 upd=34..60 pred=0 rep=0 cpu_us=14191.7..15287.8 state_bytes=14234..15454 contexts=1 observations=34..60
+command: python -m lab.i1_calibration --mode screen --split val --train-worlds 8 --val-worlds 5 --seeds 0,1,2 --levels control4,detour5,detour6,detour7,detour8,two_block8 --regression control4 --commit 2ceae59fb7fdaedd00634c9892ebb73316074eeb --dirty yes --image python:3.13.18-slim --out lab/runs/cal6-screen.json
+container command: docker run --rm --network none -e PYTHONDONTWRITEBYTECODE=1 -v "$PWD:/w" -w /w python:3.13.18-slim python -m lab.i1_calibration --mode screen --split val --train-worlds 8 --val-worlds 5 --seeds 0,1,2 --levels control4,detour5,detour6,detour7,detour8,two_block8 --regression control4 --commit 2ceae59fb7fdaedd00634c9892ebb73316074eeb --dirty yes --image python:3.13.18-slim --out lab/runs/cal6-screen.json
+run note: executed in the gate python:3.13.18-slim container (read-only worktree) via a temporary development probe that called lab.i1_calibration.screen and rendered the tables from the returned JSON report with lab.i1_calibration.render_report; numbers were copied from that output, not memory
+output: docs/experiments/i1-calibration.md; raw JSON is git-ignored and not committed

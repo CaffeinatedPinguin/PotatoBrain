@@ -381,6 +381,21 @@ worlds in parallel (timings under parallel/shared load are not citable); `test` 
 [i1-integration.md](../docs/experiments/i1-integration.md) and manifest
 [i1d-val-manifest.txt](../docs/results/i1d-val-manifest.txt).
 
+`lab.i1_calibration` (CAL6) is the independent stage-6 detour difficulty calibration module:
+`task_world(level, split, index)` and `tasks_for_level(level, split, index, count)` prepare
+existing detour depths 4..8 and two-block composition levels, with `control4` exactly the
+existing `new_problem_world`/`new_problem_tasks` regression control; harder detour levels keep
+outside-practice tasks first and fill from all verified forced-chain pattern states when fewer
+than `NEW_TASKS`. `calibrate` runs only on `train` (complete-level pooled fresh rate 0.3-0.8,
+closest to 0.5 tie by level order; otherwise closest-to-0.5 `best` with `calibrated=false`),
+`verify` only on `val`, and `screen` runs train calibration then frozen val verification with
+`control4`; fresh uses the existing default `Resident` transition and `SelfAcquirer` with
+`NEW_LEARN=64`, `scratch` is the zero-experience floor and the marked evaluation-only
+`I0Agent(TrueRules)` oracle is the reachability ceiling. `render_report` renders tables from the
+JSON; `test` is refused by API and CLI. See
+[i1-calibration.md](../docs/experiments/i1-calibration.md) and manifest
+[i1-calibration-manifest.txt](../docs/results/i1-calibration-manifest.txt).
+
 ## Save/resume and sensor schema (SAVE-1)
 `lab.skill_save` wraps an `I0Agent` from outside (`Resident(agent, env, needs, task)`): `save`
 writes a checksummed, versioned JSON state (models, exact memory, contexts, suspended
