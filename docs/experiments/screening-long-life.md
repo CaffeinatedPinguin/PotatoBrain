@@ -606,7 +606,7 @@ All probes are evaluator-only copies, `privileged: true`. Medians over 8 worlds.
 | `probe_active` vs `probe_best` (A/B/D) | .828/.812/.406 both, gap 0 | 1.0/.875/.312 vs 1.0/.906/.484, gaps 0/0/.156 | .875/.797/.312 vs 1.0/.922/.453, gaps .062/.047/.172 | overwrite rule probes poor, not from selection; single model has no alternate context |
 | hard `fresh` tasks at 0/16/32/64/96 | 0/0/.625/1.0/1.0 | same | same | fresh measured below immediate ceiling at step 0 (<0.8), median `time_to_half` 32, unseen 0→1.0 |
 | hard `practice_only` tasks 0/16/32/64/96 | 0/0/0/.25/.25 | same | same | 32 A pairs alone do not explain fresh; unseen .25→.672 |
-| hard `after_life` tasks 0/16/32/64/96 | 0/0/0/0/0 | 0/0/0/.25/.625 | 0/0/0/0/0 | overwrite/latent blocked on hard tasks; context partially reaches ceiling in 3/8 worlds |
+| hard `after_life` tasks 0/16/32/64/96 | 0/0/0/0/0 | 0/0/0/.25/.625 | 0/0/0/0/0 | overwrite/latent blocked on hard tasks; context partially reaches ceiling in 4/8 worlds (worlds 4-7) |
 | hard `after_life` unseen | .25→.484 | .281→.938 | .25→.547 | overwrite old+new mixtures generalize far worse than fresh; no `time_to_half` in 8/8 worlds |
 | cleanup further `fresh/practice/after` | 1.0/1.0/.25 | 1.0/1.0/1.0 | 1.0/1.0/.5 | after_life own [0,.5,0,.5,0,.5,0,1] overwrite |
 | cleanup `clean_after/clean_before` | 1.0/1.0 all 8 worlds | 1.0/1.0 (after w1=0 then clean_after=0, clean_before=1) | 1.0/1.0 all 8 | privileged stale-entry removal restores 1.0; removed median 94/95.5 overwrite |
