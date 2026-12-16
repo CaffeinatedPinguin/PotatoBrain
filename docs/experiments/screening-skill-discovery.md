@@ -716,7 +716,7 @@ Per-seed invalidation rows (10 worlds each; 40 changed tasks per cell; 20 retent
   sequence observed into the same model; all non-given `harness_reset` flags are false.
 - **VOI/causal choice trades cost for conservative literals.** VOI uses `skill_causal._likelihood`
   updates and `e5a_voi._voi_gain`; it tests 17.7 vs fixed 19 literals/world and costs 128.8 vs 178.4
-  refinement experiences/world (49.6 fewer, -38.5 %), leaving 1 literal in 9 worlds (4 in world2) when
+  refinement experiences/world (49.6 fewer, -27.8 %), leaving 1 literal in 9 worlds (4 in world2) when
   travel cost >= expected gain. It ties fixed on composition/hazard and is 0.050 below on discrimination
   (< 0.2, inconclusive), so no task-superiority claim; fixed matches true literals 10/10, VOI 0/10.
   Fair `ungated`/`given` are at ceiling, so task comparisons against them are saturated.
@@ -743,7 +743,7 @@ Per-seed invalidation rows (10 worlds each; 40 changed tasks per cell; 20 retent
 
 | # | Answer |
 |---|---|
-| 0-2 | `val` result: real-action reachable VOI refinement raises composition 0.500->1.000 and discrimination 0.058->0.950 without harness reset (all non-given `harness_reset` false); VOI leaves 1/4 expensive conservative literals (matches true 0/10 vs fixed 10/10) and costs 128.8 vs 178.4 experiences/world (saves 49.6, -38.5 %); task gaps vs fixed 0.000/0.050/0.000 (discrimination <0.2 inconclusive); `blind` fails hazard 0.000 vs gated 1.000 (gap 1.0) with 3 vs 2 actions/task; no oracle/rules read by resident arms, `given` separate privileged ceiling. |
+| 0-2 | `val` result: real-action reachable VOI refinement raises composition 0.500->1.000 and discrimination 0.058->0.950 without harness reset (all non-given `harness_reset` false); VOI leaves 1/4 expensive conservative literals (matches true 0/10 vs fixed 10/10) and costs 128.8 vs 178.4 experiences/world (saves 49.6, -27.8 %); task gaps vs fixed 0.000/0.050/0.000 (discrimination <0.2 inconclusive); `blind` fails hazard 0.000 vs gated 1.000 (gap 1.0) with 3 vs 2 actions/task; no oracle/rules read by resident arms, `given` separate privileged ceiling. |
 | 3-5 | Fair arms share 384 practice + 32 discovery, model, tasks, frozen test, B=3 (hazard action budget 3, planning 64); only refinement/change extra experiences, updates, memory and CPU are separated; replays 0. VOI is compared with fixed order (same real-action mechanism), raw options, scratch, random, U1, ungated and blind; given is privileged. Selective is compared with stale, ungated, scratch, reset_all and given, plus A-retention; gaps <0.2 not claimed; ungated/given saturated on task families. |
 | 6-8 | Held out: 10 val worlds/roles/op labels, new composition/discrimination/hazard pairs and one actual changed rule with changed tasks; one crafted family, no `test` (API+CLI refuse). Per-world/seed rows in JSON and per-seed tables above; failures are budget hits, no timeouts. Redoes measured separately (VOI 128.8, fixed 178.4, selective 12.3, reset_all 550.1 experiences; updates and memory pairs; CPU phases non-citable parallel process_time); not a long uninterrupted resident. |
 | 9 | Next smallest test: improve the cost model or navigation to drop the remaining expensive conservative literal and compare VOI vs fixed at equal true-literal recovery, add an irreversible-state hazard and a multi-rule change where a subset of skills remains valid; otherwise record the real-action/VOI/misuse/selective-invalidation direction positive on this family and move to another family. |
