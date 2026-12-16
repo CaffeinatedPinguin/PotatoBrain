@@ -20,12 +20,16 @@ DEFAULT_LIMITS = {"max_fragments": 8, "max_records_per_fragment": 160,
 FILES = ("report.md", "metrics.json", "evidence.json", "manifest.json", "questions.md")
 SELECTED_FILE = "selected_evidence.json"
 MAX_SELECTED_BYTES = 65536
+_CONTEXT_KEYS = ("context_before", "context_after", "context_changed",
+                 "memory_updated", "result_before", "source")
 DATA_KEYS = {
-    "observed": ("item", "op", "result", "observation"),
-    "prediction": ("item", "op", "prediction"),
-    "hypothesis": ("plan",),
-    "action": ("action", "proposed", "forced", "item", "goal"),
-    "outcome": ("item", "op", "result", "reward", "done"),
+    "observed": ("item", "op", "result", "observation") + _CONTEXT_KEYS,
+    "prediction": ("item", "op", "prediction", "context", "cause"),
+    "hypothesis": ("plan", "expected", "item", "goal", "path", "source",
+                   "context"),
+    "action": ("action", "proposed", "forced", "item", "goal", "path",
+               "source", "context", "cause"),
+    "outcome": ("item", "op", "result", "reward", "done") + _CONTEXT_KEYS,
     "episode": ("index", "size", "walls", "start", "heading", "query_pos",
                 "query_heading", "tour", "target", "optimal", "budget", "seed"),
     "unavailable": ("what", "reason", "missing"),
@@ -65,26 +69,97 @@ def _limits(overrides=None):
     return limits
 
 
+def _tick_range(value):
+    if isinstance(value, str):
+        parts = [part.strip() for part in value.replace("-", ":").split(":")]
+        if len(parts) == 2 and all(part.isdigit() for part in parts):
+            value = [int(parts[0]), int(parts[1])]
+    if isinstance(value, dict):
+        if set(value) == {"start", "end"}:
+            value = [value["start"], value["end"]]
+    if (not isinstance(value, (list, tuple)) or len(value) != 2
+            or any(not isinstance(x, int) or isinstance(x, bool) or x < 0
+                   for x in value) or value[0] > value[1]):
+        raise ValueError("tick_range must be [start, end] non-negative integers")
+    return [value[0], value[1]]
+
+
 def _selection(selection):
     if selection is None:
         return None
     if not isinstance(selection, dict):
         raise ValueError("selection must be an object")
-    unknown = set(selection) - {"event_id", "run", "resident"}
+    unknown = set(selection) - {"event_id", "run", "resident", "tick_range",
+                                "tick_start", "tick_end"}
     if unknown:
         raise ValueError(f"unknown selection key(s): {sorted(unknown)}")
     clean = {key: str(value) for key, value in selection.items()
-             if value is not None and str(value) != ""}
+             if key in ("event_id", "run", "resident")
+             and value is not None and str(value) != ""}
+    has_range = selection.get("tick_range") is not None and selection.get(
+        "tick_range") != ""
+    has_ends = any(selection.get(key) is not None for key in ("tick_start", "tick_end"))
+    if has_range and has_ends:
+        raise ValueError("give tick_range or tick_start/tick_end, not both")
+    if has_range:
+        clean["tick_range"] = _tick_range(selection["tick_range"])
+    if has_ends:
+        if selection.get("tick_start") is None or selection.get("tick_end") is None:
+            raise ValueError("tick_start and tick_end must be given together")
+        clean["tick_range"] = _tick_range([selection["tick_start"],
+                                           selection["tick_end"]])
     if not clean:
-        raise ValueError("selection needs event_id, run and/or resident")
+        raise ValueError("selection needs event_id, run, resident and/or tick_range")
     return clean
+
+
+def _spread(items, count):
+    if count <= 0 or not items:
+        return []
+    if len(items) <= count:
+        return list(items)
+    if count == 1:
+        return [items[0]]
+    positions = [round(index * (len(items) - 1) / (count - 1))
+                 for index in range(count)]
+    return [items[pos] for pos in sorted(set(positions))]
+
+
+def _sample_selection(ordered, limit):
+    """Deterministic start-to-end sample that keeps non-prediction event types."""
+    if len(ordered) <= limit:
+        return list(ordered)
+    others = [record for record in ordered if record.get("type") != "prediction"]
+    predictions = [record for record in ordered if record.get("type") == "prediction"]
+    if not others:
+        return _spread(predictions, limit)
+    other_quota = min(len(others), max(1, limit // 2))
+    chosen, used = [], set()
+    for type_name in sorted({record.get("type") for record in others}):
+        record = next(item for item in others if item.get("type") == type_name)
+        chosen.append(record)
+        used.add(id(record))
+    rest = [record for record in others if id(record) not in used]
+    chosen += _spread(rest, other_quota - len(chosen))
+    used = {id(record) for record in chosen}
+    remaining = limit - len(chosen)
+    if remaining > 0:
+        chosen += _spread(predictions, remaining)
+    if len(chosen) < limit:
+        used = {id(record) for record in chosen}
+        chosen += _spread([record for record in ordered
+                           if id(record) not in used], limit - len(chosen))
+    return chosen[:limit]
 
 
 def _selected_evidence(records, gaps, selection, limits):
     sel = _selection(selection)
+    tick_bounds = sel.get("tick_range")
     filtered = [record for record in records
                 if ("run" not in sel or record["run"] == sel["run"])
-                and ("resident" not in sel or record["resident"] == sel["resident"])]
+                and ("resident" not in sel or record["resident"] == sel["resident"])
+                and (tick_bounds is None
+                     or tick_bounds[0] <= record["tick"] <= tick_bounds[1])]
     if not filtered:
         raise ValueError("selection matched no records")
     anchor = None
@@ -102,6 +177,9 @@ def _selected_evidence(records, gaps, selection, limits):
         by_seq = {record["seq"]: record for record in filtered}
         lo_tick = anchor["tick"] - limits["padding_ticks"]
         hi_tick = anchor["tick"] + limits["padding_ticks"]
+        if tick_bounds is not None:
+            lo_tick = max(lo_tick, tick_bounds[0])
+            hi_tick = min(hi_tick, tick_bounds[1])
         selected = {record["seq"]: record for record in filtered
                     if record is anchor or lo_tick <= record["tick"] <= hi_tick}
         queue = list(selected.values())
@@ -115,11 +193,13 @@ def _selected_evidence(records, gaps, selection, limits):
                          key=lambda record: (abs(record["seq"] - anchor["seq"]),
                                              record["seq"]))
         truncated = len(ordered) > limit
-        chosen = sorted(ordered[:limit], key=lambda record: record["seq"])
+        chosen = sorted(ordered[:limit], key=lambda record: (record["tick"],
+                                                             record["seq"]))
     else:
-        ordered = sorted(filtered, key=lambda record: record["seq"])
+        ordered = sorted(filtered, key=lambda record: (record["tick"], record["seq"]))
         truncated = len(ordered) > limit
-        chosen = ordered[:limit]
+        chosen = sorted(_sample_selection(ordered, limit),
+                        key=lambda record: (record["tick"], record["seq"]))
     matched = len(filtered)
     resident, evaluator, unavailable_seqs = [], [], []
     for record in chosen:
@@ -143,6 +223,8 @@ def _selected_evidence(records, gaps, selection, limits):
     resolved = {"identifiers": [{"run": run, "world": world, "resident": resident_id}
                                 for run, world, resident_id in sorted(identities)],
                 "seq_range": seq_range, "tick_range": tick_range}
+    if "tick_range" in sel:
+        resolved["requested_tick_range"] = sel["tick_range"]
     if anchor is not None:
         resolved.update(event_id=f"{anchor['run']}:{anchor['seq']}",
                         seq=anchor["seq"], tick=anchor["tick"],
@@ -162,8 +244,11 @@ def _selected_evidence(records, gaps, selection, limits):
         text = _dumps(document)
         if len(text.encode("utf-8")) <= MAX_SELECTED_BYTES:
             break
-        if document["resident"]:
-            document["resident"].pop()
+        resident = document["resident"]
+        prediction = next((index for index in range(len(resident) - 1, -1, -1)
+                           if resident[index].get("type") == "prediction"), None)
+        if resident:
+            resident.pop(prediction if prediction is not None else len(resident) - 1)
         elif document["evaluator"]:
             document["evaluator"].pop()
         else:
@@ -457,6 +542,8 @@ def _command(seed, has_alerts, has_results, selection=None):
             text += " --run <run>"
         if "resident" in selection:
             text += " --resident <resident>"
+        if "tick_range" in selection:
+            text += " --tick-range <start>:<end>"
     return text
 
 
@@ -766,6 +853,10 @@ def main(argv=None):
                         help="select evidence for one run")
     parser.add_argument("--resident", "--select-resident", dest="resident",
                         help="select evidence for one resident")
+    parser.add_argument("--tick-range", "--select-ticks", dest="tick_range",
+                        help="select records in tick range start:end")
+    parser.add_argument("--tick-start", "--start-tick", dest="tick_start", type=int)
+    parser.add_argument("--tick-end", "--end-tick", dest="tick_end", type=int)
     parser.add_argument("--pilot", action="store_true", help="print pilot metrics JSON")
     args = parser.parse_args(argv)
     try:
@@ -775,8 +866,9 @@ def main(argv=None):
         if args.trace is None or args.out is None:
             parser.error("--trace and --out are required")
         selection = {key: value for key, value in (
-            ("event_id", args.event_id), ("run", args.run), ("resident", args.resident))
-            if value is not None}
+            ("event_id", args.event_id), ("run", args.run), ("resident", args.resident),
+            ("tick_range", args.tick_range), ("tick_start", args.tick_start),
+            ("tick_end", args.tick_end)) if value is not None}
         export_file(args.trace, args.out, alerts_path=args.alerts,
                     results_path=args.results, seed=args.seed,
                     selection=selection or None)

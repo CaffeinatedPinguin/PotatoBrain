@@ -297,5 +297,142 @@ class PackageTest(unittest.TestCase):
             self.assertFalse(bad.exists())
 
 
+class Ob4Test(unittest.TestCase):
+    def test_semantic_signal_known_cases_and_discrepancies(self):
+        audit = obs_analyst.semantic_signal_audit()
+        self.assertTrue(audit["all_match"], audit["cases"])
+        cases = audit["cases"]
+        self.assertEqual(cases["one_bit_mismatch"]["observed"]["prediction_error"],
+                         [0.5])
+        self.assertEqual(cases["one_bit_mismatch"]["observed"][
+            "unmet_predicted_consequence"], [1])
+        self.assertEqual(cases["prediction_after_action"]["observed"][
+            "unmet_predicted_consequence"], [])
+        self.assertEqual(cases["missing_prediction"]["observed"][
+            "prediction_error"], [])
+        self.assertEqual(cases["unavailable_prediction"]["observed"][
+            "prediction_error"], [])
+        discrepancies = " ".join(audit["definitions"]["discrepancies"])
+        self.assertIn("unavailable", discrepancies)
+        self.assertIn("same-tick", discrepancies)
+
+    def test_cross_run_gap_isolation_and_tick_range_selection(self):
+        import io
+        def trace_for(run, prediction, action, result):
+            buffer = io.StringIO()
+            writer = trace.TraceWriter(buffer, run, "val:0", "res", clock=None)
+            item = [0, 0]
+            if prediction is not None:
+                writer.event("prediction", 0, {"item": item, "op": 0,
+                                               "prediction": prediction})
+            if action:
+                writer.event("action", 0, {"item": item, "goal": [1, 0],
+                                           "action": 0, "proposed": 0,
+                                           "forced": False})
+            if result is not None:
+                writer.event("observed", 0, {"item": item, "op": 0,
+                                             "result": result})
+            return trace.read_jsonl(buffer.getvalue().splitlines())
+        first = trace_for("run-a", [1, 0], True, None)
+        second = trace_for("run-b", None, True, [0, 0])
+        signals = obs_analyst._semantic_signal_samples(first + second)
+        self.assertEqual(signals["unmet_predicted_consequence"], [])
+        self.assertEqual(signals["prediction_error"], [])
+
+        records = obs_analyst.synthetic_trace("environment", changed=True, seed=0)
+        raw = "".join(json.dumps(record, sort_keys=True, separators=(",", ":")) + "\n"
+                      for record in records).encode("utf-8")
+        lo, hi = 5, 12
+        files = obs_export.build_package(
+            records, raw_bytes=raw, selection={"run": records[0]["run"],
+                                               "tick_range": [lo, hi]})
+        selected = json.loads(files["selected_evidence.json"])
+        self.assertEqual(selected["selection"]["tick_range"], [lo, hi])
+        self.assertEqual(selected["resolved"]["requested_tick_range"], [lo, hi])
+        self.assertFalse(selected["truncated"])
+        ticks = [record["tick"] for record in selected["resident"]]
+        self.assertTrue(ticks)
+        self.assertEqual(ticks, sorted(ticks))
+        self.assertTrue(all(lo <= tick <= hi for tick in ticks))
+        self.assertTrue(all("event_id" in record for record in selected["resident"]))
+        with self.assertRaises(ValueError):
+            obs_export.build_package(
+                [dict(record, world="val:test") for record in records],
+                raw_bytes=raw, selection={"tick_range": [lo, hi]})
+        with self.assertRaises(ValueError):
+            obs_export.build_package(records, raw_bytes=raw,
+                                     selection={"tick_range": [5]})
+
+    def test_i1d_selected_attempt_mechanism_and_package_refuses_test(self):
+        records, raw, rows = obs_package.build_i1d_trace(
+            "val", 1, (0,), ("integrated", "current"))
+        self.assertEqual(trace.validate(records), [])
+        resident = [record for record in records if record["view"] == "resident"]
+        types = {record["type"] for record in resident}
+        self.assertTrue({"observed", "prediction", "action", "hypothesis",
+                         "outcome"} <= types)
+        self.assertTrue(any(record["type"] == "hypothesis"
+                            and record["data"].get("plan") for record in resident))
+        self.assertTrue(any(record["data"].get("memory_updated")
+                            for record in resident
+                            if record["type"] in ("observed", "outcome")))
+        self.assertTrue(any(record["data"].get("context_before")
+                            != record["data"].get("context_after")
+                            for record in resident
+                            if record["type"] in ("observed", "outcome")))
+        self.assertTrue(all("rules" not in record["data"] for record in resident))
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            out = root / "package"
+            summary = obs_package.run_i1_package(
+                "val", 1, (0,), ("integrated", "current"), out_dir=out,
+                suite="i1d")
+            self.assertTrue(summary["package"]["deterministic"])
+            self.assertEqual(summary["package"]["files"], 6)
+            self.assertEqual(summary["limits"], obs_package.EXPORT_LIMITS)
+            self.assertEqual((summary["package"]["export_experiences"],
+                              summary["package"]["export_replays"],
+                              summary["package"]["export_updates"]), (0, 0, 0))
+            selected = json.loads((out / "selected_evidence.json").read_text(
+                encoding="utf-8"))
+            self.assertEqual(selected["selection"], summary["selection"])
+            selected_types = {record["type"] for record in selected["resident"]}
+            self.assertTrue({"action", "hypothesis", "prediction"} <= selected_types)
+            self.assertTrue({"observed", "outcome"} & selected_types)
+            self.assertTrue(all(record["view"] == "resident"
+                                and "rules" not in record["data"]
+                                for record in selected["resident"]))
+            self.assertLessEqual(summary["package"]["selected_records"],
+                                 obs_package.EXPORT_LIMITS["max_records_per_fragment"])
+            self.assertLessEqual(summary["package"]["total_bytes"],
+                                 obs_package.PACKAGE_LIMITS["max_total_bytes"])
+            bad = root / "bad"
+            self.assertEqual(obs_package.main([
+                "--suite", "i1d", "--split", "test", "--worlds", "1",
+                "--seeds", "0", "--out", str(bad)]), 2)
+            self.assertFalse(bad.exists())
+            with self.assertRaises(ValueError):
+                obs_package.build_i1d_trace("test", 1, (0,), ("integrated",))
+            print("ob4-semantic-audit-start")
+            print(json.dumps(obs_analyst.semantic_signal_audit(), sort_keys=True))
+            print("ob4-semantic-audit-end")
+            compact = {key: summary[key] for key in (
+                "package_version", "split", "worlds", "seeds", "variants",
+                "selection", "sample", "selected_row", "failed_runs",
+                "package_limits", "trace", "package", "seed_rows", "limits")}
+            print("ob4-i1d-package-start")
+            print(json.dumps(compact, sort_keys=True))
+            print("ob4-i1d-package-end")
+            import atexit
+            marker = {"package": compact, "selected": {
+                "resolved": selected["resolved"],
+                "types": sorted(selected_types),
+                "record_count": selected["record_count"],
+                "truncated": selected["truncated"]},
+                "semantic_audit": obs_analyst.semantic_signal_audit()}
+            atexit.register(lambda: print("OB4RESULT " + json.dumps(
+                marker, sort_keys=True, separators=(",", ":"))))
+
+
 if __name__ == "__main__":
     unittest.main()

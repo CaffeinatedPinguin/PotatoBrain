@@ -111,6 +111,41 @@ def build_i0_trace(split="val", worlds=10, seeds=(0, 1, 2)):
     return records, raw, rows
 
 
+def _model_context(model):
+    try:
+        if hasattr(model, "causes"):
+            causes = model.causes
+            if not causes:
+                return {"kind": "latent", "active": None, "count": 0,
+                        "version": None}
+            cause = causes[model.active]
+            return {"kind": "latent", "active": cause.cid,
+                    "count": len(causes), "version": cause.version}
+        if hasattr(model, "models"):
+            return {"kind": "context", "active": model.current,
+                    "count": len(model.models), "version": None}
+    except (AttributeError, IndexError, TypeError):
+        return None
+    return None
+
+
+def _exact_result(model, item, op):
+    try:
+        if hasattr(model, "causes"):
+            causes = model.causes
+            if not causes:
+                return None
+            member = causes[model.active].model
+        elif hasattr(model, "models"):
+            member = model.models[model.current]
+        else:
+            member = model
+        value = getattr(member, "_results", {}).get(op, {}).get(item)
+        return list(value) if isinstance(value, (list, tuple)) else value
+    except (AttributeError, IndexError, TypeError):
+        return None
+
+
 class _SharedTracedModel(trace_adapters.TracedModel):
     """Traced model whose deep copy keeps writing to the same trace."""
     def __deepcopy__(self, memo):
@@ -119,6 +154,14 @@ class _SharedTracedModel(trace_adapters.TracedModel):
         clone.model = copy.deepcopy(self.model, memo)
         clone._trace = self._trace
         return clone
+
+    def predict(self, item, op):
+        prediction = self.model.predict(item, op)
+        if getattr(self._trace, "_buffering", False):
+            self._trace._buffered.append((item, op, prediction))
+        else:
+            trace_adapters._record_prediction(self._trace, item, op, prediction)
+        return prediction
 
 
 class _SharedTracedI0(trace_adapters.TracedI0):
@@ -130,7 +173,92 @@ class _SharedTracedI0(trace_adapters.TracedI0):
         clone._trace = self._trace
         clone._decided = self._decided
         clone._awaiting = copy.deepcopy(self._awaiting, memo)
+        clone._obs_env = getattr(self, "_obs_env", None)
         return clone
+
+    def _plan_after(self, op):
+        rest = list(getattr(self.agent, "skill_path", ()) or ())
+        if not rest:
+            thinker = getattr(self.agent, "thinker", None)
+            if thinker is not None:
+                rest = list(getattr(thinker, "plan", ()) or ())
+        return [int(op)] + [int(x) for x in rest
+                            if isinstance(x, int) and not isinstance(x, bool)]
+
+    def decide(self, item, goal):
+        if self._decided:
+            self._trace.tick += 1
+        self._decided = True
+        op = self.agent.decide(item, goal)
+        tick = self._trace.tick
+        data = {"item": list(item), "goal": list(goal)}
+        if op is None:
+            self._awaiting = None
+            self._trace.writer.event("unavailable", tick, dict(data, what="action"))
+        else:
+            self._awaiting = (item, op)
+            plan = self._plan_after(op)
+            if plan:
+                self._trace.writer.event("hypothesis", tick, {
+                    "plan": plan, "item": list(item), "goal": list(goal),
+                    "path": str(getattr(self.agent, "last_path", "")),
+                    "source": "decide",
+                    "context": _model_context(getattr(self.agent, "model", None))})
+            self._trace.writer.event("action", tick, dict(
+                data, action=int(op), proposed=int(op), forced=False,
+                path=str(getattr(self.agent, "last_path", "")),
+                source="decide"))
+            env = getattr(self, "_obs_env", None)
+            if env is not None:
+                try:
+                    result = env.apply(item, op)
+                    if isinstance(result, (list, tuple)) and all(
+                            isinstance(x, int) and not isinstance(x, bool)
+                            for x in result) and all(
+                            isinstance(x, int) and not isinstance(x, bool)
+                            for x in item):
+                        self._trace.writer.event("outcome", tick, {
+                            "item": list(item), "op": int(op),
+                            "result": list(result), "source": "executed"})
+                except (AttributeError, KeyError, TypeError, ValueError):
+                    pass
+        return op
+
+    def observe(self, item, op, result):
+        tracer = self._trace
+        direct = self._awaiting is None
+        kind = ("observed" if direct or self._awaiting != (item, op)
+                else "outcome")
+        tick = tracer.tick
+        if direct and isinstance(op, int) and not isinstance(op, bool):
+            tracer.writer.event("action", tick, {
+                "item": list(item), "action": int(op), "proposed": int(op),
+                "forced": False, "source": "direct_observe"})
+        model = getattr(self.agent, "model", None)
+        before_ctx = _model_context(model)
+        before_result = _exact_result(model, item, op)
+        tracer._buffering = True
+        tracer._buffered = []
+        try:
+            outcome = self.agent.observe(item, op, result)
+        finally:
+            tracer._buffering = False
+            buffered = tracer._buffered
+            tracer._buffered = []
+        after_ctx = _model_context(model)
+        after_result = _exact_result(model, item, op)
+        data = {"item": list(item), "op": int(op), "result": list(result),
+                "context_before": before_ctx, "context_after": after_ctx,
+                "context_changed": before_ctx != after_ctx,
+                "memory_updated": (before_result != after_result
+                                   or before_ctx != after_ctx),
+                "result_before": before_result}
+        tracer.writer.event(kind, tick, data)
+        self._awaiting, self._decided = None, False
+        tracer.tick += 1
+        for b_item, b_op, b_prediction in buffered:
+            trace_adapters._record_prediction(tracer, b_item, b_op, b_prediction)
+        return outcome
 
 
 def _parse_variants(text):
@@ -231,6 +359,7 @@ def build_i1d_trace(split="val", worlds=5, seeds=(0, 1, 2),
                 if getattr(agent, "model", None) is not None:
                     agent.model = _SharedTracedModel(agent.model, tracer)
                 resident.transition = _SharedTracedI0(agent, tracer)
+                resident.transition._obs_env = i1_life.new_problem_world(split, index)
                 acquisition = "gap_voi" if integrated else "self"
                 s6 = i1_life._stage6(
                     resident, env, split, index, seed, probes, changed_probes,
@@ -330,6 +459,7 @@ def build_i1_stage6_trace(split="val", worlds=3, seeds=(0, 1, 2), variants=("sel
                 if getattr(agent, "model", None) is not None:
                     agent.model = _SharedTracedModel(agent.model, tracer)
                 resident.transition = _SharedTracedI0(agent, tracer)
+                resident.transition._obs_env = i1_life.new_problem_world(split, index)
                 s6 = i1_life._stage6(
                     resident, env, split, index, seed, probes, changed_probes,
                     acquisition=variant)
@@ -472,7 +602,8 @@ def build_i1_selected_package(records, raw_bytes, *, selection, results=None, se
 
 
 def run_i1_package(split="val", worlds=3, seeds=(0, 1, 2), variants=("self",), *,
-                   out_dir, summary_path=None, selection_run=None, limits=None,
+                   out_dir, summary_path=None, selection_run=None,
+                   selection_tick_range=None, limits=None,
                    max_total_bytes=PACKAGE_LIMITS["max_total_bytes"], sample=False,
                    suite="i1-stage6"):
     """Run real I1 stage-6 (or I1d) lives, export the bounded package and return its summary."""
@@ -493,6 +624,8 @@ def run_i1_package(split="val", worlds=3, seeds=(0, 1, 2), variants=("self",), *
             (row["stage6"]["after_solved_rate"] or 0.0)
             < (row["stage6"]["fresh_solved_rate"] or 0.0))), rows[0])
     selection = {"run": selected["run"]}
+    if selection_tick_range is not None:
+        selection["tick_range"] = obs_export._tick_range(selection_tick_range)
     if sample:
         if limits is None:
             limits = dict(SAMPLE_LIMITS)
@@ -506,7 +639,10 @@ def run_i1_package(split="val", worlds=3, seeds=(0, 1, 2), variants=("self",), *
     variant_text = ",".join(variants)
     command = (f"python -m lab.obs_package --suite {suite} --split {split} "
                f"--worlds {worlds} --seeds {seed_text} --variants {variant_text}"
-               + (" --sample" if sample else "") + " --out <dir>")
+               + (" --sample" if sample else "")
+               + (f" --tick-range {selection['tick_range'][0]}:"
+                  f"{selection['tick_range'][1]}" if "tick_range" in selection else "")
+               + " --out <dir>")
     compact_rows = [{
         "run": row["run"], "world": row["world"], "seed": row["seed"],
         "variant": row["variant"], "experiences": row["experiences"],
@@ -715,6 +851,10 @@ def main(argv=None):
                              "I1d variants: integrated, current, diagnostic_model, ceiling")
     parser.add_argument("--run", default=None,
                         help="I1 run id to select for selected_evidence.json")
+    parser.add_argument("--tick-range", "--select-ticks", default=None,
+                        help="selected_evidence tick range start:end")
+    parser.add_argument("--tick-start", type=int, default=None)
+    parser.add_argument("--tick-end", type=int, default=None)
     parser.add_argument("--sample", action="store_true",
                         help="bounded compact sample package (event-selected, small limits)")
     parser.add_argument("--out", type=Path, default=Path("lab/runs/obs-package"))
@@ -724,10 +864,16 @@ def main(argv=None):
         if args.suite in ("i1-stage6", "i1d"):
             variants = args.variants or (
                 "integrated,current" if args.suite == "i1d" else "self")
+            tick_range = args.tick_range
+            if args.tick_start is not None or args.tick_end is not None:
+                if args.tick_range is not None or args.tick_start is None \
+                        or args.tick_end is None:
+                    raise ValueError("use --tick-range or both --tick-start/--tick-end")
+                tick_range = [args.tick_start, args.tick_end]
             run_i1_package(args.split, args.worlds, args.seeds, variants,
                            out_dir=args.out, summary_path=args.summary,
-                           selection_run=args.run, sample=args.sample,
-                           suite=args.suite)
+                           selection_run=args.run, selection_tick_range=tick_range,
+                           sample=args.sample, suite=args.suite)
         else:
             run_package(args.split, args.worlds, args.seeds, out_dir=args.out,
                         summary_path=args.summary)
