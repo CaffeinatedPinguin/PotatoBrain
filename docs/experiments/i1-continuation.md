@@ -215,8 +215,10 @@ The full rendered range and cumulative tables are reproducible from the manifest
   16-64 or n/a); scratch (planning from zero) is 0.000 and marked detour ceiling 1.000. Gains are
   -0.750..-0.500 for base/latent/consequence and -0.750..0 for current: a recorded negative, not
   a cumulative improvement. Old-world retention after detour learning drops (e.g. base old unchanged
-  0.744-0.860 vs latent 0.556-0.605); context keeps 2 contexts but its active context is the detour,
-  so this measures active-context accuracy and memory interference, not erased old contexts.
+  0.744-0.860 vs latent 0.395-0.605; latent is below base by >0.2 only on seed 0, -0.465, while
+  seeds 1/2 are -0.188/-0.162, and latent is below belief by >0.2 on seed 0 (-0.465) and seed 2
+  (-0.232)); context keeps 2 contexts but its active context is the detour, so this measures
+  active-context accuracy and memory interference, not erased old contexts.
 - **Component contributions are mostly inconclusive/zero on later stages.** VOI adds clear stage-3
   B success (0.700 -> 0.833-0.867) and slightly interaction success, but adds 0.000 to stage-5/6
   experiences. Latent-cause memory changes stage-5 recovery by +19.5/-15/n/a experiences and stage-6
@@ -240,7 +242,7 @@ The full rendered range and cumulative tables are reproducible from the manifest
 | 2-3 | Leakage/controls: all resident observations are self-chosen or task-driven, delivered=0 in stages 2/5/6 (tested); fresh stage-5 control gets the same changed observations, stage-6 fresh gets the same 64 new observations; scratch 0, marked ceiling 1.0 on changed/detour, random floor ~0-0.6; only marked `ceiling` has TrueRules/PrivilegedVoiAgent and follows the current world; `test` refused by functions and CLI; no oracle in resident. |
 | 4-5 | Difficulty/fairness: ceiling 1.0 and floor weak on decisive tasks; changed-rule target 0.8 not met on all seeds; stage-6 fresh reaches 1.0 (so comparison is ceiling-inconclusive under the fresh criterion, and no after-life > fresh + 0.2); gaps < 0.2 called inconclusive; same worlds/seeds/task slices/budgets; experiences/updates/predictions/replays/own/delivered/CPU/state/memory reported apart; shared-host CPU not citable. |
 | 6-8 | Generalization/uncertainty/lifelong: disjoint held-out probes, changed-world target tasks, new detour tasks outside practice, per-world-seed JSON rows, per-seed medians + world ranges, curves and `n/a` recovery when target not reached; 3 worlds x 3 seeds x 8 variants small and flagged; one `Resident` object through stages 1-6 no reset; state bytes and pickle save/restore continuity; VOI/latent/transition memory apart; measured replays 0. |
-| 9 | Unresolved: no consistent component gain on stages 5-6; latent helps stage-5 changed accuracy on seeds 0-1 but hurts retention on seed 1/2 or is noisy; consequence model only changes VOI; after-life detour is worse than fresh; old-world active-context retention drops. Next smallest tests: multiple self-acquisition policies and more worlds/seeds with a larger stage-2/5 self-acquisition budget; an active-context/old-context retention probe; known-feature SF adapter in a later task. Do not attach more mechanisms until these failure causes are separated. |
+| 9 | Unresolved: no consistent component gain on stages 5-6; latent helps stage-5 changed accuracy on seeds 0-1, but latent old-world unchanged retention is below base by >0.2 on seed 0 only (-0.465; seeds 1/2 -0.188/-0.162) and below belief by >0.2 on seeds 0 and 2 (-0.465/-0.232; seed 1 -0.188); consequence model only changes VOI; after-life detour is worse than fresh; old-world active-context retention drops. Next smallest tests: multiple self-acquisition policies and more worlds/seeds with a larger stage-2/5 self-acquisition budget; an active-context/old-context retention probe; known-feature SF adapter in a later task. Do not attach more mechanisms until these failure causes are separated. |
 
 ## R2 (2026-12-16): self-discovered composition, fresh-learning control, gap-directed VOI acquisition, shared transition memory, stages 5-6
 
@@ -397,7 +399,7 @@ demonstration only**, not self-discovery evidence.
   reward, no delivered mapping rule) reaches 0.125-0.375 overall, with flip1 success 0.000-0.250;
   `both_independent` is 0.125-0.250 (flip1 0.000 always). The required >= 0.2 gain over
   `both_independent` on both overall and flip1 is not met on any seed (self seed 2 +0.125; gap_voi
-  seed 2 lower); the final best hypothesis is `xor_flip` on 6/9 variant-seeds, but task planning
+  seed 2 lower); the final best hypothesis is `xor_flip` on 7/9 variant-seeds, but task planning
   failures prevent turning it into success. Strong fresh-learning controls are 0.125-0.250
   (`fresh_learning_delivered`) and 0.125 (`fresh_learning_discover`), so no prior-life advantage
   over a fresh learner reaches 0.2 consistently either; this is a recorded negative/inconclusive
@@ -427,7 +429,7 @@ demonstration only**, not self-discovery evidence.
 
 | # | Check against the recorded runs |
 |---|---|
-| 0-1 | New knowledge: delivered-rule integration results are separated from self-discovery; the transparent public-reward mapping learner often selects `xor_flip` (6/9 variant-seeds), yet `resident_discover` does not beat `both_independent` by >= 0.2 on overall/flip1; gap_voi does not beat both self and explore by >= 0.2 on primary planning measures; stages 5-6 remain negative/inconclusive. Limited to 3 worlds x 3 seeds x 8 C tasks on this family; no `test`. |
+| 0-1 | New knowledge: delivered-rule integration results are separated from self-discovery; the transparent public-reward mapping learner often selects `xor_flip` (7/9 variant-seeds), yet `resident_discover` does not beat `both_independent` by >= 0.2 on overall/flip1; gap_voi does not beat both self and explore by >= 0.2 on primary planning measures; stages 5-6 remain negative/inconclusive. Limited to 3 worlds x 3 seeds x 8 C tasks on this family; no `test`. |
 | 2-3 | Leakage/controls: discover learner sees only inferred object, observed `item != goal` after public `post_op`, own chosen object and task reward; no hidden object, flip flag or mapping formula. Strong controls include fresh-learning delivered/discover (learn=True during C, same tasks), both_independent, ceiling 1.000; acquisition controls self/explore/gap_voi; no oracle in resident. |
 | 4-5 | Difficulty/fairness: ceiling 1.000, both_independent low, resident discover low; fresh-learning controls tested; same worlds/seeds/tasks/budgets; shared transition memory removes duplicate acquirer dictionary; experiences/updates/own/delivered/replays/CPU/state reported; shared-host CPU not citable; differences < 0.2 inconclusive. |
 | 6-8 | Generalization/uncertainty/lifelong: disjoint interaction tasks and held-out/detached probes, 3x3 pilot flagged small, per-world-seed JSON rows; one resident through stages 1-6; state bytes and continuity; 8 C tasks small and negative/inconclusive noted. |
