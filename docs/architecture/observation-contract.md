@@ -57,11 +57,14 @@ fixture uses the real `ContextAgent` model for I0. Environments are not edited.
 MapMemory and random agents on several episodes on `val`, checks off/on parity (results/RNG state;
 E3a `trace_sha256`), event sequences, no evaluator leakage, fixture equality with adapter output,
 real walls/pose reconstruction, recovery of several durable episode truths, and bump plan
-invalidation. It measures/asserts off/on CPU overhead ratio > 1.1 in a printed manifest; one
-reference full-gate run (`python:3.13.18-slim`, 3 tasks/episodes) measured I0 off 5315.2 us /
-on 12656.1 us (ratio 2.38) and E3a off 11750.6 us / on 40213.6 us (ratio 3.42). Tiny-run
-observations, not a benchmark; host timing varies. Trade-offs: one readable JSON record per
-interaction, text over binary framing, mandatory identity fields.
+invalidation. I0 asserts its printed off/on CPU overhead ratio > 1.1; E3a checks deterministic
+writer work (one JSON write per record, bytes > 0, at least observed/action/outcome per step
+plus episode truth) and keeps timings informational in the printed manifest, because the
+tiny-run time ratio was noisy (CI observed 1.0789 vs local 1.55-2.65). One reference full-gate
+run (`python:3.13.18-slim`, 3 tasks/episodes) measured I0 off 5315.2 us / on 12656.1 us
+(ratio 2.38) and E3a off 11750.6 us / on 40213.6 us (ratio 3.42). Tiny-run observations, not
+a benchmark; host timing varies. Trade-offs: one readable JSON record per interaction, text
+over binary framing, mandatory identity fields.
 
 Event Recorder gap structures and restart/replay growth with gaps and history length are
 described in [recorder-gaps-and-resume.md](recorder-gaps-and-resume.md), with the deterministic
