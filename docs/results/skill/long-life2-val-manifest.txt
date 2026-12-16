@@ -1,0 +1,32 @@
+# LL2 long-life val screening (not citable), run 2026-12-15
+status: run 2026-12-15; commit: 548269b (base main; LL2 worktree uncommitted in worker round); dirty: yes; image: python:3.13.18-slim (Python 3.13.18); evaluate 8 worlds wall CPU 163.5 s, continuity 13.4 s, 100k latent 143.3 s sequential in one gate container (560 lab tests 849.7 s); val only; not archived
+split: val; worlds: 8 (0..7); seed: 0; variants: context,overwrite,latent; ticks: 4000; checkpoint: 1000; phase_ticks: 1000; learn: 32; schedule: A,B,detour,A; depth: 4; task_ticks: 16; life 12 + held 4 per family; further_changed 4; new_learn 96; new_tasks 2; check_tasks 4; hard_changed 8; hard_learn 96; hard_tasks 4; hard steps 0,16,32,64,96; probes 32; recovery family B 8 pairs x 4 rounds; diagnostics on copies only, privileged true; ceilings true-rules privileged
+continuity: context world 0 seed 0 10000 ticks save at 5000 load_exact; save_hash_equal true; 5000/5000 actions identical; action_mismatches 0; state_hash_mismatches 0 at 5 points; mid hash 1d4e47b68b90704c7af100e0fedf87ec6555d4e3bf322e83aa0a0f3e4fe08054
+100k: single val world 0 seed 0 latent, ticks 100000 checkpoint 10000 phase 1000 new_learn 96 new_tasks 2 check_tasks 4 diagnostics on; exp 81783, upd 3616, solved/started 19165/19755, inv 376, causes 4, obs 626, log 0, state 73080 B flat 90k..100k, CPU total 138.8 s, interval mean/p99/max at 100k 1670/14056/17441 us, further fresh/after 1.0/0.5, hard after 0/1.0, cleanup after/clean 0.5/1.0, new facts/active .969/.969; 1M not run (flat state/log/obs plateau after 60-70k, no new information to justify 10x CPU)
+command: python -m lab.long_life --split val --worlds 8 --seeds 0 --variants context,overwrite,latent --ticks 4000 --checkpoint 1000 --phase-ticks 1000 --new-learn 96 --new-tasks 2 --check-tasks 4 --diagnostics --commit 548269b --dirty yes --image python:3.13.18-slim --continuity --out lab/runs/long-life2-val.json ; then same CLI --split val --worlds 1 --seeds 0 --variants latent --ticks 100000 --checkpoint 10000 --phase-ticks 1000 --new-learn 96 --new-tasks 2 --check-tasks 4 --diagnostics ... --out lab/runs/long-life2-100k.json (executed in gate container via the test harness; /w read-only, JSON summarized in-memory by script printed to stdout, no archive)
+results summary (medians over 8 worlds, from JSON; full tables and per-world rows in docs/experiments/screening-long-life.md): context state 502499 B/obs 366.5/log 3222/CPU 994.1/6183.9/7407.9 us; overwrite state 124564 B/obs 249.5/log 0/CPU 2156.9/18393.5/24947.7 us; latent state 59668 B/obs 500.5/log 0/causes 3.5/CPU 1093.1/7079.7/11157.0 us; overwrite state_access exact facts A/B/D .966/.961/.965, active=best gap 0; hard after_life tasks 0/0/0/0/0 vs fresh 0/0/.625/1.0/1.0; privileged cleanup fresh/practice/after/clean_after/clean_before 1.0/1.0/.25/1.0/1.0; context access gaps A/B/D 0/.125/.623; latent access gaps .023/.170/.688; new hard-task true-rules ceiling 1.0 all rows; recovery probe family B no >=0.2 lift; continuity exact
+per-world final rows (variant w: exp/upd sol_start inv stateB obs models cpu_ms hard_after/fresh96 clean_after/clean):
+context 0: 3226/332 744/770 5 493980/323/3 4223.4 0/1.0 1.0/1.0
+context 1: 3203/375 664/714 3 489629/371/3 4658.3 0.25/1.0 0.0/1.0
+context 2: 3307/334 692/729 3 506987/332/3 4672.3 0/1.0 1.0/1.0
+context 3: 3217/362 714/744 2 494526/362/3 4678.4 0/1.0 1.0/1.0
+context 4: 3060/603 652/697 6 586619/603/4 3062.6 1.0/1.0 1.0/1.0
+context 5: 3422/450 752/786 5 568837/450/4 2267.6 1.0/1.0 1.0/1.0
+context 6: 3350/298 774/792 1 498010/294/2 3061.6 1.0/1.0 1.0/1.0
+context 7: 3218/469 693/734 3 591100/469/3 2803.3 1.0/1.0 1.0/1.0
+overwrite 0: 2426/212 481/552 6 133023/207/1 3792.7 0/1.0 1.0/1.0
+overwrite 1: 3303/224 784/803 9 101902/219/1 8095.9 0/1.0 1.0/1.0
+overwrite 2: 3186/248 697/727 14 93513/231/1 9529.7 0/1.0 1.0/1.0
+overwrite 3: 3081/276 678/714 16 133242/260/1 5662.6 0/1.0 1.0/1.0
+overwrite 4: 2986/339 634/677 19 210793/322/1 6923.2 0/1.0 1.0/1.0
+overwrite 5: 3022/275 656/714 16 116104/260/1 5603.8 0/1.0 1.0/1.0
+overwrite 6: 3106/367 651/693 36 136662/327/1 5700.7 0.25/1.0 1.0/1.0
+overwrite 7: 3358/243 778/795 6 105723/239/1 4658.6 0/1.0 1.0/1.0
+latent 0: 3002/423 651/699 15 50456/423/3 3584.8 0/1.0 1.0/1.0
+latent 1: 3264/397 729/764 15 49653/397/3 5338.2 0/1.0 1.0/1.0
+latent 2: 2780/422 599/672 24 49992/421/3 5134.5 0/1.0 1.0/1.0
+latent 3: 3050/488 620/686 14 54894/487/3 2903.4 0/1.0 1.0/1.0
+latent 4: 2926/521 620/672 19 65421/520/4 2927.3 0/1.0 1.0/1.0
+latent 5: 3224/514 692/742 24 64442/514/4 2601.0 0/1.0 1.0/1.0
+latent 6: 3103/556 621/671 68 66809/546/4 2750.5 0.25/1.0 1.0/1.0
+latent 7: 3021/541 612/689 18 66438/541/4 2713.5 0/1.0 1.0/1.0
