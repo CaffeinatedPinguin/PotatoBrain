@@ -380,3 +380,195 @@ stay in JSON `rows`, scaling in `scaling`):
 - **Open risks / next test:** host load made this run a reference only; the next smallest test
   is the owner's clean **quiet** Wyse run with the command above (and a 10 000-tick state-size
   run if P5 is near a limit). Re-run with `dirty=no` before treating any number as final proof.
+
+## pf3: actual I1d, SF model updates in life, real ticks/samples/ops, process CPU, shared-tick population (new section)
+
+New `val` cost pilot; all pf1 and pf2 results above are unchanged. Its own command and manifest
+are in [perf-life-i1d-manifest.txt](../results/perf-life-i1d-manifest.txt). No resident algorithm,
+earlier threshold or registered hypothesis was changed; `test` is refused.
+
+### Design (registered before the pf3 run)
+
+Question: what does the **actual integrated I1d** life cost (LatentModel + per-cause SF
+`_SFManager` + gap-VOI + selective skills, stages 1-6), what does an SF resident cost when its
+model is **updated during life** and the budgeted SF job is invalidated/refreshed, and how cleanly
+can the protocol separate real simulated ticks, timing samples and internal operations, real
+process CPU (including work outside internal samples), state save time/bytes, peak per-tick load
+and real RSS, with population measured in one shared tick loop instead of sequential whole-life
+replays?
+
+Difference from existing experiments: pf1/pf2 above measured `i0`, `i0_sf` with frozen pre-life
+practice only (0 life observations) and the older `i1` stages with `TrackedContext`; they treated
+the sample count as `ticks`, used sample sums as total CPU, scaled populations by running each
+resident's whole life sequentially, and used one `World.apply` transition as the world term.
+`i1-integration.md` is the ability protocol for I1d, not a cost measurement;
+[screening-sf-i0.md](screening-sf-i0.md) covers SF invalidation checks; [practical-limits.md](../specs/practical-limits.md)
+holds provisional budgets. No external literature was read for this measurement protocol; the
+only sources are the repo files named here.
+
+Single mechanism: none added. Reused code only: `lab.long_life` I0 (`i0`, strong control),
+`lab.skill_sf_i0.SFI0Agent` with `BudgetSFJob` over `TrackedContext` (`i0_sf`) now observes the
+same practice pairs in a changed world mid-life so model updates, SF invalidation, update-node
+charging and a refreshed budget job are inside the measured life, `lab.i1_life` stages 1-6 with
+the current components (`i1`), and the actual `integrated` I1d resident via
+`i1_life._i1d_resident` / its existing stage functions (`i1d`, including per-cause SF builds,
+skills and its state save via the existing pickle continuity format). No oracle/privileged field
+is used inside a resident; `privileged: []`, no capability arm.
+
+Controls and pre-registered decision criteria (fixed before the run): `i0` is the current strong
+control on world 0/`val`; `i0_sf`, `i1`, `i1d` share the same world, seed/ticks protocol, isolated
+worker process per row, and separated counters. The result will decide: (a) whether the recorded
+cost protocol, counters, process-CPU difference, save/RSS/peak fields and shared-tick scaling
+are ready for the owner's clean Wyse run; (b) whether mid-life SF model updates invalidate and
+refresh the budget job within the tick budget at an acceptable cost; (c) whether shared-tick
+population cost/memory scales near-linearly and leaves significant process work outside internal
+samples. P1-P6 remain proposals, not requirements; the target is Dell Wyse 5070 CPU-only with
+30-40 % mean whole-simulation load target and a hard 50 % limit, expressed hardware-relatively
+with explicit assumptions. A single `World.apply` transition is explicitly only a lower bound,
+not the full future world cost. Differences < 0.2 are not interpreted; timings from a shared/loaded
+host are non-citable reference only; dirty-tree results are not final proof.
+
+### Research validity (pf3 before)
+
+| # | Answer |
+|---|---|
+| 0 | Value: closes the pf2 gaps for the actual I1d, SF model updates in life, real tick/sample/operation columns, process CPU difference, save/peak/RSS and shared-tick population; one small `val` reference run, no tuning sweep. |
+| 1 | Claim limited to these four existing configurations, world 0, `val`, measured ticks/samples, this container/host/image and recorded counters; not Wyse adequacy, learning quality or architecture ranking. |
+| 2 | No oracle/privileged field in a resident; task labels/rules stay out; timing shortcut avoided by isolated worker per row, separate setup/save/sample/process CPU and per-seed rows; `test` refused. |
+| 3 | Strong control is current I0 (`i0`); `i0_sf`, `i1`, `i1d` are existing compositions on the same world/seed/clock; own counters and setup/save separated. |
+| 4 | No capability score/ceiling; cost only; shared-host timings marked non-citable; no threshold inferred from this host; P1-P6 not requirements. |
+| 5 | Same world 0, seed/ticks protocol, Docker image and one worker process at a time; experiences/replays/updates/predictions, SF invalidations/update nodes/save, CPU samples/process difference, memory and state separated. |
+| 6 | Held out: target Wyse hardware and clean commit via owner run; no new task families. |
+| 7 | Per-seed rows, explicit failures/refusals, JSON hash and manifest; load/uptime, hardware and shared-tick settings recorded. |
+| 8 | Lifelong costs: uninterrupted I0/SF and fixed I1/I1d resident lives; state bytes/save CPU+wall, p99/max, RSS and process CPU incl. unmeasured difference, shared-tick population 1/4/16. |
+| 9 | Next smallest test: owner runs the recorded command on a clean, quiet Wyse checkout; only if 30-40/50 % limits are near or fail, rerun at chosen tick rate/residents and a 10 000-tick state-size run. |
+
+### Command for the owner on the Wyse 5070
+
+```sh
+docker run --rm --network none -e PYTHONDONTWRITEBYTECODE=1 -v "$PWD:/w" -w /w \
+  python:3.13.18-slim python -m lab.perf_life --split val \
+  --configs i0,i0_sf,i1,i1d --ticks 2000 --seeds 0,1,2 --populations 1,4,16 \
+  --tick-rate 10 --machine wyse-5070 --commit "$(git rev-parse HEAD)" --dirty no \
+  --image python:3.13.18-slim --out lab/runs/perf-life-pf3-wyse.json
+```
+
+Render tables from the recorded JSON only:
+
+```sh
+python -c "import json,sys; from lab.perf_life import render_comparison, render_world_costs; \
+r=json.load(open(sys.argv[1])); print(render_comparison([r])); print(render_world_costs(r))" \
+  lab/runs/perf-life-pf3-wyse.json
+```
+
+### Results on `val` (2026-12-16, reference; shared host, NON-CITABLE)
+
+Run in the `python:3.13.18-slim` gate container (`--network none`, worktree uncommitted
+`commit local`, `dirty yes`); JSON is git-ignored/not archived and was summarized from the
+in-memory JSON via a small extraction script (`json.dumps`/sha256). Hardware read from `/proc`:
+Intel(R) Xeon(R) CPU E5-1650 v2 @ 3.50GHz, 12 logical / 6 physical cores, MemTotal 32 824 900
+KiB (~31.3 GiB host view). Manifest: Python 3.13.18, platform
+`Linux-6.12.121+deb13-amd64-x86_64-with-glibc2.41`, uptime before `404516.06` s / after
+`404576.38` s, `measurement_sequential: true`, `shared_tick_population: true`, `privileged: []`,
+`resident_algorithm_changes: false`, JSON sha256
+`799e8cfb3b11d1273261425d8d74e10b99a4f925f255b943b0ae3749c079dbb0`. Host load was shared/loaded
+(loadavg recorded in the manifest JSON), so every timing below is **non-citable reference only**
+and not a Wyse 5070 measurement. World tick: one `skill.World.apply` transition per tick measured
+0.347 us mean (2000 ticks) and is marked `full_world_simulation_cost: false` — a lower bound, NOT
+the full future world cost.
+
+Configuration lengths: `i0` 2000 ticks; `i0_sf` 13 000 ticks (mid-life change at tick 6000:
+96 practice pairs re-observed under `skill_sf.changed_world`, 94 model updates, 1 SF invalidation
+and budget-job refresh, update node charged); `i1` fixed stage 1-6 life (405/408/404 real ticks;
+1159 samples median); `i1d` fixed integrated stage 1-6 life plus SF stages (815 real ticks, 969
+samples median; `--ticks` does not apply to fixed stage lives).
+
+Per-seed rows (`rows`; `ticks` = real simulated ticks, `samples` = timing samples, `ops` =
+counted internal operations; CPU mean/p95/p99/max in us per sample; process CPU is real
+process_time from before setup through run+save, `diff` = process CPU minus sum of samples):
+
+| config | seed | ticks | samples | ops | exp | replays | updates | predictions | CPU mean/p95/p99/max us | process CPU ms | sample ms | diff ms | save ms | state bytes | RSS peak KiB | ticks/s |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| i0 | 0 | 2000 | 2000 | 88812 | 1536 | 0 | 181 | 87095 | 637.7/2824.3/3202.5/3708.2 | 1571.6 | 1275.5 | 296.1 | 36.6 | 245396 | 35444 | 1563.1 |
+| i0 | 1 | 2000 | 2000 | 89583 | 1570 | 0 | 195 | 87818 | 631.8/2796.8/3073.5/4049.3 | 1563.2 | 1263.7 | 299.5 | 37.3 | 251884 | 36052 | 1577.6 |
+| i0 | 2 | 2000 | 2000 | 87123 | 1560 | 0 | 207 | 85356 | 673.4/2983.0/3657.2/5193.9 | 1645.6 | 1346.9 | 298.7 | 38.0 | 253604 | 36076 | 1480.4 |
+| i0_sf | 0 | 13000 | 13000 | 231647 | 192 | 0 | 190 | 53688 | 71.1/153.6/799.5/4880.3 | 1603.3 | 924.3 | 678.9 | 516.3 | 3857417 | 39440 | 12392.1 |
+| i0_sf | 1 | 13000 | 13000 | 231647 | 192 | 0 | 190 | 53688 | 70.1/155.8/795.1/4911.3 | 1587.2 | 911.7 | 675.5 | 514.5 | 3857446 | 39524 | 12559.1 |
+| i0_sf | 2 | 13000 | 13000 | 231647 | 192 | 0 | 190 | 53688 | 70.4/150.1/813.2/4983.6 | 1586.3 | 915.5 | 670.8 | 510.4 | 3857435 | 39428 | 12518.5 |
+| i1 | 0 | 405 | 1167 | 30776 | 331 | 0 | 190 | 30255 | 180.0/770.5/1050.3/1772.4 | 811.3 | 210.1 | 601.2 | 14.3 | 111508 | 35336 | 566.7 |
+| i1 | 1 | 408 | 1159 | 29114 | 313 | 0 | 169 | 28632 | 163.5/727.2/1092.9/1679.2 | 736.3 | 189.5 | 546.8 | 12.5 | 100596 | 35400 | 635.1 |
+| i1 | 2 | 404 | 1146 | 25104 | 332 | 0 | 167 | 24605 | 166.8/773.4/1299.4/1980.3 | 728.5 | 191.2 | 537.3 | 12.3 | 93368 | 35376 | 636.6 |
+| i1d | 0 | 828 | 977 | 15003 | 370 | 0 | 314 | 14319 | 850.8/737.1/1229.0/302075.1 | 1322.6 | 831.2 | 491.4 | 14.7 | 1264989 | 43152 | 675.1 |
+| i1d | 1 | 804 | 939 | 10073 | 460 | 0 | 405 | 9208 | 758.1/734.5/1107.3/214441.3 | 1172.7 | 711.9 | 460.8 | 8.7 | 655313 | 39060 | 744.2 |
+| i1d | 2 | 815 | 969 | 12402 | 517 | 0 | 439 | 11446 | 881.0/749.7/1364.0/273269.0 | 1378.1 | 853.7 | 524.3 | 14.3 | 1273533 | 42168 | 635.1 |
+
+Separated details from the same JSON: `i0_sf` has 96 setup experiences + 96 life experiences
+(94 life model updates; total 190 updates), `sf_invalidations=1`, `sf_update_nodes=1`,
+`sf_job_generation=2`, `sf_ready=true` in all seeds; setup CPU 36.9-37.3 ms, save wall
+0.537-0.544 s, RSS delta 3476-4180 KiB. `i1`/`i1d` show the difference between real ticks and
+samples: e.g. `i1` seed 0 405 real ticks vs 1167 samples, `i1d` seed 0 828 real ticks vs 977
+samples; `internal_ops` are counted separately. `i1d` per-seed counters: experiences
+370/460/517, own 294/387/436, model updates 281/375/406, VOI updates 33/30/33, SF builds 3/3/3,
+SF reuses 2/3/2, SF cells 106496/53248/106496, skill library 3/9/8, skill uses 7/12/10,
+latent causes 2/1/2, memory contexts 2/1/2, observations 275/363/383; setup CPU 79.8-83.2 ms,
+save 8.7-14.7 ms, RSS peak 39060-43152 KiB, delta 3060-7096 KiB. Process work outside internal
+samples is large and explicit: `i0` diff ~296-300 ms, `i0_sf` ~671-679 ms, `i1` ~537-601 ms,
+`i1d` ~461-524 ms (includes setup, save and uninstrumented evaluation/control work in stages).
+
+Shared-tick population (`scaling`, config `i0`, 2000 outer shared ticks with all N residents
+stepped in each tick; one timing sample per shared tick, not N*ticks samples; save bytes/time per
+population also measured):
+
+| population | shared ticks | total ticks | samples | CPU mean shared tick / per resident us | CPU mean/p95/p99/max shared us | process CPU ms | setup ms | state B/resident | save ms total | wall s | wall s/resident | ticks/s total | ticks/s/resident | RSS peak KiB | delta/resident KiB |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| 1 | 2000 | 2000 | 2000 | 669.2 / 669.2 | 669.2/2989.1/3628.7/6063.3 | 1635.5 | 258.7 | 245396 | 35.7 | 1.341 | 1.341 | 1491.8 | 1491.8 | 37072 | 1068 |
+| 4 | 2000 | 8000 | 2000 | 2580.3 / 645.1 | 2580.3/6063.9/8749.5/11920.0 | 6339.8 | 1030.5 | 251973 | 145.6 | 5.163 | 1.291 | 1549.4 | 387.3 | 40348 | 1062 |
+| 16 | 2000 | 32000 | 2000 | 10829.2 / 676.8 | 10829.2/17145.3/20054.0/41737.2 | 26597.5 | 4318.8 | 251646 | 616.7 | 21.663 | 1.354 | 1477.2 | 92.3 | 50500 | 948 |
+
+Whole-simulation load against the 30-40 % target / 50 % hard limit from `world_costs` (input tick
+rate 10 Hz, hardware-relative arithmetic on the 12 logical cores read here, world term = only one
+transition/tick lower bound, NOT full world cost; explicit assumptions in JSON; P1-P6 are
+proposals, not requirements):
+
+| config | residents | CPU s/s clock | % one core | % all cores | fraction of 50% limit | 30% fit (all/one core) | 40% fit (all/one core) | 50% fit (all/one core) |
+|---|---|---|---|---|---|---|---|---|
+| i0 | 1 | 0.006381 | 0.638 | 0.053 | 0.0011 | 564 / 47 | 752 / 62 | 940 / 78 |
+| i0 | 4 | 0.025513 | 2.551 | 0.213 | 0.0043 | 564 / 47 | 752 / 62 | 940 / 78 |
+| i0 | 16 | 0.102042 | 10.204 | 0.850 | 0.0170 | 564 / 47 | 752 / 62 | 940 / 78 |
+| i0_sf | 1 | 0.000708 | 0.071 | 0.006 | 0.0001 | 5111 / 425 | 6815 / 567 | 8519 / 709 |
+| i0_sf | 4 | 0.002820 | 0.282 | 0.024 | 0.0005 | 5111 / 425 | 6815 / 567 | 8519 / 709 |
+| i0_sf | 16 | 0.011272 | 1.127 | 0.094 | 0.0019 | 5111 / 425 | 6815 / 567 | 8519 / 709 |
+| i1 | 1 | 0.001671 | 0.167 | 0.014 | 0.0003 | 2158 / 179 | 2877 / 239 | 3597 / 299 |
+| i1 | 4 | 0.006676 | 0.668 | 0.056 | 0.0011 | 2158 / 179 | 2877 / 239 | 3597 / 299 |
+| i1 | 16 | 0.026692 | 2.669 | 0.222 | 0.0044 | 2158 / 179 | 2877 / 239 | 3597 / 299 |
+| i1d | 1 | 0.008511 | 0.851 | 0.071 | 0.0014 | 423 / 35 | 564 / 47 | 705 / 58 |
+| i1d | 4 | 0.034035 | 3.403 | 0.284 | 0.0057 | 423 / 35 | 564 / 47 | 705 / 58 |
+| i1d | 16 | 0.136128 | 13.613 | 1.134 | 0.0227 | 423 / 35 | 564 / 47 | 705 / 58 |
+
+These fit/percentage numbers are host-relative reference arithmetic only (12 logical cores read
+here, not a Wyse configuration, and a single-transition world lower bound) and assert no Wyse
+resident capacity. The Wyse CPU/RAM must be read by the script on the owner run.
+
+### Research validity (pf3 after)
+
+- **What it shows:** the protocol now runs the actual integrated I1d life and reports real
+  simulated ticks separately from timing samples and internal operations; measures real process
+  CPU including an explicit non-sample difference; reports state save time/bytes, p99/max load
+  and RSS; exercises SF model updates during life (invalidation, update node, refreshed job);
+  runs population 1/4/16 in one shared tick loop; and marks the single `World.apply` world term
+  as a lower bound, not full world cost. `i1d` is the most expensive resident on this host
+  (median process CPU 1322.6 ms, state 1.26 MB, RSS peak ~42 MiB, 815 real ticks vs 969 samples),
+  and its large max sample (~273 ms) is explicitly visible. Shared-tick `i0` per-resident mean
+  CPU is ~645-677 us across populations with stable wall/resident ~1.29-1.35 s and
+  delta/resident ~948-1068 KiB; process CPU outside samples is substantial for every config.
+- **What it does not show:** it is **not** the Wyse 5070 (different CPU, host `/proc` view, shared
+  loaded host), the tree is uncommitted/dirty, timings are non-citable reference only, and no
+  P1-P6 adequacy or architecture choice is concluded. `i1d` has a fixed stage-life length; its
+  max sample includes stage-level work, not a universal stall bound. The world term is one
+  transition/tick lower bound, not the full future world; shared scaling was measured for `i0`
+  (tick-loop config), not for stage-based I1/I1d populations. Differences < 0.2 are not
+  interpreted; no capability score is measured.
+- **Open risks / next test:** shared-host load and dirty tree limit citation; the next smallest
+  test is the owner's clean quiet Wyse run with the command above (and a 10 000-tick state-size
+  run if state is near a limit). Re-run with `dirty=no` before treating any number as final
+  proof; if `i1d` max or process difference dominates, profile the stage-level outliers next.

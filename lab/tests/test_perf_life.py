@@ -174,12 +174,20 @@ class PerfLifeTest(unittest.TestCase):
         self.assertIsInstance(short.agent.model, TrackedContext)
         self.assertIsInstance(short.agent.sf_budget, skill_sf_i0.BudgetSFJob)
         self.assertEqual(counts_short["setup_experiences"], 96)
-        self.assertEqual(counts_short["experiences"], 96)
-        self.assertGreater(counts_short["model_updates"], 0)
+        self.assertEqual(counts_short["life_experiences"], 96)
+        self.assertEqual(counts_short["experiences"],
+                         counts_short["setup_experiences"] + counts_short["life_experiences"])
+        self.assertGreater(counts_short["setup_model_updates"], 0)
+        self.assertGreater(counts_short["life_model_updates"], 0)
+        self.assertEqual(counts_short["model_updates"],
+                         counts_short["setup_model_updates"]
+                         + counts_short["life_model_updates"])
+        self.assertGreater(counts_short["sf_invalidations"], 0)
+        self.assertGreater(counts_short["sf_update_nodes"], 0)
+        self.assertGreaterEqual(short.agent.sf_budget.generation, 2)
         self.assertGreater(counts_short["sf_budget_nodes"], 0)
         self.assertGreater(short.agent.sf_budget.ticks, 0)
         self.assertGreater(short.agent.sf_budget.transitions.cache.nodes, 0)
-        self.assertEqual(short.agent.sf_budget.generation, 1)
         self.assertTrue(counts_short["sf_ready"])
         self.assertGreater(counts_short["sf_budget_breakdown"]["gpi"], 0)
         self.assertLess(counts_short["sf_fallback_ticks"], short.ticks)
@@ -267,13 +275,99 @@ class PerfLifeTest(unittest.TestCase):
         for name in optional:
             row = by_config[name]
             self.assertGreater(row["ticks"], 0)
-            self.assertEqual(row["cpu_per_tick_us"]["samples"], row["ticks"])
+            self.assertGreater(row["measurement_samples"], 0)
+            self.assertEqual(row["cpu_per_tick_us"]["samples"], row["measurement_samples"])
+            self.assertEqual(row["samples"], row["measurement_samples"])
+            self.assertGreater(row["internal_ops"], 0)
             self.assertGreater(row["cpu_us_mean"], 0.0)
             self.assertGreater(row["rss_peak_kib"], 0)
             self.assertGreater(row["throughput_ticks_s"], 0.0)
+            self.assertGreaterEqual(row["process_cpu_total_ms"], row["cpu_ticks_total_ms"])
+            self.assertGreaterEqual(row["cpu_unmeasured_ms"], 0.0)
+            self.assertGreater(row["state_save_cpu_ms"], 0.0)
+            self.assertGreater(row["state_size_bytes"], 0)
             self.assertGreaterEqual(row["experiences"], 0)
             self.assertGreaterEqual(row["updates"], 0)
             self.assertIn("replays", row)
+
+    def test_rows_separate_real_ticks_samples_ops_and_report_process_cpu(self):
+        row = self.report["rows"][0]
+        self.assertEqual(row["ticks"], 40)
+        self.assertEqual(row["measurement_samples"], 40)
+        self.assertGreater(row["internal_ops"], row["ticks"])
+        self.assertAlmostEqual(
+            row["cpu_unmeasured_ms"],
+            max(0.0, row["process_cpu_total_ms"] - row["cpu_ticks_total_ms"]),
+            places=6)
+        self.assertGreater(row["cpu_total_ms"], row["cpu_ticks_total_ms"])
+        self.assertGreater(row["state_save_cpu_ms"], 0.0)
+        self.assertGreater(row["state_size_bytes"], 0)
+        self.assertGreater(row["cpu_us_p99"], 0.0)
+        self.assertGreater(row["rss_peak_kib"], 0)
+        self.assertGreaterEqual(row["cpu_beyond_setup_save_ms"], 0.0)
+
+    def test_shared_tick_population_loop_is_not_sequential_replay(self):
+        for row in self.report["scaling"]:
+            self.assertTrue(row["shared_loop"])
+            self.assertTrue(row["shared_tick_loop"])
+            self.assertTrue(row["shared_world"])
+            self.assertEqual(row["shared_ticks"], 40)
+            self.assertEqual(row["measurement_samples"], 40)
+            self.assertEqual(row["ticks_per_resident"], 40)
+            self.assertEqual(row["total_ticks"], row["population"] * 40)
+            self.assertAlmostEqual(row["cpu_us_mean_per_resident"],
+                                   row["cpu_us_mean"] / row["population"])
+            self.assertGreaterEqual(row["process_cpu_total_ms"],
+                                    row["cpu_samples_total_ms"])
+            self.assertGreaterEqual(row["cpu_unmeasured_ms"], 0.0)
+            self.assertGreater(row["cpu_us_p99"], 0.0)
+            self.assertGreater(row["rss_delta_per_resident_kib"], 0.0)
+
+    def test_world_cost_is_marked_lower_bound_not_full_world(self):
+        self.assertFalse(self.report["world_tick"]["full_world_simulation_cost"])
+        self.assertIn("NOT", self.report["world_tick"]["scope"])
+        self.assertFalse(self.report["full_world_cost_measured"])
+        entry = self.report["world_costs"][0]
+        self.assertFalse(entry["full_world_cost_measured"])
+        self.assertTrue(entry["world_cost_is_lower_bound"])
+        self.assertIn("not_full_world", entry["world_cost_scope"])
+        self.assertEqual(entry["load_limits"]["mean_target_range"], [0.30, 0.40])
+        self.assertEqual(entry["load_limits"]["hard_limit"], 0.50)
+        self.assertIn("30%", entry["fit"])
+        self.assertIn("40%", entry["fit"])
+        self.assertIn("50%", entry["fit"])
+        case = entry["cases"][0]
+        self.assertIn("fraction_of_hard_limit", case)
+        self.assertIn("meets_hard_limit_50", case)
+        self.assertEqual(self.report["target"]["hard_load_limit"], 0.50)
+        self.assertGreater(self.report["hardware"]["memory_total_kib"], 0)
+
+    def test_i1d_runner_runs_actual_integrated_life_and_state(self):
+        if "i1d" not in perf_life.CONFIGS:
+            self.skipTest("i1d configuration unavailable")
+        runner = perf_life._I1DRunner("val", 0, 0, 8)
+        samples = runner.run()
+        counts = runner.counts()
+        self.assertIn("stage1", counts["stages"])
+        self.assertIn("stage6", counts["stages"])
+        self.assertGreater(len(samples), 100)
+        self.assertGreater(runner.real_ticks, 0)
+        self.assertGreater(counts["experiences"], 0)
+        self.assertGreater(counts["updates"], 0)
+        self.assertGreater(counts["model_updates"], 0)
+        self.assertGreaterEqual(counts["replays"], 0)
+        self.assertGreater(counts["sf_builds"], 0)
+        self.assertGreaterEqual(counts["sf_reuses"], 0)
+        self.assertGreaterEqual(counts["sf_knowledge_changes"], 0)
+        self.assertGreater(counts["memory_contexts"], 0)
+        self.assertGreater(counts["memory_observations"], 0)
+        self.assertGreater(counts["latent_causes"], 0)
+        self.assertGreater(counts["internal_ops"], 0)
+        state = runner.state_bytes()
+        self.assertGreater(state["state_size_bytes"], 0)
+        self.assertEqual(state["state_scope"], "full_i1d_resident_pickle")
+        self.assertGreater(state["state_save_cpu_ms"], 0.0)
+        self.assertGreaterEqual(state["state_save_wall_s"], 0.0)
 
 
 if __name__ == "__main__":
