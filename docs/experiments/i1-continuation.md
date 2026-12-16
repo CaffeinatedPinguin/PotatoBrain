@@ -434,4 +434,3 @@ demonstration only**, not self-discovery evidence.
 | 4-5 | Difficulty/fairness: ceiling 1.000, both_independent low, resident discover low; fresh-learning controls tested; same worlds/seeds/tasks/budgets; shared transition memory removes duplicate acquirer dictionary; experiences/updates/own/delivered/replays/CPU/state reported; shared-host CPU not citable; differences < 0.2 inconclusive. |
 | 6-8 | Generalization/uncertainty/lifelong: disjoint interaction tasks and held-out/detached probes, 3x3 pilot flagged small, per-world-seed JSON rows; one resident through stages 1-6; state bytes and continuity; 8 C tasks small and negative/inconclusive noted. |
 | 9 | Next smallest test: separate planning failure from mapping failure (e.g. evaluate mapping learner with a strong/frozen transition planner or more C tasks/larger reward feedback), and test a goal-directed gap score with more stage-1 budget; do not attach more mechanisms before this separation. |
-
