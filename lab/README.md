@@ -232,7 +232,7 @@ with disjoint/overlapping later pairs, trace learning curves for fresh vs after-
 measure retention before/after B with an A->A->A control, and clean stale exact entries on an
 isolated copy. See [screening-i0r.md](../docs/experiments/screening-i0r.md).
 
-## Long cognitive life (LL1)
+## Long cognitive life (LL1/LL2)
 `lab.long_life` runs one uninterrupted `I0Agent` (`ContextAgent` or `ModelAgent` control) across
 alternating `val` worlds A, changed B and detour for many ticks, with a shared 32-pair warm-up,
 checkpoints every N ticks measuring current-context held-task access from earlier phases,
@@ -242,8 +242,19 @@ stored context to separate storage from access. Variants are `context`, `overwri
 (same ticks and phase/task schedule, no new observations after the shared warm-up: time
 control); the true-rules ceiling is marked privileged and `test` is refused. `continuity` saves mid-life with
 `lab.skill_save` and compares actions and full `state_hash` against the uninterrupted run.
-See [screening-long-life.md](../docs/experiments/screening-long-life.md) and
-[long-life-val-manifest.txt](../docs/results/skill/long-life-val-manifest.txt).
+LL2 adds variant `latent` (existing `lab.skill_latent.LatentCauseAgent` via a thin adapter:
+bounded causes, no log/replay), one-factor controls `context_noverify` (prediction verification
+off), `context_noplan` (existing one-step `lab.skill_agents._one_step` instead of Thinker search)
+and `context_shared` (evaluator-scheduled dense shared experience stream), plus `--diagnostics`:
+privileged evaluator probes for state facts vs access, self-directed recovery (family B),
+below-ceiling hard further learning (`target_world(changed=8)`, fixed fresh/ceiling, registered
+`HARD_BUDGET=32`) and stale-entry cleanup interference; memory reports uniform
+`persistent_bytes` (model only) and `planning_bytes` (temporary Thinker/search/plan state)
+separately while keeping legacy `state_bytes`/`model_bytes`; `--jobs N` parallelises independent
+worlds with standard-library ProcessPoolExecutor (timings in parallel gates not citable).
+See [screening-long-life.md](../docs/experiments/screening-long-life.md),
+[long-life-val-manifest.txt](../docs/results/skill/long-life-val-manifest.txt) and
+[long-life2-val-manifest.txt](../docs/results/skill/long-life2-val-manifest.txt).
 ## I1 integrated life protocol (stages 1-3)
 ## I1 integrated life protocol (stages 1-3 and I1b)
 `lab.i1_env` defines the controlled I1 family: an unknown hidden-rule transition world plus a
