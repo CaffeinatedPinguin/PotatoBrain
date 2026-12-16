@@ -296,13 +296,13 @@ def _successor_table(nxt, features, dim=FEATURES, gamma=GAMMA):
     return solve.psi
 
 
-def successors(nexts, actions, features, bases=BASES):
+def successors(nexts, actions, features, bases=BASES, dim=FEATURES):
     """Solve weight-independent SF tables of the base policies, timing each base."""
     result, times = {}, {}
     for name in bases:
         nxt = [nexts[s][actions[name][s]] for s in range(len(nexts))]
         started = time.process_time()
-        result[name] = _successor_table(nxt, features)
+        result[name] = _successor_table(nxt, features, dim=dim)
         times[name] = time.process_time() - started
     return result, times
 

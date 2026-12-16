@@ -1,0 +1,49 @@
+# SF learned-feature diagnostics val manifest (sf3; not citable; no experiment registered)
+date: 2026-12-15
+split: val
+commit: 548269b (base commit; worktree dirty: yes, not committed, not published)
+dirty: yes
+image: python:3.13.18-slim
+python: 3.13.18
+worlds: 5 (val worlds 0-4)
+model_seeds: 0,1,2 (vary feature/readout streams, random projection, MLP init and Q training)
+rollout_seeds: 0,1,2 (rollout seeds only; deterministic arms repeat)
+practice: 96 (shared frozen FeatureModelAgent(0) per world)
+ticks: 120
+max_level: 3 (4096 states; same pre-registered harder level)
+gamma: 0.95
+feature_budget: 512 reward-free observed transitions (fixed budget; widths varied only width)
+widths: 3,8,16 (width-only capacity sweep of the existing centered linear one-step predictive autoencoder)
+readout_samples: 64,512,4096 (64 same seeded observation-stream readout scheme as #141; 512 own observed stream; 4096 is the marked privileged full-state diagnostic ceiling with reward_readout_experiences=0; unique states reported per row)
+objective_widths: 3,8,16; objective_eval: 512 held-out transitions; budgets 512 for f(s) and f(s,a)
+f_s_a: same centered linear one-step predictive autoencoder with action operation appended as 8-way one-hot input (Pathak-style action-conditioned forward prediction probe only; one literature mechanism compared, not a resident)
+optimization_probes: existing small nonlinear learner hidden=6, dim=3, full-batch SGD clipped gradients; (epochs,lr) in {(1,0.2),(10,0.2),(50,0.2),(50,0.05)}
+coverage_budgets: 32,128,512 feature-stream transitions; readout 64/512 observation streams and marked 4096 all-state diagnostic
+raw_observation: 8 item bits + one-hot joint (need0 level, need1 level); generic observed encoding, reported limit
+stream_generator: environment-simulator code (observe_transitions) applies known N1 refill rule and task.bits to produce observed (state,op,next_state) pairs; task-mechanics knowledge reported as a limit; unsupervised learners receive only those pairs (no rewards/weights/alive)
+arms: provided,random_features,linear_features,supervised_features,needs_plan,needs_fixed,table_value,oracle
+supervised_probe: supervised_features fits the same linear 3-dim encoder by least squares to known provided features as labels on the same 512 observed states; marked feature_supervision=true, provided_knowledge=supervised_known_features_probe, feature_probe_examples=512 (probe only, not a resident mechanism)
+controls: provided (known 3 level features+weights, feature ceiling, matches oracle within 0.001), random_features (seeded Gaussian projection of raw observation), needs_plan/needs_fixed (current skill_needs strategies), table_value (tabular Q-learning from scratch per weight, lab.skill_sf.q_learning TD_EPISODES=30, alpha=0.2, epsilon=0.1, gamma=0.95, own 30*ticks transitions per weight), oracle (marked privileged true-rule exact constrained DP, evaluation-only ceiling)
+weights: alive=1,0,0; need0=0,1,0; need1=0,0,1 (sanity/aligned); mix=0.5,1,2; even=0,1,1 (held-out transfer; ceiling-saturated/degenerate in results, all arms 0.504-0.508 with provided/oracle 0.508, excluded from capability conclusions)
+readout: non-provided feature-arm readout slopes are least squares on r(s) labels observed only on readout states: 64/512 own seeded observation-stream states (reward_readout_experiences=64/512, readout_supervision=true) or all 4096 states marked readout_privileged=true with 0 environment experiences; reward_r2/full feature_r2 are evaluation metrics only; representation quality feature_r2 is reported separately from reward readout fit and unique-state count
+cost_fields: practice_experiences, feature_experiences, reward_readout_experiences, experiences, total_interactions, replays (0 everywhere), updates, shared_updates, memory_cells, feature_params_cells, supervision_states, feature_probe_examples, readout_states, readout_unique_states, feature_learn_cpu_us, feature_prepare_cpu_us, readout_cpu_us, solve_cpu_us, shared_cpu_us, act_cpu_us, provided_knowledge, supervision, readout_knowledge, readout_privileged; report peak_rss_kib=388704 KiB (shared setup baseline included), cpu_s=246.2 (timings under shared container load, not citable); linear width rows share one closed-form eigen fit at max width and record its learn_cpu_us
+results: recorded in docs/experiments/screening-sf-diagnostics.md (rendered from JSON by lab.skill_sf_literature.render_report in the read-only gate container; raw JSON not archived); key results: width-only 3->16 raises known-feature R2 0.043-0.057 -> 0.766-0.803 and full-readout mix reward R2 0.069 -> 0.824 (mix score 0.351 -> 0.573, matching provided 0.573/oracle 0.574); width-16 score at 64 readout is 0.517 (gap 0.056 inconclusive <0.2) with reward R2 -13.286 (median) because 64 readout observations have only median 32 unique states (min 14 max 47) of 4096; 512 readout unique median 177; feature stream 32/128/512 unique median 15/52/168; supervised same-architecture probe feature R2 0.761-0.790, mix reward R2 0.803 at 64 readout, score 0.552/0.573; nonlinear training MSE 0.09895 (1 epoch) -> 0.07603 (50 epochs lr 0.2) but training R2 stays negative (-2.344 -> -1.004; -0.796 lr 0.05); f(s) vs additive f(s,a) held-out next-state R2 differences 0.001-0.011 (<0.2, no gain) at widths 3/8/16; supported diagnostics only on N1 val worlds 0-4, no general rejection/architecture choice
+command: docker run --rm --network none -v "$PWD:/w" -w /w python:3.13.18-slim python -m lab.skill_sf_literature --split val --worlds 5 --model-seeds 0,1,2 --rollout-seeds 0,1,2 --practice 96 --ticks 120 --max-level 3 --feature-budget 512 --widths 3,8,16 --readout-states 64,512,4096 --arms provided,random_features,linear_features,supervised_features,needs_plan,needs_fixed,table_value,oracle --out lab/runs/sf-diagnostics/val.json
+render: python -m lab.skill_sf_literature --render-json lab/runs/sf-diagnostics/val.json
+output: lab/runs/sf-diagnostics/val.json (git-ignored, not archived; run in read-only gate container with the same defaults, JSON rendered in-place)
+per_world_seed_mix_scores (mean over rollout seeds; columns: world:seed | provided | oracle | linear w3 r64 | linear w16 r64 | linear w16 full | supervised r64 | random r64 | needs_plan)
+0:0 | 0.579 | 0.579 | 0.436 | 0.579 | 0.579 | 0.579 | 0.298 | 0.437
+0:1 | 0.579 | 0.579 | 0.298 | 0.574 | 0.579 | 0.579 | 0.298 | 0.437
+0:2 | 0.579 | 0.579 | 0.579 | 0.574 | 0.579 | 0.579 | 0.468 | 0.437
+1:0 | 0.579 | 0.579 | 0.579 | 0.579 | 0.579 | 0.579 | 0.575 | 0.437
+1:1 | 0.579 | 0.579 | 0.298 | 0.579 | 0.579 | 0.579 | 0.579 | 0.437
+1:2 | 0.579 | 0.579 | 0.579 | 0.579 | 0.579 | 0.579 | 0.295 | 0.437
+2:0 | 0.569 | 0.573 | 0.298 | 0.569 | 0.570 | 0.569 | 0.298 | 0.435
+2:1 | 0.569 | 0.573 | 0.298 | 0.569 | 0.569 | 0.569 | 0.298 | 0.435
+2:2 | 0.569 | 0.573 | 0.298 | 0.569 | 0.569 | 0.569 | 0.298 | 0.435
+3:0 | 0.574 | 0.575 | 0.298 | 0.298 | 0.574 | 0.470 | 0.574 | 0.411
+3:1 | 0.574 | 0.575 | 0.298 | 0.574 | 0.574 | 0.574 | 0.298 | 0.411
+3:2 | 0.574 | 0.575 | 0.298 | 0.298 | 0.574 | 0.470 | 0.298 | 0.411
+4:0 | 0.564 | 0.564 | 0.290 | 0.457 | 0.564 | 0.564 | 0.290 | 0.427
+4:1 | 0.564 | 0.564 | 0.298 | 0.564 | 0.564 | 0.564 | 0.564 | 0.427
+4:2 | 0.564 | 0.564 | 0.298 | 0.564 | 0.564 | 0.564 | 0.560 | 0.427
