@@ -607,6 +607,47 @@ class AB3Test(unittest.TestCase):
         fresh.observe(0, True)
         self.assertEqual(fresh.target_sig[1], (0, 1))
 
+    def test_ab4_transfer_from_own_discovery_memory_without_handed_rule(self):
+        original = sa._complement_map
+
+        def forbidden(_):
+            raise AssertionError("handed transfer rule must not be used")
+
+        sa._complement_map = forbidden
+        try:
+            report = sa.evaluate_ab4(
+                "val", worlds=1, seeds=(0,), experience=24, new_episodes=40,
+                agents=("transfer", "no_transfer", "fresh", "no_abstraction",
+                        "ceiling"))
+        finally:
+            sa._complement_map = original
+        rows = {row["agent"]: row for row in report["rows"]}
+        self.assertEqual(report["protocol"], "ab4")
+        self.assertEqual(set(rows), set(sa.AB4_ARMS))
+        for name in ("transfer", "no_transfer", "no_abstraction"):
+            self.assertGreater(rows[name]["discovery_experiences"], 0)
+        self.assertEqual(rows["fresh"]["discovery_experiences"], 0)
+        self.assertEqual(rows["ceiling"]["new_success"], 1.0)
+        self.assertGreater(rows["transfer"]["new_updates"], 0)
+        self.assertGreater(rows["no_transfer"]["new_updates"], 0)
+        agent = sa.ApplicationVoiAgent(0, {0: (1, 0)}, "voi")
+        agent.reset_life()
+        agent.reset()
+        agent._need, agent._partial[0] = 0, {0: 1, 1: 0}
+        agent._taken, agent._spent = sa.APP3_CHOOSE, 0
+        agent.observe(0, True)
+        self.assertEqual(agent.target_sig[0], (0, 1))
+        with self.assertRaises(ValueError):
+            sa.evaluate_ab4("test", worlds=1, seeds=(0,), new_episodes=1)
+        with tempfile.TemporaryDirectory() as tmp:
+            refused = Path(tmp) / "refused.json"
+            with contextlib.redirect_stderr(io.StringIO()):
+                code = sa.main(["--protocol", "ab4", "--split", "test",
+                                "--worlds", "1", "--seeds", "0",
+                                "--new-episodes", "1", "--out", str(refused)])
+            self.assertNotEqual(code, 0)
+            self.assertFalse(refused.exists())
+
     def test_ab3_val_screening(self):
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp) / "ab3-val.json"

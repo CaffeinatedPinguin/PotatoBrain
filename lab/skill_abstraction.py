@@ -24,7 +24,7 @@ from pathlib import Path
 
 from .env import SPLITS, derive_seed
 from .e5a_voi import (PAYOFF as VOI_PAYOFF, LearnedVoiAgent,
-                      _update_belief, _voi_gain)
+                      _update_belief, _voi_gain, accuracy_gain, choose_voi, InfoChoice)
 from .skill_analogy import _ints
 
 OBJECTS, MATERIALS, PROBES = 4, 4, 2
@@ -652,6 +652,7 @@ APP3_FRESH_BASE = 20_000_000
 AB3_ARMS = ("voi", "fresh", "no_abstraction", "appearance_memory",
             "heuristic", "ceiling")
 AB3_DISCOVERY = {"voi", "heuristic", "appearance_memory", "no_abstraction"}
+AB4_ARMS = ("transfer", "no_transfer", "fresh", "no_abstraction", "ceiling")
 
 
 def episodes2(split, index, noise=NOISE, dropout=DROPOUT, new_episodes=NEW_EPISODES):
@@ -888,20 +889,16 @@ class ApplicationVoiAgent(BaseAgent):
         return self._choose(0)
 
     def _voi_action(self):
-        best_gain, best = None, []
+        candidates = []
         for action in range(APP3_CHOOSE):
-            if action in self._used or not self._available[action]:
-                continue
             obj, probe = divmod(action, PROBES)
-            gain = _voi_gain(self._belief, obj, self._q(probe), self._costs[action])
-            if gain <= 1e-9:
-                continue
-            if best_gain is None or gain > best_gain + 1e-9:
-                best_gain, best = gain, [action]
-            elif abs(gain - best_gain) <= 1e-9:
-                best.append(action)
-        if best:
-            return self._probe(self._rng.choice(best))
+            candidates.append(InfoChoice(
+                action, accuracy_gain(self._belief, obj, self._q(probe)),
+                self._costs[action],
+                available=action not in self._used and self._available[action]))
+        chosen, _ = choose_voi(candidates, rng=self._rng)
+        if chosen is not None:
+            return self._probe(chosen)
         return self._choose(0 if self._belief >= 0.5 else 1)
 
     def _heuristic_action(self):
@@ -1297,7 +1294,7 @@ def evaluate_ab3(split, worlds=10, seeds=(0, 1, 2), agents=AB3_ARMS,
             or not 0 <= dropout <= 1 or noise + dropout > 1 + 1e-12:
         raise ValueError("noise and dropout must be probabilities with noise+dropout <= 1")
     for name in agents:
-        if name not in AB3_ARMS:
+        if name not in AB3_ARMS and name not in AB4_ARMS:
             raise ValueError(f"unknown agent: {name}")
     q_true = ((1.0 - noise - dropout) / (1.0 - dropout)) if dropout < 1.0 else 0.5
     rows = []
@@ -1305,7 +1302,10 @@ def evaluate_ab3(split, worlds=10, seeds=(0, 1, 2), agents=AB3_ARMS,
         for seed in seeds:
             for world in range(worlds):
                 discovery_eps, app_eps = episodes3(split, world, noise, dropout, new_episodes)
-                discovery_eps = discovery_eps[:experience] if name in AB3_DISCOVERY else ()
+                if name in AB3_DISCOVERY or name in ("transfer", "no_transfer"):
+                    discovery_eps = discovery_eps[:experience]
+                else:
+                    discovery_eps = ()
                 trace = hashlib.sha256(split.encode("ascii"))
                 trace.update(struct.pack("<QQ", world, seed))
                 steps = act_ns = peak_memory = app_steps = app_act_ns = 0
@@ -1332,8 +1332,8 @@ def evaluate_ab3(split, worlds=10, seeds=(0, 1, 2), agents=AB3_ARMS,
                     return reward
 
                 disc_agent = None
-                if name in AB3_DISCOVERY:
-                    if name in ("voi", "heuristic"):
+                if name in AB3_DISCOVERY or name in ("transfer", "no_transfer"):
+                    if name in ("voi", "heuristic", "transfer", "no_transfer"):
                         disc_agent = NoPrototypeSetAgent(seed)
                     elif name == "appearance_memory":
                         disc_agent = AppearanceMemoryAgent(seed)
@@ -1349,6 +1349,10 @@ def evaluate_ab3(split, worlds=10, seeds=(0, 1, 2), agents=AB3_ARMS,
                     target = (_complement_map(disc_agent.need_sig)
                               if name == "voi" else {})
                     agent = ApplicationVoiAgent(seed, target, "voi")
+                elif name == "transfer":
+                    agent = ApplicationVoiAgent(seed, dict(disc_agent.need_sig), "voi")
+                elif name == "no_transfer":
+                    agent = ApplicationVoiAgent(seed, {}, "voi")
                 elif name == "heuristic":
                     agent = ApplicationVoiAgent(seed, _complement_map(disc_agent.need_sig),
                                                 "heuristic")
@@ -1518,6 +1522,21 @@ def _group3(rows, by_seed):
     return out
 
 
+def evaluate_ab4(split, worlds=10, seeds=(0, 1, 2), agents=AB4_ARMS,
+                 experience=EXPERIENCE, new_episodes=NEW_EPISODES,
+                 noise=NOISE, dropout=DROPOUT, success_streak=SUCCESS_STREAK,
+                 commit="unknown", dirty="unknown", image="unknown"):
+    """Cross-goal transfer from own discovery memory without a handed transfer rule."""
+    report = evaluate_ab3(split, worlds, seeds, agents, experience, new_episodes,
+                          noise, dropout, success_streak, commit, dirty, image)
+    report["protocol"] = "ab4"
+    report["manifest"]["transfer"] = (
+        "transfer starts from its own discovery need->signature map (no handed "
+        "complement map) and corrects it from application rewards; no_transfer gets "
+        "the same discovery episodes with an empty map; fresh has no discovery")
+    return report
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(prog="python -m lab.skill_abstraction",
                                      description=__doc__)
@@ -1528,7 +1547,7 @@ def main(argv=None):
     parser.add_argument("--agents", default=None)
     parser.add_argument("--experience", type=int, default=EXPERIENCE)
     parser.add_argument("--transfer", type=int, default=TRANSFER)
-    parser.add_argument("--protocol", choices=("ab1", "ab2", "ab3"), default="ab1")
+    parser.add_argument("--protocol", choices=("ab1", "ab2", "ab3", "ab4"), default="ab1")
     parser.add_argument("--noise", type=float, default=NOISE)
     parser.add_argument("--dropout", type=float, default=DROPOUT)
     parser.add_argument("--new-episodes", type=int, default=NEW_EPISODES)
@@ -1538,10 +1557,16 @@ def main(argv=None):
     parser.add_argument("--image", default="unknown")
     args = parser.parse_args(argv)
     agents = (tuple(args.agents.split(",")) if args.agents is not None else
-              (AB3_ARMS if args.protocol == "ab3" else
-               (AB2_ARMS if args.protocol == "ab2" else AGENT_NAMES)))
+              (AB4_ARMS if args.protocol == "ab4" else
+               (AB3_ARMS if args.protocol == "ab3" else
+                (AB2_ARMS if args.protocol == "ab2" else AGENT_NAMES))))
     try:
-        if args.protocol == "ab3":
+        if args.protocol == "ab4":
+            report = evaluate_ab4(args.split, args.worlds, _ints(args.seeds, "seeds"),
+                                  agents, args.experience, args.new_episodes,
+                                  args.noise, args.dropout, args.success_streak,
+                                  args.commit, args.dirty, args.image)
+        elif args.protocol == "ab3":
             report = evaluate_ab3(args.split, args.worlds, _ints(args.seeds, "seeds"), agents,
                                   args.experience, args.new_episodes, args.noise,
                                   args.dropout, args.success_streak,

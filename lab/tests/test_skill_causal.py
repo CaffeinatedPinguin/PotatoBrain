@@ -265,6 +265,15 @@ class CausalEnvironmentTest(unittest.TestCase):
             self.assertNotEqual(code, 0)
             self.assertFalse(refused.exists())
 
+    def test_voi_choice_uses_shared_net_value_and_public_cost(self):
+        agent = VoiCausalAgent(0, "pair", 0.0)
+        agent.costs = {"x": 1, "y": 2}
+        action = agent._choose_action()
+        kind, var, _ = skill_causal._decode_action(action, "pair")
+        self.assertEqual((kind, var), ("intervene", "x"))
+        agent.costs = {"x": 1000, "y": 1000}
+        self.assertIsNone(agent._choose_action())
+
     def test_memory_voi_choice_uses_cost_and_carried_posterior(self):
         agent = skill_causal.MemoryVoiCausalAgent(0, "partial", 0.1)
         agent.posterior = [0.5, 0.5, 0.0]

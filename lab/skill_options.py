@@ -1187,7 +1187,7 @@ def _paths_to(model, start, targets, limit=PLAN_LIMIT, cache=None):
     return found
 
 
-def _reachable_refine(env, agent, options, start, seed=0, use_voi=True):
+def _reachable_refine(env, agent, options, start, seed=0, use_voi=True, full_cost=False):
     """Real-action counterexample tests: navigate to a state, execute the option, observe all."""
     rng = random.Random(seed)
     current, dropped, blocked, tested = start, set(), set(), set()
@@ -1207,28 +1207,30 @@ def _reachable_refine(env, agent, options, start, seed=0, use_voi=True):
             targets[(i, bit)] = tuple(
                 (b, v) for b, v in options[i].initiation if b != bit) + ((bit, 1 - value),)
         paths = _paths_to(agent, current, targets, PLAN_LIMIT, cache=cache)
-        candidates = []
+        choices, paths_by_key = [], {}
         for key in targets:
+            index, _ = key
             if key not in paths:
                 blocked.add(key)
                 stats["skipped_unreachable"] += 1
                 continue
-            cost = len(paths[key])
+            cost = len(paths[key]) + (len(options[index].ops) if full_cost else 0)
+            paths_by_key[key] = paths[key]
             if use_voi:
-                gain = e5a_voi._voi_gain(beliefs[key], 0, 1.0, float(cost))
-                if gain > 1e-9:
-                    candidates.append((gain, key, paths[key]))
+                choices.append(e5a_voi.InfoChoice(
+                    key, e5a_voi.accuracy_gain(beliefs[key], 0, 1.0), float(cost)))
             else:
-                candidates.append((0.0, key, paths[key]))
+                choices.append(e5a_voi.InfoChoice(key, 0.0, 0.0))
                 break
-        if not candidates:
+        if not choices:
             break
         if use_voi:
-            best = max(item[0] for item in candidates)
-            _, key, path = rng.choice(
-                [item for item in candidates if abs(item[0] - best) <= 1e-9])
+            key, _ = e5a_voi.choose_voi(choices, rng=rng)
+            if key is None:
+                break
         else:
-            _, key, path = candidates[0]
+            key = choices[0].action
+        path = paths_by_key[key]
         index, bit = key
         for op in path:
             result = env.apply(current, op)
@@ -1294,6 +1296,10 @@ def _verify_reachable(env, agent, options, start):
             stats["pairs"].add((current, op))
             current = result
         stats["travel_steps"] += len(path)
+        if not option.matches(current):
+            stats["skipped_unreachable"] += 1
+            updated.append(option)
+            continue
         before = current
         expected = list(before)
         for bit, value in option.effect:
@@ -1705,6 +1711,294 @@ def evaluate3(split="val", worlds=10, tasks=TEST_TASKS, seeds=SEEDS, budget=BUDG
                                              for d in invalidation_discovery)}
 
 
+MULTI_CHANGES = ((7, "spare2"), (10, "spare1"), (7, "spare1"),
+                 (9, "spare2"), (7, "spare0"))
+MULTI_AGENTS = ("selective", "reset_all", "stale", "given")
+
+
+def _role_bit(split: str, index: int, name: str) -> int:
+    r = roles(split, index)
+    return {"b_last": r.chains[1][-1], "spare0": r.spare[0],
+            "spare1": r.spare[1], "spare2": r.spare[2]}[name]
+
+
+def multi_change_world(split: str, index: int, phase: int) -> World:
+    """One life with ``phase`` cumulative changes of different rules (0 = SK3 world)."""
+    _check(split, index)
+    if not isinstance(phase, int) or isinstance(phase, bool) or not 0 <= phase <= len(MULTI_CHANGES):
+        raise ValueError(f"phase must be in 0..{len(MULTI_CHANGES)}")
+    r = roles(split, index)
+    rules = list(sk3_world(split, index).rules)
+    for position, name in MULTI_CHANGES[:phase]:
+        op = r.ops[position]
+        old = rules[op]
+        rules[op] = Rule(old.condition, old.value, _role_bit(split, index, name))
+    return World(tuple(rules))
+
+
+def _advance(env, start, ops):
+    item = start
+    for op in ops:
+        item = env.apply(item, op)
+    return tuple(item)
+
+
+def _phase_b_effect(split, index, phase):
+    env, r = multi_change_world(split, index, phase), roles(split, index)
+    start = [0] * BITS
+    a, b, sp = r.chains[0], r.chains[1], r.spare
+    for bit in a:
+        start[bit] = 1
+    target = _role_bit(split, index, "b_last")
+    if phase:
+        for position, name in MULTI_CHANGES[:phase]:
+            if position == 7:
+                target = _role_bit(split, index, name)
+    start = tuple(start)
+    end = _advance(env, start, r.ops[4:8])
+    changed = [bit for bit in range(BITS) if end[bit] != start[bit]]
+    return env, tuple((bit, end[bit]) for bit in changed), tuple(
+        sorted([(r.chains[0][-1], 1)] + [(bit, start[bit]) for bit in changed]))
+
+
+def multi_change_options(split: str, index: int, phase: int) -> tuple[Option, Option]:
+    """True per-phase A and B options for the marked ceiling; never given to residents."""
+    r = roles(split, index)
+    a = r.chains[0]
+    init_a = tuple(sorted(((r.trigger, 1),) + tuple((bit, 0) for bit in a)))
+    _, effect_b, init_b = _phase_b_effect(split, index, phase)
+    return (Option(tuple(r.ops[0:4]), init_a, tuple((bit, 1) for bit in a)),
+            Option(tuple(r.ops[4:8]), init_b, effect_b))
+
+
+def multi_change_tasks(split: str, index: int, phase: int, count: int = 2):
+    """Held-out phase tasks: `count` A-retention and `count` B-change tasks."""
+    _check(split, index)
+    env, r = multi_change_world(split, index, phase), roles(split, index)
+    a, b, sp = r.chains[0], r.chains[1], r.spare
+    a_tasks, b_tasks = [], []
+    for k in range(count):
+        start = [0] * BITS
+        start[r.trigger] = 1
+        for j, bit in enumerate(sp):
+            start[bit] = 0
+        for j, bit in enumerate(r.chains[2]):
+            start[bit] = (k + j) % 2
+        goal = _advance(env, tuple(start), r.ops[0:4])
+        a_tasks.append(Task(tuple(start), goal, SKILL_LENGTH))
+        start = [0] * BITS
+        for bit in a:
+            start[bit] = 1
+        start[r.trigger] = k % 2
+        for bit in b:
+            start[bit] = 0
+        for bit in sp:
+            start[bit] = 0
+        goal = _advance(env, tuple(start), r.ops[4:8])
+        b_tasks.append(Task(tuple(start), goal, SKILL_LENGTH))
+    return tuple(a_tasks), tuple(b_tasks)
+
+
+def multi_change_training_tasks(split: str, index: int, phase: int,
+                                count: int = TRAIN_TASKS):
+    _check(split, index)
+    env, r = multi_change_world(split, index, phase), roles(split, index)
+    a, b, sp = r.chains[0], r.chains[1], r.spare
+    found = []
+    for k in range(count):
+        start = [0] * BITS
+        start[r.trigger] = 1
+        for j, bit in enumerate(sp[1:]):
+            start[bit] = _varying(index, k, j, count)
+        for j, bit in enumerate(r.chains[2]):
+            start[bit] = (k // 2 + j) % 2
+        found.append(Task(tuple(start), _advance(env, tuple(start), r.ops[0:4]),
+                          SKILL_LENGTH))
+        start = [0] * BITS
+        for bit in a:
+            start[bit] = 1
+        start[r.trigger] = _varying(index, k, 0, count)
+        for j, bit in enumerate(r.chains[2]):
+            start[bit] = ((k + 1) // 2 + j) % 2
+        found.append(Task(tuple(start), _advance(env, tuple(start), r.ops[4:8]),
+                          SKILL_LENGTH))
+    return found
+
+
+def _learn_phase(env, split, index, phase, experience, train_tasks, min_support,
+                 full_cost=True):
+    agent = OptionAgent(OPS, seed=0, mode="options", limit=DISCOVERY_LIMIT)
+    observed, practice_steps = set(), 0
+    for item, op in practice_pairs(split, index, experience):
+        agent.observe(item, op, env.apply(item, op))
+        observed.add((item, op))
+        practice_steps += 1
+    agent.prepare()
+    training = multi_change_training_tasks(split, index, phase, train_tasks)
+    cells = [_play(env, agent, task, 2 * task.depth, True) for task in training]
+    agent.prepare()
+    for cell in cells:
+        observed.update(cell["observed_pairs"])
+    discovery_steps = sum(cell["experienced_steps"] for cell in cells)
+    trajectories = [(cell["states"][0], cell["ops"], cell["states"][-1])
+                    for cell in cells if cell["solved"] and len(cell["ops"]) >= MIN_LENGTH]
+    raw, _ = learn_options(trajectories, min_support)
+    refiner = copy.deepcopy(agent)
+    current = sk3_start_state(split, index)
+    refined, rstats, current = _reachable_refine(
+        env, refiner, raw, current,
+        seed=derive_seed("skill-options-multi", split, index, phase),
+        use_voi=True, full_cost=full_cost)
+    pairs = rstats.pop("pairs")
+    observed.update(pairs)
+    steps = practice_steps + discovery_steps + rstats["experiences"]
+    return refiner, refined, current, {
+        "experiences": steps, "updates": steps, "observed": observed,
+        "practice_steps": practice_steps, "discovery_steps": discovery_steps,
+        "refinement_experiences": rstats["experiences"], "refinement_tests": rstats["tests"],
+        "refinement_travel": rstats["travel_steps"], "refinement_test": rstats["test_steps"],
+        "refinement_skipped": rstats["skipped_unreachable"],
+        "raw_literals": sum(len(o.initiation) for o in raw),
+        "refined_literals": sum(len(o.initiation) for o in refined),
+        "dropped_literals": rstats["dropped_literals"]}
+
+
+def _multi_metrics(env, agent, a_tasks, b_tasks):
+    a = _metrics(env, agent, a_tasks)
+    b = _metrics(env, agent, b_tasks)
+    tasks = len(a_tasks) + len(b_tasks)
+    return {
+        "tasks": tasks,
+        "changed_solved": b["solved"], "retained_solved": a["solved"],
+        "solved": (a["solved"] * len(a_tasks) + b["solved"] * len(b_tasks)) / tasks,
+        "nodes": (a["nodes"] * len(a_tasks) + b["nodes"] * len(b_tasks)) / tasks,
+        "cpu_ms": (a["cpu_ms"] * len(a_tasks) + b["cpu_ms"] * len(b_tasks)) / tasks,
+        "retained_nodes": a["nodes"], "changed_nodes": b["nodes"]}
+
+
+def evaluate_multi(split="val", worlds=10, tasks=TEST_TASKS, seeds=SEEDS, budget=BUDGET,
+                   experience=EXPERIENCE, train_tasks=TRAIN_TASKS, min_support=MIN_SUPPORT,
+                   full_cost=True, *, commit=UNKNOWN, dirty=UNKNOWN, image=UNKNOWN) -> dict:
+    """One uninterrupted life with 5 rule changes: selective invalidation vs reset-all."""
+    if split not in SPLITS or split == "test":
+        raise ValueError("the test split is refused; this screening runs on val or train")
+    if worlds < 1 or tasks < 1 or experience < 1 or budget < 1 or min_support < 1:
+        raise ValueError("worlds, tasks, experience, budget, min_support must be positive")
+    if train_tasks not in _PATTERNS or not seeds or not 1 <= tasks <= 4:
+        raise ValueError("train_tasks must be 2, 3 or 4, tasks 1..4 and seeds non-empty")
+    rows = []
+    for index in range(worlds):
+        first = _learn_phase(multi_change_world(split, index, 0), split, index, 0,
+                             experience, train_tasks, min_support, full_cost)
+        sel_agent, sel_options, sel_current, sel_info = first
+        stale_agent, stale_options, stale_info = (
+            copy.deepcopy(sel_agent), sel_options, sel_info)
+        cumulative = {
+            "selective": {"exp": 0, "upd": 0, "inv": 0, "rel": 0,
+                          "obs": set(sel_info["observed"])},
+            "reset_all": {"exp": 0, "upd": 0, "inv": 0, "rel": 0, "obs": set()},
+            "stale": {"exp": 0, "upd": 0, "inv": 0, "rel": 0,
+                      "obs": set(stale_info["observed"])},
+            "given": {"exp": 0, "upd": 0, "inv": 0, "rel": 0, "obs": set()},
+        }
+        for phase in range(len(MULTI_CHANGES) + 1):
+            env = multi_change_world(split, index, phase)
+            a_tasks, b_tasks = multi_change_tasks(split, index, phase, max(1, tasks // 2))
+            true_options = multi_change_options(split, index, phase)
+            if phase == 0:
+                sel_info_p = first[3]
+                reset_agent, reset_options, reset_info = (
+                    copy.deepcopy(sel_agent), sel_options, first[3])
+                reset_info = dict(reset_info)
+                reset_info_p = reset_info
+                stale_info_p = stale_info
+                sel_inv = sel_rel = 0
+                reset_inv = reset_rel = 0
+            else:
+                sel_agent = copy.deepcopy(sel_agent)
+                sel_options, sel_stats, sel_current = _verify_reachable(
+                    env, sel_agent, sel_options, sk3_start_state(split, index))
+                sel_pairs = sel_stats.pop("pairs")
+                cumulative["selective"]["obs"] |= sel_pairs
+                sel_info_p = {"experiences": sel_stats["experiences"],
+                              "updates": sel_stats["updates"]}
+                sel_inv, sel_rel = sel_stats["invalidations"], sel_stats["relearned"]
+                reset_agent, reset_options, _, reset_info = _learn_phase(
+                    env, split, index, phase, experience, train_tasks, min_support,
+                    full_cost)
+                reset_info_p = reset_info
+                reset_inv = len(reset_options)
+                reset_rel = len(reset_options)
+                stale_info_p = {"experiences": 0, "updates": 0}
+            cumulative["selective"]["exp"] += sel_info_p["experiences"]
+            cumulative["selective"]["upd"] += sel_info_p["updates"]
+            cumulative["selective"]["inv"] += sel_inv
+            cumulative["selective"]["rel"] += sel_rel
+            cumulative["reset_all"]["exp"] += reset_info_p["experiences"]
+            cumulative["reset_all"]["upd"] += reset_info_p["updates"]
+            cumulative["reset_all"]["inv"] += reset_inv
+            cumulative["reset_all"]["rel"] += reset_rel
+            cumulative["reset_all"]["obs"] |= reset_info.get("observed", set())
+            cumulative["stale"]["exp"] += stale_info_p["experiences"]
+            cumulative["stale"]["upd"] += stale_info_p["updates"]
+            for seed in seeds:
+                sources = {
+                    "selective": (sel_agent, sel_options, sel_info_p, sel_inv, sel_rel),
+                    "reset_all": (reset_agent, reset_options, reset_info_p, reset_inv, reset_rel),
+                    "stale": (stale_agent, stale_options, stale_info_p, 0, 0),
+                    "given": (None, true_options, {"experiences": 0, "updates": 0}, 0, 0),
+                }
+                for name in MULTI_AGENTS:
+                    src, choices, info_p, inv, rel = sources[name]
+                    if src is None:
+                        chosen = GivenAgent(env, choices, budget)
+                        privileged = True
+                    else:
+                        chosen = copy.deepcopy(src)
+                        chosen.rng, chosen.limit, chosen.reuse = random.Random(seed), budget, True
+                        chosen.reset_plan()
+                        chosen.nodes = chosen.plan_length = 0
+                        chosen.mode, chosen.fragments = "options", ()
+                        chosen.options = tuple(choices)
+                        privileged = False
+                    metrics = _multi_metrics(env, chosen, a_tasks, b_tasks)
+                    choices = tuple(choices)
+                    rows.append({
+                        "world": index, "seed": seed, "agent": name, "phase": phase,
+                        "rule_change": (list(MULTI_CHANGES[phase - 1]) if phase else None),
+                        **metrics,
+                        "retention_solved": metrics["retained_solved"],
+                        "experienced_steps": info_p["experiences"],
+                        "plan_length": None,
+                        "phase_experiences": info_p["experiences"],
+                        "phase_updates": info_p["updates"],
+                        "experiences": cumulative[name]["exp"],
+                        "updates": cumulative[name]["upd"],
+                        "replays": 0, "test_observations": 0,
+                        "memory_pairs": len(cumulative[name]["obs"]),
+                        "memory_skills": len(choices),
+                        "memory_ops": sum(len(item.ops) for item in choices),
+                        "memory_literals": sum(len(getattr(item, "initiation", ()))
+                                               for item in choices),
+                        "invalidations": inv, "relearned": rel,
+                        "kept": (len(choices) - inv if name in ("selective", "stale")
+                                 else (0 if name == "given" else 0)),
+                        "total_invalidations": cumulative[name]["inv"],
+                        "total_relearned": cumulative[name]["rel"],
+                        "privileged": privileged, "full_cost": full_cost})
+    manifest = {"commit": commit, "dirty": dirty, "image": image,
+                "python": platform.python_version()}
+    return {"experiment": "skill-life-multi", "split": split, "worlds": worlds,
+            "tasks": tasks, "seeds": list(seeds), "budget": budget,
+            "experience": experience, "train_tasks": train_tasks,
+            "min_support": min_support, "full_cost": full_cost,
+            "changes": [list(item) for item in MULTI_CHANGES],
+            "manifest": manifest, "rows": rows,
+            "summary": _summarize_rows(rows, ("agent", "phase")),
+            "life_summary": _summarize_rows(
+                [{**row, "phase": "all"} for row in rows], ("agent",))}
+
+
 def _ints(value: str) -> list[int]:
     return [int(part) for part in value.split(",") if part.strip()]
 
@@ -1720,12 +2014,13 @@ def main(argv=None) -> int:
         parser.add_argument(f"--{name}", default=default)
     parser.add_argument("--dirty", choices=("yes", "no", UNKNOWN), default=UNKNOWN)
     parser.add_argument("--workers", default="1")
-    parser.add_argument("--experiment", choices=("discovery", "discovery2", "discovery3"),
+    parser.add_argument("--experiment",
+                        choices=("discovery", "discovery2", "discovery3", "multi"),
                         default="discovery")
     parser.add_argument("--out", required=True)
     args = parser.parse_args(argv)
     runner = {"discovery": evaluate, "discovery2": evaluate2,
-              "discovery3": evaluate3}[args.experiment]
+              "discovery3": evaluate3, "multi": evaluate_multi}[args.experiment]
     extra = {"workers": int(args.workers)} if args.experiment == "discovery3" else {}
     try:
         report = runner(args.split, int(args.worlds), int(args.tasks), _ints(args.seeds),
