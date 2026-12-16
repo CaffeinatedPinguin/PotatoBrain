@@ -52,6 +52,27 @@ class DiagnosticsMechanismTest(unittest.TestCase):
             _, r2 = base._r2(phi, [row[column] for row in targets])
             self.assertGreater(r2, 0.99)
 
+    def test_shared_sf_gpi_supports_wide_features(self):
+        nexts = [(0, 1), (1, 0)]
+        actions = {"need0": bytearray([0, 0]), "need1": bytearray([1, 1])}
+        features = [(1.0, 0.0, 0.5, 2.0, -1.0),
+                    (0.0, 1.0, 0.25, -1.0, 3.0)]
+        tables, times = skill_sf.successors(nexts, actions, features,
+                                            bases=("need0", "need1"), dim=5)
+        self.assertEqual(len(tables["need0"][0]), 5)
+        self.assertTrue(all(value >= 0.0 for value in times.values()))
+        weights = (1.0, 0.5, 2.0, 3.0, -1.0)
+        action = skill_sf.gpi_policy(nexts, tables, ("need0", "need1"), weights)
+        for state, (n0, n1) in enumerate(nexts):
+            best, choice = None, 0
+            for name in ("need0", "need1"):
+                for need, nxt in ((0, n0), (1, n1)):
+                    value = tables[name][nxt]
+                    score = sum(value[d] * weights[d] for d in range(5))
+                    if best is None or score > best:
+                        best, choice = score, need
+            self.assertEqual(action[state], choice)
+
     def test_action_conditioned_prediction_beats_state_only(self):
         # Next observation contains both the state and the additive action outcome.
         pairs = []

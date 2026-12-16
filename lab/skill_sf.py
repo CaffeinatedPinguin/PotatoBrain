@@ -232,27 +232,26 @@ def _successor_table(nxt, features, dim=FEATURES, gamma=GAMMA):
     return solve.psi
 
 
-def successors(nexts, actions, features, bases=BASES):
+def successors(nexts, actions, features, bases=BASES, dim=FEATURES):
     """Solve weight-independent SF tables of the base policies, timing each base."""
     result, times = {}, {}
     for name in bases:
         nxt = [nexts[s][actions[name][s]] for s in range(len(nexts))]
         started = time.process_time()
-        result[name] = _successor_table(nxt, features)
+        result[name] = _successor_table(nxt, features, dim=dim)
         times[name] = time.process_time() - started
     return result, times
 
 
 def gpi_policy(nexts, table, bases, weights):
     """GPI need choice per state from SF tables and one new weight vector."""
-    w0, w1, w2 = weights
     action, tables = bytearray(len(nexts)), [table[name] for name in bases]
     for state, (n0, n1) in enumerate(nexts):
         best, choice = None, 0
         for psi in tables:
             for need, nxt in ((0, n0), (1, n1)):
                 value = psi[nxt]
-                score = value[0] * w0 + value[1] * w1 + value[2] * w2
+                score = sum(value[d] * weights[d] for d in range(len(weights)))
                 if best is None or score > best:
                     best, choice = score, need
         action[state] = choice

@@ -121,35 +121,6 @@ def prediction_r2(train_features, train_targets, eval_features, eval_targets):
             "eval_r2": r2(eval_features, eval_targets)}
 
 
-def successors_dim(nexts, actions, features, dim, bases=sf.BASES):
-    """Exact weight-independent SF tables for any feature width (reuses SuccessorSolve)."""
-    result, times = {}, {}
-    for name in bases:
-        nxt = [nexts[s][actions[name][s]] for s in range(len(nexts))]
-        started = time.process_time()
-        solve = sf.SuccessorSolve(nxt, features, dim=dim, gamma=sf.GAMMA)
-        while not solve.done:
-            solve.step(max(1, len(nxt) * 2))
-        result[name], times[name] = solve.psi, time.process_time() - started
-    return result, times
-
-
-def gpi_policy_wide(nexts, table, bases, weights):
-    """GPI need choice for a readout weight vector of arbitrary width."""
-    tables = [table[name] for name in bases]
-    action = bytearray(len(nexts))
-    for state, (n0, n1) in enumerate(nexts):
-        best, choice = None, 0
-        for psi in tables:
-            for need, nxt in ((0, n0), (1, n1)):
-                value = psi[nxt]
-                score = sum(value[d] * weights[d] for d in range(len(weights)))
-                if best is None or score > best:
-                    best, choice = score, need
-        action[state] = choice
-    return action
-
-
 def nonlinear_train_metrics(model, pairs):
     """Training next-state reconstruction R^2 and MSE of the existing nonlinear model."""
     n, m = len(pairs), len(pairs[0][1])
@@ -353,7 +324,7 @@ def _feature_arm_rows(arm, setups, split, model_seeds, rollout_seeds, practice_p
                 width, phi = table["width"], table["phi"]
                 feature_r2 = [base._r2(phi, [row[d] for row in provided])[1]
                               for d in range(base.FEATURE_DIM)]
-                table_psi, psi_times = successors_dim(nexts, actions, phi, width)
+                table_psi, psi_times = sf.successors(nexts, actions, phi, dim=width)
                 shared_cpu = sum(psi_times.values()) * 1e6
                 for weight_name, weights in sf.WEIGHTS:
                     for readout_n in readout_samples:
@@ -378,7 +349,7 @@ def _feature_arm_rows(arm, setups, split, model_seeds, rollout_seeds, practice_p
                         readout_us = gen_us + (time.process_time() - started) * 1e6
                         reward_r2 = base._r2(phi, readout_targets, w_hat)[1]
                         started = time.process_time()
-                        action_map = gpi_policy_wide(nexts, table_psi, sf.BASES, w_hat)
+                        action_map = sf.gpi_policy(nexts, table_psi, sf.BASES, w_hat)
                         solve_cpu = (time.process_time() - started) * 1e6
                         readout_supervision = arm in READOUT_ARMS
                         feature_supervision = table["feature_supervised"]
