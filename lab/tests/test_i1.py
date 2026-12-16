@@ -20,13 +20,16 @@ from lab.i1_env import (C_TASKS, CompositeSession, InteractionSession, VOI_ACTIO
                         composite_success, composite_tasks, interaction_tasks)
 from lab.i1_life import (CHANGE_TARGET, DIAGNOSTIC_CAUSES, NEW_CHUNKS, NEW_LEARN,
                          NEW_TARGET, FrozenVoi, GapVoiAcquirer, I1C_COMPONENTS,
-                         I1D_VARIANTS, MappingLearner, RandomExplorer, RandomVoi,
-                         Resident, SelfAcquirer, SkillI0Agent, VARIANTS_I1C,
-                         VARIANTS_I1R, _c_episode, _continuity, _i1d_resident,
-                         _observe_source, _play_task_source, _reverse, _replays,
-                         _stage4_r2, _stage5, _stage6, _transition_agent, _voi_agent,
-                         evaluate_i1b, evaluate_i1c, evaluate_i1d, evaluate_i1r,
-                         render_report_i1b, render_report_i1c, render_report_i1d,
+                         I1D_VARIANTS, I1E_AGENTS, I1E_VARIANTS, MappingLearner,
+                         RandomExplorer, RandomVoi, Resident, SelfAcquirer,
+                         SkillI0Agent, VARIANTS_I1C, VARIANTS_I1R, _SFNeedSource,
+                         _c_episode, _continuity, _i1d_resident, _i1e_resident,
+                         _i1e_signature, _learn_skills_stage, _observe_source,
+                         _play_task_source, _reverse, _replays, _stage4_r2, _stage5,
+                         _stage6, _transition_agent, _verify_reachable_skills,
+                         _voi_agent, evaluate_i1b, evaluate_i1c, evaluate_i1d,
+                         evaluate_i1e, evaluate_i1r, render_report_i1b,
+                         render_report_i1c, render_report_i1d, render_report_i1e,
                          render_report_i1r, resolve_components)
 from lab.skill_belief import BeliefAgent, TrackedContext
 from lab.skill_agents import ModelAgent
@@ -1075,6 +1078,273 @@ class I1dPilotTest(unittest.TestCase):
             self.assertTrue(all(row["continuity"]["ok"] for row in report["rows"]))
             self.assertTrue(all(row["stage5"]["delivered"] == 0
                                 and row["stage6"]["delivered"] == 0
+                                for row in report["rows"]))
+            ceiling = [row for row in report["rows"] if row["variant"] == "ceiling"]
+            self.assertTrue(all(row["stage6"]["after_solved_rate"] == 1.0
+                                for row in ceiling))
+            diagnostic = [row for row in report["rows"]
+                          if row["variant"] == "diagnostic_model"]
+            self.assertTrue(all(row["diagnostic"] and row["privileged"]
+                                and not row["agent"] for row in diagnostic))
+
+
+class I1eTest(unittest.TestCase):
+    def test_same_architecture_fresh_vs_experienced_builders(self):
+        env = i1_env.world("val", 0)
+        item, op = i1_env.knowledge_stream("val", 0, 1)[0]
+        result = env.apply(item, op)
+        for name in I1E_AGENTS:
+            experienced = _i1e_resident(name, env, 0)
+            fresh = _i1e_resident(name, env, 0, fresh=True)
+            self.assertEqual(_i1e_signature(experienced), _i1e_signature(fresh))
+            self.assertEqual(experienced.transition.budget, skill_i0.BUDGET)
+            self.assertEqual(fresh.transition.budget, skill_i0.BUDGET)
+            if name == "with_sf":
+                self.assertTrue(experienced.use_sf)
+                self.assertEqual(experienced.sf.tick_budget, skill_i0.BUDGET)
+                self.assertEqual(fresh.sf.tick_budget, skill_i0.BUDGET)
+            else:
+                self.assertFalse(experienced.use_sf)
+                self.assertIsNone(experienced.sf)
+            self.assertEqual(experienced.use_skills, name == "with_skills")
+            self.assertEqual(fresh.use_skills, name == "with_skills")
+            self.assertEqual(isinstance(experienced.acquirer, GapVoiAcquirer),
+                             name not in ("no_gap_voi", "current"))
+            # Fresh has no knowledge; both builders are independent objects/instances.
+            self.assertIsNone(fresh.transition.predict(item, op))
+            self.assertIsNot(experienced.transition.model, fresh.transition.model)
+            experienced.transition.observe(item, op, result)
+            fresh.transition.observe(item, op, result)
+            self.assertEqual(experienced.transition.predict(item, op),
+                             fresh.transition.predict(item, op))
+        minimal = _i1e_resident("minimal", env, 0)
+        self.assertFalse(minimal.use_sf or minimal.use_skills)
+        with_sf = _i1e_resident("with_sf", env, 0)
+        self.assertTrue(with_sf.use_sf and not with_sf.use_skills)
+        with_skills = _i1e_resident("with_skills", env, 0)
+        self.assertTrue(with_skills.use_skills and not with_skills.use_sf)
+        self.assertIsInstance(with_skills.transition, SkillI0Agent)
+        self.assertIsInstance(with_skills.transition.model, LatentCauseAgent)
+
+    def test_budgeted_sf_separates_fallback_from_sf_and_shares_budget(self):
+        class FakeManager:
+            def __init__(self):
+                self.budgets, self.ready = [], False
+
+            def advance(self, budget):
+                self.budgets.append(budget)
+                return min(2, budget)
+
+            def bundle(self, task, max_level=None, weights=None, budget=None):
+                if not self.ready:
+                    return {"ready": False, "policy": [9] * 16, "fallback": "greedy"}
+                return {"ready": True, "policy": [1] * 16}
+
+        class DummyAgent:
+            budget = skill_i0.BUDGET
+
+        manager = FakeManager()
+        source = _SFNeedSource(None, 3, manager=manager, task=object(),
+                               weights=(0.5, 1.0, 2.0))
+        args = (DummyAgent(), object(), (0,) * 8, [3, 3], [3, 3],
+                [None, None], [None, None], __import__("random").Random(0), 0, 0)
+        first = source.choose(*args, path_nodes=2)
+        self.assertIn(first, (0, 1))
+        self.assertEqual((source.sf_decisions, source.fallback_decisions), (0, 1))
+        self.assertFalse(source.ready_seen)
+        self.assertEqual(manager.budgets[0], skill_i0.BUDGET - 2)
+        self.assertLessEqual(source.combined_nodes_max, skill_i0.BUDGET)
+        manager.ready = True
+        second = source.choose(*args, path_nodes=2)
+        self.assertEqual(second, 1)
+        self.assertEqual((source.sf_decisions, source.fallback_decisions), (1, 1))
+        self.assertTrue(source.ready_seen)
+        self.assertLessEqual(source.combined_nodes_max, skill_i0.BUDGET)
+
+    def test_selective_update_reachable_experiences_counted_and_legacy_not_called(self):
+        from lab.skill_options import Option
+        from lab.skill_tasks import shortest_path
+        env = i1_env.world("val", 0)
+        task = i1_env.a_tasks("val", 0, 1, env.rules)[0]
+        path = shortest_path(env.rules, task.start, task.goal)
+        self.assertTrue(path)
+        effect = tuple((bit, task.goal[bit]) for bit in range(len(task.start))
+                       if task.start[bit] != task.goal[bit])
+        option = Option(tuple(path), tuple((bit, task.start[bit])
+                                           for bit in range(len(task.start))), effect, 1)
+        agent = SkillI0Agent(ModelAgent(0), 0)
+        agent.skills = (option,)
+        records = []
+        stats = _verify_reachable_skills(agent, env.rules, task.start, observations=records)
+        self.assertEqual(stats["mode"], "selective_update")
+        self.assertEqual((stats["tests"], stats["invalidations"]), (1, 0))
+        self.assertGreater(stats["experiences"], 0)
+        self.assertEqual(stats["experiences"], len(records))
+        self.assertEqual(stats["experiences"], stats["selective_experiences"])
+        self.assertEqual(agent.stats["own"], stats["experiences"])
+        self.assertEqual(agent.stats["lived"], stats["experiences"])
+        self.assertEqual(agent.stats["updates"], stats["updates"])
+        self.assertGreater(stats["updates"], 0)
+        self.assertEqual(records[0][0], task.start)
+        for item, op, result in records:
+            self.assertEqual(result, env.rules.apply(item, op))
+        # An unreachable initiation is skipped, not forced by a synthetic own experience.
+        blocked = SkillI0Agent(ModelAgent(0), 0)
+        blocked.skills = (Option((0,), tuple((bit, 0) for bit in range(len(task.start))),
+                                 ((0, 1),), 1),)
+        start = tuple(1 for _ in task.start)
+        skipped_records = []
+        skipped = _verify_reachable_skills(blocked, env.rules, start,
+                                           observations=skipped_records)
+        self.assertEqual(skipped["skipped_unreachable"], 1)
+        self.assertEqual(skipped["experiences"], 0)
+        self.assertEqual(skipped_records, [])
+        self.assertEqual(blocked.stats.get("own", 0), 0)
+        self.assertEqual(len(blocked.skills), 1)
+        # The I1e integration path calls public selective_update, not reverify_options.
+        resident = _i1e_resident("with_skills", env, 0)
+        resident.transition.skills = (option,)
+        with patch("lab.skill_options.reverify_options",
+                   side_effect=AssertionError("legacy reverify_options called")):
+            out = _learn_skills_stage(resident, env=env.rules, start=task.start,
+                                      observations=[])
+        self.assertEqual(out["invalidation"]["mode"], "selective_update")
+        self.assertEqual(out["invalidation"]["tests"], 1)
+        self.assertEqual(out["invalidation"]["experiences"], stats["experiences"])
+
+    def test_wrong_hypothesis_knowledge_plan_feedback_split(self):
+        env = i1_env.world("val", 0)
+        task = interaction_tasks("val", 0, 1)[0]
+        attempts = []
+        learner = MappingLearner()
+        empty = I0Agent(ModelAgent(0), 0)
+        _c_episode(task, "interaction", empty, LearnedVoiAgent(0), "voi", "target",
+                   learn=False, mapping_learner=learner, diagnose=True, attempts=attempts)
+        self.assertEqual(len(attempts), 1)
+        failed = attempts[0]
+        self.assertFalse(failed["knowledge_ok"])
+        self.assertFalse(failed["plan_reached"])
+        self.assertFalse(failed["feedback_observed"])
+        self.assertEqual(learner.total["inferred"], 0)
+        correct = I0Agent(TrueRules(env), 0)
+        solved_attempts = []
+        learner2 = MappingLearner()
+        _c_episode(task, "interaction", correct, LearnedVoiAgent(0), "voi", "target",
+                   learn=False, mapping_learner=learner2, diagnose=True,
+                   attempts=solved_attempts)
+        good = solved_attempts[0]
+        self.assertTrue(good["knowledge_ok"])
+        self.assertTrue(good["plan_reached"])
+        self.assertTrue(good["feedback_observed"])
+        self.assertEqual(learner2.total["inferred"], 1)
+        self.assertIn(good["feedback_reward"], (0, 1))
+
+    def test_evaluate_i1e_report_mechanisms_and_test_refusal(self):
+        from lab.skill_needs import TICKS as NEEDS_TICKS
+        report = evaluate_i1e("val", worlds=1, seeds=(0,),
+                              variants=("minimal", "with_sf", "with_skills",
+                                        "diagnostic_model", "ceiling"),
+                              workers=1)
+        self.assertEqual(len(report["rows"]), 5)
+        self.assertEqual(len(report["summary"]), 5)
+        rows = {row["variant"]: row for row in report["rows"]}
+        for row in report["rows"]:
+            self.assertTrue(row["continuity"]["ok"])
+            self.assertEqual(row["architecture"], row["fresh_architecture"])
+            self.assertEqual(row["stage5"]["delivered"], 0)
+            self.assertEqual(row["stage6"]["delivered"], 0)
+            self.assertEqual(row["stage5"]["own"], row["stage5"]["experiences"])
+            self.assertEqual(row["stage5"]["fresh_own"], row["stage5"]["fresh_experiences"])
+            self.assertEqual(row["stage6"]["fresh_experiences"], NEW_LEARN)
+            self.assertEqual(row["stage6"]["fresh_own"], NEW_LEARN)
+            self.assertIn("attempts", row["stage2"])
+            self.assertIn("attempts", row["stage5"])
+            self.assertIn("after", row["stage6"]["diagnosis"])
+            policies = row["stage4_r2"]["policies"]
+            self.assertTrue({"resident_learning_discover", "fresh_learning_discover",
+                             "diagnostic_correct_model"} <= set(policies))
+            for attempt in policies["resident_learning_discover"]["attempts"]:
+                self.assertIn("knowledge_ok", attempt)
+                self.assertIn("feedback_observed", attempt)
+                self.assertIn("plan_reached", attempt)
+            for stage in ("initial", "changed", "detour"):
+                sf = row["sf"][stage]
+                self.assertEqual(sf["sf_decisions"] + sf["fallback_decisions"],
+                                 NEEDS_TICKS)
+                self.assertEqual(sf["diagnostic_sync_calls"], 0)
+                if not sf["policy_ready"]:
+                    self.assertEqual(sf["sf_decisions"], 0)
+                if row["variant"] == "with_sf":
+                    self.assertEqual(sf["tick_budget"], skill_i0.BUDGET)
+                    self.assertLessEqual(sf["combined_nodes_max"], skill_i0.BUDGET)
+                    self.assertLessEqual(sf["sf_nodes_max"], skill_i0.BUDGET)
+        minimal, with_sf, with_skills = (rows["minimal"], rows["with_sf"],
+                                          rows["with_skills"])
+        self.assertNotIn("sf_known_features", minimal["components"])
+        self.assertNotIn("selective_skills", minimal["components"])
+        self.assertIn("gap_voi", minimal["components"])
+        self.assertIn("sf_known_features", with_sf["components"])
+        self.assertIn("selective_skills", with_skills["components"])
+        self.assertGreater(minimal["sf"]["initial"]["fallback_decisions"], 0)
+        self.assertEqual(minimal["sf"]["initial"]["sf_decisions"], 0)
+        diagnostic = rows["diagnostic_model"]
+        self.assertTrue(diagnostic["diagnostic"] and diagnostic["privileged"]
+                        and not diagnostic["agent"])
+        self.assertTrue(rows["minimal"]["agent"])
+        diagnosis = diagnostic["stage4_r2"]["policies"]["diagnostic_correct_model"]
+        self.assertGreaterEqual(
+            sum(a["plan_reached"] for a in diagnosis["attempts"]),
+            sum(a["plan_reached"] for a in
+                minimal["stage4_r2"]["policies"]["resident_learning_discover"]["attempts"]))
+        text = render_report_i1e(report)
+        self.assertNotIn("pending", text)
+        for marker in ("Correct composition hypothesis", "knowledge_ok", "plan_ok",
+                       "feedback_obs", "Per-world ranges", "Budgeted SF",
+                       "Effective summary", "int_exp", "sk_ver_exp"):
+            self.assertIn(marker, text)
+        with self.assertRaises(ValueError):
+            evaluate_i1e("test", 1, seeds=(0,))
+        with tempfile.TemporaryDirectory() as tmp:
+            refused = Path(tmp) / "refused.json"
+            with contextlib.redirect_stderr(io.StringIO()):
+                code = i1_life.main(["--suite", "i1e", "--split", "test",
+                                     "--out", str(refused)])
+            self.assertNotEqual(code, 0)
+            self.assertFalse(refused.exists())
+            accepted = Path(tmp) / "i1e.json"
+            code = i1_life.main(["--suite", "i1e", "--split", "val", "--worlds", "1",
+                                 "--seeds", "0", "--variants", "minimal",
+                                 "--jobs", "1", "--out", str(accepted)])
+            self.assertEqual(code, 0)
+            payload = json.loads(accepted.read_text(encoding="utf-8"))
+            self.assertNotIn("pending", render_report_i1e(payload))
+
+
+class I1ePilotTest(unittest.TestCase):
+    def test_val_i1e_pilot_report(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            output = Path(tmp) / "i1e-val.json"
+            code = i1_life.main([
+                "--suite", "i1e", "--split", "val", "--worlds", "3", "--seeds", "0,1,2",
+                "--variants", ",".join(I1E_VARIANTS), "--jobs", "2",
+                "--commit", "unknown", "--dirty", "yes",
+                "--image", "python:3.13.18-slim", "--out", str(output)])
+            self.assertEqual(code, 0)
+            report = json.loads(output.read_text(encoding="utf-8"))
+            self.assertEqual(len(report["rows"]), 3 * 3 * len(I1E_VARIANTS))
+            self.assertEqual(len(report["summary"]), 3 * len(I1E_VARIANTS))
+            text = render_report_i1e(report)
+            atexit.register(lambda: print("\n=== I1E PILOT ===\n" + text))
+            self.assertNotIn("pending", text)
+            for marker in ("Correct composition hypothesis", "knowledge_ok", "plan_ok",
+                           "feedback_obs", "Per-world ranges", "Budgeted SF",
+                           "Effective summary", "sk_ver_exp"):
+                self.assertIn(marker, text)
+            self.assertTrue(all(row["continuity"]["ok"] for row in report["rows"]))
+            self.assertTrue(all(row["stage5"]["delivered"] == 0
+                                and row["stage6"]["delivered"] == 0
+                                for row in report["rows"]))
+            self.assertTrue(all(row["architecture"] == row["fresh_architecture"]
                                 for row in report["rows"]))
             ceiling = [row for row in report["rows"] if row["variant"] == "ceiling"]
             self.assertTrue(all(row["stage6"]["after_solved_rate"] == 1.0

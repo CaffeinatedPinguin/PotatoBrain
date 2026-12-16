@@ -464,3 +464,411 @@ recovery experiences, `sf_chg`/`sf_det` shared-life SF alive score.
 | 4-5 | Difficulty/fairness: ceiling 1.0, floor weak, diagnostic/ceiling marked; same worlds/seeds/slices/budgets; experiences/updates/replays/SF/skill nodes/CPU/state/memory separate; differences < 0.2 called inconclusive; shared/parallel-host CPU not citable. |
 | 6-8 | Generalization/uncertainty/lifelong: held-out pairs/tasks/episodes, disjoint C and detour slices; per-world/seed JSON rows and per-world ranges; one Resident through stages 1-6 plus needs/SF stage; continuity `yes` 105/105; SF tables/option library in same object; 5x3x7 pilot small and flagged. |
 | 9 | Next smallest test: keep the same diagnostic labels with alternative-path/shortest-path split; test mapping feedback/choice ordering and a fair shared planning budget or stronger planner on the same C slice; if SF/skills still have zero contribution, do not attach more mechanisms; stage 5/6 need larger budgets/worlds before any positive claim. |
+
+# I1e v1: fresh vs experienced, budgeted SF, reachable skills and simplest architecture (`val`, not citable)
+
+This is a new section and manifest for the I1e continuation of the I1d integration. It keeps the
+I1d results, thresholds, protocol, commands and manifest unchanged and uses only `val`; `test` is
+refused by `lab.i1_life.evaluate_i1e` and the CLI. The I1e experiment adds no new algorithm: it
+reuses the existing `Resident` (`lab/i1_life.py`), `LatentModel`/`_SFManager` with its budgeted
+`BudgetSFJob` path (`lab/skill_latent_life.py`, `lab/skill_sf_i0.py`), `GapVoiAcquirer` and
+`LearnedVoiAgent` (`lab/e5a_voi.py`), `SkillI0Agent` and `lab/skill_options.learn_options`/
+`plan_with_options`, the public `lab/skill_options.selective_update` (`lab/skill_options.py`), and
+the marked diagnostic/ceiling controls. Raw per-world/seed JSON rows are written by
+`python -m lab.i1_life --suite i1e ...`; tables are rendered from that JSON by
+`lab.i1_life.render_report_i1e` (command in
+[i1e-val-manifest.txt](../results/i1e-val-manifest.txt)).
+
+## Question and relation to existing experiments
+
+Question: with the same resident architecture, configuration and per-tick budget, does an
+experienced resident differ from a fresh resident only by earlier knowledge on the shared
+interaction-C and detour comparisons? Second, after replacing I1d's synchronous SF call with the
+budgeted SF mechanism and its synthetic-start `reverify_options` with the public reachable
+`selective_update`, what do separate SF/fallback and verification-experience counters show?
+Third, why can the marked correct model (`diagnostic_model`) execute a plan while the resident
+still picks a wrong mapping hypothesis: separate knowledge quality, planning/execution and
+availability of reward feedback per interaction-C attempt. Fourth, which components have shown
+value in the ablations, so the default architecture is the simplest effective one and components
+without demonstrated value stay only as options?
+
+Existing experiments and how I1e differs: `i1-protocol.md` registers stages 1-6 and the first
+pilot; `i1-continuation.md` (I1c/R2) adds stages 4-6, component ladder, self-discovered C mapping,
+fresh-learning controls and gap VOI; this document's I1d section adds the one-memory integrated
+resident, ablations `no_sf`/`no_skills`/`no_gap_voi`, marked `diagnostic_model`, per-attempt
+failure labels and the hypothesis->plan->execution table, and is the accepted pilot preserved
+here. I1e is qualitatively different from repeating another memory/planning/SF variant: it tests
+same-architecture prior-knowledge transfer (fresh builder uses the exact same classes, config and
+budget), replaces two known integration confounds (synchronous SF; synthetic verification start)
+with the already-accepted budgeted SF and public `selective_update` paths, splits feedback
+availability from knowledge/planning in the wrong-hypothesis diagnosis, and records the default
+architecture chosen from the ablations. Single-mechanism sources are
+`screening-latent-cause.md`, `screening-sf-i0.md`, `screening-e5a4.md` and
+`screening-skill-discovery.md`.
+
+### Sources actually read (2026-12-16)
+
+- Value of information, [Wikipedia](https://en.wikipedia.org/wiki/Value_of_information): "Value of
+  information (VOI or VoI) is the amount a decision maker would be willing to pay for information
+  prior to making a decision"; "the value of information can never be less than zero since the
+  decision-maker can always ignore the additional information". It cites Howard (1966),
+  "Information Value Theory", IEEE Transactions on Systems Science and Cybernetics 2(1):22-26,
+  doi:10.1109/TSSC.1966.300074 (the original paper was not read). This is the existing VOI
+  component reused for plan-gap information choice in the shared resident.
+- McClelland, McNaughton, O'Reilly (1995), abstract read via
+  [NCBI E-utilities PMID 7624455](https://eutils.ncbi.nlm.nih.gov/entrez/eutils/efetch.fcgi?db=pubmed&id=7624455&retmode=text&rettype=abstract):
+  the models "discover the structure in ensembles of items if learning of each item is gradual and
+  interleaved with learning about other items", while the hippocampal system "permits rapid
+  learning of new items without disrupting this structure". This motivates comparing one
+  experienced resident with a same-architecture fresh resident and reporting experiences,
+  updates and memory separately; it is not claimed as a tested mechanism here.
+
+## Selected mechanism, integration and controls
+
+One mechanism: the existing `Resident` runs stages 1-6 in one uninterrupted life; variants differ
+only in the components attached through the existing builders. The I1e default (`minimal`) is the
+simplest effective architecture from the recorded ablations: `LatentModel` shared transition
+memory (`I0Agent`), `GapVoiAcquirer` for knowledge-gap acquisition and `LearnedVoiAgent` for B/C,
+with SF tables and option learning disabled by default. Components without demonstrated value
+remain available as explicit options: `with_sf` attaches the shared per-cause budgeted SF manager
+(`_SFManager("latent_sf", tick_budget=16)` sharing the same model; each needs tick advances the
+active job within the remaining per-tick node budget and uses an SF policy only when the bundle is
+ready, otherwise a counted fallback, never labelled SF) and `with_skills` attaches option learning
+and verification through the public `skill_options.selective_update` from a real task start
+state (every travel/test action is a real `env.apply` observation counted as own in stats and fed
+to the matched fresh control). `no_gap_voi` replaces `GapVoiAcquirer` with `SelfAcquirer`;
+`current` is the existing `TrackedContext`+`LearnedVoiAgent` strong control; `diagnostic_model`
+is a marked, privileged, non-agent diagnostic using `I0Agent(TrueRules(env))` with the same
+limited planner and `MappingLearner`; `ceiling` is the marked evaluator-only `TrueRules` +
+`PrivilegedVoiAgent` oracle. Fresh controls use `_i1e_resident(name, ..., fresh=True)`, which
+constructs exactly the same model/transition/voi/acquirer/component classes, configuration and
+node/tick budgets with no earlier knowledge; the row stores and the tests compare these
+architecture signatures. Stage-5 fresh receives the same task and skill-verification
+observations as the experienced resident, with totals reported separately; stage-4 interaction-C
+adds `resident_learning_discover` and `fresh_learning_discover` with the same learning setting so
+only earlier knowledge differs; stage-6 fresh receives the same 64 new detour observations.
+
+## Research validity (before)
+
+| # | Answer |
+|---|---|
+| 0 | Value: tests whether the experienced resident's prior life helps over an identical-architecture fresh resident; removes I1d's synchronous-SF and synthetic-start confounds with the existing budgeted and public APIs; separates knowledge/planning/feedback in wrong-hypothesis attempts; picks the default architecture from recorded ablations. Small `val` pilot (3 worlds x seeds 0,1,2 x 7 variants = 63 lives) is low compute and changes which components stay on by default; it is not an architecture decision on `test`. |
+| 1 | Claim: only this controlled 8-bit transition + VOI + needs/SF + option + interaction-C/detour family on `val`; diagnostic is not an agent and ceiling is marked; no claim about `test`, general intelligence or new algorithms. Negative/inconclusive outcomes are valid. |
+| 2 | Shortcuts/leakage: resident sees observations, task reward and its own counters only; no rules, changed list, stage label, hidden object or cause label; probes/tasks/C slices are disjoint; `selective_update` starts from a real task state and its travel/test actions are real `env.apply` observations (no synthetic initiation-state shortcut); diagnostics use evaluator-only truth after attempts; `test` refused; only marked `ceiling`/`diagnostic_model` use `TrueRules`. |
+| 3 | Controls: same-architecture fresh builder per agent variant (matched classes/config/budgets, checked signature), `current` strong control, `with_sf`/`with_skills`/`no_gap_voi` ablations on the minimal default, marked `diagnostic_model` with correct model + limited planner, marked `ceiling`; stale/fallback SF decisions counted separately from SF decisions; mechanism tests check budget/fallback/reachable-update/fresh-matching/refusal. |
+| 4 | Discriminating difficulty: ceiling solves all; interaction C is between floor and ceiling in I1d; stage-5 changed accuracy and stage-6 after-life are below targets while fresh detour is at the ceiling, so stage 6 is treated as a diagnostic of prior-knowledge transfer, not a new positive claim; differences < 0.2 are inconclusive even when numerically positive; per-world min..max ranges show spread. |
+| 5 | Fair comparison: same worlds, seeds, streams, task slices, action/tick/node budgets and stage settings; fresh uses the identical architecture builder/config/budget and matched new observations; skill-verification observations are included in stage-5 and matched fresh totals; SF decisions vs fallback and per-tick SF+plan nodes are separate; experiences, updates, predictions, replays, CPU, state bytes and memory are reported apart; shared/parallel-host CPU is not citable. |
+| 6 | Generalization: held-out stage-1 pairs/tasks/episodes, disjoint C slices, changed-world target tasks/probes and a new detour task family; only `val`, never `test`. |
+| 7 | Outcomes/uncertainty: per-world/seed raw JSON rows and per-seed medians plus per-world min..max ranges; 3 worlds, 8 C tasks and 4 detour tasks are small and flagged; no statistical interval is claimed; failing the 0.2 practical threshold is reported separately from statistical uncertainty (ranges). |
+| 8 | Lifelong/cost: one `Resident` object through stages 1-6 plus SF/skill verification stages without reset; shared model/memory; pickle continuity round-trip; SF build/reuse/fallback nodes, skill verification steps, experiences/updates/replays/predictions, CPU and state bytes reported separately; fresh controls' new experiences/updates reported. |
+| 9 | Next smallest test: if the same-architecture fresh ties the experienced resident (< 0.2), do not claim prior-life transfer and inspect which stage observations are missing; if `with_sf`/`with_skills` stay within 0.2 of `minimal`, keep them off by default and do not add mechanisms; if wrong-hypothesis attempts persist only when feedback is unavailable, test earlier/cheaper feedback; if they persist with feedback available, inspect the hypothesis learner; if budgeted SF never becomes ready under the shared 16-node budget, test an adequate SF budget only with a written question. |
+
+## Registered decisions before running (what changes the verdict)
+
+Criteria are fixed here before the `val` run and will not be changed after seeing results:
+
+- **Simplest effective architecture**: the I1e default is `minimal` (shared latent-cause memory,
+  gap VOI acquisition, learned VOI; no SF tables and no option library). A component is added back
+  to the default only if its variant (`with_sf` or `with_skills`) improves a primary median measure
+  (stage-4 interaction success, stage-2/5/6 task success, or stage-5 changed accuracy) by >= 0.2
+  versus `minimal` without a worse budget/validity compromise. `no_gap_voi` is removed from the
+  default only if `minimal` beats it by >= 0.2 on a primary measure; a gap < 0.2 is inconclusive
+  and does not prove no value. Both SF and skills remain selectable options regardless.
+- **Fresh vs experienced**: a prior-life advantage is claimed only if the experienced same-
+  architecture policy beats the fresh same-architecture policy by >= 0.2 median success on
+  interaction C or stage-6 detour with the same new experiences; a gap < 0.2 is inconclusive, not
+  evidence of no effect. The comparison must use the stored architecture signatures (same classes,
+  config and budgets).
+- **Budgeted SF accounting**: fallback need choices are never counted as SF decisions
+  (`sf_decisions` only when a ready policy is used; `fallback_decisions` separately), SF work +
+  path planning per tick must stay <= 16 nodes, and the synchronous diagnostic path must not be
+  called (`diagnostic_sync_calls == 0`). If SF never becomes ready under the shared budget, its
+  contribution in this task is zero and it stays off by default; that is a valid negative result.
+- **Reachable skill verification**: options are verified only through public `selective_update`
+  from a real task start; every travel/test action is counted as an own experience and update
+  where observed, and unmatched/unreachable skips are reported (`skipped_unreachable`). All
+  verification experiences are included in stage-5 experiences/own/updates and in the matched
+  fresh control's totals; if the matched fresh totals explain an apparent advantage, prior-life
+  knowledge is not claimed from it.
+- **Wrong hypothesis split**: for the C interaction attempts, knowledge quality is the attempt-
+  start `knowledge_ok` (active model predicts the shortest path; alternative path separately),
+  planning is `plan_reached` under the task/tick/action budget, feedback availability is whether
+  the mapping learner actually observed a reward this attempt (`feedback_observed`), and the
+  outcome is `hypothesis_correct`/success. If `diagnostic_model` has `plan_reached` and feedback
+  available on all attempts while resident attempts lose feedback only when planning fails, the
+  early wrong-hypothesis failures are attributed to missing knowledge/planning reducing feedback,
+  not to a separate mapping-update bottleneck. If wrong hypotheses persist with feedback
+  available, the bottleneck is in the hypothesis learner and the next test targets it. A negative
+  or inconclusive outcome is a valid result.
+- **Safety/validity**: `test` must be refused; any oracle/diagnostic must stay marked; existing
+  I1d results/thresholds/manifest must not change; timings on a shared/parallel host are not
+  citable; differences < 0.2 are inconclusive.
+
+## Results on `val` (3 worlds x seeds 0,1,2 x 7 variants = 63 lives)
+
+Tables below are rendered from the run JSON by `lab.i1_life.render_report_i1e` in the gate
+container (command and settings: [i1e-val-manifest.txt](../results/i1e-val-manifest.txt)). All
+effectiveness values are per-seed medians over 3 worlds unless stated; interaction-C tables sum
+8 tasks x 3 worlds = 24 attempts per seed/policy. Raw per-world/seed rows, all attempts and
+counters are in the git-ignored JSON. `test` was never used. CPU timing rows ran with `jobs=2` on
+a shared host and are **not citable**. All 63 rows have `continuity.ok=true`, stage-5
+`delivered=0`, stage-6 `delivered=0`, and experienced `architecture == fresh_architecture`
+(same classes, configuration and per-tick budgets; fresh has no earlier knowledge).
+
+### Effective summary (medians over seeds)
+
+| variant | int_exp | int_fresh | int_diag | ch_chg | det_after | det_fresh | sf_dec_i | fb_dec_i | sk_ver_exp |
+|---|---|---|---|---|---|---|---|---|---|
+| minimal | 0.250 | 0.125 | 0.500 | 0.600 | 0.250 | 1.000 | 0 | 120 | 0 |
+| with_sf | 0.250 | 0.125 | 0.500 | 0.600 | 0.250 | 1.000 | 0 | 120 | 0 |
+| with_skills | 0.250 | 0.125 | 0.500 | 0.600 | 1.000 | 1.000 | 0 | 120 | 27 |
+| no_gap_voi | 0.375 | 0.125 | 0.500 | 0.800 | 0.250 | 1.000 | 0 | 120 | 0 |
+| current | 0.375 | 0.125 | 0.500 | 0.800 | 0.250 | 1.000 | 0 | 120 | 0 |
+| diagnostic_model | 0.500 | 0.500 | 0.500 | 1.000 | 1.000 | 1.000 | 0 | 120 | 0 |
+| ceiling | 0.875 | 0.875 | 0.875 | 1.000 | 1.000 | 1.000 | 0 | 120 | 0 |
+
+`int_exp` is `resident_learning_discover` success (experienced, same architecture, learns during
+C), `int_fresh` is `fresh_learning_discover` success (same architecture, fresh, learns during C),
+`int_diag` is the marked `diagnostic_correct_model` policy with correct model + limited planner,
+`ch_chg` stage-5 changed accuracy, `det_after`/`det_fresh` stage-6 detour success after-life/fresh,
+`sf_dec_i`/`fb_dec_i` initial needs SF vs fallback decisions, `sk_ver_exp` stage-5 skill
+verification experiences.
+
+### Per-world ranges (min..max over 3 worlds; no statistical interval claimed; differences < 0.2 inconclusive)
+
+| variant | seed | int_exp | int_fresh | int_diag | ch_chg | det_after | det_fresh | det_after_rec | sk_ver_exp |
+|---|---|---|---|---|---|---|---|---|
+| minimal | 0 | 0.125..0.375 | 0.000..0.250 | 0.375..0.750 | 0.400..0.800 | 0.250..1.000 | 1.000 | 64.00 | 0.00 |
+| minimal | 1 | 0.000..0.625 | 0.125..0.375 | 0.375..0.625 | 0.200..1.000 | 0.000..0.250 | 1.000 | n/a | 0.00 |
+| minimal | 2 | 0.375..0.500 | 0.125..0.250 | 0.375..0.750 | 0.600..0.667 | 0.000..1.000 | 1.000 | 64.00 | 0.00 |
+| with_sf | 0 | 0.125..0.375 | 0.000..0.250 | 0.375..0.750 | 0.400..0.800 | 0.250..1.000 | 1.000 | 64.00 | 0.00 |
+| with_sf | 1 | 0.000..0.625 | 0.125..0.375 | 0.375..0.625 | 0.200..1.000 | 0.000..0.250 | 1.000 | n/a | 0.00 |
+| with_sf | 2 | 0.375..0.500 | 0.125..0.250 | 0.375..0.750 | 0.600..0.667 | 0.000..1.000 | 1.000 | 64.00 | 0.00 |
+| with_skills | 0 | 0.125..0.375 | 0.000..0.250 | 0.375..0.750 | 0.333..0.800 | 0.250..1.000 | 1.000 | 32.00..64.00 | 0.00..15.00 |
+| with_skills | 1 | 0.000..0.625 | 0.125..0.375 | 0.375..0.625 | 0.200..1.000 | 0.250..1.000 | 1.000 | 64.00 | 17.00..71.00 |
+| with_skills | 2 | 0.375..0.500 | 0.125..0.250 | 0.375..0.750 | 0.333..0.600 | 0.250..1.000 | 1.000 | 64.00 | 16.00..45.00 |
+| no_gap_voi | 0 | 0.375..0.500 | 0.000..0.250 | 0.375..0.750 | 0.600..1.000 | 0.000..0.500 | 1.000 | 32.00 | 0.00 |
+| no_gap_voi | 1 | 0.250..0.375 | 0.125..0.375 | 0.375..0.625 | 0.400..1.000 | 0.000..0.250 | 0.000..1.000 | n/a | 0.00 |
+| no_gap_voi | 2 | 0.250..0.750 | 0.125..0.250 | 0.375..0.750 | 0.200..0.600 | 0.000..0.500 | 1.000 | 16.00 | 0.00 |
+| current | 0 | 0.250..0.625 | 0.000..0.125 | 0.375..0.750 | 0.333..0.800 | 0.750..1.000 | 1.000 | 32.00..64.00 | 0.00 |
+| current | 1 | 0.250..0.375 | 0.000..0.250 | 0.375..0.625 | 0.600..1.000 | 0.250..1.000 | 1.000 | 64.00 | 0.00 |
+| current | 2 | 0.375..0.750 | 0.125..0.250 | 0.375..0.750 | 0.000..0.400 | 0.000..0.250 | 0.000..1.000 | 16.00..32.00 | 0.00 |
+| diagnostic_model | 0 | 0.375..0.750 | 0.375..0.750 | 0.375..0.750 | 1.000 | 1.000 | 1.000 | 16.00 | 0.00 |
+| diagnostic_model | 1 | 0.375..0.625 | 0.375..0.625 | 0.375..0.625 | 1.000 | 1.000 | 1.000 | 16.00 | 0.00 |
+| diagnostic_model | 2 | 0.375..0.750 | 0.250..0.625 | 0.375..0.750 | 1.000 | 1.000 | 1.000 | 16.00 | 0.00 |
+| ceiling | 0 | 0.875 | 0.875 | 0.875 | 1.000 | 1.000 | 1.000 | 16.00 | 0.00 |
+| ceiling | 1 | 0.875 | 0.875 | 0.875 | 1.000 | 1.000 | 1.000 | 16.00 | 0.00 |
+| ceiling | 2 | 0.875 | 0.875 | 0.875 | 1.000 | 1.000 | 1.000 | 16.00 | 0.00 |
+
+### Interaction-C attempts: knowledge, planning and feedback split (counts over 24 attempts per seed)
+
+Columns: `k` = attempt-start `knowledge_ok` (active model predicts the shortest path),
+`p` = `plan_reached`, `f` = `feedback_observed` by the mapping learner, `h` = `hypothesis_correct`,
+`s` = success; `failures` counts non-successes by cause. Selected rows (all variants/attempts are
+in JSON; `with_sf` matches `minimal` exactly, `with_skills` matches `minimal` except seed-2
+`k=17` for resident learning):
+
+| variant | seed | policy | best | k | p | f | h | s | failures |
+|---|---|---|---|---|---|---|---|---|---|
+| minimal | 0 | resident_learning_discover | xor_flip | 15 | 15 | 15 | 6 | 6 | wrong_hypothesis:12,no_plan:1,budget_limited:5 |
+| minimal | 0 | fresh_learning_discover | inferred | 2 | 6 | 6 | 3 | 3 | wrong_hypothesis:6,no_plan:2,budget_limited:13 |
+| minimal | 0 | diagnostic_correct_model | xor_flip | 24 | 24 | 24 | 15 | 15 | wrong_hypothesis:9 |
+| minimal | 0 | ceiling | n/a | 24 | 24 | 0 | 0 | 24 | - |
+| minimal | 1 | resident_learning_discover | xor_flip | 17 | 20 | 20 | 6 | 6 | wrong_hypothesis:16,no_plan:2 |
+| minimal | 1 | fresh_learning_discover | xor_flip | 4 | 8 | 8 | 5 | 5 | wrong_hypothesis:7,no_plan:1,budget_limited:11 |
+| minimal | 1 | diagnostic_correct_model | xor_flip | 24 | 24 | 24 | 11 | 11 | wrong_hypothesis:13 |
+| minimal | 1 | ceiling | n/a | 24 | 24 | 0 | 0 | 24 | - |
+| minimal | 2 | resident_learning_discover | xor_flip | 18 | 21 | 21 | 11 | 11 | wrong_hypothesis:11,no_plan:1,budget_limited:1 |
+| minimal | 2 | fresh_learning_discover | inferred | 4 | 6 | 6 | 4 | 4 | wrong_hypothesis:6,no_plan:1,budget_limited:13 |
+| minimal | 2 | diagnostic_correct_model | xor_flip | 24 | 24 | 24 | 13 | 13 | wrong_hypothesis:11 |
+| minimal | 2 | ceiling | n/a | 24 | 24 | 0 | 0 | 24 | - |
+| no_gap_voi | 0 | resident_learning_discover | xor_flip | 10 | 16 | 16 | 10 | 10 | wrong_hypothesis:10,no_plan:1,budget_limited:3 |
+| no_gap_voi | 0 | fresh_learning_discover | inferred | 2 | 6 | 6 | 3 | 3 | wrong_hypothesis:6,no_plan:2,budget_limited:13 |
+| no_gap_voi | 1 | resident_learning_discover | xor_flip | 17 | 20 | 20 | 8 | 8 | wrong_hypothesis:13,no_plan:1,budget_limited:2 |
+| no_gap_voi | 1 | fresh_learning_discover | xor_flip | 4 | 8 | 8 | 5 | 5 | wrong_hypothesis:7,no_plan:1,budget_limited:11 |
+| no_gap_voi | 2 | resident_learning_discover | xor_flip | 15 | 19 | 19 | 10 | 10 | wrong_hypothesis:10,no_plan:3,budget_limited:1 |
+| no_gap_voi | 2 | fresh_learning_discover | inferred | 4 | 6 | 6 | 4 | 4 | wrong_hypothesis:6,no_plan:1,budget_limited:13 |
+| current | 0 | resident_learning_discover | xor_flip | 13 | 16 | 16 | 10 | 10 | wrong_hypothesis:12,no_plan:1,budget_limited:1 |
+| current | 0 | fresh_learning_discover | xor_flip | 1 | 4 | 4 | 2 | 2 | wrong_hypothesis:7,no_plan:1,budget_limited:14 |
+| current | 1 | resident_learning_discover | xor_flip | 16 | 22 | 22 | 8 | 8 | wrong_hypothesis:14,no_plan:2 |
+| current | 1 | fresh_learning_discover | inferred | 8 | 10 | 10 | 3 | 3 | wrong_hypothesis:10,budget_limited:11 |
+| current | 2 | resident_learning_discover | xor_flip | 15 | 22 | 22 | 12 | 12 | wrong_hypothesis:11,no_plan:1 |
+| current | 2 | fresh_learning_discover | xor_flip | 4 | 7 | 7 | 4 | 4 | wrong_hypothesis:8,no_plan:1,budget_limited:11 |
+| diagnostic_model | 0 | resident_learning_discover | xor_flip | 24 | 24 | 24 | 15 | 15 | wrong_hypothesis:9 |
+| diagnostic_model | 0 | fresh_learning_discover | inferred | 24 | 24 | 24 | 14 | 14 | wrong_hypothesis:10 |
+| diagnostic_model | 0 | diagnostic_correct_model | xor_flip | 24 | 24 | 24 | 15 | 15 | wrong_hypothesis:9 |
+| diagnostic_model | 1 | resident_learning_discover | xor_flip | 24 | 24 | 24 | 11 | 11 | wrong_hypothesis:13 |
+| diagnostic_model | 1 | fresh_learning_discover | inferred | 24 | 24 | 24 | 12 | 12 | wrong_hypothesis:12 |
+| diagnostic_model | 1 | diagnostic_correct_model | xor_flip | 24 | 24 | 24 | 11 | 11 | wrong_hypothesis:13 |
+| diagnostic_model | 2 | resident_learning_discover | xor_flip | 24 | 24 | 24 | 13 | 13 | wrong_hypothesis:11 |
+| diagnostic_model | 2 | fresh_learning_discover | inferred | 24 | 24 | 24 | 9 | 9 | wrong_hypothesis:15 |
+| diagnostic_model | 2 | diagnostic_correct_model | xor_flip | 24 | 24 | 24 | 13 | 13 | wrong_hypothesis:11 |
+
+### Experiences, updates and replays per stage (medians over 3 worlds)
+
+Verification experiences are included in `s5_exp`/`s5_own`/`s5_upd` and equal `s5_ver`; matched
+fresh totals (`fresh5_exp`, `fresh5_own`, `fresh5_upd`, `fresh6_exp`, `fresh6_own`,
+`fresh6_upd`) include the same observations. Replays are 0 in every row.
+
+| variant | seed | s1_own | s2_own | s2_upd | s3_exp | s5_exp | s5_own | s5_upd | s5_ver | fresh5_exp | fresh5_own | fresh5_upd | s6_own | s6_upd | fresh6_exp | fresh6_own | fresh6_upd | replays |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| minimal | 0 | 32 | 25 | 23 | 65 | 43 | 43 | 40 | 0 | 43 | 43 | 43 | 64 | 58 | 64 | 64 | 43 | 0 |
+| minimal | 1 | 32 | 20 | 17 | 62 | 39 | 39 | 35 | 0 | 39 | 39 | 35 | 64 | 52 | 64 | 64 | 52 | 0 |
+| minimal | 2 | 32 | 18 | 17 | 63 | 38 | 38 | 34 | 0 | 38 | 38 | 36 | 64 | 59 | 64 | 64 | 40 | 0 |
+| with_sf | 0 | 32 | 25 | 23 | 65 | 43 | 43 | 40 | 0 | 43 | 43 | 43 | 64 | 58 | 64 | 64 | 43 | 0 |
+| with_sf | 1 | 32 | 20 | 17 | 62 | 39 | 39 | 35 | 0 | 39 | 39 | 35 | 64 | 52 | 64 | 64 | 52 | 0 |
+| with_sf | 2 | 32 | 18 | 17 | 63 | 38 | 38 | 34 | 0 | 38 | 38 | 36 | 64 | 59 | 64 | 64 | 40 | 0 |
+| with_skills | 0 | 32 | 25 | 23 | 65 | 55 | 55 | 46 | 5 | 55 | 55 | 46 | 64 | 58 | 64 | 64 | 43 | 0 |
+| with_skills | 1 | 32 | 20 | 17 | 62 | 87 | 87 | 63 | 48 | 87 | 87 | 73 | 64 | 55 | 64 | 64 | 40 | 0 |
+| with_skills | 2 | 32 | 18 | 17 | 63 | 59 | 59 | 40 | 27 | 59 | 59 | 42 | 64 | 59 | 64 | 64 | 51 | 0 |
+| no_gap_voi | 0 | 32 | 23 | 21 | 65 | 47 | 47 | 43 | 0 | 47 | 47 | 44 | 64 | 60 | 64 | 64 | 54 | 0 |
+| no_gap_voi | 1 | 32 | 17 | 15 | 62 | 42 | 42 | 38 | 0 | 42 | 42 | 38 | 64 | 52 | 64 | 64 | 46 | 0 |
+| no_gap_voi | 2 | 32 | 14 | 13 | 63 | 37 | 37 | 35 | 0 | 37 | 37 | 36 | 64 | 59 | 64 | 64 | 58 | 0 |
+| current | 0 | 32 | 21 | 19 | 65 | 48 | 48 | 46 | 0 | 48 | 48 | 47 | 64 | 60 | 64 | 64 | 55 | 0 |
+| current | 1 | 32 | 19 | 19 | 62 | 38 | 38 | 37 | 0 | 38 | 38 | 37 | 64 | 52 | 64 | 64 | 49 | 0 |
+| current | 2 | 32 | 14 | 13 | 63 | 37 | 37 | 36 | 0 | 37 | 37 | 37 | 64 | 51 | 64 | 64 | 51 | 0 |
+| diagnostic_model | 0 | 32 | 16 | 0 | 65 | 32 | 32 | 0 | 0 | 32 | 32 | 0 | 64 | 0 | 64 | 64 | 0 | 0 |
+| diagnostic_model | 1 | 32 | 16 | 0 | 62 | 32 | 32 | 0 | 0 | 32 | 32 | 0 | 64 | 0 | 64 | 64 | 0 | 0 |
+| diagnostic_model | 2 | 32 | 16 | 0 | 63 | 32 | 32 | 0 | 0 | 32 | 32 | 0 | 64 | 0 | 64 | 64 | 0 | 0 |
+| ceiling | 0 | 32 | 16 | 0 | 30 | 32 | 32 | 0 | 0 | 32 | 32 | 0 | 64 | 0 | 64 | 64 | 0 | 0 |
+| ceiling | 1 | 32 | 16 | 0 | 30 | 32 | 32 | 0 | 0 | 32 | 32 | 0 | 64 | 0 | 64 | 64 | 0 | 0 |
+| ceiling | 2 | 32 | 16 | 0 | 30 | 32 | 32 | 0 | 0 | 32 | 32 | 0 | 64 | 0 | 64 | 64 | 0 | 0 |
+
+### Budgeted SF and reachable selective_update skills (medians over 3 worlds)
+
+SF `builds/reuses` are per life; decisions are counted per stage (120 needs ticks each). `sf_ver_exp`
+is the per-world range of stage-5 verification experiences. `sk_inv/sk_rel` are invalidations and
+relearned options; `sk_ver_tests` and `sk_skipped` are selective_update real option tests and
+unreachable skips.
+
+| variant | seed | sf_builds_i | sf_reuses_i | sf_ready_i | sf_dec_i | fb_dec_i | sf_dec_c | fb_dec_c | sf_dec_d | fb_dec_d | tick_budget | sf_nodes_max | combined_max | sync_calls | sk_lib | sk_uses | sk_inv | sk_rel | sk_ver_exp | sk_ver_tests | sk_skipped |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| minimal | 0 | 0 | 0 | no | 0 | 120 | 0 | 120 | 0 | 120 | n/a | 0 | 0 | 0 | 0 | 0 | n/a | n/a | 0.00 | n/a | n/a |
+| minimal | 1 | 0 | 0 | no | 0 | 120 | 0 | 120 | 0 | 120 | n/a | 0 | 0 | 0 | 0 | 0 | n/a | n/a | 0.00 | n/a | n/a |
+| minimal | 2 | 0 | 0 | no | 0 | 120 | 0 | 120 | 0 | 120 | n/a | 0 | 0 | 0 | 0 | 0 | n/a | n/a | 0.00 | n/a | n/a |
+| with_sf | 0 | 1 | 0 | no | 0 | 120 | 0 | 120 | 0 | 120 | 16 | 16 | 16 | 0 | 0 | 0 | n/a | n/a | 0.00 | n/a | n/a |
+| with_sf | 1 | 1 | 0 | no | 0 | 120 | 0 | 120 | 0 | 120 | 16 | 16 | 16 | 0 | 0 | 0 | n/a | n/a | 0.00 | n/a | n/a |
+| with_sf | 2 | 1 | 0 | no | 0 | 120 | 0 | 120 | 0 | 120 | 16 | 16 | 16 | 0 | 0 | 0 | n/a | n/a | 0.00 | n/a | n/a |
+| with_skills | 0 | 0 | 0 | no | 0 | 120 | 0 | 120 | 0 | 120 | n/a | 0 | 0 | 0 | 3 | 7 | 0 | 0 | 0.00..15.00 | 0 | 3 |
+| with_skills | 1 | 0 | 0 | no | 0 | 120 | 0 | 120 | 0 | 120 | n/a | 0 | 0 | 0 | 7 | 9 | 0 | 0 | 17.00..71.00 | 6 | 3 |
+| with_skills | 2 | 0 | 0 | no | 0 | 120 | 0 | 120 | 0 | 120 | n/a | 0 | 0 | 0 | 6 | 0 | 0 | 0 | 16.00..45.00 | 3 | 4 |
+| no_gap_voi | 0 | 0 | 0 | no | 0 | 120 | 0 | 120 | 0 | 120 | n/a | 0 | 0 | 0 | 0 | 0 | n/a | n/a | 0.00 | n/a | n/a |
+| no_gap_voi | 1 | 0 | 0 | no | 0 | 120 | 0 | 120 | 0 | 120 | n/a | 0 | 0 | 0 | 0 | 0 | n/a | n/a | 0.00 | n/a | n/a |
+| no_gap_voi | 2 | 0 | 0 | no | 0 | 120 | 0 | 120 | 0 | 120 | n/a | 0 | 0 | 0 | 0 | 0 | n/a | n/a | 0.00 | n/a | n/a |
+| current | 0 | 0 | 0 | no | 0 | 120 | 0 | 120 | 0 | 120 | n/a | 0 | 0 | 0 | 0 | 0 | n/a | n/a | 0.00 | n/a | n/a |
+| current | 1 | 0 | 0 | no | 0 | 120 | 0 | 120 | 0 | 120 | n/a | 0 | 0 | 0 | 0 | 0 | n/a | n/a | 0.00 | n/a | n/a |
+| current | 2 | 0 | 0 | no | 0 | 120 | 0 | 120 | 0 | 120 | n/a | 0 | 0 | 0 | 0 | 0 | n/a | n/a | 0.00 | n/a | n/a |
+| diagnostic_model | 0 | 0 | 0 | no | 0 | 120 | 0 | 120 | 0 | 120 | n/a | 0 | 0 | 0 | 0 | 0 | n/a | n/a | 0.00 | n/a | n/a |
+| diagnostic_model | 1 | 0 | 0 | no | 0 | 120 | 0 | 120 | 0 | 120 | n/a | 0 | 0 | 0 | 0 | 0 | n/a | n/a | 0.00 | n/a | n/a |
+| diagnostic_model | 2 | 0 | 0 | no | 0 | 120 | 0 | 120 | 0 | 120 | n/a | 0 | 0 | 0 | 0 | 0 | n/a | n/a | 0.00 | n/a | n/a |
+| ceiling | 0 | 0 | 0 | no | 0 | 120 | 0 | 120 | 0 | 120 | n/a | 0 | 0 | 0 | 0 | 0 | n/a | n/a | 0.00 | n/a | n/a |
+| ceiling | 1 | 0 | 0 | no | 0 | 120 | 0 | 120 | 0 | 120 | n/a | 0 | 0 | 0 | 0 | 0 | n/a | n/a | 0.00 | n/a | n/a |
+| ceiling | 2 | 0 | 0 | no | 0 | 120 | 0 | 120 | 0 | 120 | n/a | 0 | 0 | 0 | 0 | 0 | n/a | n/a | 0.00 | n/a | n/a |
+
+### Cost, state and memory (medians over 3 worlds; shared/parallel host, not citable)
+
+| variant | seed | cpu_us_total | cpu_mean | cpu_p95 | cpu_p99 | cpu_max | cpu_n | state_bytes | cont | contexts | latent_causes | voi_counts | voi_mem |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| minimal | 0 | 432342.9 | 438.48 | 764.14 | 1592.28 | 78145.63 | 986 | 28801 | yes | 1.0 | 1.0 | 35 | 10.0 |
+| minimal | 1 | 355832.2 | 381.38 | 762.68 | 1385.83 | 64098.81 | 957 | 28914 | yes | 1.0 | 1.0 | 32 | 10.0 |
+| minimal | 2 | 386204.9 | 401.88 | 762.24 | 1344.81 | 64417.87 | 971 | 33312 | yes | 1.0 | 2.0 | 33 | 12.0 |
+| with_sf | 0 | 756220.7 | 754.71 | 761.81 | 1619.48 | 156277.21 | 986 | 43315 | yes | 1.0 | 1.0 | 35 | 10.0 |
+| with_sf | 1 | 616234.0 | 660.49 | 755.34 | 1420.88 | 157599.75 | 957 | 58047 | yes | 1.0 | 1.0 | 32 | 10.0 |
+| with_sf | 2 | 699247.0 | 727.62 | 762.01 | 1428.48 | 154811.35 | 971 | 67093 | yes | 1.0 | 2.0 | 33 | 12.0 |
+| with_skills | 0 | 424150.9 | 435.94 | 773.77 | 1451.59 | 80758.01 | 977 | 36458 | yes | 1.0 | 2.0 | 35 | 10.0 |
+| with_skills | 1 | 366767.4 | 433.40 | 794.91 | 1380.35 | 68687.88 | 964 | 37759 | yes | 1.0 | 2.0 | 32 | 10.0 |
+| with_skills | 2 | 396817.5 | 431.22 | 769.58 | 1330.12 | 64394.46 | 973 | 35820 | yes | 1.0 | 2.0 | 33 | 12.0 |
+| no_gap_voi | 0 | 461860.1 | 461.86 | 771.93 | 1350.45 | 84307.87 | 1000 | 34466 | yes | 1.0 | 2.0 | 35 | 10.0 |
+| no_gap_voi | 1 | 388398.8 | 392.72 | 750.23 | 1401.27 | 65454.46 | 989 | 33347 | yes | 1.0 | 2.0 | 32 | 10.0 |
+| no_gap_voi | 2 | 395824.2 | 403.80 | 744.68 | 1467.04 | 64534.00 | 986 | 33732 | yes | 1.0 | 2.0 | 33 | 12.0 |
+| current | 0 | 449958.0 | 456.35 | 759.72 | 1389.18 | 84241.60 | 986 | 40586 | yes | 2.0 | 0.0 | 35 | 10.0 |
+| current | 1 | 394784.9 | 397.17 | 737.18 | 1349.80 | 66006.16 | 994 | 39504 | yes | 2.0 | 0.0 | 32 | 10.0 |
+| current | 2 | 382414.5 | 405.96 | 739.39 | 1504.65 | 63851.17 | 969 | 34435 | yes | 1.0 | 0.0 | 33 | 12.0 |
+| diagnostic_model | 0 | 265243.9 | 305.93 | 32.07 | 184.19 | 63896.94 | 872 | 13037 | yes | 0.0 | 0.0 | 35 | 10.0 |
+| diagnostic_model | 1 | 263934.3 | 305.48 | 32.31 | 187.04 | 63506.18 | 869 | 13039 | yes | 0.0 | 0.0 | 32 | 10.0 |
+| diagnostic_model | 2 | 263897.9 | 300.91 | 51.03 | 187.75 | 63399.41 | 877 | 13042 | yes | 0.0 | 0.0 | 33 | 12.0 |
+| ceiling | 0 | 263093.9 | 355.53 | 81.53 | 190.86 | 63860.38 | 740 | 9080 | yes | 0.0 | 0.0 | 0 | 1.0 |
+| ceiling | 1 | 262642.5 | 354.92 | 80.49 | 188.84 | 64102.74 | 740 | 9102 | yes | 0.0 | 0.0 | 0 | 1.0 |
+| ceiling | 2 | 262096.6 | 354.18 | 79.92 | 187.03 | 63442.95 | 740 | 9104 | yes | 0.0 | 0.0 | 0 | 1.0 |
+
+### What the run shows and does not show
+
+- **Same-architecture fresh vs experienced is inconclusive for the default `minimal` and
+  `no_gap_voi`/`current` show a prior-life signal on interaction C.** All 63 rows store matching
+  architecture signatures (model, transition, VOI, acquirer, budgets 16/16, SF/Skills options).
+  On interaction C `minimal` experienced success is 6/24, 6/24, 11/24 per seed vs fresh 3/24,
+  5/24, 4/24: median 0.250 vs 0.125, difference +0.125 < 0.2, with overlapping per-world ranges
+  (seed 0 0.125..0.375 vs 0.000..0.250; seed 1 0.000..0.625 vs 0.125..0.375; seed 2
+  0.375..0.500 vs 0.125..0.250), so a prior-life advantage for `minimal` is **not** claimed. For
+  `no_gap_voi` (10/24, 8/24, 10/24 vs fresh 3/24, 5/24, 4/24) and `current` (10/24, 8/24, 12/24
+  vs 2/24, 3/24, 4/24) the median gains are +0.25 (0.375 vs 0.125), with overlapping ranges on
+  one seed; these are the only >= 0.2 prior-life directions. Stage-6 fresh is at the ceiling
+  (1.000 in every row): `minimal`/`no_gap_voi`/`current` after-life 0.250 is below fresh and is
+  a recorded negative, `with_sf` matches `minimal`, `with_skills` and diagnostic/ceiling tie
+  fresh at 1.000 (inconclusive at ceiling, not a new positive claim). Stage-5 fresh controls
+  received the exact same task and verification observations (`fresh5_exp == s5_exp`,
+  `fresh5_own == s5_own` in every row); no distributional interval is claimed beyond per-world
+  ranges.
+- **Budgeted SF is honest but contributes nothing under the shared 16-node budget.** `with_sf`
+  starts one resumable job (builds 1, reuses 0) and never reaches a ready policy in initial,
+  changed or detour stages (`sf_ready_i=no`, `sf_decisions=0`, `fallback_decisions=120` each of
+  3 seeds); fallback is never counted as SF. `tick_budget=16`, `sf_nodes_max=16`,
+  `combined_nodes_max=16` (per-tick SF + plan nodes <= 16), and `diagnostic_sync_calls=0` prove
+  the synchronous path is not used. Outcomes are identical to `minimal`, while CPU medians
+  increase from 355-432k to 616-756k us total and state bytes from 29-33 KB to 43-67 KB (shared
+  host, not citable). SF stays off the default and remains only the `with_sf` option.
+- **Public reachable `selective_update` works and every extra experience is counted.** In
+  `with_skills`, all verification entries use the `selective_update` mode (legacy
+  `reverify_options` is not called in the I1e path; direct mechanism tests patch it to fail),
+  with real task start states: medians of 0/6/3 option tests, 3/3/4 `skipped_unreachable`, and
+  0 invalidations/relearned because stored options stayed valid; option library 3/7/6 and uses
+  7/9/0. Verification experiences are 0..15, 17..71, 16..45 per-world ranges (medians 5/48/27)
+  and are included in `s5_exp`/`s5_own`/`s5_upd`: stage-5 experiences rise from 43/39/38
+  (`minimal`) to 55/87/59 (`with_skills`), while the matched fresh control receives the identical
+  totals (`fresh5_exp` 55/87/59, `fresh5_own` 55/87/59) even though its updates differ
+  (`fresh5_upd` 46/73/42 vs 46/63/40). Unreachable options are skipped, not forced into own
+  experiences. `with_skills` outcomes match `minimal` on interaction C (0.250), stage-5 changed
+  accuracy (0.600) and stage-2/3 counters; it raises stage-6 after-life detour median success
+  from 0.250 to 1.000 (matching fresh) at the cost of the extra counted verification experiences
+  and slightly larger state (36-38 KB vs 29-33 KB). Per-world detour ranges overlap in seeds
+  0/2 (0.25..1.0 both) and are only slightly separated in seed 1 (0.25..1.0 vs 0..0.25); since
+  the gain is only on the stage-6 ceiling-boundary diagnostic and costs extra experiences, skills
+  stay an option rather than being added to the default.
+- **Wrong-hypothesis diagnosis separates knowledge/planning from feedback availability.** In
+  `minimal` resident-learning attempts, knowledge `k`, planning `p` and feedback `f` are
+  15/15/15, 17/20/20, 18/21/21 (seeds 0/1/2); fresh is much lower (2/6/6, 4/8/8, 4/6/6) and
+  the failures include wrong hypothesis plus no-plan/budget. In every row `f == p` when
+  `inferred` exists: feedback is delivered only when the plan reaches the target, so missing
+  model knowledge/planning removes feedback. The marked `diagnostic_model` (correct model +
+  limited planner, privileged/diagnostic/not an agent) has `k=p=f=24/24` on every seed and
+  variant policy, eliminating all no-plan/budget failures; its success is still only 15/11/13 of
+  24 (resident learning) and 14/12/9 (fresh) with **all failures `wrong_hypothesis`** (9/13/11
+  and 10/12/15). Thus feedback availability is necessary and its loss explains part of the
+  resident gap, but even with complete feedback on every attempt the hypothesis learner still
+  chooses a wrong mapping on early attempts; this is a hypothesis-update/early-sample issue, not
+  missing plan execution. Marked `ceiling` policy success is 24/24 with all attempts known and
+  planned. Labels are evaluator diagnostics, not causal proof; the 3-world pilot is small.
+- **Simplest architecture and ablation decision.** SF is removed from the default (identical
+  outcomes, never ready under shared budget, higher state/CPU); skills are kept as the
+  `with_skills` option but not default (no gain on C/stage 5, stage-6-only gain with extra
+  counted verification experiences and overlapping ranges). `no_gap_voi` is not worse than
+  `minimal`: interaction-C median 0.375 vs 0.250 (+0.125 < 0.2 inconclusive) and stage-5 changed
+  accuracy 0.800 vs 0.600 (+0.2 median, overlapping per-world ranges: seed 0 0.6..1.0 vs
+  0.4..0.8, seed 1 0.4..1.0 vs 0.2..1.0, seed 2 0.2..0.6 vs 0.6..0.667); `current` matches
+  `no_gap_voi` on those medians. The pre-registered default `minimal` (shared latent-cause
+  memory, gap VOI acquisition, learned VOI; SF/skills off) is unchanged because the registered
+  removal rule required `minimal` to beat `no_gap_voi` by >= 0.2, which did not happen; however
+  i1e provides no positive evidence for gap VOI (removal is tied/slightly higher on medians with
+  overlapping ranges) and it should be treated as an unvalidated option for the next larger test,
+  not a demonstrated gain. `test` was never used; diagnostic/ceiling stay marked; existing I1d
+  results/thresholds/manifest are unchanged.
+
+## Research validity (after)
+
+| # | Check against the recorded runs |
+|---|---|
+| 0-1 | New knowledge from 63 `val` lives: same-architecture fresh controls isolate prior-life knowledge (default `minimal` interaction-C median gain +0.125 < 0.2 inconclusive; `no_gap_voi`/`current` +0.25 direction; stage-6 fresh 1.000 ceiling exposes a negative after-life transfer except `with_skills` tie), budgeted SF never becomes ready under the shared 16-node budget while fallback/SF counters stay separate, public reachable `selective_update` counts all verification experiences and gives them to matched fresh controls, wrong-hypothesis attempts separate knowledge/plan/feedback (fresh vs experienced vs `diagnostic_model`), and the ablation keeps SF/skills off the minimal default. Scope is this controlled family on `val`; no `test`, no general-intelligence claim. |
+| 2-3 | Leakage/controls: resident sees observations/task reward only; `selective_update` uses real task starts and real `env.apply` actions with unreachable skips counted (tests patch out legacy `reverify_options`); resident checks have no rules; `test` refused; `current`, matched same-architecture fresh builders, `with_sf`/`with_skills`/`no_gap_voi` ablations, marked `diagnostic_model` and marked `ceiling`; per-tick combined SF+plan nodes <= 16 and `diagnostic_sync_calls=0` tested; mechanism tests assert architecture equality, fallback/SF separation, reachable accounting and `test` refusal. |
+| 4-5 | Difficulty/fairness: ceiling 1.000, interaction C between floor and ceiling, stage-6 fresh at ceiling so the stage-6 after-life result is treated as a diagnostic; same worlds/seeds/slices/budgets and identical architecture signatures; fresh totals include matched stage-5 verification observations; experiences, updates, predictions, replays, CPU, state bytes and memory separate per stage and fresh; differences < 0.2 called inconclusive; parallel-host CPU not citable. |
+| 6-8 | Generalization/uncertainty/lifelong: held-out pairs/tasks/episodes, disjoint C and detour slices; per-world/seed JSON rows, per-seed medians and per-world min..max ranges (3 worlds, 8 C tasks and 4 detour tasks are small and flagged, no statistical interval claimed); one `Resident` through stages 1-6 plus SF/selective-update stages without reset, continuity `yes` on all 63 lives; replays 0. |
+| 9 | Next smallest test: if gap VOI is to be removed, run a larger-world comparison of `minimal` vs `no_gap_voi` on the same primary measures (both have no demonstrated loss/gain here); if `with_skills` stage-6 detour gain is pursued, test `with_skills` vs a matched extra-experience control that receives the same verification observations without options so the gain is attributed to options vs extra experience; if wrong-hypothesis attempts persist with feedback available as in `diagnostic_model`, test earlier/cheaper feedback or the `MappingLearner` hypothesis update on the same C slice; do not add new memory/planning mechanisms on this pilot. |
