@@ -1,0 +1,50 @@
+# SF diagnostics 2 val manifest (sf4; not citable; no experiment registered)
+date: 2026-12-16
+split: val
+commit: 9195f8b05e1125e66500f9a3c90d8f6ab6a18132 (base commit; worktree dirty: yes, not committed, not published)
+dirty: yes
+image: python:3.13.18-slim
+python: 3.13.18
+worlds: 5 (val worlds 0-4)
+model_seeds: 0,1,2 (vary feature/readout streams and supervised probe inputs)
+rollout_seeds: 0,1,2 (rollout seeds only; deterministic arms repeat)
+practice: 96 (shared frozen FeatureModelAgent(0) per world)
+ticks: 120
+max_level: 3 (4096 states; 32768 possible state-action pairs)
+gamma: 0.95
+feature_budget: 512 reward-free observed transitions
+widths: 16 (readout representation width; linear_features width 16)
+readout_arms: linear_features (width 16), supervised_features (known-feature probe, marked feature_supervision)
+readout_samples: 64,512 observed reward-readout states from own seeded observation streams; 4096 full-state reference unchanged from the first diagnostics section
+readout_ridges: 0,0.001,0.01,0.1,1 (L2 penalty = ridge * trace(centered Gram)/d)
+coverage_budgets: 32,128,512 feature-stream transitions; readout 64/512 streams; counts unique states and unique (state, operation) pairs
+interaction_eval: 512 held-out transitions (seed sf-diagnostics-eval); train 512 transitions (seed sf-features-stream)
+objective: linear next-state predictors from raw observation (8 item bits + one-hot joint need levels) with state_only, additive action_conditioned [x, one_hot(op)] and bilinear_action (per-operation linear slopes/intercepts, equivalently action x state product, relative ridge 1e-6); diagnostic only
+controls: provided (feature ceiling), needs_plan/needs_fixed (current strategies), oracle (marked privileged true-rule exact constrained DP, evaluation only); random_features and table_value Q from unchanged first diagnostics section same setup
+supervised_probe: supervised_features fits the linear 3-dim encoder by least squares to known provided features on the same 512 observed states; marked feature_supervision=true, provided_knowledge=supervised_known_features_probe, feature_probe_examples=512 (probe only, not resident)
+weights: alive=1,0,0; need0=0,1,0; need1=0,0,1; mix=0.5,1,2; even=0,1,1 (same as first diagnostics; even ceiling-saturated/degenerate reference)
+readout: non-provided feature-arm reward readout fits known target reward over readout states only (64/512 observed streams; no privileged full-state fit in this run); reward_r2/full feature_r2 are evaluation metrics over all 4096 states; full 4096 all-state readout from first section unchanged reference
+cost_fields: practice_experiences, feature_experiences, reward_readout_experiences, experiences, total_interactions, replays(0 everywhere), updates, shared_updates, memory_cells, feature_params_cells, supervision_states, feature_probe_examples, readout_states, readout_unique_states, interaction train_experiences/eval_pairs/updates(0 closed-form)/feature_params_cells/CPU, peak_rss_kib; timings under shared container load not citable
+command: docker run --rm --network none -v "$PWD:/w" -w /w python:3.13.18-slim python -m lab.skill_sf_literature --experiment diagnostics2 --split val --worlds 5 --model-seeds 0,1,2 --rollout-seeds 0,1,2 --practice 96 --ticks 120 --max-level 3 --feature-budget 512 --widths 16 --readout-states 64,512 --readout-ridges 0,0.001,0.01,0.1,1 --coverage-budgets 32,128,512 --arms linear_features,supervised_features --control-arms provided,needs_plan,needs_fixed,oracle --out lab/runs/sf-diagnostics2/val.json
+render: python -m lab.skill_sf_literature --render-json lab/runs/sf-diagnostics2/val.json
+output: raw JSON rendered by lab.skill_sf_literature.render_report2 inside the read-only gate container (not archived); same defaults as command
+results: recorded in docs/experiments/screening-sf-diagnostics.md diagnostics2 section; all probes completed, no timeouts/NaNs, replays=0; cpu_s=131.0, peak_rss_kib=392900 (timings non-citable under shared container load)
+key_results: linear_features width16 mix score changes <=0.049 across ridge grid (readout64 0.517->0.518/0.468; readout512 0.573->0.572/0.571; provided 0.573, oracle marked ceiling 0.574); mix reward_r2 median readout64 -13.286 (unregularized) -> 0.248/0.352/0.396 (ridge .01/.1/1), readout512 -1.008 -> 0.387/0.503/0.335 (ridge .01/.1/1), still below first-section full 0.824; per-seed reward_r2 0/1/2 shown in doc and per-world below; supervised probe width3 mix reward_r2 0.803/0.820 at small ridge unchanged, ridge1 degrades to 0.709/0.662; coverage feature stream 32/128/512 median states 15/52/168 and state-action pairs 26/105/381 (32768 possible), readout64 median states 32 pairs 55, readout512 states177 pairs385; interaction unit test known XOR additive/state eval R2 <0.5 bilinear >0.9; N1 eval next-state R2 median state_only 0.645, action_conditioned 0.670, bilinear_action 0.603 (train 0.939), all differences <0.2, additive +0.025 over state-only; controls needs_plan 0.429, needs_fixed 0.441, provided 0.573, oracle 0.574; interaction params 600/792/4800 cells, 0 gradient updates closed form
+per_world_model_seed_linear_features_mix (mean over rollout seeds; columns: world:seed | r64 r0 score/r2 | r64 r0.1 score/r2 | r64 r1 score/r2 | r512 r0 score/r2 | r512 r0.1 score/r2 | r512 r1 score/r2):
+0:0 | 0.5786/-0.0232 | 0.5786/0.4851 | 0.2976/0.3773 | 0.5786/-3.1324 | 0.5786/0.7825 | 0.5786/0.4646
+0:1 | 0.5738/-36.9280 | 0.5786/0.3379 | 0.5738/0.4664 | 0.5786/0.8363 | 0.5786/0.8297 | 0.5786/0.6065
+0:2 | 0.5738/-33.9664 | 0.5786/0.5098 | 0.4357/0.4430 | 0.5786/0.8297 | 0.5786/0.8215 | 0.5786/0.5851
+1:0 | 0.5786/0.1600 | 0.5786/0.2364 | 0.5786/0.0458 | 0.5786/0.6136 | 0.4679/0.0853 | 0.4679/-0.1576
+1:1 | 0.5786/0.4619 | 0.5786/0.4930 | 0.5786/0.4895 | 0.5786/0.8382 | 0.5786/0.8279 | 0.5786/0.5894
+1:2 | 0.5786/-16.7446 | 0.5786/-6.7905 | 0.5786/0.4720 | 0.5786/-17.5142 | 0.5786/-11.6330 | 0.5786/-1.1734
+2:0 | 0.5690/-12.7144 | 0.5690/0.4881 | 0.5690/0.4861 | 0.5690/-0.4977 | 0.5690/0.5887 | 0.5690/0.4413
+2:1 | 0.5690/0.6686 | 0.5690/0.6654 | 0.5690/0.5629 | 0.5690/0.6745 | 0.5690/0.6650 | 0.5690/0.4654
+2:2 | 0.5690/-3.6712 | 0.5667/-0.0523 | 0.4655/0.2795 | 0.5667/-3.5858 | 0.5667/0.1324 | 0.5667/0.4397
+3:0 | 0.2976/0.2860 | 0.2976/0.3078 | 0.2976/0.3711 | 0.5738/0.0299 | 0.5738/0.4761 | 0.5738/0.3947
+3:1 | 0.5738/0.2451 | 0.5738/0.4414 | 0.5738/0.4673 | 0.5738/-0.3673 | 0.5738/0.4652 | 0.5738/0.3483
+3:2 | 0.2976/0.2386 | 0.2952/0.2703 | 0.2952/0.3402 | 0.5738/-5.5232 | 0.5738/0.5050 | 0.5738/0.4424
+4:0 | 0.4571/-189.3549 | 0.5643/0.2413 | 0.5643/0.3986 | 0.5643/-2.0526 | 0.5643/0.5833 | 0.5643/0.5334
+4:1 | 0.5643/-17.5964 | 0.5643/0.4597 | 0.5643/0.4804 | 0.5643/0.8307 | 0.5643/0.8117 | 0.5643/0.5021
+4:2 | 0.5643/-12.2866 | 0.5643/0.4785 | 0.5643/0.4458 | 0.5643/-0.6657 | 0.5643/0.4506 | 0.5595/0.3882
+per_seed_interaction_eval_r2 (seeds 0/1/2): state_only 0.608/0.659/0.645; action_conditioned 0.628/0.687/0.670; bilinear_action 0.603/0.571/0.622; interaction train_experiences=512, eval_pairs=512, replays=0, updates=0 closed form
+full_per_world_rows: raw JSON kept only in the read-only gate container and rendered into docs/experiments/screening-sf-diagnostics.md; the per-world/model-seed excerpt above and min/max/median tables there are the committed record (raw JSON not archived)

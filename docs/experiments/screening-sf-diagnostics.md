@@ -356,3 +356,312 @@ stays at 0.290-0.579 depending on world/seed).
 | 4-5 | `provided` ~ `oracle` (0.573 vs 0.574) saturated; `even` ceiling-saturated/degenerate/inconclusive (excluded from capability conclusions); held-out `mix` separates provided from width-3 full (gap 0.222) but not from width-16 readout-64 score (gap 0.056 inconclusive) or width-3 readout-64 (0.193 inconclusive); same worlds/practice/ticks/actions/base SF/rollout, widths vary only width, same feature budget and readout seed rules, 4096 readout marked privileged; experiences/replays=0/updates/memory/params/probe examples/supervision states/CPU buckets/peak RSS separate; timings non-citable; no tuning. |
 | 6-7 | `val` worlds 0-4, held-out `mix`/`even`, model seeds 0-2 varying streams/random/MLP init/Q; per-world/model-seed/rollout-seed rows retained in JSON, per-seed tables at width/config resolution; deterministic controls repeat; all arms/probes completed without timeout/NaN; differences <0.2 inconclusive; dirty worktree screening not final citable proof. |
 | 8-9 | No lifelong resident; costs show width 16 adds 408 encoder cells and 262,144 shared SF cells versus width 3 96/49,152 (memory cells 266,664 vs 53,347), readout64/512 observation experiences separate from 512 feature transitions and 96 practice, full readout privileged counts 0 environment experiences, supervised probe 512 extra label examples, replays 0; next smallest discriminating test is a regularized/robust reward readout on width-16 representation with explicit unique-state count (and nonlinear optimization/training fix on the existing MLP if that path stays open); for I1 keep SF with known/provided features and do not block on independent feature discovery. |
+
+# SF diagnostics 2: readout regularization, state-action coverage and interaction encoding on `val` (not citable)
+
+This is a NEW, small follow-up diagnostic on `val` only (#150, sf4). The first
+diagnostics section above and its results/manifest remain unchanged; its registered
+criteria and thresholds are not edited. `test` is refused before any setup or output.
+Raw JSON stays outside git at `lab/runs/sf-diagnostics2/val.json`; the new command and
+fixed settings are in the
+[sf-diagnostics2 manifest](../results/skill/sf-diagnostics2-val-manifest.txt).
+Code reuses `lab/skill_sf_literature.py` (`ridge_readout`, `coverage_rows`,
+`action_encoding_r2`, `evaluate_diagnostics2`), `lab/skill_sf_features.py` and
+`lab/skill_sf.py`; no parallel implementation and no new network variant is built.
+
+## Question, difference and one chosen mechanism
+
+Question: after the first diagnostics found that width 16 reaches the `provided`
+feature ceiling with full-state readout while 64-state reward readout has negative
+`reward_r2`, can a **small L2 ridge penalty** on the reward readout fitted from 64 or
+more observed states recover fit/policy quality; how many **unique states and
+state-action pairs** the feature-training and readout-fitting streams actually cover;
+and do **real state-action interactions** explain why the previous additive
+`f(s,a)` encoding gave no gain, shown first by a unit test on a known interaction and
+then by one minimal bilinear/interaction diagnostic encoding.
+
+Difference from existing experiments (files):
+- First diagnostics section above / `lab/skill_sf_literature.py` (#150 base):
+  width-only 3/8/16, 64/512/full unregularized readout, unique states only, and
+  additive action one-hot `f(s,a)` in the low-dim predictive learner; no readout
+  regularization grid, no state-action pair counts, no known-interaction unit test and
+  no bilinear action encoding. Its files/results are not rewritten.
+- `screening-sf-features.md` / `lab/skill_sf_features.py` (#125/#141): learned
+  predictive/SR/nonlinear features and a 64-state limited readout without
+  regularization or interaction test; same table controls.
+- `screening-sf-features.md` / `lab/skill_sf.py`: provided-feature SF/GPI pilot and
+  its strong controls (`provided`, `needs_plan`, `needs_fixed`, `table_value`,
+  marked `oracle`), reused unchanged.
+- `lab/skill_needs.py`: N1 needs world/task; `docs/experiments/research-validity.md`:
+  checklist answered before and after below.
+
+Literature actually read (no Web Search):
+- Pathak et al. (2017), *Curiosity-driven Exploration by Self-supervised Prediction*
+  (ICM), [arXiv:1705.05363](https://arxiv.org/abs/1705.05363), abs fetched
+  2026-12-16: curiosity is prediction error of the consequence of the agent's own
+  actions in a feature space learned with a self-supervised inverse dynamics model;
+  it predicts action consequences in feature space rather than pixels.
+- Ni et al. (2024), *Bridging State and History Representations: Understanding
+  Self-Predictive RL*, [arXiv:2401.08898](https://arxiv.org/abs/2401.08898), abs
+  fetched 2026-12-16: many state/history representation methods share a self-predictive
+  abstraction; the paper gives theoretical insights into objectives/stop-gradient and
+  a minimalist self-predictive algorithm validated on MDPs, distractors and POMDPs.
+- Hoerl and Kennard (1970), *Ridge Regression: Biased Estimation for Nonorthogonal
+  Problems*, Technometrics 12(1):55-67, DOI
+  [10.1080/00401706.1970.10488634](https://doi.org/10.1080/00401706.1970.10488634);
+  only the Crossref metadata record (title, authors, venue, pages) was fetched
+  2026-12-16, not the full text; the ridge penalty is the standard L2 term added to
+  the centered least-squares Gram matrix and no further claim is attributed to it.
+- The successor-feature/DBC/SPR sources already cited in the first diagnostics
+  section were read on 2026-12-15; they are not re-fetched or re-claimed here.
+
+One simplest mechanism per question (all diagnostic, never a resident change):
+1. **Readout regularization:** add an L2 penalty `ridge * trace(Gram)/d` to the
+   centered reward-readout Gram of the existing representation (`ridge_readout`).
+   Grid of small values `0, 1e-3, 1e-2, 1e-1, 1.0`; fit reward weights on the
+   same `64, 512` seeded observation streams; evaluate the resulting GPI policy and
+   full-state `reward_r2` on width-16 `linear_features`, with marked
+   `supervised_features` probe as the comparison representation. The first section's
+   `random_features`, `table_value` and marked privileged 4096 all-state readout rows
+   remain unchanged references (not rerun here).
+2. **Coverage:** count both unique states and unique `(state, operation)` pairs in
+   the 32/128/512 reward-free feature-training stream and the 64/512 readout-fitting
+   streams, per world/model seed/weight (raw rows and min/max). The first section's
+   marked privileged 4096 all-state coverage stays the unchanged reference.
+3. **Interaction:** unit test on a known XOR/state-action interaction shows the
+   additive action encoding fails while a bilinear interaction succeeds; on N1, one
+   minimal bilinear diagnostic fits action-specific linear next-state slopes
+   (`[x, one_hot(a), one_hot(a) x x]`, equivalently per-action linear maps with tiny
+   relative ridge 1e-6) to the same 512 training and 512 held-out eval transitions as
+   the previous objective diagnostic, compared with state-only and additive
+   `[x, one_hot(a)]` shared-slope linear maps. This is a representational diagnostic
+   only, not a resident policy.
+
+Controls and marks: new run recomputes `provided` (known features+weights, feature
+ceiling), current `needs_plan`/`needs_fixed` strategies and marked privileged
+true-rule `oracle`; `random_features` same raw observation and tabular Q
+`table_value` from scratch are unchanged references from the first diagnostics
+section (same setup/worlds/seeds). `supervised_features` uses known
+provided-feature labels on the same observed states and is marked feature
+supervision (probe only); the marked 4096 all-state readout reference is
+`readout_privileged=true`, `readout_source=all_states` with 0 environment
+experiences. No oracle or privileged information in any resident arm; no curiosity
+reward. All unsupervised feature/interaction inputs are observed reward-free
+`(state, operation, next_state)` transitions only.
+
+### Pre-registered settings and decision rules (before the run; not changed after)
+
+Settings fixed before running: `val` worlds 0-4, model seeds 0,1,2, rollout seeds
+0,1,2, practice 96, ticks 120, `max_level=3` (4096 states; 32768 possible
+state-action pairs), gamma 0.95, feature budget 512, readout arms
+`linear_features (width 16), supervised_features`, readout samples 64/512
+(4096 privileged all-state reference unchanged from the first section), readout
+ridge grid `0, 1e-3, 1e-2, 1e-1, 1.0`, coverage budgets 32/128/512 feature stream and
+64/512 readout, interaction eval 512 held-out transitions, controls
+`provided, needs_plan, needs_fixed, oracle` (random and Q references unchanged).
+
+Decisions the results will change (written before running):
+- **Regularization decision:** if any ridge value at 64 readout raises the width-16
+  `mix` score by >= 0.2 toward `provided` while reward R2 on 64 moves from negative
+  toward the 512 level and 512 quality/reward R2 stays within 0.2 of unregularized
+  `provided` (first-section full reference), then reading the 64-state readout
+  bottleneck as overfit/ill-conditioning is supported and the next smallest test is
+  regularized readout on another task or one resident readout with explicit
+  unique-state accounting. If no ridge changes score by >= 0.2 and reward R2 remains
+  strongly negative/far from 512/full, or if improvement appears only at 512 data,
+  regularization alone is not the cause; do NOT add a regularized-readout resident
+  and instead change experience coverage/readout sampling in the next test. No new
+  network variants in any case.
+- **Coverage decision:** if state-action pair coverage at 512 feature transitions is
+  below one quarter of 32768 and 64-readout unique states remain ~1% of 4096, coverage
+  is quantified as a limiting factor for fitting; if pairs/states are much higher, or
+  if regularization closes the gap despite low coverage, coverage is not the sole
+  cause. Report practical difference (<0.2 inconclusive) separately from statistical
+  uncertainty (per-seed min/max and per-world spread, only 3 seeds; no significance
+  claim from 3 seeds).
+- **Interaction decision:** the unit test must show additive held-out R2 < 0.5 and
+  bilinear R2 >= 0.9 on the known interaction before any N1 claim. On N1, if
+  bilinear eval next-state R2 exceeds additive by >= 0.2, real state-action
+  interaction is supported for this world and an additive action encoding is
+  insufficient; any later f(s,a) attempt must include a genuine interaction term.
+  If the difference is < 0.2 (inconclusive) or bilinear stays below 0.5 too, record
+  that the diagnostic does not identify interaction/linear-predictor cause and do not
+  build further network variants without a new explanation.
+- **No-cause rule:** if these diagnostics do not separate a cause, say so explicitly
+  in the results/after section; a negative or inconclusive result is acceptable and
+  keeps I1 unblocked on known/provided features.
+
+## Research validity (before)
+
+| # | Answer |
+|---|---|
+| 0 | Value: directly tests three remaining explanations of the first #150 negative diagnostics (regularized reward readout on 64+ observations, actual unique state/state-action coverage, state-action interaction/action encoding) for ~one small `val` diagnostic; tells whether the next step is ridge readout, denser/more diverse experiences, or no interaction-based variant. Compute is one bounded 5-world x 3-seed diagnostic, cheaper than another network variant. |
+| 1 | Claim: only N1 needs `val` worlds 0-4, max_level 3, one ridge grid on the existing width-16 linear and marked supervised probe representations, state/state-action counts in the same streams, and one bilinear per-action linear next-state diagnostic vs state-only/additive on the same 512/512 transitions. It would not show general feature discovery, deep RL representation behavior, a new task family, lifelong residents, `test`, or select an architecture. |
+| 2 | Shortcuts/leakage: feature/interaction diagnostics consume only observed reward-free `(state, op, next_state)` transitions; no rewards/weights/alive indicator in unsupervised learners; supervised probe uses known provided features as labels and is marked `feature_supervision`, `provided_knowledge=supervised_known_features_probe`; the marked 4096 full readout reference is privileged from the unchanged first section and new run fits on observed 64/512 streams only; `provided`/`oracle` marked ceilings; stream generator task mechanics and generic one-hot levels reported as limits; `test` refused before setup/output; unit test uses a synthetic known interaction, not N1 labels. |
+| 3 | Controls: new run recomputes `provided` marked feature ceiling, current `needs_plan`/`needs_fixed` strategies and marked privileged true-rule `oracle`; `random_features` same raw observation and tabular Q `table_value` from scratch are unchanged first-section references under the same setup; supervised probe and first-section full readout marked diagnostic ceilings, never resident; no oracle in any resident arm. |
+| 4 | Discriminating difficulty: level 3; `provided`/`oracle` near ceiling (saturated for negative comparison), `even` ceiling-saturated/degenerate (excluded from capability conclusions), held-out `mix` main comparison; `alive`/`need0`/`need1` validity checks; gaps <0.2 inconclusive; 3 seeds give range not statistical proof; readout regularization asked on both 64 and 512 observed states to separate sampling/overfit from representation capacity. |
+| 5 | Fair comparison: identical worlds/practice/ticks/actions/base SF/rollout; same representations/readout seeds as first diagnostics; ridge variants differ only in L2 penalty on the same observation set; interaction variants share the same 512 train/512 eval transitions and differ only in action encoding; experiences (practice/feature/readout), replays=0, updates/shared updates, memory cells/params, supervision/probe/readout marks, CPU buckets and peak RSS reported separately; fixed pre-registered grid, no tuning. |
+| 6 | Generalization: held-out `val` worlds 0-4, transfer weights `mix`/`even`, model seeds 0-2 varying streams/random projection/encoder seeds; synthetic unit interaction only proves encoding algebra; no `test`, no new task family. |
+| 7 | Outcomes and uncertainty: raw JSON keeps per-world/model-seed/rollout-seed rows, per-seed summaries, min/max spread; deterministic controls repeat; failures/timeouts recorded if any; differences <0.2 inconclusive; practical threshold vs statistical uncertainty (3 seeds) reported separately; no single-row claim. |
+| 8 | Lifelong/cost: no lifelong resident; practice 96, feature stream 512, readout observations 64/512 (marked full 4096 reference from first section), replays 0, updates/shared updates/memory cells/params, interaction diagnostic closed-form params and CPU, process peak RSS reported; timings are non-citable under shared container load. |
+| 9 | Next experiment: only if a diagnostic separates a cause: regularized readout recovers 64-state quality -> test that readout on a resident task with unique-state accounting; if bilinear interaction beats additive by >=0.2 -> a later action-conditioned feature test must include interaction terms; if neither changes by >=0.2 -> stop adding SF variants and keep I1 on known/provided features while recording unresolved causes. The present experiment is diagnosis only and does not block I1. |
+
+## Results on `val` (rendered from the JSON report)
+
+Run 2026-12-16 in the read-only gate container (`val` only, image `python:3.13.18-slim`,
+Python 3.13.18), base commit `9195f8b` with uncommitted task changes (`dirty: yes`;
+screening, not final citable proof). 5 worlds x 3 model seeds x 3 rollout seeds,
+practice 96, ticks 120, max_level 3; readout arms `linear_features` (width 16) and
+`supervised_features` (marked probe), readout 64/512, ridges
+`0, 0.001, 0.01, 0.1, 1`, coverage 32/128/512 feature stream and 64/512 readout,
+interaction 512 train / 512 eval, controls `provided, needs_plan, needs_fixed, oracle`.
+All probes completed; no timeouts or NaNs; `replays=0`. The JSON was rendered in the
+container with `render_report2`; raw JSON is not archived (git-ignored path
+`lab/runs/sf-diagnostics2/val.json` in a normal run); full per-world/model-seed values
+are in the [manifest](../results/skill/sf-diagnostics2-val-manifest.txt).
+Report `cpu_s=131.0`, `peak_rss_kib=392900`; timings are non-citable under shared
+container load. Completed controls (median over model seeds): `provided` (marked
+feature ceiling) mix 0.573; marked privileged `oracle` mix 0.574 (identical to the
+first section); `needs_plan` mix 0.429; `needs_fixed` mix 0.441. Unchanged first-section
+references: `random_features` mix 0.407, `table_value` Q mix 0.338; gaps <0.2 are
+inconclusive.
+
+### Readout regularization (median over model seeds; `reward_r2` is mix)
+
+`linear_features`, width 16:
+
+| readout | ridge | alive | need0 | need1 | mix | even | mix reward_r2 | mix reward_r2 seeds 0/1/2 |
+|---|---|---|---|---|---|---|---|---|
+| 64 | 0 | 0.067 | 0.900 | 0.797 | 0.517 | 0.507 | -13.286 | -40.329 / -10.630 / -13.286 |
+| 64 | 0.001 | 0.065 | 0.900 | 0.892 | 0.518 | 0.508 | -0.325 | 0.193 / -0.325 / -3.498 |
+| 64 | 0.01 | 0.065 | 0.900 | 0.892 | 0.518 | 0.507 | 0.248 | 0.264 / 0.248 / -2.927 |
+| 64 | 0.1 | 0.065 | 0.900 | 0.892 | 0.518 | 0.507 | 0.352 | 0.352 / 0.479 / -1.117 |
+| 64 | 1 | 0.065 | 0.902 | 0.892 | 0.468 | 0.507 | 0.396 | 0.336 / 0.493 / 0.396 |
+| 512 | 0 | 0.208 | 0.998 | 0.988 | 0.573 | 0.507 | -1.008 | -1.008 / 0.562 / -5.292 |
+| 512 | 0.001 | 0.192 | 0.998 | 0.988 | 0.573 | 0.508 | -0.545 | -0.545 / 0.724 / -3.999 |
+| 512 | 0.01 | 0.160 | 0.998 | 0.988 | 0.572 | 0.508 | 0.387 | 0.387 / 0.726 / -3.471 |
+| 512 | 0.1 | 0.160 | 0.998 | 0.988 | 0.572 | 0.507 | 0.503 | 0.503 / 0.720 / -1.945 |
+| 512 | 1 | 0.162 | 0.998 | 0.888 | 0.571 | 0.505 | 0.335 | 0.335 / 0.502 / 0.136 |
+
+`supervised_features` (marked known-feature probe, width 3; median over model seeds):
+
+| readout | ridge | alive | need0 | need1 | mix | even | mix reward_r2 | mix reward_r2 seeds 0/1/2 |
+|---|---|---|---|---|---|---|---|---|
+| 64 | 0 | 0.162 | 0.998 | 0.988 | 0.552 | 0.508 | 0.803 | 0.141 / 0.803 / 0.825 |
+| 64 | 0.001 | 0.162 | 0.998 | 0.988 | 0.552 | 0.508 | 0.803 | 0.295 / 0.803 / 0.825 |
+| 64 | 0.01 | 0.162 | 0.998 | 0.988 | 0.552 | 0.508 | 0.803 | 0.692 / 0.803 / 0.825 |
+| 64 | 0.1 | 0.115 | 0.998 | 0.988 | 0.552 | 0.508 | 0.805 | 0.805 / 0.801 / 0.821 |
+| 64 | 1 | 0.065 | 0.998 | 0.988 | 0.552 | 0.507 | 0.709 | 0.695 / 0.712 / 0.709 |
+| 512 | 0 | 0.257 | 0.998 | 0.988 | 0.573 | 0.508 | 0.820 | 0.820 / 0.805 / 0.835 |
+| 512 | 0.001 | 0.257 | 0.998 | 0.988 | 0.573 | 0.508 | 0.820 | 0.820 / 0.805 / 0.835 |
+| 512 | 0.01 | 0.257 | 0.998 | 0.988 | 0.573 | 0.508 | 0.821 | 0.821 / 0.804 / 0.835 |
+| 512 | 0.1 | 0.257 | 0.998 | 0.988 | 0.573 | 0.508 | 0.815 | 0.815 / 0.796 / 0.827 |
+| 512 | 1 | 0.162 | 0.998 | 0.988 | 0.573 | 0.507 | 0.662 | 0.662 / 0.642 / 0.670 |
+
+Per-world/model-seed spread is large and is kept per world in the manifest/raw rows:
+for `linear_features` readout 64 ridge 0, `mix` score ranges 0.2976-0.5786 and
+`reward_r2` ranges -189.355 to 0.669 across the 15 world/model-seed rows; at ridge 0.1
+the score range is 0.2952-0.5786 and the outlier world 1 seed 2 is -6.7905; at
+readout 512 ridge 0.1 `reward_r2` still ranges -11.633 to 0.830 with score
+0.4679-0.5786. Thus a median near +0.35/+0.50 coexists with negative per-world fits;
+3 seeds are a range, not a significance test.
+
+### State and state-action coverage (unique counts; 4096 states, 32768 pairs)
+
+| kind | states_seen | runs | unique states median | min | max | unique state-actions median | min | max |
+|---|---|---|---|---|---|---|---|---|
+| feature_stream | 32 | 15 | 15 | 10 | 25 | 26 | 23 | 32 |
+| feature_stream | 128 | 15 | 52 | 21 | 78 | 105 | 69 | 119 |
+| feature_stream | 512 | 15 | 168 | 101 | 196 | 381 | 306 | 428 |
+| readout_stream | 64 | 75 | 32 | 14 | 47 | 55 | 39 | 64 |
+| readout_stream | 512 | 75 | 177 | 91 | 221 | 385 | 277 | 442 |
+
+At 512 feature transitions there are median 381 unique state-action pairs (1.16% of
+32768; one quarter would be 8192) and 168 states; 64 readout observations have median
+32 unique states (0.78%) and 55 pairs (0.17%); 512 readout has 385 pairs (1.17%).
+Observed pairs grow only ~2.3 per unique state instead of up to 8. The state/state-action
+coverage bottleneck is therefore quantified and remains well below a quarter of the
+space, consistent with the readout overfitting; regularization reduces the symptom but
+does not reach the first-section full-readout reference (`reward_r2` 0.824 at width 16),
+and `mix` score was already within 0.2 of `provided` before/after, so coverage is not
+shown as the sole cause of a score failure.
+
+### State-action interaction diagnostic (512 train / 512 eval transitions)
+
+The unit test on the known XOR interaction passes: state-only and additive action
+encodings stay below 0.5 held-out R2 while the bilinear/per-action encoding is above
+0.9, so additive action features cannot represent a state-dependent action effect.
+On N1 (raw observation 24 dims; direct linear next-state predictors, not the low-dim
+predictive learner):
+
+| kind | train R2 (median) | eval R2 (median) | eval R2 seeds 0/1/2 |
+|---|---|---|---|
+| state_only | 0.694 | 0.645 | 0.608 / 0.659 / 0.645 |
+| action_conditioned (additive one-hot) | 0.722 | 0.670 | 0.628 / 0.687 / 0.670 |
+| bilinear_action (per-operation linear) | 0.939 | 0.603 | 0.603 / 0.571 / 0.622 |
+
+Across the 15 world/model-seed rows eval R2 ranges 0.523-0.701 (`state_only`),
+0.538-0.723 (additive) and 0.405-0.753 (bilinear). Additive adds only +0.025 over
+state-only; bilinear has higher train R2 0.939 but lower held-out 0.603 than additive
+by -0.067, far below the +0.2 gain needed (inconclusive/negative; per-action slopes
+overfit ~64 train transitions per action on the 512 stream and do not capture the
+condition bit-flip). No interaction-based network variant is supported; closed-form
+predictor parameters are 600/792/4800 cells for state/additive/bilinear, 512 train
+experiences, 512 eval pairs, 0 replays and 0 gradient updates (closed form).
+
+### Costs (separate experiences, replays, updates, memory, CPU; median over seeds)
+
+All ridge values share the same experiences/updates/memory/params per arm/readout
+(only readout CPU varies slightly); CPU, microseconds, non-citable under shared load:
+
+| arm | width | readout | practice | feature | readout_exp | total_exp | replays | updates | shared_updates | memory_cells | params | learn_cpu | readout_cpu | solve_cpu | shared_cpu | act_cpu |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| linear_features | 16 | 64 | 96 | 512 | 64 | 672 | 0 | 4096 | 262144 | 266664 | 408 | 97944 | 2104-2228 | 64095-64632 | 59289 | 492-499 |
+| linear_features | 16 | 512 | 96 | 512 | 512 | 1120 | 0 | 4096 | 262144 | 266664 | 408 | 97944 | 14845-15921 | 64283-65798 | 59289 | 492-496 |
+| supervised_features | 3 | 64 | 96 | 512 | 64 | 672 | 0 | 4096 | 49152 | 53347 | 96 | 86392 | 501-571 | 32530-32685 | 37523 | 489-496 |
+| supervised_features | 3 | 512 | 96 | 512 | 512 | 1120 | 0 | 4096 | 49152 | 53347 | 96 | 86392 | 3149-3725 | 32380-33458 | 37523 | 489-493 |
+
+### What the diagnostics show and do not show
+
+- **Regularization does not recover the 64-state readout to full-state quality.**
+  It turns the median width-16 `mix` reward R2 from -13.286 to 0.248/0.352 (0.396 at
+  ridge 1) at 64 and from -1.008 to 0.503 at 512 (ridge 0.1), showing that
+  ill-conditioning/overfit was part of the readout fit problem, but it remains far
+  below the first-section full-readout 0.824 and has large negative per-world/seed
+  outliers. `mix` score changes by at most 0.049 (0.517->0.468 at 64 ridge 1;
+  0.573->0.571 at 512 ridge 1), never >=0.2; score was already near the `provided`
+  ceiling (gap 0.055, inconclusive). Decision: do NOT add a regularized-readout
+  resident; do not call regularization the cause; next test must change unique-state
+  coverage/readout sampling. On the well-conditioned supervised probe small ridge is
+  neutral (0.803/0.820) and ridge 1 degrades it (0.709/0.662), a control against
+  over-regularizing.
+- **Coverage is low but not the sole cause of the score result.** Unique state-action
+  coverage at 512 transitions is 381/32768 (1.16%) and 64 readout sees 55/32768 pairs
+  (0.17%); this quantifies the data bottleneck for readout fitting. `mix` score is
+  already within 0.2 of `provided` though reward R2 is not, so policy ordering can look
+  good while readout regression is ill-conditioned; differences <0.2 are inconclusive
+  and per-world spread shows practical uncertainty not captured by the median.
+- **Interaction encoding:** the known-interaction unit test proves additive action
+  features are insufficient algebraically; on N1 this minimal bilinear per-action
+  linear predictor does not beat additive held-out (+0.025 additive over state-only;
+  bilinear -0.067 vs additive, both <0.2) and overfits (train 0.939 vs eval 0.603).
+  Therefore the present N1 diagnostic gives no support for an interaction-based
+  network variant; the raw linear predictor's own limitation (condition/bit-flip is
+  nonlinear in state features) remains unresolved and is reported as a limit, not as
+  a general rejection of nonlinear features.
+- **Limits/uncertainty:** level 3 N1 needs `val` worlds 0-4 only, one task family,
+  one direct linear interaction predictor, one bilinear encoding, 3 seeds and 3
+  rollout seeds; no `test`, no lifelong resident, no architecture selection. The
+  median is not a confidence interval; per-world/seed outliers and 3-seed range are
+  reported, and timings are non-citable under shared container load. Worktree was
+  dirty (screening, not final citable proof).
+
+## Research validity (after)
+
+| # | Answer |
+|---|---|
+| 0-1 | On `val` N1 worlds 0-4, small ridge readout turns width-16 mix reward R2 from -13.286 to 0.352/0.396 at 64 and from -1.008 to 0.503 at 512 (ridge 0.1) but `mix` score changes <=0.049 (never >=0.2) and stays near `provided`; supervised probe is neutral at small ridge and degrades at ridge 1; feature stream 512 has median 168 states/381 state-action pairs (1.16% of 32768) and 64 readout 32 states/55 pairs (0.17%); additive N1 next-state eval R2 0.670 vs state 0.645, bilinear 0.603 (train 0.939, overfit) while the synthetic XOR unit test proves additive <0.5/bilinear >0.9. Supports local diagnostics only, not general feature/architecture claims or rejection of nonlinear learners. |
+| 2-3 | Unsupervised feature/interaction learners see only reward-free `(state,op,next_state)`; supervised probe labels known provided features and is marked feature supervision/probe; `provided`/`oracle` marked ceilings, oracle privileged true-rule DP evaluation-only; new run recomputed provided/current/oracle controls, first-section random/Q references unchanged; full 4096 readout only a marked first-section reference; stream generator task mechanics reported limit; `test` refused before setup/output; no oracle in resident arms. |
+| 4-5 | Level 3; `provided`/`oracle` near ceiling (0.573/0.574), `even` ceiling-saturated/degenerate excluded; held-out `mix` main; gaps <0.2 inconclusive; 3 seeds give range not significance; same worlds/practice/ticks/actions/base SF/rollout, ridge variants differ only L2 penalty on same observed states, interaction variants same 512 train/512 eval transitions; experiences/readout/updates/memory/params/CPU/peak RSS reported separately; timings non-citable; fixed grid no tuning. |
+| 6-7 | `val` worlds 0-4, transfer weights mix/even, model seeds 0-2 varying streams/encoders, rollout seeds 0-2; raw JSON has per-world/model-seed/rollout-seed rows, per-seed summaries and min/max; deterministic controls repeat; all probes completed without timeout/NaN; per-world outliers (e.g. -189 reward R2) and 3-seed spread reported; dirty worktree screening not final citable proof. |
+| 8-9 | No lifelong resident; width-16 readout64 total experiences 672 (practice96+feature512+readout64), readout512 1120, replays 0, updates/shared updates 4096/262144, memory 266664 cells, params408 (supervised 96 params/53347 cells), CPU buckets and peak RSS 392900 KiB reported; next smallest test is more unique state-action coverage on a resident/readout task with explicit per-world ranges, not another ridge-only or bilinear variant; keep I1 on known/provided features and record unresolved interaction/linear-predictor limitation. |
