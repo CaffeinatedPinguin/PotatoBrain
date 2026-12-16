@@ -281,10 +281,11 @@ _TICK_LOOP_FUNCS = frozenset((
 class _SharedTicks:
     """Gate one existing resident life step per active worker per outer tick.
 
-    ``_I1DRunner`` reuses the stage functions of ``lab.i1_life`` unchanged.  A
-    thread-local proxy on ``i1_life.time`` detects the existing life tick loops
-    (task ticks, VOI episodes, needs ticks, acquisition, C episodes) and gates
-    the start/end pair of each loop iteration.  Evaluator-only probe/checkpoint
+    ``_I1DRunner`` reuses the stage functions of ``lab.i1_life`` and
+    ``lab.skill_i0`` unchanged.  A thread-local proxy on both modules' ``time``
+    detects the existing life tick loops (task ticks, VOI episodes, needs ticks
+    in ``skill_i0._needs_phase``, acquisition, C episodes) and gates the
+    start/end pair of each loop iteration.  Evaluator-only probe/checkpoint
     calls do not advance the shared tick; their CPU is still measured and
     classified as diagnostics.  The coordinator measures real process CPU
     between the moments the last active resident arrives, giving one sample per
@@ -299,6 +300,7 @@ class _SharedTicks:
         self.arrived = set()
         self.worker_ids = set()
         self.calls = {}
+        self.gated_calls = {}
         self.round = 0
 
     def register(self):
@@ -343,6 +345,8 @@ class _SharedTicks:
                         while self.round == my_round and ident in self.active:
                             self.cond.wait()
                         gate = True
+                        key = caller or "all"
+                        self.gated_calls[key] = self.gated_calls.get(key, 0) + 1
         if worker:
             return time.thread_time_ns()
         return time.process_time_ns()
@@ -395,7 +399,7 @@ class _SharedTicks:
 
 
 class _LifeTimeProxy:
-    """Replace ``i1_life.time`` so worker threads use thread CPU and the tick gate."""
+    """Replace ``i1_life.time`` and ``skill_i0.time`` with thread CPU and the tick gate."""
 
     def __init__(self, coordinator):
         self.coordinator = coordinator
@@ -1111,15 +1115,17 @@ def _measure_scaling_i1d(config, split, seed, ticks, population):
             thread_cpu_ns[index] = time.thread_time_ns() - started
 
     world_timer = _WorldTimer(clock=time.thread_time_ns, shared=True)
-    old_time = i1_life.time
+    old_i1_time, old_i0_time = i1_life.time, skill_i0.time
     try:
         with world_timer:
             i1_life.time = proxy
+            skill_i0.time = proxy
             samples, wall_s = coordinator.execute(
                 [lambda position=position: target(position)
                  for position in range(population)])
     finally:
-        i1_life.time = old_time
+        i1_life.time = old_i1_time
+        skill_i0.time = old_i0_time
     states = [runner.state_bytes() for runner in runners]
     rss_after = _rss()
     process_ns = time.process_time_ns() - process_start
@@ -1168,8 +1174,12 @@ def _measure_scaling_i1d(config, split, seed, ticks, population):
         "process_cpu_ms": process_ms,
         "cpu_samples_total_ms": loop_ms,
         "sample_cpu_ms": loop_ms,
+        "shared_loop_cpu_ms_total": loop_ms,
+        "shared_loop_cpu_us_per_real_tick": (
+            loop_ms * 1000.0 / total_ticks if total_ticks else None),
         "loop_process_cpu_ms_total": loop_ms,
         "loop_process_cpu_ms_per_resident": loop_ms / population,
+        "gated_tick_calls_by_function": dict(sorted(coordinator.gated_calls.items())),
         "organism_cpu_ms_total": organism_ms,
         "organism_cpu_ms_per_resident": organism_ms / population,
         "world_cpu_ms_total": world_ms,
@@ -1295,8 +1305,11 @@ def _measure_life_growth(config, split, seed, ticks, lengths=(1, 2, 4)):
 def population_cost_load(scaling_rows, hardware, tick_rate=10.0):
     """Actual measured population CPU against the 30-40% target and 50% hard limit.
 
-    Uses the measured shared-loop CPU of each population row (not an I0
-    extrapolation and not a linear formula from N=1): CPU per clock second is
+    Uses measured population rows only (not an I0 extrapolation and not a linear
+    formula from N=1).  ``process`` is the real whole-process CPU (setup +
+    shared loop + final state save/restore); ``shared_loop`` is the measured
+    sum of shared-loop tick samples; organism/world/diagnostics are measured
+    inside that loop.  CPU per clock second is
     ``tick_rate * population * cpu_s_per_resident_tick`` where the per-tick
     term is the measured category CPU divided by the measured total real ticks.
     """
@@ -1308,7 +1321,11 @@ def population_cost_load(scaling_rows, hardware, tick_rate=10.0):
         population = int(row.get("population") or row.get("residents") or 1)
         total_ticks = int(row.get("total_ticks") or 0)
         base = {
-            "process": row.get("loop_process_cpu_ms_total", row.get("sample_cpu_ms")),
+            "process": row.get("process_cpu_total_ms",
+                               row.get("loop_process_cpu_ms_total",
+                                       row.get("sample_cpu_ms"))),
+            "shared_loop": row.get("loop_process_cpu_ms_total",
+                                   row.get("sample_cpu_ms")),
             "organism": row.get("organism_cpu_ms_total",
                                 row.get("resident_cpu_ms_total")),
             "world": row.get("world_cpu_ms_total"),
@@ -1347,14 +1364,16 @@ def population_cost_load(scaling_rows, hardware, tick_rate=10.0):
     return {
         "tick_rate_hz": float(tick_rate), "logical_cores": cores,
         "load_limits": {"mean_target_range": [0.30, 0.40], "hard_limit": 0.50,
-                        "basis": "measured whole-process shared-loop CPU per real "
-                                 "resident tick times resident count and clock rate, "
-                                 "fraction of declared logical-core CPU"},
+                        "basis": "measured whole-process CPU per real resident tick "
+                                 "times resident count and clock rate, fraction of "
+                                 "declared logical-core CPU"},
         "assumptions": [
             "measured population CPU rows only; no extrapolation from I0 or N=1",
             "per-tick CPU = measured category CPU / measured total real ticks",
-            "whole-process category includes organism, world and diagnostics work "
-            "inside the shared loop, excluding setup and final state save/restore",
+            "process category is real whole-process CPU including setup, shared loop "
+            "and final state save/restore",
+            "shared_loop category is the measured sum of shared-loop tick samples; "
+            "organism/world/diagnostics are measured inside that loop",
             "world term uses measured world/session steps, not a full future world cost",
             "one logical core = 1 CPU-second per clock second; tick_rate is an input",
             "results are not a Dell Wyse 5070 capacity proof"],

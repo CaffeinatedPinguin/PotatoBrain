@@ -1,3 +1,98 @@
+pf4 r2 I1d population in shared world ticks, NEEDS ticks gated, whole-process vs shared-loop CPU
+Status: val reference/screening run; shared heavily loaded host; NON-CITABLE; dirty worktree; NOT final proof.
+Fixes vs r1: skill_i0._needs_phase ticks now gated through the same shared proxy/clock as
+  i1_life; population_cost_load.categories.process uses real process_cpu_total_ms (setup+shared
+  loop+save/restore) and shared_loop uses shared-loop sample sum; needs ticks stay in real_ticks
+  only after gating.
+Command (owner clean Wyse run):
+  docker run --rm --network none -e PYTHONDONTWRITEBYTECODE=1 -v "$PWD:/w" -w /w \
+    python:3.13.18-slim python -m lab.perf_life --split val \
+    --configs i0,i1d --scale-config i1d --ticks 2000 --seeds 0,1,2 --populations 1,4,16 \
+    --tick-rate 10 --machine wyse-5070 --commit "$(git rev-parse HEAD)" --dirty no \
+    --image python:3.13.18-slim --out lab/runs/perf-life-pf4-wyse.json
+Recorded r2 reference run: same settings with --machine dev-container --commit 3d4b4b1
+  --dirty yes --out lab/runs/perf-life-pf4-r2.json (executed via perf_life.evaluate in the gate
+  container; no network; raw JSON git-ignored/not archived).
+Image: python:3.13.18-slim (Python 3.13.18); Commit: 3d4b4b1; dirty: yes; split val; world 0.
+Settings: configs i0,i1d; scale_config i1d; ticks 2000; seeds 0,1,2; populations 1,4,16;
+  tick_rate 10 Hz; life_growth 1x/2x/4x on one uninterrupted resident without reset.
+Hardware (/proc): Intel(R) Xeon(R) CPU E5-1650 v2 @ 3.50GHz; 12 logical / 6 physical cores;
+  MemTotal 32 824 900 KiB (~31.3 GiB); platform
+  Linux-6.12.121+deb13-amd64-x86_64-with-glibc2.41.
+Load/uptime: loadavg before 11.74 9.55 6.26 12/1184 16; after 24.14 15.88 9.40 30/1421 49;
+  uptime before 422704.15 s; after 422927.14 s; shared loaded host -> non-citable.
+JSON sha256: 915d67bf88d9b57bfc5e8fb91a8ed8b5db680b4ffa99ad006ea54ac26fa6cf90
+World tick lower bound: 0.628 us per single World.apply transition (2000 ticks);
+  full_world_simulation_cost=false (not full future world cost).
+No new resident algorithm; privileged=[], ceiling_oracle=null; P1-P6 unchanged proposals; test refused.
+Per-seed raw rows r2 (config seed ticks samples ops exp replays updates predictions lived
+  model_updates/voi_updates/sf_builds/sf_reuses/sf_cells/skill_lib/skill_uses/latent/ctx/obs,
+  cpu_mean/p95/p99/max_us, process_ms organism_ms world_ms diagnostics_ms resident_us_per_tick,
+  state_bytes save_ms restore_ms, rss_peak/rss_delta_kib ticks_per_s):
+i0 0 2000 2000 88812 1536 0 181 87095 1536 - 1204.8/5772.9/6389.4/7900.7 3063.48 2332.57
+  8.40 98.80 1166.28 245396 46.65/47.83 36140/44 816.1
+i0 1 2000 2000 89583 1570 0 195 87818 1570 - 1036.8/5210.0/6236.3/8556.3 2767.50 2003.53
+  7.79 91.54 1001.76 251884 53.36/72.37 35508/8 942.6
+i0 2 2000 2000 87123 1560 0 207 85356 1560 - 1356.0/5948.3/7153.0/7900.7 3417.33 2627.74
+  9.26 105.53 1313.87 253604 72.34/71.91 36088/104 726.0
+i1d 0 828 977 15003 370 0 314 14319 850 281/33/3/2/106496/3/7/2/2/275
+  2405.7/1627.8/2614.9/772619.9 4391.42 937.31 1058.88 2178.34 1132.02 1264989 24.99/28.43
+  43296/7224 197.8
+i1d 1 804 939 10073 460 0 405 9208 940 375/30/3/3/53248/9/12/1/1/363
+  2355.5/1498.2/2277.1/618382.0 4304.79 869.63 1112.38 2122.53 1081.63 655313 15.00/15.24
+  39364/3796 195.7
+i1d 2 815 969 12402 517 0 439 11446 997 406/33/3/2/106496/8/10/2/2/383
+  2345.5/1634.5/2885.3/628206.7 4308.25 895.55 1040.62 2204.72 1098.83 1273533 24.53/28.18
+  42420/6972 196.5
+All rows state_restore_ok=true; replays=0.
+Scaling r2 (config i1d, actual shared ticks, NEEDS ticks gated; per-seed raw lives in JSON):
+pop1: shared_ticks 1825 total_ticks 828 real [828]; gated calls _needs_phase 960, _c_episode 478,
+  _play_task_source 163, _run_voi 112, _self_acquire 32, _stage1 16, _stage6 64; load
+  mean/p95/p99/max 2407.2/1748.6/4714.8/999689.7us; process 4618.36ms; shared_loop 4393.10ms
+  (organism 936.26, world 1069.41, diagnostics 2387.44); state 1264989B/res; save/restore
+  27.28/29.70ms; RSS peak 53492KiB delta/res 17508KiB; setup 138.57ms; wall 4.421s; 187.3 ticks/s;
+  exp 370 upd 314 pred 14319 ops 15003.
+pop4: shared_ticks 1837 total_ticks 3269 real [828,804,815,822]; gated _needs_phase 3840,
+  _c_episode 1935, _play_task_source 603, _run_voi 443, _self_acquire 128, _stage1 64, _stage6 256;
+  load mean/p95/p99/max 10480.0/7727.9/160171.1/3015382.9us; process 20128.33ms; shared_loop
+  19251.72ms (organism 4266.08, world 4692.56, diagnostics 10293.07); state total 3841343B
+  (960335B/res); save/restore 80.69/86.13ms; RSS peak 74104KiB delta/res 9514KiB; setup 664.16ms;
+  wall 20.102s; 162.6 ticks/s; exp 1732 upd 1487 pred 47955 ops 51174.
+pop16: shared_ticks 1909 total_ticks 13227 real 16 lives 804-870 (median 825; full list in JSON);
+  gated _needs_phase 15360, _c_episode 7867, _play_task_source 2479, _run_voi 1776, _self_acquire
+  512, _stage1 256, _stage6 1024; load mean/p95/p99/max 47393.7/79205.9/693194.0/20263372.8us;
+  process 93886.56ms; shared_loop 90474.48ms (organism 26005.58, world 19293.87, diagnostics
+  45175.04); state total 15320600B (957537B/res); save/restore 315.21/448.40ms; RSS peak
+  168240KiB delta/res 8260KiB; setup 2536.86ms; wall 102.921s; 128.5 ticks/s; exp 6389 upd 5496
+  pred 258087 ops 269972.
+Separated CPU/resident real tick organism/world/diag/process us: N=1 1131/1292/2883/5578;
+  N=4 1305/1435/3149/6157; N=16 1966/1459/3415/7098.
+Population costs r2 (population_costs; real process category vs shared_loop; 10Hz, 12 logical cores):
+  i1d N=1 process 0.0558 CPU s/s, 5.578% one core, 0.465% all cores, 0.0093 of 50% limit;
+  shared_loop 0.0531, 5.306%, 0.442%, 0.0088; organism 1.131% one, world 1.292%, diag 2.883%.
+  i1d N=4 process 0.2463, 24.629%, 2.052%, 0.0410; shared_loop 0.2356, 23.557%, 1.963%, 0.0393;
+  organism 5.220% one, world 5.742%, diag 12.595%.
+  i1d N=16 process 1.1357, 113.570%, 9.464%, 0.1893; shared_loop 1.0944, 109.442%, 9.120%,
+  0.1824; organism 31.458% one, world 23.339%, diag 54.646%.
+  All within 50% hard limit on this 12-core host reference; not Wyse proof.
+Life growth r2 (one uninterrupted i1d resident, 1x/2x/4x, cumulative):
+seed 0: 1x ticks 828 exp 370 upd 314 lived 850 state 1264989B rss 52988KiB save/restore
+  29.16/30.81ms cum org/world/diag 1141.3/1167.1/2394.4ms; 2x ticks 1637 exp 707 upd 573 lived
+  1667 state 1271339B rss 55056KiB 28.60/30.33ms 1604.5/2339.4/4501.6; 4x ticks 3294 exp 1672
+  upd 1422 lived 3592 state 1922378B rss 66144KiB 41.52/48.50ms 2805.1/4688.8/9109.1.
+seed 1: 1x ticks 804 exp 460 upd 405 lived 940 state 655313B rss 42924KiB 15.77/15.69ms
+  919.5/1181.8/2255.0; 2x ticks 1631 exp 885 upd 788 lived 1845 state 1295487B rss 54680KiB
+  27.95/33.89ms 1669.4/2354.9/4491.6; 4x ticks 3254 exp 1759 upd 1532 lived 3679 state 1943314B
+  rss 65776KiB 42.45/48.58ms 2771.7/4716.0/9276.6.
+seed 2: 1x ticks 815 exp 517 upd 439 lived 997 state 1273533B rss 52688KiB 30.14/32.97ms
+  1130.4/1153.7/2368.1; 2x ticks 1649 exp 1117 upd 1009 lived 2077 state 1311070B rss 55244KiB
+  28.99/30.25ms 3142.8/2347.8/5264.8; 4x ticks 3278 exp 2666 upd 2332 lived 4586 state 1328156B
+  rss 55388KiB 27.63/29.51ms 4279.6/4757.7/10148.2.
+All checkpoints state_restore_ok=true; replays=0; state byte ratios 1x->4x 1.52x/2.97x/1.04x.
+Notes: timings from shared loaded host are non-citable; dirty-tree screening not final proof; not
+representative of Dell Wyse 5070; world term single-transition lower bound; P1-P6 proposals.
+================================================================================
+HISTORICAL pf4 r1 manifest (superseded on NEEDS gating and process CPU label; kept unchanged):
 pf4 I1d population in shared world ticks, CPU split, save/restore and 1x/2x/4x life growth
 Status: val reference/screening run; shared loaded host; NON-CITABLE; dirty worktree; NOT final proof.
 Command (owner clean Wyse run):

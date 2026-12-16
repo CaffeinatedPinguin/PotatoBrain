@@ -441,7 +441,11 @@ class PerfLifeTest(unittest.TestCase):
                 self.assertLess(max(previous), min(current))
 
     def test_i1d_shared_population_separates_cpu_save_restore_and_load(self):
+        import time
+        from lab.skill_needs import TICKS as NEEDS_TICKS
         row = perf_life._measure_scaling("i1d", "val", 0, 4, 2)
+        self.assertIs(perf_life.i1_life.time, time)
+        self.assertIs(perf_life.skill_i0.time, time)
         self.assertEqual(row["config"], "i1d")
         self.assertEqual((row["population"], row["residents"]), (2, 2))
         self.assertTrue(row["shared_loop"])
@@ -467,6 +471,14 @@ class PerfLifeTest(unittest.TestCase):
         self.assertGreater(row["state_size_bytes_per_resident"], 0)
         self.assertLessEqual(row["state_size_bytes_per_resident"],
                              row["state_size_bytes_total"])
+        self.assertEqual(row["shared_loop_cpu_ms_total"],
+                         row["loop_process_cpu_ms_total"])
+        self.assertGreaterEqual(row["process_cpu_total_ms"],
+                                row["shared_loop_cpu_ms_total"])
+        self.assertGreaterEqual(row["gated_tick_calls_by_function"]["_needs_phase"],
+                                4 * NEEDS_TICKS * row["population"])
+        for ticks in row["real_ticks_per_resident"]:
+            self.assertGreaterEqual(ticks, 4 * NEEDS_TICKS)
         for key in ("experiences", "updates", "internal_ops"):
             self.assertGreater(row[key], 0)
         self.assertGreaterEqual(row["replays"], 0)
@@ -476,15 +488,23 @@ class PerfLifeTest(unittest.TestCase):
         self.assertGreater(row["rss_delta_per_resident_kib"], 0)
         load = perf_life.population_cost_load([row], {"logical_cores": 4}, 10.0)
         self.assertEqual(load["rows"][0]["population"], 2)
-        process = load["rows"][0]["categories"]["process"]
-        expected = 10.0 * 2 * (row["loop_process_cpu_ms_total"] / 1000.0
+        categories = load["rows"][0]["categories"]
+        process = categories["process"]
+        expected = 10.0 * 2 * (row["process_cpu_total_ms"] / 1000.0
                                / row["total_ticks"])
+        self.assertEqual(process["cpu_ms_total"], row["process_cpu_total_ms"])
         self.assertAlmostEqual(process["cpu_s_per_clock_s"], expected)
         self.assertAlmostEqual(process["all_cores_percent"], 100 * expected / 4)
         self.assertAlmostEqual(process["fraction_of_hard_limit"],
                                (expected / 4) / 0.5)
         self.assertIn("within_mean_target_30_40", process)
         self.assertIn("meets_hard_limit_50", process)
+        shared_loop = categories["shared_loop"]
+        expected_loop = 10.0 * 2 * (row["shared_loop_cpu_ms_total"] / 1000.0
+                                    / row["total_ticks"])
+        self.assertEqual(shared_loop["cpu_ms_total"],
+                         row["shared_loop_cpu_ms_total"])
+        self.assertAlmostEqual(shared_loop["cpu_s_per_clock_s"], expected_loop)
         with self.assertRaises(ValueError):
             perf_life.population_cost_load([row], {"logical_cores": 4}, 0.0)
 
