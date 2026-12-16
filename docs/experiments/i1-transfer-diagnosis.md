@@ -153,8 +153,9 @@ Run in the `python:3.13.18-slim` gate container with the command and settings in
 [i1-transfer-diag-manifest.txt](../results/i1-transfer-diag-manifest.txt). All tables below are
 rendered from the run JSON by `lab.i1_transfer_diag.render_report_diag`; values are per
 world-seed unless a median/range is shown. `test` was never used. The minimal `current`
-resident reproduces the recorded negative transfer on 8/15 world-seeds and is at ceiling on the
-other 7 (mixed across worlds, so seed-0 median is saturated and seeds 1-2 are 0.250).
+resident reproduces the recorded negative transfer on 8/15 world-seeds (below fresh 1.000), is
+at ceiling (1.000) on 6/15, and both experienced and fresh fail (0.000) on world 2 seed 2;
+seed-0 median is saturated (3/5 worlds at 1.000) while seeds 1-2 are 0.250.
 
 ### Condition solved rate per world-seed (4 detour tasks)
 
@@ -236,8 +237,8 @@ unchanged probes). The detour change repeats the pattern more strongly: before d
 acquisition all 15 models have
 `path_before = 0.000` on the new tasks despite 7-108 prior exact rules, and 64 detour
 observations either mix into the old active context (7/15 world-seeds with no context change,
-retaining 33-58 conflicting old exact rules) or trigger a late context switch (8/15, leaving
-0 old observations but sometimes only 1-49 detour observations in the new active context).
+retaining 7-58 conflicting old exact rules) or trigger a late context switch (8/15, leaving
+0 old observations but sometimes only 1-59 detour observations in the new active context).
 
 ### Per-seed medians and ranges, causes, and failure causes
 
@@ -300,9 +301,11 @@ retaining 33-58 conflicting old exact rules) or trigger a late context switch (8
 
 - **Reproduction and practical threshold.** The minimal resident has solved-rate median
   1.000/0.250/0.250 on seeds 0/1/2 and is below fresh on 8/15 worlds (fresh 1.000 on 14/15,
-  0.000 on world 2 seed 2). The overall 15-world median of experienced solves is 0.250, matching
-  the recorded 0.25 negative transfer; seed 0 is ceiling-saturated (4/5 worlds at 1.000), so its
-  median gain 0.000 is a ceiling/conclusion limit, not evidence of no effect. Differences < 0.2
+  0.000 on world 2 seed 2 where experienced is also 0.000; the remaining 6/15 are at experienced
+  ceiling 1.000). The overall 15-world median of experienced solves is 0.250, matching the
+  recorded 0.25 negative transfer; seed 0 is ceiling-saturated (3/5 worlds at 1.000, with
+  0.750 and 0.250 on the other two), so its median gain 0.000 is a ceiling/conclusion limit, not
+  evidence of no effect. Differences < 0.2
   are called inconclusive; the per-world range is 0.000..1.000 for both seeds 1-2 and 0.250..1.000
   for seed 0. No statistical CI is claimed from 5 worlds x 3 seeds: one fresh failure (world 2
   seed 2) and the 0.25 task granularity show that "negative transfer on every world" is not
@@ -311,16 +314,18 @@ retaining 33-58 conflicting old exact rules) or trigger a late context switch (8
 - **D1 - world model vs planning: wrong learned world model is the main necessary cause.**
   `diagnostic_model` (true detour rules, same limited planner/budget) solves 60/60 task attempts
   (15/15 worlds), including 8 fresh-recoverable experienced failures and the one world where
-  even fresh fails. Its paired gain is 1.000 on 9/15 worlds and 0.000 only on worlds where
-  experienced is already at ceiling (median gain 0.000/0.750/0.750 over seeds 0/1/2). The same
+  even fresh fails. Its paired gain is 1.000 on 3/15 worlds (world 2 seed 2 and world 4 seeds
+  1-2), 0.750 on five, 0.250 on one, and 0.000 on the six ceiling worlds (median gain
+  0.000/0.750/0.750 over seeds 0/1/2). The same
   limited planner therefore succeeds with a correct model, so the deficit is world-model
   knowledge, not the planner. All experienced failures are labelled `model` (28/60), none
   `no_plan`, `planning` or `budget`; the classifier is a diagnostic heuristic, and the
   correct-model control confirms it here.
 - **D2 - old conflicting exact rules: partial cause, not sufficient alone.**
-  `remove_old_conflicting` gains 0.750 on six worlds where detour observations were mixed into
-  the old active context (worlds 0/0, 0/2, 1/1, 1/2, 2/1, 4/0), recovering 24/24 solved tasks
-  there, but gains 0.000 on world 4 seeds 1-2 where a late context switch left the active
+  `remove_old_conflicting` gains 0.750 on five worlds where detour observations were mixed into
+  the old active context (worlds 0/2, 1/1, 1/2, 2/1, 4/0) and 0.250 on world 0/0; across these
+  six worlds it recovers 16 new solved tasks (24/24 solved after ablation), but gains 0.000 on
+  world 4 seeds 1-2 where a late context switch left the active
   context with only 1 or 23 detour observations (old observations 0). On world 2 seed 2 both
   fresh and remove_old_conflicting score 0.000 because fresh also lacks task-path coverage;
   `zero_context` matches that 0.000. Thus removing old exact contradictions is not enough when
@@ -352,9 +357,9 @@ retaining 33-58 conflicting old exact rules) or trigger a late context switch (8
   (0.000-1.000 changed accuracy), and old rules remain in the active context as conflicting
   exact entries. Before detour acquisition all 15 active models have `path_before = 0.000` on
   the new tasks while holding 7-108 exact old pairs (7-75 contradicting the detour world); after
-  64 new observations the no-switch worlds retain 33-58 conflicting old exact entries and have
-  high frozen mismatch counts (2-21), while switch worlds have zero conflicting old entries in
-  the active context but may have almost no detour observations there (1-49). This is the
+  64 new observations the no-switch worlds retain 7-58 conflicting old exact entries and have
+  frozen mismatch counts 0-21, while switch worlds have zero conflicting old entries in
+  the active context but may have almost no detour observations there (1-59). This is the
   concrete mechanism of the negative transfer: context selection either mixes new observations
   into the old conflicting model or switches to a near-empty context, and fresh avoids both by
   keeping all 64 observations in one new context.
@@ -365,13 +370,13 @@ retaining 33-58 conflicting old exact rules) or trigger a late context switch (8
   world knowledge; `old_conflicting_rules` (`remove_old_conflicting`, median 0.000, range
   0.000..0.750) is a partial cause on 6/8 fresh-recoverable failures; `planner_budget`
   (`full_budget`, median 0.000, range 0.000..0.000) is last/not supported. On seed 0 all
-  paired gains have median 0.000 because 4/5 worlds are at experienced ceiling; per-world gain
-  0.250-0.750 appears where experienced drops. Differences < 0.2 are inconclusive; rankings
-  reflect paired condition gains, not causal proof beyond this family.
+  paired gains have median 0.000 because 3/5 worlds are at experienced ceiling; per-world gain
+  0.250-0.750 appears on the two where experienced drops. Differences < 0.2 are inconclusive;
+  rankings reflect paired condition gains, not causal proof beyond this family.
 - **Cost, state and limits.** Per world-seed transition experiences are 132-174 (all own,
-  delivered 0), updates 119-166, predictions 6349-16456, replays 0; life CPU 86-198 ms and
+  delivered 0), updates 119-166, predictions 6349-16456, replays 0; life CPU 83-198 ms and
   diagnostic-copy CPU 50-170 ms on the shared/parallel host, **not citable**; state bytes
-  33.2-42.5 KB, contexts 1-2, observations 119-166. Stages 3-4 were omitted (VOI/copy-only),
+  33.7-42.5 KB, contexts 1-2, observations 119-166. Stages 3-4 were omitted (VOI/copy-only),
   so these are transition-diagnostic counters, not whole-life cost; only `val` was used; the
   sample is 5 worlds x 3 seeds x 4 tasks and flagged small, no CI claimed; labels and conflict
   counts are evaluator diagnostics, not causal proof; marked `diagnostic_model` is not an
@@ -381,8 +386,8 @@ retaining 33-58 conflicting old exact rules) or trigger a late context switch (8
 
 | # | Check against the recorded run |
 |---|---|
-| 0-1 | New knowledge: first copy-ablation diagnosis of the recorded minimal stage-6 negative transfer. It separates wrong world model vs planner/budget (`diagnostic_model` 60/60 vs `full_budget` unchanged vs experienced), old conflicting rules (partial recovery 6/8, fails late-switch worlds) from whole prior context/model state (`zero_context` exactly matches fresh 15/15), and records before/after state plus first divergence (acquisition step 1, frozen task tick 0/1). Scope is the controlled 8-bit detour family on `val`, minimal resident, 5x3 small sample; no general intelligence or `test` claim. |
+| 0-1 | New knowledge: first copy-ablation diagnosis of the recorded minimal stage-6 negative transfer. It separates wrong world model vs planner/budget (`diagnostic_model` 60/60 vs `full_budget` unchanged vs experienced), old conflicting rules (partial recovery 6/8, fails late-switch worlds) from whole prior context/model state (`zero_context` exactly matches fresh 15/15), and records before/after state plus first divergence (acquisition prediction divergence at step 1 on 14/15, step 3 once; frozen decision divergence on 9/15 and prediction divergence on 7/15 worlds, ticks 0-3). Scope is the controlled 8-bit detour family on `val`, minimal resident, 5x3 small sample; no general intelligence or `test` claim. |
 | 2-3 | Leakage/controls: resident sees only its own observations/rewards; fresh gets the same 64 observations, fresh_zero 0/4, all other agent conditions keep the resident minimal components; only marked diagnostic_model uses TrueRules and is agent=False/privileged=True; ablations use deep copies and the original resident is untouched; conflict/first-divergence labels use evaluator truth post hoc; `test` refused by API and CLI. |
-| 4-5 | Difficulty/fairness: fresh ceiling 1.000 on 14/15 worlds, fresh_zero 0.000, experienced 0.250 overall median with seed-0 ceiling saturation explicitly flagged; same worlds/seeds/tasks/observations/action-tick limits and same 16-node budget except named full_budget=256; one fresh failure noted; differences <0.2 inconclusive; per-world ranges given, no CI; experiences/own/delivered/updates/predictions/replays/CPU phases/state/memory separate; shared-host timings non-citable. |
+| 4-5 | Difficulty/fairness: fresh ceiling 1.000 on 14/15 worlds, fresh_zero 0.000, experienced 0.250 overall median with seed-0 ceiling saturation (3/5 worlds at 1.000) explicitly flagged; same worlds/seeds/tasks/observations/action-tick limits and same 16-node budget except named full_budget=256; one fresh failure noted; differences <0.2 inconclusive; per-world ranges given, no CI; experiences/own/delivered/updates/predictions/replays/CPU phases/state/memory separate; shared-host timings non-citable. |
 | 6-8 | Generalization/uncertainty/lifelong: held-out stage-1/2/5 slices and new detour task family; one uninterrupted Resident carries memory through stages 1,2,5 plus stage-6 acquisition; all ablations are copies; 5 worlds x 3 seeds x 4 tasks is small and reported per world with medians/ranges; 0.25 task granularity and a single fresh failure are limits; stage 3-4 VOI omission and diagnostic-only cost scope stated. |
 | 9 | Next smallest test: keep `val`; if the aim is to recover after-life advantage, test only after this diagnosis one targeted context-management or memory-update change on the same 64-observation budget and the same detour tasks against fresh/zero_context/full_budget/diagnostic_model controls; first inspect the late-switch/near-empty-context cases (world 4 seeds 1-2, world 2 seed 2) and the no-switch mixed-context cases, and do not add mechanisms while `zero_context` already matches fresh. A negative/unresolved result remains valid. |
