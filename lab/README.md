@@ -319,6 +319,20 @@ timings from a shared host are not citable; the quiet-host dev-container referen
 experiment doc (still not representative of Wyse). See
 [perf-life.md](../docs/experiments/perf-life.md) and
 [perf-life-ref-manifest.txt](../docs/results/perf-life-ref-manifest.txt).
+
+pf2 extends the same `val` cost protocol without changing earlier results: `i0_sf` now runs the
+full updated SF resident (`SFI0Agent` with `BudgetSFJob` over the `TrackedContext` context cache,
+at least 6000 ticks so prep/solve/GPI complete and the SF policy is used), `i1` runs all stages
+1-6 through the existing `i1_life` stage functions on one `Resident` (fixed stage life length),
+`perf_life.evaluate` records `/proc/loadavg` and `/proc/uptime` before/after plus hardware in the
+manifest, measures a world-only tick (`skill.World.apply`), and adds `world_cost`/`world_costs`
+and `render_world_costs(report)`: `cpu_s_per_clock_s(N) = tick_rate * (N * c_res + c_world)`,
+one-core/all-core percentages from the measured logical cores, and explicit 40 %/50 % resident
+fit formulas and assumptions. `--tick-rate` sets the world clock rate (default 10 Hz); state
+save covers the partial/full SF budget job. See the pf2 section of
+[perf-life.md](../docs/experiments/perf-life.md) and
+[perf-life-ref2-manifest.txt](../docs/results/perf-life-ref2-manifest.txt).
+
 The I1c continuation suite (`--suite i1c`, `lab.i1_life.evaluate_i1c`/`render_report_i1c`) runs one
 self-acquired `Resident` through stages 1-6: unchanged frozen stage 4, stage 5 partial `CHANGED=2`
 adaptation (`target_tasks`, unchanged/changed held-out probes, recovery experiences, fresh control

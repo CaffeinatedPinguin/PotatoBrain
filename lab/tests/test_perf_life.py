@@ -165,6 +165,96 @@ class PerfLifeTest(unittest.TestCase):
             self.assertEqual(payload["manifest"]["machine"], "cli")
             self.assertEqual(payload["rows"][0]["ticks"], 12)
 
+    def test_sf_runner_uses_budget_job_context_model_and_saves(self):
+        from lab import skill_sf_i0
+        from lab.skill_belief import TrackedContext
+        short = perf_life._I0SFRunner("val", 0, 0, 30)
+        short.run()
+        counts_short = short.counts()
+        self.assertIsInstance(short.agent.model, TrackedContext)
+        self.assertIsInstance(short.agent.sf_budget, skill_sf_i0.BudgetSFJob)
+        self.assertEqual(counts_short["setup_experiences"], 96)
+        self.assertEqual(counts_short["experiences"], 96)
+        self.assertGreater(counts_short["model_updates"], 0)
+        self.assertGreater(counts_short["sf_budget_nodes"], 0)
+        self.assertGreater(short.agent.sf_budget.ticks, 0)
+        self.assertGreater(short.agent.sf_budget.transitions.cache.nodes, 0)
+        self.assertEqual(short.agent.sf_budget.generation, 1)
+        self.assertTrue(counts_short["sf_ready"])
+        self.assertGreater(counts_short["sf_budget_breakdown"]["gpi"], 0)
+        self.assertLess(counts_short["sf_fallback_ticks"], short.ticks)
+        state = short.state_bytes()
+        self.assertGreater(state["state_size_bytes"], 0)
+        self.assertEqual(state["state_scope"], "full_i0_sf_budget_resident")
+        self.assertIn("sf_budget_cpu_us", counts_short)
+        self.assertLessEqual(counts_short["combined_nodes_max_per_tick"], 16)
+
+    def test_i1_runner_runs_all_six_stages_with_counters_and_state(self):
+        runner = perf_life._I1Runner("val", 0, 0, 8)
+        samples = runner.run()
+        counts = runner.counts()
+        self.assertEqual(counts["stages"], ["stage1", "stage2", "stage3", "stage4",
+                                            "stage5", "stage6"])
+        self.assertGreater(len(samples), 100)
+        self.assertGreater(sum(samples) / len(samples) / 1000.0, 1.0)
+        self.assertGreater(counts["experiences"], 0)
+        self.assertGreater(counts["updates"], 0)
+        self.assertGreaterEqual(counts["replays"], 0)
+        self.assertGreater(counts["memory_contexts"], 0)
+        self.assertGreater(counts["memory_observations"], 0)
+        self.assertGreater(counts["voi_memory_size"], 0)
+        state = runner.state_bytes()
+        self.assertGreater(state["state_size_bytes"], 0)
+        self.assertEqual(state["state_scope"], "full_i1_components_via_skill_save_tags")
+
+    def test_world_cost_formula_fit_and_report_uses_manifest_hardware(self):
+        entry = {"config": "i0", "cpu_us_mean": 1000.0}  # 1 ms per tick
+        hardware = {"logical_cores": 4}
+        cost = perf_life.world_cost(entry, hardware, world_tick_us=10.0,
+                                    tick_rate=10.0, populations=(1, 10),
+                                    shares=(0.4, 0.5))
+        self.assertAlmostEqual(cost["resident_cpu_s_per_tick"], 0.001)
+        self.assertAlmostEqual(cost["world_tick_cpu_s_per_tick"], 0.00001)
+        first, tenth = cost["cases"]
+        self.assertAlmostEqual(first["cpu_s_per_clock_s"], 10 * (0.001 + 0.00001))
+        self.assertAlmostEqual(first["one_core_percent"], 100 * (0.001 + 0.00001) * 10)
+        self.assertAlmostEqual(first["all_cores_percent"],
+                               100 * (0.001 + 0.00001) * 10 / 4)
+        self.assertAlmostEqual(tenth["cpu_s_per_clock_s"], 10 * (0.01 + 0.00001))
+        self.assertEqual(cost["fit"]["40%"]["all_cores_residents"], 159)
+        self.assertEqual(cost["fit"]["50%"]["all_cores_residents"], 199)
+        self.assertEqual(cost["fit"]["40%"]["one_core_residents"], 39)
+        faster = perf_life.world_cost(entry, hardware, 10.0, 20.0, (1,), (0.4, 0.5))
+        self.assertAlmostEqual(faster["cases"][0]["cpu_s_per_clock_s"],
+                               2 * cost["cases"][0]["cpu_s_per_clock_s"])
+        self.assertEqual(faster["fit"]["40%"]["all_cores_residents"], 79)
+        report = self.report
+        self.assertEqual(report["manifest"]["tick_rate_hz"], 10.0)
+        self.assertEqual(report["manifest"]["hardware"]["logical_cores"],
+                         report["hardware"]["logical_cores"])
+        self.assertTrue(report["world_costs"])
+        self.assertEqual(report["world_costs"][0]["config"], "i0")
+        self.assertIn("all_cores_percent", report["world_costs"][0]["cases"][0])
+        self.assertIn("| config | tick rate Hz | residents |",
+                      perf_life.render_world_costs(report))
+        with self.assertRaises(ValueError):
+            perf_life.world_cost(entry, hardware, 10.0, 0.0)
+        with self.assertRaises(ValueError):
+            perf_life.evaluate("val", configs=("i0",), ticks=4, seeds=(0,), populations=(1,),
+                               tick_rate=0.0)
+
+    def test_manifest_records_uptime_load_and_sequential_measurement(self):
+        manifest = self.report["manifest"]
+        self.assertTrue(manifest["measurement_sequential"])
+        self.assertTrue(manifest["loadavg_before"])
+        self.assertTrue(manifest["loadavg_after"])
+        self.assertNotEqual(manifest["uptime_before"], "unknown")
+        self.assertNotEqual(manifest["uptime_after"], "unknown")
+        self.assertGreaterEqual(float(manifest["uptime_after"]),
+                                float(manifest["uptime_before"]))
+        self.assertIn("world_tick", self.report)
+        self.assertGreater(self.report["world_tick"]["world_tick_cpu_us_mean"], 0.0)
+
     def test_optional_existing_configurations_run_when_available(self):
         optional = [name for name in ("i0_sf", "i1") if name in perf_life.CONFIGS]
         if not optional:
