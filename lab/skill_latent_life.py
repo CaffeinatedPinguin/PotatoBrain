@@ -10,14 +10,17 @@ changed lists or needed labels; ``ceiling`` is a marked true-rule oracle and ``t
 from __future__ import annotations
 
 import argparse
+import copy
+import hashlib
 import json
 import platform
 import random
 import sys
+import tempfile
 import time
 from pathlib import Path
 
-from lab import i1_env, i1_life, skill_sf
+from lab import i1_env, i1_life, skill_sf, skill_sf_i0
 from lab.env import SPLITS, derive_seed
 from lab.skill import BITS, OPS, Rule, World, world
 from lab.skill_agents import ModelAgent
@@ -59,8 +62,16 @@ LIFE_METRICS = (
 SF_METRICS = (
     "experiences", "replays", "task_score", "alive", "prediction", "active_context",
     "sf_source", "context_switches", "creates", "evictions", "sf_builds", "sf_reuses",
-    "sf_switches", "sf_solve_cpu_us", "model_contexts", "model_pairs", "model_log",
-    "state_bytes", "sf_cells")
+    "sf_switches", "sf_prunes", "sf_cached", "sf_solve_cpu_us", "model_contexts",
+    "model_pairs", "model_log", "state_bytes", "sf_cells")
+INTEGRATED_ARMS = ("overwrite", "context", "latent", "fresh", "ceiling")
+INTEGRATED_METRICS = (
+    "experiences", "replays", "task_score", "alive", "transition_success", "prediction",
+    "model_contexts", "model_pairs", "model_log", "state_bytes", "sf_cells", "sf_builds",
+    "sf_reuses", "sf_switches", "sf_prunes", "sf_cached", "sf_solve_cpu_us", "cpu_us_mean",
+    "cpu_us_max", "updates", "false_changes", "evictions", "creates", "switches")
+LONG_A, LONG_B, LONG_NOISE = 10000, 512, 0.02
+CONTEXT_PHASE, CONTEXT_NOISE = 96, 0.05
 
 
 class _EmptyModel:
@@ -329,18 +340,20 @@ def evaluate_life(split: str, worlds: int = 4, seeds=(0, 1, 2), scenarios=SCENAR
             "rows": rows, "summary": summary}
 
 
-def _version(model):
-    results = getattr(model, "_results", {})
-    return tuple(sorted((op, item, result) for op, pairs in results.items()
-                        for item, result in pairs.items()))
+SF_REPRESENTATION = "needs-alive3"
 
 
 class _SFManager:
-    """Successor features stored per latent cause (switch) or refreshed/stale ablations."""
+    """Successor features stored per persistent context id (switch) or stale/refresh ablations.
 
-    def __init__(self, arm: str, seed: int) -> None:
+    The cache key includes the persistent context id, task, representation, max level and
+    reward weights; the model version is a cheap per-cause counter, not a rescan of results.
+    Evicted latent contexts have their SF tables dropped in the same step (no orphans).
+    """
+
+    def __init__(self, arm: str, seed: int, latent_capacity: int = 4) -> None:
         if arm in ("latent_sf", "stale_sf", "refresh_sf"):
-            self.agent = LatentCauseAgent(seed)
+            self.agent = LatentCauseAgent(seed, capacity=latent_capacity)
         elif arm == "overwrite_sf":
             self.agent = ModelAgent(seed)
         elif arm == "context_sf":
@@ -350,65 +363,109 @@ class _SFManager:
         else:
             raise ValueError(f"unknown SF arm {arm!r}")
         self.arm, self._cache, self._stale, self._fresh = arm, {}, None, None
-        self._last_key = None
-        self.builds = self.reuses = self.switches = 0
+        self._last_key, self._versions = None, {}
+        self.builds = self.reuses = self.switches = self.prunes = 0
         self.solve_cpu_us = 0.0
 
     def observe(self, item, op, result) -> None:
+        if not isinstance(self.agent, LatentCauseAgent):
+            model = self._active_model()
+            old = getattr(model, "_results", {}).get(op, {}).get(item)
         self.agent.observe(item, op, result)
+        if not isinstance(self.agent, LatentCauseAgent):
+            key = self._context_key()
+            new_model = self._active_model()
+            new = getattr(new_model, "_results", {}).get(op, {}).get(item)
+            if new_model is not model or old != new:
+                self._versions[key] = self._versions.get(key, 0) + 1
+        self._prune()
 
-    def _active(self):
+    def predict(self, item, op):
+        return self._active_model().predict(item, op)
+
+    def _context_key(self):
         if isinstance(self.agent, LatentCauseAgent):
             if self.agent.causes:
-                cause = self.agent.causes[self.agent.active]
-                return id(cause), cause.model, self.agent.active
-            return 0, self.agent, -1
-        return id(self.agent), self.agent, getattr(self.agent, "current", 0)
+                return ("cause", self.agent.causes[self.agent.active].cid)
+            return ("empty",)
+        return ("agent", getattr(self.agent, "current", 0))
 
-    def _build(self, model, task, max_level):
+    def _active_model(self):
+        if isinstance(self.agent, LatentCauseAgent):
+            if self.agent.causes:
+                return self.agent.causes[self.agent.active].model
+            return self.agent
+        if hasattr(self.agent, "models"):
+            return self.agent.models[self.agent.current]
+        return self.agent
+
+    def _active(self):
+        key = self._context_key()
+        model, index = self._active_model(), getattr(self.agent, "active",
+                                                      getattr(self.agent, "current", 0))
+        if isinstance(self.agent, LatentCauseAgent):
+            model, index = (self.agent.causes[self.agent.active].model,
+                            self.agent.active) if self.agent.causes else (self.agent, -1)
+            version = self.agent.causes[self.agent.active].version if self.agent.causes else 0
+        else:
+            version = self._versions.get(key, 0)
+        return key, model, index, version
+
+    def _prune(self):
+        if not isinstance(self.agent, LatentCauseAgent):
+            return
+        alive = {("cause", cause.cid) for cause in self.agent.causes}
+        dead = [key for key in self._cache if key[0] not in alive]
+        for key in dead:
+            del self._cache[key]
+        self.prunes += len(dead)
+
+    def _build(self, model, task, max_level, weights, index):
         started = time.process_time()
         prepare = getattr(model, "prepare", None)
         if prepare is not None:
             prepare()
-        item_next, cache = skill_sf.model_transitions(model.predict, task)
-        nexts, features = skill_sf.state_tables(item_next, task, max_level)
-        actions = skill_sf.base_actions(nexts, cache, max_level)
-        table, _ = skill_sf.successors(nexts, actions, features)
-        weights = SF_WEIGHTS[0][1]
-        policy = skill_sf.gpi_policy(nexts, table, skill_sf.BASES, weights)
+        bundle = skill_sf_i0._model_bundle(model.predict, task, max_level)
+        solve = skill_sf_i0._solve_full(bundle)  # #134 resumable SF mechanism
+        table = solve["tables"]
+        policy = skill_sf.gpi_policy(bundle["nexts"], table, skill_sf.BASES, weights)
+        cache = bundle["cache"]
+        cache.owner = model  # restore per-context bound predict after save/resume
         self.builds += 1
         self.solve_cpu_us += (time.process_time() - started) * 1e6
-        cells = sum(len(v) for v in table.values()) * skill_sf.FEATURES + len(nexts)
-        return {"cache": cache, "policy": policy, "cells": cells,
-                "source_index": self._active()[2]}
+        cells = sum(len(v) for v in table.values()) * skill_sf.FEATURES + len(bundle["nexts"])
+        return {"cache": cache, "policy": policy, "cells": cells, "source_index": index}
 
-    def bundle(self, task, max_level=SF_MAX_LEVEL):
-        key, model, index = self._active()
+    def bundle(self, task, max_level=SF_MAX_LEVEL, weights=None, representation=None):
+        key, model, index, version = self._active()
+        weights = tuple(SF_WEIGHTS[0][1] if weights is None else weights)
+        representation = SF_REPRESENTATION if representation is None else representation
+        task_key = (task.start, tuple(task.bits))
+        cache_key = (key, task_key, representation, max_level, weights)
         if self.arm == "fresh_sf":
             if self._fresh is None:
-                self._fresh = self._build(model, task, max_level)
+                self._fresh = self._build(model, task, max_level, weights, index)
             return self._fresh
         if self.arm == "stale_sf":
             if self._stale is None:
-                self._stale = self._build(model, task, max_level)
+                self._stale = self._build(model, task, max_level, weights, index)
             return self._stale
         if self.arm == "latent_sf":
             if self._last_key is not None and key != self._last_key:
                 self.switches += 1
             self._last_key = key
-            version = _version(model)
-            cached = self._cache.get(key)
+            cached = self._cache.get(cache_key)
             if cached is not None and cached[0] == version:
                 self.reuses += 1
                 return cached[1]
-            bundle = self._build(model, task, max_level)
-            self._cache[key] = (version, bundle)
+            bundle = self._build(model, task, max_level, weights, index)
+            self._cache[cache_key] = (version, bundle)
             return bundle
         if self.arm == "refresh_sf":
             if self._last_key is not None and key != self._last_key:
                 self.switches += 1
             self._last_key = key
-        return self._build(model, task, max_level)
+        return self._build(model, task, max_level, weights, index)
 
 
 def evaluate_sf(split: str, worlds: int = 2, seeds=(0, 1, 2), arms=SF_ARMS) -> dict:
@@ -453,7 +510,7 @@ def evaluate_sf(split: str, worlds: int = 2, seeds=(0, 1, 2), arms=SF_ARMS) -> d
                         out = skill_sf.rollout(env, task, bundle["cache"], weights,
                                                action_map=bundle["policy"], seed=seed,
                                                ticks=SF_TICKS, max_level=SF_MAX_LEVEL)
-                        _, active_model, active_index = manager._active()
+                        _, active_model, active_index, _ = manager._active()
                         prediction = _accuracy(active_model, env, pairs)
                         memory = _memory(manager.agent)
                         row = {
@@ -466,6 +523,8 @@ def evaluate_sf(split: str, worlds: int = 2, seeds=(0, 1, 2), arms=SF_ARMS) -> d
                             "evictions": getattr(manager.agent, "evictions", 0),
                             "sf_builds": manager.builds, "sf_reuses": manager.reuses,
                             "sf_switches": manager.switches,
+                            "sf_prunes": manager.prunes,
+                            "sf_cached": len(manager._cache),
                             "sf_solve_cpu_us": manager.solve_cpu_us,
                             "model_contexts": memory.get("contexts"),
                             "model_pairs": memory.get("pairs"),
@@ -483,6 +542,7 @@ def evaluate_sf(split: str, worlds: int = 2, seeds=(0, 1, 2), arms=SF_ARMS) -> d
                             "prediction": 1.0, "active_context": None, "sf_source": None,
                             "context_switches": 0, "creates": 0, "evictions": 0,
                             "sf_builds": 0, "sf_reuses": 0, "sf_switches": 0,
+                            "sf_prunes": 0, "sf_cached": 0,
                             "sf_solve_cpu_us": 0.0, "model_contexts": 0,
                             "model_pairs": 0, "model_log": 0, "state_bytes": 0,
                             "sf_cells": cells}
@@ -516,13 +576,294 @@ def evaluate_sf(split: str, worlds: int = 2, seeds=(0, 1, 2), arms=SF_ARMS) -> d
             "rows": rows, "summary": summary}
 
 
+INTEGRATED_ARMS = ("overwrite", "context", "latent", "latent_cap2", "fresh", "ceiling")
+
+
+def _integrated_manager(arm, seed):
+    if arm == "overwrite":
+        return _SFManager("overwrite_sf", seed)
+    if arm == "context":
+        return _SFManager("context_sf", seed)
+    if arm == "latent":
+        return _SFManager("latent_sf", seed, latent_capacity=4)
+    if arm == "latent_cap2":
+        return _SFManager("latent_sf", seed, latent_capacity=2)
+    if arm == "fresh":
+        return _SFManager("fresh_sf", seed)
+    if arm == "ceiling":
+        return None
+    raise ValueError(f"unknown integrated arm {arm!r}")
+
+
+def _integrated_stream(split, index, scenario, long_a, long_b, context_phase,
+                       long_noise, context_noise):
+    base = practice(split, index, PAIRS)
+    task = needs_task(split, index)
+    if scenario == "long":
+        env_a = world(split, index)
+        env_b = skill_sf.changed_world(env_a, task)
+        specs = (("A1", "A", env_a, long_a), ("B", "B", env_b, long_b),
+                 ("A2", "A", env_a, long_b))
+        context_envs = [("A", env_a), ("B", env_b)]
+        noise, name = long_noise, "int-long"
+    else:
+        envs, context_envs = _environments(split, index, "contexts")
+        specs = [("A1", "A", envs["A"], context_phase)]
+        specs += [(f"C{k}", f"C{k}", envs[f"C{k}"], context_phase)
+                  for k in range(1, CONTEXTS + 1)]
+        specs.append(("A2", "A", envs["A"], context_phase))
+        noise, name = context_noise, "int-contexts"
+    phases = []
+    for position, (phase_name, label, env, count) in enumerate(specs):
+        observations = _phase_stream(base, env, name, index, split, position, phase_name,
+                                     count, noise)
+        phases.append((phase_name, label, env, observations))
+    return phases, context_envs, task, base
+
+
+def _semantic_hash(manager, env):
+    from lab import skill_save
+    clone = copy.deepcopy(manager)
+    clone.solve_cpu_us = 0.0
+    return skill_save.state_hash(skill_save.Resident(clone, env))
+
+
+def _continuity_check(split, index, long_a=LONG_A, long_b=LONG_B,
+                      long_noise=LONG_NOISE, seed=0):
+    """Save mid-life, resume exactly and compare state and policy-action hashes on the long stream."""
+    from lab import skill_save
+    phases, _, task, _ = _integrated_stream(split, index, "long", long_a, long_b,
+                                            0, long_noise, 0.0)
+    weights = tuple(SF_WEIGHTS[0][1])
+    manager = _SFManager("latent_sf", seed)
+    env_a = phases[0][2]
+    flat, ends, total = [], set(), 0
+    for _, _, _, observations in phases:
+        for observation in observations:
+            flat.append(observation)
+        total += len(observations)
+        ends.add(total - 1)
+    midpoint = max(1, len(flat) // 2)
+    actions, mid_hash, twin = [], False, None
+    with tempfile.TemporaryDirectory() as directory:
+        path = Path(directory) / "latent-sf.json"
+        for step, observation in enumerate(flat):
+            if step == midpoint:
+                manager.bundle(task, weights=weights)
+                saved = skill_save.state_hash(skill_save.Resident(manager, env_a))
+                skill_save.save(path, skill_save.Resident(manager, env_a))
+                loaded = skill_save.load_exact(path)
+                mid_hash = skill_save.state_hash(loaded) == saved
+                twin = loaded.agent
+            manager.observe(*observation)
+            if twin is not None:
+                twin.observe(*observation)
+            if step in ends and twin is not None:
+                bundle = manager.bundle(task, weights=weights)
+                actions.append(hashlib.sha256(bytes(bundle["policy"])).hexdigest())
+                other = twin.bundle(task, weights=weights)
+                actions.append(hashlib.sha256(bytes(other["policy"])).hexdigest())
+        final_env = phases[-1][2]
+        state_match = (twin is not None and
+                       _semantic_hash(manager, final_env) == _semantic_hash(twin, final_env))
+        action_match = bool(actions) and actions[::2] == actions[1::2]
+    return {"mid_hash_match": mid_hash, "state_hash_match": state_match,
+            "actions_match": action_match, "midpoint": midpoint,
+            "actions": len(actions) // 2}
+
+
+def evaluate_integrated(split: str, worlds: int = 8, seeds=(0,), arms=INTEGRATED_ARMS,
+                        scenarios=("long", "contexts"),
+                        long_a: int = LONG_A, long_b: int = LONG_B,
+                        context_phase: int = CONTEXT_PHASE, long_noise: float = LONG_NOISE,
+                        context_noise: float = CONTEXT_NOISE, transition_tasks: int = 4,
+                        continuity: bool = True, commit: str = UNKNOWN,
+                        dirty: str = UNKNOWN, image: str = UNKNOWN) -> dict:
+    """Latent context memory + per-context SF solving problem tasks on long and many-context lives."""
+    if split not in SPLITS or split == "test":
+        raise ValueError("only train or val are allowed; the test split is refused")
+    seeds, arms, scenarios = tuple(seeds), tuple(arms), tuple(scenarios)
+    if (worlds < 1 or not seeds or any(not isinstance(seed, int) for seed in seeds)
+            or not arms or any(arm not in INTEGRATED_ARMS for arm in arms)
+            or not scenarios or any(name not in ("long", "contexts") for name in scenarios)
+            or long_a < 1 or long_b < 1 or context_phase < 1 or transition_tasks < 1):
+        raise ValueError("invalid worlds, seeds, arms, scenarios or stream sizes")
+    weights = tuple(SF_WEIGHTS[0][1])
+    rows = []
+    for scenario in scenarios:
+        for index in range(worlds):
+            phases, context_envs, task, base = _integrated_stream(
+                split, index, scenario, long_a, long_b, context_phase,
+                long_noise, context_noise)
+            for seed in seeds:
+                for arm in arms:
+                    manager = _integrated_manager(arm, seed)
+                    oracle, task_cache, rev_cache = {}, {}, {}
+                    cpu, updates, false_changes, experiences = [], 0, 0, 0
+                    evicted = []
+                    for position, (phase_name, label, env, observations) in enumerate(phases):
+                        if manager is not None and arm != "fresh":
+                            for item, op, result in observations:
+                                before_causes = (list(manager.agent.causes)
+                                                 if isinstance(manager.agent, LatentCauseAgent)
+                                                 else ())
+                                before = manager.predict(item, op)
+                                started = time.process_time_ns()
+                                manager.observe(item, op, result)
+                                cpu.append(time.process_time_ns() - started)
+                                after = manager.predict(item, op)
+                                updates += int(before != after)
+                                truth = env.apply(item, op)
+                                false_changes += int(before == truth and after != truth)
+                                if before_causes:
+                                    alive = {cause.cid for cause in manager.agent.causes}
+                                    for cause in before_causes:
+                                        if cause.cid not in alive:
+                                            ev_label, score = _label_cause(
+                                                cause.model, base, context_envs)
+                                            evicted.append({
+                                                "context": ev_label, "cid": cause.cid,
+                                                "weight": cause.weight,
+                                                "stored_old_rule": _accuracy(
+                                                    cause.model, world(split, index),
+                                                    base) >= 0.9,
+                                                "best_accuracy": score})
+                            experiences += len(observations)
+                        if arm == "ceiling":
+                            if label not in oracle:
+                                true_next, true_cache = skill_sf.model_transitions(
+                                    env.apply, task)
+                                true_nexts, features = skill_sf.state_tables(
+                                    true_next, task, SF_MAX_LEVEL)
+                                layers = skill_sf.value_layers(
+                                    true_nexts, features, weights, SF_TICKS)
+                                oracle[label] = (true_cache, layers,
+                                                 len(layers) * len(true_nexts))
+                            true_cache, layers, cells = oracle[label]
+                            out = skill_sf.rollout(
+                                env, task, true_cache, weights, layers=layers, seed=seed,
+                                ticks=SF_TICKS, max_level=SF_MAX_LEVEL)
+                            prediction = 1.0
+                            builds = reuses = switches = prunes = cached = 0
+                            solve_us = 0.0
+                            memory = {"contexts": 0, "pairs": 0, "log": 0,
+                                      "state_bytes": 0}
+                            agent = None
+                        else:
+                            bundle = manager.bundle(task, weights=weights)
+                            out = skill_sf.rollout(
+                                env, task, bundle["cache"], weights,
+                                action_map=bundle["policy"], seed=seed, ticks=SF_TICKS,
+                                max_level=SF_MAX_LEVEL)
+                            active_model = manager._active_model()
+                            prediction = _accuracy(active_model, env, base)
+                            builds, reuses = manager.builds, manager.reuses
+                            switches, prunes = manager.switches, manager.prunes
+                            cached, solve_us = len(manager._cache), manager.solve_cpu_us
+                            cells = bundle["cells"]
+                            memory = _memory(manager.agent)
+                            agent = manager.agent
+                        if label not in task_cache:
+                            task_cache[label] = i1_env.a_tasks(
+                                split, index, transition_tasks, rules=env)
+                            rev_cache[label] = _reverse(env)
+                        t_model = TrueRules(env) if arm == "ceiling" else manager._active_model()
+                        transition_success = _checkpoint(
+                            I0Agent(t_model, seed), env, task_cache[label], rev_cache[label])
+                        row = {
+                            "scenario": scenario, "phase": phase_name, "label": label,
+                            "world": index, "seed": seed, "agent": arm,
+                            "ceiling": arm == "ceiling", "privileged": arm == "ceiling",
+                            "experiences": experiences,
+                            "replays": int(getattr(agent, "replays", 0)),
+                            "task_score": out["score"], "alive": out["alive"],
+                            "transition_success": transition_success,
+                            "prediction": prediction,
+                            "model_contexts": memory.get("contexts"),
+                            "model_pairs": memory.get("pairs"),
+                            "model_log": memory.get("log"),
+                            "state_bytes": memory.get("state_bytes"),
+                            "sf_cells": cells, "sf_builds": builds, "sf_reuses": reuses,
+                            "sf_switches": switches, "sf_prunes": prunes,
+                            "sf_cached": cached, "sf_solve_cpu_us": solve_us,
+                            "cpu_us_mean": (sum(cpu) / len(cpu) / 1000.0 if cpu else 0.0),
+                            "cpu_us_max": (max(cpu) / 1000.0 if cpu else 0.0),
+                            "updates": updates, "false_changes": false_changes,
+                            "evictions": getattr(agent, "evictions", 0),
+                            "creates": getattr(agent, "creates", 0),
+                            "switches": getattr(agent, "switches", 0),
+                            "evicted_causes": (evicted if position == len(phases) - 1
+                                               else []),
+                            "sf_cache_keys": ([list(key[0]) for key in manager._cache]
+                                              if manager is not None else []),
+                            "active_cids": ([cause.cid for cause in agent.causes]
+                                            if isinstance(agent, LatentCauseAgent) else [])}
+                        rows.append(row)
+    continuity_rows = ([{"world": index, "scenario": "long",
+                         **_continuity_check(split, index, long_a, long_b,
+                                             long_noise, seeds[0])}
+                        for index in range(worlds)]
+                       if continuity and "long" in scenarios else [])
+    summary = []
+    for scenario in scenarios:
+        for arm in arms:
+            tags = []
+            for row in rows:
+                if (row["scenario"] == scenario and row["agent"] == arm
+                        and row["phase"] not in tags):
+                    tags.append(row["phase"])
+            for tag in tags:
+                selected = [row for row in rows if row["scenario"] == scenario
+                            and row["agent"] == arm and row["phase"] == tag]
+                if not selected:
+                    continue
+                entry = {"scenario": scenario, "agent": arm, "phase": tag,
+                         "runs": len(selected), "ceiling": arm == "ceiling",
+                         "privileged": arm == "ceiling"}
+                for key in INTEGRATED_METRICS:
+                    entry[key] = _median([row[key] for row in selected])
+                labels = {}
+                for row in selected:
+                    for item_evicted in row["evicted_causes"]:
+                        labels[item_evicted["context"]] = labels.get(
+                            item_evicted["context"], 0) + 1
+                entry["evicted_label_counts"] = labels
+                entry["per_seed"] = {}
+                for seed in seeds:
+                    sub = [row for row in selected if row["seed"] == seed]
+                    entry["per_seed"][str(seed)] = {
+                        "runs": len(sub),
+                        **{key: _median([row[key] for row in sub])
+                           for key in ("task_score", "alive", "transition_success",
+                                       "experiences", "sf_builds", "sf_reuses",
+                                       "sf_prunes", "state_bytes", "cpu_us_mean")}}
+                summary.append(entry)
+    continuity_summary = {
+        "runs": len(continuity_rows),
+        "all_mid_hash_match": (all(row["mid_hash_match"] for row in continuity_rows)
+                               if continuity_rows else None),
+        "all_state_hash_match": (all(row["state_hash_match"] for row in continuity_rows)
+                                 if continuity_rows else None),
+        "all_actions_match": (all(row["actions_match"] for row in continuity_rows)
+                              if continuity_rows else None)}
+    return {"split": split, "worlds": worlds, "seeds": list(seeds), "arms": list(arms),
+            "scenarios": list(scenarios), "long_a": long_a, "long_b": long_b,
+            "context_phase": context_phase,
+            "long_noise": long_noise, "context_noise": context_noise,
+            "transition_tasks": transition_tasks, "weights": list(weights),
+            "manifest": {"commit": commit, "dirty": dirty, "image": image,
+                         "python": platform.python_version()},
+            "rows": rows, "summary": summary, "continuity": continuity_rows,
+            "continuity_summary": continuity_summary}
+
+
 def evaluate(split: str, worlds: int = 4, sf_worlds: int = 2, seeds=(0, 1, 2),
              scenarios=SCENARIOS, agents=AGENTS, sf_arms=SF_ARMS, suite: str = "both",
              commit: str = UNKNOWN, dirty: str = UNKNOWN, image: str = UNKNOWN) -> dict:
     if split not in SPLITS or split == "test":
         raise ValueError("only train or val are allowed; the test split is refused")
-    if suite not in ("both", "life", "sf"):
-        raise ValueError("suite must be both, life or sf")
+    if suite not in ("both", "life", "sf", "integrated"):
+        raise ValueError("suite must be both, life, sf or integrated")
     started = time.process_time()
     report = {"split": split, "worlds": worlds, "sf_worlds": sf_worlds,
               "seeds": list(seeds), "scenarios": list(scenarios), "agents": list(agents),
@@ -533,6 +874,9 @@ def evaluate(split: str, worlds: int = 4, sf_worlds: int = 2, seeds=(0, 1, 2),
         report["life"] = evaluate_life(split, worlds, seeds, scenarios, agents)
     if suite in ("both", "sf"):
         report["sf"] = evaluate_sf(split, sf_worlds, seeds, sf_arms)
+    if suite == "integrated":
+        report["integrated"] = evaluate_integrated(
+            split, worlds, seeds, commit=commit, dirty=dirty, image=image)
     report["cpu_s"] = time.process_time() - started
     return report
 
@@ -546,7 +890,7 @@ def main(argv=None) -> int:
     parser.add_argument("--scenarios", default=",".join(SCENARIOS))
     parser.add_argument("--agents", default=",".join(AGENTS))
     parser.add_argument("--sf-agents", default=",".join(SF_ARMS))
-    parser.add_argument("--suite", choices=("both", "life", "sf"), default="both")
+    parser.add_argument("--suite", choices=("both", "life", "sf", "integrated"), default="both")
     for flag in ("--commit", "--dirty", "--image"):
         parser.add_argument(flag, default=UNKNOWN)
     parser.add_argument("--out", required=True, help="output JSON report")

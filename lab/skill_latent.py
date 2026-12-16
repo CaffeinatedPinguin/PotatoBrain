@@ -44,12 +44,20 @@ SEEDS, UNKNOWN = (0, 1, 2), "unknown"
 
 
 class Cause:
-    """One latent cause: compact pair table via ModelAgent, CRP weight and recency."""
+    """One latent cause: compact pair table via ModelAgent, CRP weight, id and version."""
 
-    def __init__(self, seed: int) -> None:
+    def __init__(self, seed: int, cid: int = 0) -> None:
         self.model = ModelAgent(seed)
         self.weight = 0
         self.last = 0
+        self.cid = cid
+        self.version = 0
+
+    def observe(self, item: Item, op: int, result: Item) -> None:
+        old = self.model._results.get(op, {}).get(item)
+        self.model.observe(item, op, result)
+        if old != result:
+            self.version += 1
 
 
 class LatentCauseAgent:
@@ -100,7 +108,7 @@ class LatentCauseAgent:
                        key=lambda i: (self.causes[i].last, i))
             self.causes.pop(drop)
             self.evictions += 1
-        cause = Cause(self._seed + 101 * self._next_id)
+        cause = Cause(self._seed + 101 * self._next_id, self._next_id)
         self._next_id += 1
         self.causes.append(cause)
         self.active = len(self.causes) - 1
@@ -111,13 +119,13 @@ class LatentCauseAgent:
         key = (op, item)
         if not self.causes:
             cause = self._append_cause()
-            cause.model.observe(item, op, result)
+            cause.observe(item, op, result)
             cause.weight, cause.last = 1, self.tick
             return
         active = self.causes[self.active]
         stored = _exact(active.model, item, op)
         if stored is None or stored == result:
-            active.model.observe(item, op, result)
+            active.observe(item, op, result)
             self._touch(active)
             self.pending.pop(key, None)
             return
@@ -143,7 +151,7 @@ class LatentCauseAgent:
                 target = self.causes[choice]
             self.switches += 1
             self.pending.clear()
-            target.model.observe(item, op, result)
+            target.observe(item, op, result)
             self._touch(target)
         else:
             self._touch(active)

@@ -213,6 +213,39 @@ class LatentExperimentTest(unittest.TestCase):
         with self.assertRaises(ValueError):
             skill_latent.LatentCauseAgent(0, capacity=0)
 
+    def test_persistent_context_ids_version_and_save_resume(self):
+        from lab import skill_save
+        item = (0,) * 8
+        old, new = (1,) + (0,) * 7, (0, 1) + (0,) * 6
+        agent = skill_latent.LatentCauseAgent(0)
+        for _ in range(10):
+            agent.observe(item, 0, old)
+        self.assertEqual(agent.causes[0].cid, 0)
+        self.assertEqual(agent.causes[0].version, 1)  # repeated same result: no bump
+        agent.observe(item, 0, new)
+        self.assertEqual(agent.causes[0].version, 1)  # rejected noise: no model change
+        agent.observe(item, 0, new)
+        agent.observe(item, 0, new)
+        self.assertEqual([cause.cid for cause in agent.causes], [0, 1])
+        self.assertEqual(agent.causes[1].version, 1)
+        self.assertEqual(agent._next_id, 2)
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "latent.json"
+            resident = skill_save.Resident(agent, world("val", 0))
+            saved = skill_save.state_hash(resident)
+            skill_save.save(path, resident)
+            loaded = skill_save.load_exact(path)
+            self.assertEqual(skill_save.state_hash(loaded), saved)
+            restored = loaded.agent
+            self.assertEqual([c.cid for c in restored.causes], [0, 1])
+            self.assertEqual(restored._next_id, 2)
+            self.assertEqual([c.version for c in restored.causes], [1, 1])
+            self.assertEqual(restored.active, 1)
+            third = (0, 0, 1) + (0,) * 5
+            restored.observe(item, 0, third)
+            restored.observe(item, 0, third)
+            self.assertEqual(restored.causes[restored.active].cid, 2)
+
 
 
 if __name__ == "__main__":

@@ -525,6 +525,17 @@ eviction (evicts the active/only cause) and adds optional `weight_cap` default u
 are in [screening-latent-cause.md](../docs/experiments/screening-latent-cause.md) and
 [latent-cause2-val-manifest.txt](../docs/results/skill/latent-cause2-val-manifest.txt).
 
+`lc2` extends that screening without changing earlier results: `Cause.cid` is a persistent
+monotonic context id with a cheap `Cause.version` (changed result only); `_SFManager` reuses the
+#134 `skill_sf_i0` resumable solver, keys its cache by persistent context id, task, representation,
+max level and reward weights, and drops an evicted context's SF tables; `skill_save` supports the
+latent/SF classes, bytearrays and per-context PlanCache owners for exact save/resume. The
+`integrated` suite runs 8 `val` worlds on an N1 long 11,024-experience stream (A 10k -> B 512 ->
+A 512) plus 6-context > capacity runs against overwrite, context, fresh and marked ceiling.
+Results: [screening-latent-cause.md](../docs/experiments/screening-latent-cause.md)
+(lc2 section) and
+[latent-cause3-val-manifest.txt](../docs/results/skill/latent-cause3-val-manifest.txt).
+
 ## Few-shot pilot (fs1)
 
 `fewshot.FewShotTask(mode, objects, repetitions=1, update=False, shuffled=False, distractors=2, gap=4)`
