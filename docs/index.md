@@ -71,8 +71,9 @@
 | [experiments/screening-save1.md](experiments/screening-save1.md) | SAVE-1 screening: mid-plan save/resume, atomic fallback and sensor schema migration (not citable) |
 | [results/skill/i0-val-manifest.txt](results/skill/i0-val-manifest.txt) | I0 `val` run: commit, image, command, seeds (no archive) |
 | [experiments/screening-i0r.md](experiments/screening-i0r.md) | I0-R screening: what exactly is lost in I0, confounds, cross, paired copies (not citable) |
-| [experiments/i1-protocol.md](experiments/i1-protocol.md) | I1 integrated-life protocol: stages 1-6 registered, one-resident stages 1-3 `val` pilot with strong VOI controls, balanced C conjunction and before/after validity (not citable) |
+| [experiments/i1-protocol.md](experiments/i1-protocol.md) | I1 integrated-life protocol: stages 1-6 registered, stages 1-3 `val` pilot, I1b self-acquisition, C-conjunction/interaction and ablation interface with before/after validity (not citable) |
 | [results/i1-val-manifest.txt](results/i1-val-manifest.txt) | I1 stages 1-3 `val` pilot run: commit, image, command, seeds, variants, measures (no archive) |
+| [results/i1b-val-manifest.txt](results/i1b-val-manifest.txt) | I1b r2 self-acquired experiences, disjoint C-conjunction/interaction and ablation interface `val` run: commit, image, command, seeds, measures (no archive) |
 | [results/skill/i0r-val-manifest.txt](results/skill/i0r-val-manifest.txt) | I0-R `val` run: commit, image, command, seeds (no archive) |
 | [experiments/screening-belief-currency.md](experiments/screening-belief-currency.md) | Belief-currency screening: confidence update and selective decay of stale beliefs vs overwrite/context/evidence/window; p20b ablation, unseen items, rare/noisy change and A -> B -> A return (not citable) |
 | [results/skill/belief-currency-val-manifest.txt](results/skill/belief-currency-val-manifest.txt) | Belief-currency `val` run: commit, image, command, seed (no archive) |
