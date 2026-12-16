@@ -1,0 +1,586 @@
+"""Perf-life reference measurement: CPU per tick, RSS, saved state, scaling (val only).
+
+Reuses the existing resident life loops (``lab.long_life`` I0, ``lab.skill_sf_i0`` I0+SF ,
+``lab.i1_life`` I1 stages 1-3 when available).  No resident algorithm is changed.
+``test`` is refused.  Timings on a shared host are not citable; the reference run is not
+representative of the Dell Wyse 5070 target.
+"""
+from __future__ import annotations
+
+import argparse
+import json
+import math
+import os
+import platform
+import subprocess
+import sys
+import tempfile
+import time
+from pathlib import Path
+from statistics import median
+
+from lab import long_life, skill_i0
+from lab.env import SPLITS
+from lab.skill_save import Resident, save
+
+try:
+    from lab import skill_sf_i0, skill_sf_dynamic
+    _HAS_SF = True
+except Exception:  # optional existing component
+    skill_sf_i0 = skill_sf_dynamic = None
+    _HAS_SF = False
+
+try:
+    from lab import e5a_voi, i1_env, i1_life
+    _HAS_I1 = True
+except Exception:  # optional existing component
+    e5a_voi = i1_env = i1_life = None
+    _HAS_I1 = False
+
+CONFIGS = ("i0",) + (("i0_sf",) if _HAS_SF else ()) + (("i1",) if _HAS_I1 else ())
+DEFAULT_TICKS = 2000
+DEFAULT_POPULATIONS = (1, 4, 16)
+UNKNOWN = "unknown"
+
+
+def _parse_cpuinfo(text):
+    model, logical, physical = None, 0, set()
+    for line in text.splitlines():
+        key, sep, value = line.partition(":")
+        if not sep:
+            continue
+        key, value = key.strip().lower(), value.strip()
+        if key == "processor":
+            logical += 1
+        elif key == "model name" and model is None:
+            model = value
+        elif key == "physical id":
+            physical_id = value
+        elif key == "core id":
+            physical.add((locals().get("physical_id", ""), value))
+    return {"cpu_model": model or platform.processor() or "unknown",
+            "logical_cores": logical or (os.cpu_count() or 0),
+            "physical_cores": len(physical) if physical else None}
+
+
+def _parse_meminfo(text):
+    fields = {}
+    for line in text.splitlines():
+        key, sep, value = line.partition(":")
+        if not sep:
+            continue
+        parts = value.split()
+        if parts and parts[0].isdigit():
+            fields[key.strip()] = int(parts[0]) * (1024 if len(parts) > 1 and parts[1] == "kB" else 1)
+    return fields
+
+
+def _read_text(path):
+    try:
+        return Path(path).read_text(encoding="utf-8")
+    except OSError:
+        return ""
+
+
+def hardware_info():
+    cpu = _parse_cpuinfo(_read_text("/proc/cpuinfo"))
+    mem = _parse_meminfo(_read_text("/proc/meminfo"))
+    return {
+        "cpu_model": cpu["cpu_model"],
+        "logical_cores": cpu["logical_cores"],
+        "physical_cores": cpu["physical_cores"],
+        "memory_total_kib": mem.get("MemTotal"),
+        "memory_available_kib": mem.get("MemAvailable"),
+        "memory_free_kib": mem.get("MemFree"),
+        "proc_sources": ["/proc/cpuinfo", "/proc/meminfo"],
+    }
+
+
+def _status_kib(name):
+    for line in _read_text("/proc/self/status").splitlines():
+        if line.startswith(name + ":"):
+            parts = line.split()
+            if len(parts) >= 2 and parts[1].isdigit():
+                return int(parts[1])
+    return None
+
+
+def _rss():
+    current, peak = _status_kib("VmRSS"), _status_kib("VmHWM")
+    if current is None or peak is None:
+        try:
+            import resource
+            peak = int(resource.getrusage(resource.RUSAGE_SELF).ru_maxrss)
+        except Exception:
+            peak = peak or 0
+        current = current or peak
+    return {"rss_current_kib": int(current), "rss_peak_kib": int(peak),
+            "peak_rss_kib": int(peak)}
+
+
+def _reset_peak():
+    try:
+        Path("/proc/self/clear_refs").write_text("5\n", encoding="utf-8")
+        return True
+    except OSError:
+        return False
+
+
+def _cpu_stats(samples_ns):
+    values = [int(value) for value in samples_ns]
+    if not values:
+        return {"samples": 0, "mean": 0.0, "p95": 0.0, "p99": 0.0, "max": 0.0}
+    ordered = sorted(values)
+
+    def pct(q):
+        index = max(0, min(len(ordered) - 1, math.ceil(q * len(ordered)) - 1))
+        return ordered[index] / 1000.0
+
+    return {"samples": len(values), "mean": sum(values) / len(values) / 1000.0,
+            "p95": pct(0.95), "p99": pct(0.99), "max": ordered[-1] / 1000.0}
+
+
+class _I0Runner:
+    def __init__(self, split, index, seed, ticks):
+        started = time.process_time_ns()
+        self.ticks = int(ticks)
+        self.plan = long_life._make_plan(
+            split, index, long_life.CHECK_TASKS, long_life.NEW_LEARN, long_life.NEW_TASKS)
+        self.resident = long_life._new_runner(split, index, seed, "context")
+        self.setup_cpu_ns = time.process_time_ns() - started
+
+    def run(self):
+        samples = []
+        for _ in range(self.ticks):
+            started = time.process_time_ns()
+            long_life._tick(self.resident, self.plan, True, long_life.PHASE_TICKS)
+            samples.append(time.process_time_ns() - started)
+        long_life._finish_task(self.resident)
+        return samples
+
+    def counts(self):
+        agent = self.resident.agent
+        model = agent.model
+        return {"experiences": agent.stats["delivered"],
+                "replays": int(getattr(model, "replays", 0)),
+                "updates": agent.stats["updates"],
+                "predictions": agent.stats["predictions"],
+                "lived": agent.stats["lived"],
+                "memory_contexts": getattr(model, "contexts", None),
+                "memory_observations": skill_i0._memory_stats(agent)["observations"],
+                "memory_log": len(getattr(model, "log", []))}
+
+    def state_bytes(self):
+        return _save_state_bytes(self.resident, "full_i0_resident")
+
+
+class _I0SFRunner:
+    def __init__(self, split, index, seed, ticks):
+        started = time.process_time_ns()
+        from lab.skill import world
+        from lab.skill_model import FeatureModelAgent
+        from lab.skill_needs import PRACTICE, needs_task
+        from lab.skill_tasks import practice
+        self.split, self.index, self.seed = split, index, seed
+        self.ticks = int(ticks)
+        env, task = world(split, index), needs_task(split, index)
+        model = FeatureModelAgent(0)
+        stream = practice(split, index, PRACTICE)
+        self.model_updates = skill_sf_i0._observe_stream(model, env, stream)
+        self.setup_experiences = len(stream)
+        max_level = skill_sf_i0.MAX_LEVEL
+        bundle = skill_sf_i0._model_bundle(model.predict, task, max_level)
+        solve = skill_sf_i0._solve_full(bundle)
+        self.agent = skill_sf_i0.SFI0Agent(model, seed=seed, budget=skill_i0.BUDGET)
+        self.agent.attach_sf(bundle, solve, weights=skill_sf_i0.W_BEFORE)
+        self.env = env
+        change_tick = skill_sf_dynamic._change_tick(
+            split, index, seed, self.ticks, skill_sf_i0.CHANGE_JITTER)
+        self.source = skill_sf_i0.NeedsArmSource(
+            "sf_i0", self.ticks, change_tick, max_level)
+        self.source.bind(self.agent)
+        self.max_level = max_level
+        self.setup_cpu_ns = time.process_time_ns() - started
+
+    def run(self):
+        meter = []
+        self.result = skill_i0._needs_phase(
+            self.agent, self.env, self.split, self.index, self.seed, meter, None,
+            source=self.source, ticks=self.ticks, max_level=self.max_level)
+        return meter
+
+    def counts(self):
+        return {"experiences": self.setup_experiences,
+                "replays": 0,
+                "updates": self.model_updates,
+                "predictions": self.agent.stats.get("predictions", 0),
+                "lived": self.agent.stats.get("lived", 0),
+                "setup_experiences": self.setup_experiences,
+                "life_experiences": self.agent.stats.get("delivered", 0),
+                "model_updates": self.model_updates,
+                "sf_updates": getattr(self.agent, "sf_updates", 0)}
+
+    def state_bytes(self):
+        return _save_state_bytes(Resident(self.agent, self.env), "full_i0_sf_resident")
+
+
+class _I1Runner:
+    """I1 stages 1-3 life of one resident (no assessment/fresh checks; fixed life length)."""
+
+    def __init__(self, split, index, seed, ticks):
+        started = time.process_time_ns()
+        self.split, self.index, self.seed = split, index, seed
+        self.requested_ticks = int(ticks)
+        self.env = i1_env.world(split, index)
+        self.stream = i1_env.knowledge_stream(split, index)
+        self.tasks = i1_env.a_tasks(split, index, i1_env.A_TASKS, self.env.rules)
+        self.reverse = skill_i0._reverse(self.env.rules)
+        self.resident = i1_life.Resident("resident", self.env, seed)
+        self.base_voi = e5a_voi.E5aVoi("standard")
+        stride = i1_env.B_EPISODES + i1_env.B_ASSESS
+        self.life_b = i1_env.EpisodeSlice(self.base_voi, index * stride)
+        self.voi_ticks = 0
+        self.setup_cpu_ns = time.process_time_ns() - started
+
+    def run(self):
+        samples, agent, env = [], self.resident.transition, self.env
+        for item, op in self.stream:
+            started = time.process_time_ns()
+            result = env.apply(item, op)
+            if hasattr(agent, "stats"):
+                agent.stats["lived"] += 1
+            skill_i0._observe(agent, item, op, result)
+            samples.append(time.process_time_ns() - started)
+        for task in self.tasks:
+            meter = []
+            skill_i0._play_task(agent, env, task, self.reverse, True, meter)
+            samples.extend(meter)
+        voi = self.resident.voi
+        for position in range(i1_env.B_EPISODES):
+            episode = self.life_b.episode(self.split, position)
+            session = episode.begin()
+            voi.reset()
+            done = False
+            while not done:
+                started = time.process_time_ns()
+                action = voi.act(session.observation())
+                reward, done = session.step(action)
+                voi.observe(reward, done)
+                samples.append(time.process_time_ns() - started)
+                self.voi_ticks += 1
+        return samples
+
+    def counts(self):
+        agent, voi = self.resident.transition, self.resident.voi
+        stats = getattr(agent, "stats", {})
+        return {"experiences": stats.get("delivered", 0) + self.voi_ticks,
+                "replays": int(getattr(agent.model, "replays", 0)),
+                "updates": stats.get("updates", 0) + getattr(voi, "updates", 0),
+                "predictions": stats.get("predictions", 0),
+                "lived": stats.get("lived", 0) + self.voi_ticks,
+                "transition_updates": stats.get("updates", 0),
+                "voi_updates": getattr(voi, "updates", 0),
+                "voi_memory_size": (int(voi.memory_size())
+                                    if hasattr(voi, "memory_size") else None)}
+
+    def state_bytes(self):
+        return _save_state_bytes_i1(self.resident, self.env)
+
+
+def _save_state_bytes_i1(resident, env):
+    """Save the I1 resident with the existing skill_save format plus its two class tags."""
+    from lab import skill_save
+    from lab.e5a_voi import LearnedVoiAgent
+    from lab.skill_belief import TrackedContext
+    added = {"TrackedContext": TrackedContext, "LearnedVoiAgent": LearnedVoiAgent}
+    missing = {k: v for k, v in added.items() if k not in skill_save._CLASSES}
+    skill_save._CLASSES.update(missing)
+    try:
+        started = time.process_time_ns()
+        wall = time.perf_counter()
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "resident.json"
+            wrapper = Resident(resident.transition, env.rules, needs=resident.voi)
+            save(path, wrapper)
+            size = path.stat().st_size
+        return {"state_size_bytes": int(size), "state_save_cpu_ms":
+                (time.process_time_ns() - started) / 1e6,
+                "state_save_wall_s": time.perf_counter() - wall,
+                "state_scope": "full_i1_components_via_skill_save_tags"}
+    except Exception as error:
+        return {"state_size_bytes": None, "state_save_cpu_ms": 0.0,
+                "state_save_wall_s": 0.0,
+                "state_scope": f"unavailable ({type(error).__name__})"}
+    finally:
+        for name in missing:
+            skill_save._CLASSES.pop(name, None)
+
+
+def _save_state_bytes(resident, scope):
+    started = time.process_time_ns()
+    wall = time.perf_counter()
+    with tempfile.TemporaryDirectory() as directory:
+        path = Path(directory) / "resident.json"
+        save(path, resident)
+        size = path.stat().st_size
+    return {"state_size_bytes": int(size),
+            "state_save_cpu_ms": (time.process_time_ns() - started) / 1e6,
+            "state_save_wall_s": time.perf_counter() - wall,
+            "state_scope": scope}
+
+
+def _make_runner(name, split, index, seed, ticks):
+    if name == "i0":
+        return _I0Runner(split, index, seed, ticks)
+    if name == "i0_sf" and _HAS_SF:
+        return _I0SFRunner(split, index, seed, ticks)
+    if name == "i1" and _HAS_I1:
+        return _I1Runner(split, index, seed, ticks)
+    raise ValueError(f"unknown or unavailable configuration {name!r}; available: {', '.join(CONFIGS)}")
+
+
+def _median(values):
+    values = [value for value in values if value is not None]
+    return median(values) if values else None
+
+
+def _row_metrics(row):
+    return {key: row.get(key) for key in (
+        "ticks", "cpu_us_mean", "cpu_us_p95", "cpu_us_p99", "cpu_us_max", "cpu_total_ms",
+        "setup_cpu_ms", "state_save_cpu_ms", "wall_s", "throughput_ticks_s",
+        "rss_current_kib", "rss_peak_kib", "rss_delta_kib", "state_size_bytes",
+        "experiences", "replays", "updates", "predictions", "lived")}
+
+
+def _measure_row(config, split, seed, ticks):
+    reset_ok = _reset_peak()
+    baseline = _rss()["rss_current_kib"]
+    runner = _make_runner(config, split, 0, seed, ticks)
+    wall_start = time.perf_counter()
+    samples = runner.run()
+    wall_s = time.perf_counter() - wall_start
+    rss_after = _rss()
+    state = runner.state_bytes()
+    cpu = _cpu_stats(samples)
+    counts = runner.counts()
+    row = {
+        "config": config, "world": 0, "split": split, "seed": seed,
+        "ticks": len(samples), "ticks_requested": int(ticks), "privileged": False,
+        "cpu_us_mean": cpu["mean"], "cpu_us_p95": cpu["p95"],
+        "cpu_us_p99": cpu["p99"], "cpu_us_max": cpu["max"],
+        "cpu_per_tick_us": cpu,
+        "cpu_ticks_total_ms": sum(samples) / 1e6,
+        "setup_cpu_ms": runner.setup_cpu_ns / 1e6,
+        "cpu_total_ms": (runner.setup_cpu_ns + sum(samples)) / 1e6
+        + state["state_save_cpu_ms"],
+        "wall_s": wall_s,
+        "throughput_ticks_s": (len(samples) / wall_s) if wall_s > 0 else None,
+        "rss_baseline_kib": baseline,
+        "rss_current_kib": rss_after["rss_current_kib"],
+        "rss_peak_kib": rss_after["rss_peak_kib"],
+        "peak_rss_kib": rss_after["rss_peak_kib"],
+        "rss_delta_kib": max(0, rss_after["rss_peak_kib"] - baseline),
+        "rss_peak_reset": reset_ok,
+        **state,
+    }
+    for key, value in counts.items():
+        row.setdefault(key, value)
+    return row
+
+
+def _measure_scaling(config, split, seed, ticks, population):
+    reset_ok = _reset_peak()
+    baseline = _rss()["rss_current_kib"]
+    runners, setup_ns = [], 0
+    for position in range(population):
+        runner = _make_runner(config, split, 0, seed + position, ticks)
+        setup_ns += runner.setup_cpu_ns
+        runners.append(runner)
+    wall_start = time.perf_counter()
+    samples = []
+    for runner in runners:
+        samples.extend(runner.run())
+    wall_s = time.perf_counter() - wall_start
+    rss_after = _rss()
+    cpu = _cpu_stats(samples)
+    delta = max(0, rss_after["rss_peak_kib"] - baseline)
+    total_ticks = len(samples)
+    return {
+        "config": config, "population": population, "residents": population,
+        "ticks_per_resident": int(ticks), "total_ticks": total_ticks,
+        "privileged": False,
+        "cpu_us_mean": cpu["mean"], "cpu_us_p95": cpu["p95"],
+        "cpu_us_p99": cpu["p99"], "cpu_us_max": cpu["max"],
+        "cpu_us_per_tick_per_resident": (
+            sum(samples) / total_ticks / 1000.0 if total_ticks else 0.0),
+        "cpu_total_ms": (setup_ns + sum(samples)) / 1e6,
+        "setup_cpu_ms": setup_ns / 1e6,
+        "wall_s": wall_s, "wall_s_per_resident": wall_s / population,
+        "throughput_ticks_s": (total_ticks / wall_s) if wall_s > 0 else None,
+        "throughput_ticks_s_per_resident": (
+            total_ticks / wall_s / population if wall_s > 0 else None),
+        "rss_baseline_kib": baseline,
+        "rss_current_kib": rss_after["rss_current_kib"],
+        "rss_peak_kib": rss_after["rss_peak_kib"],
+        "peak_rss_kib": rss_after["rss_peak_kib"],
+        "rss_delta_kib": delta,
+        "rss_current_per_resident_kib": rss_after["rss_current_kib"] / population,
+        "rss_delta_per_resident_kib": delta / population,
+        "rss_peak_reset": reset_ok,
+    }
+
+
+def _isolated_measure(worker, config, split, seed, ticks, index):
+    """Run one measurement in a clean process so /proc peak RSS is not an earlier test's."""
+    with tempfile.TemporaryDirectory() as directory:
+        output = Path(directory) / "worker.json"
+        command = [sys.executable, "-m", "lab.perf_life", "--worker", worker,
+                   "--split", split, "--worker-config", config, "--seeds", str(seed),
+                   "--ticks", str(ticks), "--worker-index", str(index),
+                   "--out", str(output)]
+        proc = subprocess.run(command, capture_output=True, text=True,
+                              cwd=str(Path(__file__).resolve().parents[1]))
+        if proc.returncode != 0:
+            raise RuntimeError(f"perf_life worker failed: {proc.stderr.strip()}")
+        return json.loads(output.read_text(encoding="utf-8"))
+
+
+def evaluate(split, configs=CONFIGS, ticks=DEFAULT_TICKS, seeds=(0,),
+             populations=DEFAULT_POPULATIONS, scale_config=None, machine=UNKNOWN,
+             commit=UNKNOWN, dirty=UNKNOWN, image=UNKNOWN):
+    if split != "val":
+        raise ValueError("only val is allowed; train and test are refused")
+    configs, seeds, populations = tuple(configs), tuple(seeds), tuple(populations)
+    if (not configs or any(name not in CONFIGS for name in configs)
+            or not seeds or any(not isinstance(seed, int) for seed in seeds)
+            or not isinstance(ticks, int) or ticks < 1
+            or not populations
+            or any(not isinstance(pop, int) or pop < 1 for pop in populations)):
+        raise ValueError("invalid configs, seeds, ticks or populations")
+    if scale_config is None:
+        scale_config = "i0" if "i0" in configs else configs[0]
+    if scale_config not in configs:
+        raise ValueError("scale_config must be one of the selected configs")
+    started = time.process_time_ns()
+    rows = []
+    for seed in seeds:
+        for name in configs:
+            rows.append(_isolated_measure("row", name, split, seed, ticks, 0))
+    scaling = []
+    base_seed = seeds[0]
+    for population in populations:
+        scaling.append(_isolated_measure(
+            "scaling", scale_config, split, base_seed, ticks, population))
+    summary = []
+    for name in configs:
+        data = [row for row in rows if row["config"] == name]
+        if not data:
+            continue
+        entry = {"config": name, "runs": len(data),
+                 "per_seed": {str(row["seed"]): _row_metrics(row) for row in data}}
+        for key in _row_metrics(data[0]):
+            entry[key] = _median([row.get(key) for row in data])
+        summary.append(entry)
+
+    return {
+        "split": split, "configs": list(configs), "available_configs": list(CONFIGS),
+        "ticks": int(ticks), "seeds": list(seeds), "populations": list(populations),
+        "scale_config": scale_config, "privileged": [],
+        "resident_algorithm_changes": False,
+        "ceiling_oracle": None,
+        "manifest": {"commit": commit, "dirty": dirty, "image": image,
+                     "python": platform.python_version(), "machine": machine,
+                     "platform": platform.platform()},
+        "hardware": hardware_info(),
+        "rows": rows, "scaling": scaling, "summary": summary,
+        "cpu_s": (time.process_time_ns() - started) / 1e9,
+        "peak_rss_kib": max([row["rss_peak_kib"] for row in rows + scaling] or [0]),
+        "notes": ["reference only; not representative of the Dell Wyse 5070",
+                  "timings on a shared host are not citable",
+                  "no oracle or ceiling arm; cost protocol only"],
+    }
+
+
+def render_comparison(reports):
+    lines = [
+        "| machine | hardware | commit | config | ticks | CPU mean/p95/p99/max us | "
+        "peak RSS MiB | state MiB | ticks/s |",
+        "|---|---|---|---|---|---|---|---|---|",
+    ]
+    for report in reports:
+        manifest = report.get("manifest", {})
+        hardware = report.get("hardware", {})
+        machine = manifest.get("machine") or UNKNOWN
+        hw = (f"{hardware.get('cpu_model', UNKNOWN)}; "
+              f"{hardware.get('logical_cores', '?')} cores; "
+              f"{(hardware.get('memory_total_kib') or 0) / 1024 / 1024:.1f} GiB")
+        commit = manifest.get("commit", UNKNOWN)
+        dirty = manifest.get("dirty", UNKNOWN)
+        version = f"{commit} (dirty={dirty})"
+        for row in report.get("summary", []):
+            def num(key, digits=2):
+                value = row.get(key)
+                return "n/a" if value is None else f"{value:.{digits}f}"
+            rss = row.get("rss_peak_kib")
+            state = row.get("state_size_bytes")
+            cpu = (f"{num('cpu_us_mean')}/{num('cpu_us_p95')}/"
+                   f"{num('cpu_us_p99')}/{num('cpu_us_max')}")
+            lines.append(
+                f"| {machine} | {hw} | {version} | {row.get('config')} | "
+                f"{row.get('ticks') or report.get('ticks')} | {cpu} | "
+                f"{'n/a' if rss is None else f'{rss / 1024:.1f}'} | "
+                f"{'n/a' if state is None else f'{state / 1024:.1f}'} | "
+                f"{num('throughput_ticks_s', 1)} |")
+    return "\n".join(lines)
+
+
+def main(argv=None):
+    parser = argparse.ArgumentParser(prog="python -m lab.perf_life", description=__doc__)
+    parser.add_argument("--split", choices=SPLITS, default="val")
+    parser.add_argument("--configs", default=",".join(CONFIGS))
+    parser.add_argument("--ticks", type=int, default=DEFAULT_TICKS)
+    parser.add_argument("--seeds", default="0")
+    parser.add_argument("--populations", default="1,4,16")
+    parser.add_argument("--scale-config", default=None)
+    parser.add_argument("--machine", default=UNKNOWN)
+    for flag in ("--commit", "--dirty", "--image"):
+        parser.add_argument(flag, default=UNKNOWN)
+    parser.add_argument("--worker", choices=("row", "scaling"), help=argparse.SUPPRESS)
+    parser.add_argument("--worker-config", default="", help=argparse.SUPPRESS)
+    parser.add_argument("--worker-index", type=int, default=0, help=argparse.SUPPRESS)
+    parser.add_argument("--out", required=True, help="output JSON report")
+    try:
+        args = parser.parse_args(argv)
+    except SystemExit as exit_code:
+        return int(exit_code.code)
+    try:
+        if args.split != "val":
+            raise ValueError("only val is allowed; train and test are refused")
+        seeds = [int(part) for part in args.seeds.split(",") if part.strip()]
+        if args.worker is not None:
+            seed = seeds[0] if seeds else 0
+            if args.worker == "row":
+                payload = _measure_row(args.worker_config, args.split, seed, args.ticks)
+            else:
+                payload = _measure_scaling(
+                    args.worker_config, args.split, seed, args.ticks, args.worker_index)
+            output = Path(args.out)
+            output.parent.mkdir(parents=True, exist_ok=True)
+            output.write_text(json.dumps(payload) + "\n", encoding="utf-8")
+            return 0
+        populations = [int(part) for part in args.populations.split(",") if part.strip()]
+        configs = [part.strip() for part in args.configs.split(",") if part.strip()]
+        report = evaluate(args.split, configs, args.ticks, seeds, populations,
+                          args.scale_config, args.machine, args.commit, args.dirty,
+                          args.image)
+    except ValueError as error:
+        print(f"lab.perf_life: {error}", file=sys.stderr)
+        return 2
+    output = Path(args.out)
+    output.parent.mkdir(parents=True, exist_ok=True)
+    output.write_text(json.dumps(report, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
