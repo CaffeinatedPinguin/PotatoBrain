@@ -1,0 +1,223 @@
+# OBS calibration: stable-baseline CUSUM and more independent worlds (ob2)
+
+New section; existing results, thresholds, commands and manifests in
+[screening-obs005.md](screening-obs005.md), [obs-merge-manifest.txt](../results/obs-merge-manifest.txt)
+and [obs005-detectors-manifest.txt](../results/obs005-detectors-manifest.txt) are unchanged.
+Screening on `train`/`val` only, not citable; `test` is refused by the trace generator.
+Module: `lab/obs_analyst.py` (`--calibration`, `calibration_report`,
+`baseline_mode="window_median"`); tests: `lab/tests/test_obs_analyst.py`.
+Raw traces and JSON stay in git-ignored `lab/runs/`; manifest:
+[obs-calibration-manifest.txt](../results/obs-calibration-manifest.txt).
+
+## Design (registered before the run)
+
+**Question.** Does CUSUM with a stable baseline fixed before the run and many more independent
+change-free worlds detect real I0 rule changes with useful delay/sensitivity at a controlled
+false-alarm rate, compared with our current CUSUM as the strong control?
+
+**Difference from existing experiments.** The p126b/m140 detector comparison
+(`detector_report` in `lab/obs_analyst.py`, `screening-obs005.md`,
+`obs005-detectors-manifest.txt`, `obs-merge-manifest.txt`) used the existing CUSUM with a
+10-sample baseline (`baseline_windows=1`), 10 unique change-free `val` trajectories and only 3
+changed `val` seeds in one world, and its CUSUM threshold hit the grid cap 30.0. This pilot keeps
+that code path and all old results untouched; it adds a new certification/calibration report with
+a larger fixed size, a stable baseline, a wider pre-registered grid and per-world changed rows.
+
+**Sources read for this section (no Web Search).**
+
+- Killick, R., Fearnhead, P., Eckley, I. A. (2012), "Optimal detection of changepoints with a
+  linear computational cost", *JASA* 107(500):1590-1598, arXiv:1101.1438.
+  Read [abs](https://arxiv.org/abs/1101.1438) and full text at
+  [ar5iv](https://ar5iv.labs.arxiv.org/html/1101.1438): the paper minimises a penalised segment
+  cost `sum C(y_{tau_{i-1}+1:tau_i}) + beta f(m)` (Eqs. 1 and 3); PELT (Algorithm 2) is optimal
+  partitioning with pruning `R_{tau*+1} = {tau in R_{tau*} U {tau*} : F(tau) + C(y_{tau+1:tau*})
+  + K <= F(tau*)}` for linear penalties, exact for the chosen cost/penalty, and expected linear
+  only under mild conditions (e.g. linear penalty, independent segments, number of changepoints
+  growing with `n`). It is an **offline** multiple-change method, not an online alert.
+- CUSUM tabular equations: Page (1954), "Continuous Inspection Schemes", *Biometrika* 41(1-2),
+  100-115, [DOI](https://doi.org/10.1093/biomet/41.1-2.100); equations and the rule of thumb
+  `k` = half the shift read at the
+  [NIST/SEMATECH e-Handbook 6.3.2.3](https://www.itl.nist.gov/div898/handbook/pmc/section3/pmc323.htm):
+  `S_hi(i)=max(0, S_hi(i-1)+x_i-mu0-k)`, `S_lo(i)=max(0, S_lo(i-1)+mu0-k-x_i)`, alarm above `h`.
+
+**One simplest mechanism chosen.** Reuse the existing two-sided standardized tabular CUSUM
+(`_cusum_extracted`, `cusum_detect`) and add only an optional robust baseline mode
+`baseline_mode="window_median"`: the baseline is the fixed warm-up prefix of
+`baseline_windows=4` windows (`4 * 10 = 40` samples per signal), excluded from monitoring before
+the run; the baseline center is the **median of the baseline window means** instead of the mean of
+the first 10 samples, the scale is the pooled standard deviation around that center with the
+existing floor `0.1`, and allowance `k=0.5` sigma and per-sample two-sided CUSUM are unchanged.
+Categorical surprise encoding (`-ln p_base`) and the 20-tick same-signal aggregation are reused
+unchanged. No second CUSUM implementation and no new detector family are added.
+
+**Strong control.** Our current CUSUM on main: `baseline_mode="mean"` (mean/std of the first
+`baseline_windows=1` window = 10 samples), allowance `0.5`, and threshold `30.0` (the train-selected
+value recorded in `docs/results/obs-merge-manifest.txt`, not re-tuned after any new result). Both
+methods see the same extracted resident evidence, window 10 and aggregation gap 20; evaluator
+records are ignored by the analyst and never enter detection.
+
+**Pre-registered size, splits and criteria.**
+
+- Threshold selection uses only `train` change-free runs: worlds 0-3 x seeds 0,1,2 = 12 runs
+  (same existing train set; unique behavioral signatures deduplicated by `_behavior_signature`).
+- Change-free `val` evaluation: worlds 0-19 x seed 0 = **20 runs** (fixed before the run; one
+  seed per world so the 20 rows are independent worlds). Duplicate signatures, if any, are marked
+  `duplicate_of` and excluded from rate sums/intervals; all 20 rows are reported.
+- Changed `val` evaluation: worlds 0-9 x seed 0 = 10 runs (one per world), registered I0 long
+  protocol (`learn=32`, task counts A/B/A2 = 120/120/160, `changed=2`), change ticks from the
+  trace. Relevant signals are `prediction_quality` and `skill_success`; `environment` remains a
+  marked resampling-artifact/ceiling signal excluded from direct-change labels;
+  `action_distribution` is reported but not counted as direct change detection. Only the first
+  change (A -> B) is scored (the A2 return is not separately scored, as in the existing protocol).
+  Per world we report false-alarm events before the first change, detected/missed relevant
+  signals, sensitivity = detected relevant signals / 2, and delay ticks = first detected relevant
+  event end minus the change tick (`null` if none).
+- CUSUM grid fixed before the run: `4, 6, 8, 10, 12, 16, 20, 24, 30, 40, 50, 60, 80, 100` (wider
+  than the old cap 30). Threshold rule fixed before the run: smallest grid point whose pooled
+  unique-trajectory aggregated event rate on the 12 train change-free runs is `<= 2.0` events per
+  1000 ticks, else the last grid point. The same rule selects the stable-baseline threshold; the
+  control stays at its recorded `30.0`.
+- False-alarm rates are aggregated events per 1000 ticks, with a 2000-resample run-level bootstrap
+  95% percentile interval (seed 0) over unique trajectories; per-world rows also show events and
+  ticks. Differences `< 0.2` are inconclusive; a negative result is valid.
+- PELT trigger fixed before the run: add offline PELT only if the calibrated stable-baseline CUSUM
+  (at its train-selected threshold) has per-world sensitivity `< 0.5` in at least half of the 10
+  changed worlds **or** misses `skill_success` in at least half of them. Otherwise PELT stays
+  deferred with the reason recorded. If triggered, implement our own small offline PELT from
+  Algorithm 2 in `lab/obs_analyst.py`, test it on synthetic data with known change points, and
+  report it as a historical/offline tool, not an online replacement.
+- Experiences/updates/predictions and CPU/memory are reported separately per world/seed; replays
+  are 0; timings are not citable under parallel load and peak RSS is a shared process high-water
+  mark.
+
+## Research validity (before)
+
+| # | Answer |
+|---|---|
+| 0 | Information value: will a stable pre-registered warm-up/median baseline plus 20 independent change-free worlds and 10 changed worlds give a trustworthy per-world sensitivity/delay/false-alarm estimate for CUSUM, and decide whether offline PELT is still needed? Cost: 12 short train + 20 change-free val + 10 changed val I0 traces (one pass, stdlib only), worth it because prior n was 10 unique trajectories/3 changed seeds and CUSUM sat at its grid cap. |
+| 1 | Claim/limits: supports per-world CUSUM behavior on fixed I0 `val` rule changes and change-free worlds, with intervals, threshold selection on `train` and a negative/positive result; does not show general intelligence, causality/intention, calibrated probability, transfer to other task families, or any `test` result. |
+| 2 | Shortcuts/leakage: detectors read resident events only (evaluator snapshots ignored); change ticks/affected signals are used only after detection to score delay/sensitivity; thresholds use `train` change-free runs only; each run has fresh baseline/state; no oracle in the agent; `test` refused before output. |
+| 3 | Controls: our current CUSUM (`baseline_windows=1`, mean baseline, recorded threshold 30.0) on the identical evidence/window/aggregation; same grid rule on train for the stable method; per-world negative/change runs; no new model or oracle. |
+| 4 | Discriminating difficulty: 20 independent worlds and 10 changed worlds reduce small-n noise vs 10/3, but 10 changed worlds may still floor/ceil detection; differences `< 0.2` inconclusive; no capability ceiling claim. |
+| 5 | Fair comparison: same resident evidence, window 10, allowance 0.5, aggregation gap 20 and train-only selection target; same data/trace generator for both methods; experiences/updates/predictions, CPU and shared RSS reported apart; timings not citable. |
+| 6 | Generalization: `val` worlds 0-19 change-free and `val` worlds 0-9 changed, seed 0, one I0 task family; `train` worlds 0-3 seeds 0-2 only for threshold selection; no `test`, no new task family. |
+| 7 | Outcomes/uncertainty: per-world rows for all 20 change-free and 10 changed runs (seed, ticks, events/rate, detected/missed, sensitivity, delay, false alarms), duplicate flags, bootstrap intervals over unique trajectories; not only aggregates. |
+| 8 | Lifelong/cost: one I0 resident per run without reset; experiences/delivered/updates/predictions, trace bytes and CPU per row; replays 0; process peak RSS is a shared high-water mark; detector adds 0 resident experiences/replays/updates. |
+| 9 | Next experiment: if triggered, compare offline PELT segmentation on the same changed `val` worlds; otherwise keep the stable online calibration and defer PELT; smallest follow-up is one new task family or a held-out changed-world set, not tuning on `test`. |
+
+## Results on train/val (2026-12-15 run)
+
+Run in Docker `python:3.13.18-slim` (`--network none`, `PYTHONDONTWRITEBYTECODE=1`) through the
+`calibration_report` path, **dirty worktree commit 548269b** (not committed this round; pilot, not
+final proof); JSON 45 452 bytes, sha256 `c13bf86c...d863765`; full per-world raw rows in
+[obs-calibration-manifest.txt](../results/obs-calibration-manifest.txt). Timings are under
+parallel suite/load and not citable; peak RSS is a shared process high-water mark. All values
+below were rendered from the JSON, not memory. `test` was never used; existing results/thresholds
+above are unchanged.
+
+**Train threshold selection** (12 change-free `train` runs, world 0-3 x seeds 0,1,2; 8337 ticks,
+12 unique trajectories; target <= 2.0 aggregated events/1000 ticks). Stable baseline
+(`window_median`, `baseline_windows=4`, 40-sample warm-up) selected threshold **16.0** (13 events,
+1.559/1000; action_distribution 12, skill_success 1); grid candidates 4:37, 6:25, 8:22, 10:19,
+12:17, 16:13, 20:13, 24:12, 30:11, 40:11, 50:10, 60:10, 80:10, 100:9 events. Control (mean,
+`baseline_windows=1`, fixed recorded threshold 30.0) had 22 train events, 2.639/1000 (action 9,
+skill 13).
+
+**Change-free `val`** (20 worlds x seed 0 = 20 unique runs, 12 997 ticks, fixed size before run;
+run-level bootstrap 95% over unique trajectories):
+
+| method | threshold | raw alerts | events | rate/1000 | CI95 | action / env / pred / skill events |
+|---|---|---|---|---|---|---|
+| stable | 16.0 | 171 | 23 | 1.770 | [1.010, 2.652] | 22 / 0 / 0 / 1 |
+| control | 30.0 | 306 | 23 | 1.770 | [1.371, 2.170] | 17 / 0 / 0 / 6 |
+
+Per-world change-free rows (replays 0, duplicate_of null in all 20; experiences/delivered = lived;
+full experiences, updates, predictions, trace bytes, CPU and signal counts are in the manifest):
+
+| world | ticks | records | lived/delivered | updates | predictions | stable events (raw) | control events (raw) |
+|---|---|---|---|---|---|---|---|
+| 0 | 612 | 22159 | 516/516 | 429 | 21062 | 0 (0) | 1 (29) |
+| 1 | 638 | 24993 | 525/525 | 407 | 23861 | 2 (30) | 2 (66) |
+| 2 | 653 | 27245 | 520/520 | 397 | 26103 | 0 (0) | 1 (6) |
+| 3 | 630 | 24330 | 519/519 | 422 | 23212 | 0 (0) | 2 (29) |
+| 4 | 643 | 26489 | 522/522 | 400 | 25355 | 1 (12) | 1 (25) |
+| 5 | 644 | 26344 | 519/519 | 409 | 25212 | 1 (22) | 1 (7) |
+| 6 | 614 | 23311 | 514/514 | 397 | 22214 | 1 (2) | 1 (5) |
+| 7 | 653 | 25484 | 531/531 | 409 | 24331 | 2 (8) | 1 (4) |
+| 8 | 642 | 26130 | 523/523 | 431 | 24996 | 1 (1) | 2 (7) |
+| 9 | 633 | 23906 | 535/535 | 421 | 22769 | 3 (9) | 1 (4) |
+| 10 | 629 | 24364 | 515/515 | 402 | 23251 | 1 (1) | 0 (0) |
+| 11 | 706 | 34445 | 511/511 | 405 | 33259 | 2 (30) | 1 (20) |
+| 12 | 679 | 31128 | 512/512 | 411 | 29968 | 1 (15) | 1 (11) |
+| 13 | 638 | 25499 | 517/517 | 427 | 24375 | 0 (0) | 2 (30) |
+| 14 | 825 | 51849 | 477/477 | 387 | 50578 | 1 (14) | 1 (3) |
+| 15 | 618 | 23144 | 518/518 | 414 | 22039 | 0 (0) | 1 (12) |
+| 16 | 636 | 24318 | 526/526 | 409 | 23187 | 1 (14) | 1 (7) |
+| 17 | 609 | 21492 | 525/525 | 417 | 20389 | 0 (0) | 2 (34) |
+| 18 | 646 | 24676 | 532/532 | 397 | 23529 | 5 (6) | 0 (0) |
+| 19 | 649 | 25306 | 525/525 | 417 | 24163 | 1 (7) | 1 (7) |
+
+**Changed `val` per world** (worlds 0-9 x seed 0, one run per world; A/B/A2 task counts
+120/120/160, learn 32, changed=2; events/raw alerts; false alarms are events before the first
+change; sensitivity = detected relevant signals / 2; delay in ticks or null). Full per-row raw
+values (ticks, records, solved, lived/delivered, updates, predictions, bytes, CPU) are in the
+manifest.
+
+| world | stable false alarms (raw) | stable sensitivity | stable delay | stable detected / missed | control false alarms (raw) | control sensitivity | control delay | control detected / missed |
+|---|---|---|---|---|---|---|---|---|
+| 0 | 0 (0) | 0.0 | null | [] / pred, skill | 1 (29) | 0.5 | 68 | skill / pred |
+| 1 | 2 (30) | 0.5 | 138 | skill / pred | 2 (66) | 0.5 | 81 | skill / pred |
+| 2 | 0 (0) | 0.0 | null | [] / pred, skill | 1 (6) | 0.0 | null | [] / pred, skill |
+| 3 | 0 (0) | 0.0 | null | [] / pred, skill | 2 (29) | 0.5 | 89 | skill / pred |
+| 4 | 1 (12) | 0.0 | null | [] / pred, skill | 1 (25) | 0.0 | null | [] / pred, skill |
+| 5 | 1 (22) | 0.0 | null | [] / pred, skill | 1 (7) | 0.0 | null | [] / pred, skill |
+| 6 | 1 (2) | 0.0 | null | [] / pred, skill | 1 (5) | 0.0 | null | [] / pred, skill |
+| 7 | 2 (8) | 0.0 | null | [] / pred, skill | 1 (4) | 0.0 | null | [] / pred, skill |
+| 8 | 1 (1) | 0.0 | null | [] / pred, skill | 2 (7) | 0.0 | null | [] / pred, skill |
+| 9 | 3 (9) | 0.0 | null | [] / pred, skill | 1 (4) | 0.0 | null | [] / pred, skill |
+
+All boundary-crossing events are 0; `prediction_quality` was never detected by either method
+(0/10 worlds); `skill_success` was detected in 1/10 worlds by stable (world 1, delay 138) and
+3/10 by control (worlds 0,1,3, delays 68/81/89); stable had 11 false-alarm events total vs
+control 13. The stable-baseline mechanism therefore did **not** improve detection and gave the
+same pooled 1.770/1000 false-alarm rate; it moved false alarms from `skill_success` (6 -> 1
+events) to `action_distribution` (17 -> 22 events). `environment` stayed at 0 for both.
+
+**PELT trigger:** true per the pre-registered rule (`stable` sensitivity < 0.5 in 9/10 worlds;
+`skill_success` missed in 9/10 worlds). Therefore the offline PELT tool below is added.
+
+## Offline PELT historical tool (Killick et al. 2012)
+
+`lab/obs_analyst.py: pelt_change_points(values, penalty, min_size=1)` is a small stdlib-only
+exact PELT implementation of Algorithm 2 read from
+[arXiv:1101.1438 / ar5iv](https://ar5iv.labs.arxiv.org/html/1101.1438): it minimises the
+L2/quadratic segment cost `sum SSE(segment) + penalty * segments` with `F(0) = -penalty`, pruning
+by `F(tau) + C(tau+1..s) + K <= F(s)` with `K=0` for this cost, and reconstructs sorted 0-based
+segment start indices. It is an **offline historical** segmentation over a whole series (e.g.
+one extracted signal per run), not an online alert; it needs a chosen cost and penalty and
+assumes independent segments, which the resident traces do not necessarily satisfy. Unit test
+`test_pelt_offline_known_change_points` checks known synthetic change points
+`[0]*20+[10]*20+[0]*20` -> `[20, 40]`, flat data -> no points, a too-large penalty -> no
+points, `min_size=4` -> `[20, 30]`, and invalid penalty refusal. A real-trace PELT cost/penalty
+comparison on the changed worlds is the next test, not claimed here.
+
+## Research validity (after)
+
+What the result shows: on 20 independent change-free `val` worlds the stable-baseline CUSUM
+(4-window warm-up, median-of-window-means center, threshold 16.0 selected on train) and the
+current control CUSUM (10-sample mean baseline, threshold 30.0) both give 1.770 aggregated
+false-alarm events per 1000 ticks with run-bootstrap 95% intervals [1.010, 2.652] and
+[1.371, 2.170] (difference 0.0, well below 0.2, inconclusive); the stable method moves events
+from `skill_success` (6 -> 1) to `action_distribution` (17 -> 22). On 10 changed `val` worlds the
+stable method detects `skill_success` in only 1/10 (delay 138) vs control 3/10 (delays 68/81/89),
+never detects `prediction_quality` (0/10 each), and has slightly fewer total false-alarm events
+(11 vs 13); per-world sensitivities are 0.0 in 9/10 stable worlds and 0.0 in 7/10 control worlds.
+Thus the pre-registered PELT trigger fired (9/10 low sensitivity, 9/10 skill misses); the offline
+PELT implementation and synthetic known-change-point test are added as a historical tool. What
+it does not show: a stable-baseline CUSUM advantage, usefulness of PELT on real resident traces
+(not run on them here), calibrated probabilities, causality/intention, general intelligence,
+transfer beyond I0 `val` worlds 0-19/0-9, or any `test` result; the timing and shared-RSS numbers
+are not citable, the worktree was dirty (commit 548269b + changes) so this is a pilot not final
+proof, and `n=10` changed worlds with seed 0 is small. The smallest next test is a fixed
+cost/penalty PELT comparison on the same changed `val` worlds plus one held-out changed-world
+set, without tuning on `test`.

@@ -18,6 +18,8 @@ DEFAULT_LIMITS = {"max_fragments": 8, "max_records_per_fragment": 160,
                   "max_metric_entries": 256, "max_report_alerts": 20,
                   "max_results_bytes": 65536}
 FILES = ("report.md", "metrics.json", "evidence.json", "manifest.json", "questions.md")
+SELECTED_FILE = "selected_evidence.json"
+MAX_SELECTED_BYTES = 65536
 DATA_KEYS = {
     "observed": ("item", "op", "result", "observation"),
     "prediction": ("item", "op", "prediction"),
@@ -61,6 +63,114 @@ def _limits(overrides=None):
                 "max_report_alerts", "max_results_bytes"))):
         raise ValueError("export limits are out of range")
     return limits
+
+
+def _selection(selection):
+    if selection is None:
+        return None
+    if not isinstance(selection, dict):
+        raise ValueError("selection must be an object")
+    unknown = set(selection) - {"event_id", "run", "resident"}
+    if unknown:
+        raise ValueError(f"unknown selection key(s): {sorted(unknown)}")
+    clean = {key: str(value) for key, value in selection.items()
+             if value is not None and str(value) != ""}
+    if not clean:
+        raise ValueError("selection needs event_id, run and/or resident")
+    return clean
+
+
+def _selected_evidence(records, gaps, selection, limits):
+    sel = _selection(selection)
+    filtered = [record for record in records
+                if ("run" not in sel or record["run"] == sel["run"])
+                and ("resident" not in sel or record["resident"] == sel["resident"])]
+    if not filtered:
+        raise ValueError("selection matched no records")
+    anchor = None
+    if "event_id" in sel:
+        target = sel["event_id"]
+        matches = [record for record in filtered
+                   if f"{record['run']}:{record['seq']}" == target]
+        if not matches and target.isdigit():
+            matches = [record for record in filtered if record["seq"] == int(target)]
+        if len(matches) != 1:
+            raise ValueError("event_id must match exactly one record")
+        anchor = matches[0]
+    limit = limits["max_records_per_fragment"]
+    if anchor is not None:
+        by_seq = {record["seq"]: record for record in filtered}
+        lo_tick = anchor["tick"] - limits["padding_ticks"]
+        hi_tick = anchor["tick"] + limits["padding_ticks"]
+        selected = {record["seq"]: record for record in filtered
+                    if record is anchor or lo_tick <= record["tick"] <= hi_tick}
+        queue = list(selected.values())
+        while queue:
+            record = queue.pop()
+            ref = record.get("ref")
+            if ref in by_seq and ref not in selected:
+                selected[ref] = by_seq[ref]
+                queue.append(by_seq[ref])
+        ordered = sorted(selected.values(),
+                         key=lambda record: (abs(record["seq"] - anchor["seq"]),
+                                             record["seq"]))
+        truncated = len(ordered) > limit
+        chosen = sorted(ordered[:limit], key=lambda record: record["seq"])
+    else:
+        ordered = sorted(filtered, key=lambda record: record["seq"])
+        truncated = len(ordered) > limit
+        chosen = ordered[:limit]
+    matched = len(filtered)
+    resident, evaluator, unavailable_seqs = [], [], []
+    for record in chosen:
+        public = _public_record(record, evaluator=record["view"] == "evaluator")
+        if public is None:
+            continue
+        (evaluator if record["view"] == "evaluator" else resident).append(public)
+        if record["type"] == "unavailable":
+            unavailable_seqs.append(record["seq"])
+    identities = {(record["run"], record["world"], record["resident"])
+                  for record in chosen}
+    seq_range = [min((r["seq"] for r in chosen), default=0),
+                 max((r["seq"] for r in chosen), default=0)]
+    tick_range = ([min(r["tick"] for r in chosen), max(r["tick"] for r in chosen)]
+                  if chosen else ([anchor["tick"], anchor["tick"]] if anchor else [0, 0]))
+    scoped_gaps = [{"run": key[0], "world": key[1], "resident": key[2],
+                    "seq_range": [lo, hi], "status": "unavailable",
+                    "reason": f"sequence gap {lo}-{hi}"}
+                   for key, lo, hi in gaps
+                   if key in identities and lo <= seq_range[1] and hi >= seq_range[0]]
+    resolved = {"identifiers": [{"run": run, "world": world, "resident": resident_id}
+                                for run, world, resident_id in sorted(identities)],
+                "seq_range": seq_range, "tick_range": tick_range}
+    if anchor is not None:
+        resolved.update(event_id=f"{anchor['run']}:{anchor['seq']}",
+                        seq=anchor["seq"], tick=anchor["tick"],
+                        run=anchor["run"], world=anchor["world"],
+                        resident=anchor["resident"])
+    document = {
+        "export_version": EXPORT_VERSION, "schema_version": trace.SCHEMA_VERSION,
+        "selection": sel, "resolved": resolved,
+        "context_window_ticks": limits["padding_ticks"],
+        "matched_records": matched, "record_count": len(resident) + len(evaluator),
+        "truncated": truncated, "max_selected_records": limit,
+        "resident": resident, "evaluator": evaluator,
+        "evaluator_note": "evaluator view only: evaluator-only truth, never resident evidence",
+        "unavailable_seqs": unavailable_seqs, "gaps": scoped_gaps,
+    }
+    while True:
+        text = _dumps(document)
+        if len(text.encode("utf-8")) <= MAX_SELECTED_BYTES:
+            break
+        if document["resident"]:
+            document["resident"].pop()
+        elif document["evaluator"]:
+            document["evaluator"].pop()
+        else:
+            raise ValueError(f"selected evidence exceeds {MAX_SELECTED_BYTES} bytes")
+        document["truncated"] = True
+        document["record_count"] = len(document["resident"]) + len(document["evaluator"])
+    return document, text
 
 
 def _public_record(record, evaluator=False):
@@ -230,6 +340,13 @@ def _report(metrics, evidence_summary, limits):
         f"truncated={str(evidence_summary['truncated']).lower()}, "
         f"bytes={evidence_summary['evidence_bytes']}).",
     ]
+    selected = metrics.get("selected_evidence")
+    if selected:
+        lines.append(
+            f"- Selected evidence (`{selected['file']}`): {selected['record_count']} "
+            f"record(s) from {selected['matched_records']} matched, truncated="
+            f"{str(selected['truncated']).lower()}, bytes={selected['bytes']}; global "
+            "report and evidence limits are unchanged.")
     if alerts:
         provenance = " (caller-provided, unverified by analyst)" if supplied else ""
         for alert in alerts[:limits["max_report_alerts"]]:
@@ -325,7 +442,7 @@ def _questions(alerts, evidence_summary, has_experiment_results):
     return "\n".join(lines) + "\n"
 
 
-def _command(seed, has_alerts, has_results):
+def _command(seed, has_alerts, has_results, selection=None):
     text = "python -m lab.obs_export --trace <trace> --out <dir>"
     if seed is not None:
         text += f" --seed {seed}"
@@ -333,18 +450,29 @@ def _command(seed, has_alerts, has_results):
         text += " --alerts <alerts.json>"
     if has_results:
         text += " --results <results.json>"
+    if selection:
+        if "event_id" in selection:
+            text += " --event-id <event_id>"
+        if "run" in selection:
+            text += " --run <run>"
+        if "resident" in selection:
+            text += " --resident <resident>"
     return text
 
 
 def build_package(records, *, raw_bytes, alerts=None, results=None, seed=None,
-                  limits=None, aux_hashes=None, command=None):
+                  limits=None, aux_hashes=None, command=None, selection=None):
     """Build deterministic package contents (dict of file name -> text)."""
     if any("test" in str(record.get("world", "")).split(":") for record in records):
         raise ValueError("test split is refused; use val or synthetic traces")
+    selection = _selection(selection)
     gap_map = obs_analyst.validate_runs(records)
     gaps = [(key, lo, hi) for key, ranges in sorted(gap_map.items())
             for lo, hi in ranges]
     limits = _limits(limits)
+    selected_doc = selected_text = None
+    if selection is not None:
+        selected_doc, selected_text = _selected_evidence(records, gaps, selection, limits)
     analyst_report = obs_analyst.detect_changes(records)
     review = obs_analyst.evidence_review(records)
     metric_cap = limits["max_metric_entries"]
@@ -490,6 +618,16 @@ def build_package(records, *, raw_bytes, alerts=None, results=None, seed=None,
         "experiment_results_truncated": results_truncated,
         "aux_inputs": aux_hashes or {},
     }
+    if selected_doc is not None:
+        metrics["selected_evidence"] = {
+            "file": SELECTED_FILE, "selection": selected_doc["selection"],
+            "matched_records": selected_doc["matched_records"],
+            "record_count": selected_doc["record_count"],
+            "truncated": selected_doc["truncated"],
+            "bytes": len(selected_text.encode("utf-8")),
+            "max_selected_bytes": MAX_SELECTED_BYTES,
+            "limits_unchanged": True,
+        }
     report_text = _report(metrics, evidence_summary, limits)
     questions_text = _questions(alerts_out, evidence_summary,
                                 bool(metrics["experiment_results"]))
@@ -502,14 +640,22 @@ def build_package(records, *, raw_bytes, alerts=None, results=None, seed=None,
         "export_version": EXPORT_VERSION, "schema_version": trace.SCHEMA_VERSION,
         "versions": versions,
         "command": command or _command(seed, bool(aux_hashes and "alerts_sha256" in aux_hashes),
-                                       bool(aux_hashes and "results_sha256" in aux_hashes)),
+                                       bool(aux_hashes and "results_sha256" in aux_hashes),
+                                       selection),
         "seed": seed,
         "input": {"sha256": hashlib.sha256(raw_bytes).hexdigest(),
                   "bytes": len(raw_bytes), "records": len(records)},
         "aux_inputs": aux_hashes or {}, "limits": limits,
     }
+    if selected_doc is not None:
+        manifest["selected"] = {"file": SELECTED_FILE,
+                                "selection": selected_doc["selection"],
+                                "max_selected_bytes": MAX_SELECTED_BYTES,
+                                "limits_unchanged": True}
     preliminary = {"report.md": report_text, "metrics.json": metrics_text,
                    "evidence.json": evidence_text, "questions.md": questions_text}
+    if selected_text is not None:
+        preliminary[SELECTED_FILE] = selected_text
     manifest["files"] = {
         name: {"sha256": hashlib.sha256(text.encode("utf-8")).hexdigest(),
                "bytes": len(text.encode("utf-8"))}
@@ -526,15 +672,16 @@ def write_package(out_dir, files):
 
 
 def export_records(records, raw_bytes, out_dir, *, alerts=None, results=None, seed=None,
-                   limits=None, aux_hashes=None, command=None):
+                   limits=None, aux_hashes=None, command=None, selection=None):
     files = build_package(records, raw_bytes=raw_bytes, alerts=alerts, results=results,
-                          seed=seed, limits=limits, aux_hashes=aux_hashes, command=command)
+                          seed=seed, limits=limits, aux_hashes=aux_hashes, command=command,
+                          selection=selection)
     write_package(out_dir, files)
     return files
 
 
 def export_file(trace_path, out_dir, *, alerts_path=None, results_path=None, seed=None,
-                limits=None):
+                limits=None, selection=None):
     raw = Path(trace_path).read_bytes()
     records = trace.read_jsonl(raw.decode("utf-8").splitlines())
     alerts = results = None
@@ -549,9 +696,11 @@ def export_file(trace_path, out_dir, *, alerts_path=None, results_path=None, see
         if not isinstance(results, (dict, list)):
             raise ValueError("results JSON must be an object or list")
         aux_hashes["results_sha256"] = hashlib.sha256(results_raw).hexdigest()
-    command = _command(seed, alerts_path is not None, results_path is not None)
+    selection = _selection(selection)
+    command = _command(seed, alerts_path is not None, results_path is not None, selection)
     return export_records(records, raw, out_dir, alerts=alerts, results=results,
-                          seed=seed, limits=limits, aux_hashes=aux_hashes, command=command)
+                          seed=seed, limits=limits, aux_hashes=aux_hashes, command=command,
+                          selection=selection)
 
 
 def _peak_rss_kib():
@@ -611,6 +760,12 @@ def main(argv=None):
     parser.add_argument("--alerts", type=Path, help="optional analyst alerts JSON")
     parser.add_argument("--results", type=Path, help="optional experiment results JSON")
     parser.add_argument("--seed", type=int, help="optional recorded seed (not used for sampling)")
+    parser.add_argument("--event-id", "--select-event", dest="event_id",
+                        help="export selected evidence around event_id run:seq")
+    parser.add_argument("--run", "--select-run", dest="run",
+                        help="select evidence for one run")
+    parser.add_argument("--resident", "--select-resident", dest="resident",
+                        help="select evidence for one resident")
     parser.add_argument("--pilot", action="store_true", help="print pilot metrics JSON")
     args = parser.parse_args(argv)
     try:
@@ -619,8 +774,12 @@ def main(argv=None):
             return 0
         if args.trace is None or args.out is None:
             parser.error("--trace and --out are required")
+        selection = {key: value for key, value in (
+            ("event_id", args.event_id), ("run", args.run), ("resident", args.resident))
+            if value is not None}
         export_file(args.trace, args.out, alerts_path=args.alerts,
-                    results_path=args.results, seed=args.seed)
+                    results_path=args.results, seed=args.seed,
+                    selection=selection or None)
     except (ValueError, OSError) as error:
         raise SystemExit(str(error)) from error
     return 0

@@ -300,6 +300,84 @@ class ExportTest(unittest.TestCase):
             with self.assertRaises(ValueError):
                 obs_export.export_records(test_records, path.read_bytes(), out)
 
+    def test_selected_evidence_export_keeps_global_limits(self):
+        base = obs_analyst.synthetic_trace("environment", changed=True, seed=0)
+        records = insert_evaluator_snapshot(base, tick=30)
+        raw = "".join(json.dumps(record, sort_keys=True, separators=(",", ":")) + "\n"
+                      for record in records).encode("utf-8")
+        alert = obs_analyst.detect_changes(records)["alerts"][0]
+        seq = alert["evidence_seqs"][0]
+        event_id = f"{records[0]['run']}:{seq}"
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            trace_path = root / "trace.jsonl"
+            write_jsonl(trace_path, records)
+            out1, out2 = root / "one", root / "two"
+            args = ["--trace", str(trace_path), "--out", str(out1), "--event-id", event_id]
+            self.assertEqual(obs_export.main(args), 0)
+            self.assertEqual(obs_export.main(["--trace", str(trace_path), "--out", str(out2),
+                                              "--event-id", event_id]), 0)
+            first, second = read_package(out1), read_package(out2)
+            self.assertEqual(first, second)
+            self.assertEqual(set(first), set(obs_export.FILES) | {"selected_evidence.json"})
+            selected = json.loads(first["selected_evidence.json"])
+            self.assertEqual(selected["selection"], {"event_id": event_id})
+            self.assertEqual(selected["resolved"]["event_id"], event_id)
+            self.assertEqual(selected["resolved"]["seq"], seq)
+            self.assertGreater(selected["record_count"], 1)
+            self.assertFalse(selected["truncated"])
+            self.assertGreater(len(selected["resident"]), 0)
+            self.assertTrue(any(record["event_id"] == event_id
+                                and record["status"] == "available"
+                                for record in selected["resident"] + selected["evaluator"]))
+            for record in selected["resident"]:
+                self.assertEqual(record["view"], "resident")
+                self.assertEqual(record["run"], records[0]["run"])
+                self.assertNotIn("rules", record["data"])
+            for record in selected["evaluator"]:
+                self.assertEqual(record["view"], "evaluator")
+                self.assertTrue(record["evaluator_only"])
+            self.assertIn("evaluator-only truth", selected["evaluator_note"])
+            self.assertLessEqual(len(first["selected_evidence.json"].encode("utf-8")),
+                                 obs_export.MAX_SELECTED_BYTES)
+            manifest = json.loads(first["manifest.json"])
+            self.assertEqual(manifest["selected"]["selection"], {"event_id": event_id})
+            self.assertTrue(manifest["selected"]["limits_unchanged"])
+            self.assertIn("selected_evidence.json", manifest["files"])
+            self.assertEqual(
+                manifest["files"]["selected_evidence.json"]["sha256"],
+                hashlib.sha256(first["selected_evidence.json"].encode("utf-8")).hexdigest())
+            self.assertIn("--event-id <event_id>", manifest["command"])
+            metrics = json.loads(first["metrics.json"])
+            limits = metrics["evidence"]["limits"]
+            self.assertEqual(limits, obs_export.DEFAULT_LIMITS)
+            self.assertLessEqual(len(first["evidence.json"].encode("utf-8")),
+                                 limits["max_evidence_bytes"])
+            self.assertLessEqual(len(metrics["analyst"]["alerts"]),
+                                 limits["max_alerts"])
+            self.assertLessEqual(metrics["selected_evidence"]["record_count"],
+                                 limits["max_records_per_fragment"])
+            self.assertTrue(metrics["selected_evidence"]["limits_unchanged"])
+            self.assertIn("Selected evidence", first["report.md"])
+            self.assertNotIn("selected_evidence.json",
+                             json.dumps(json.loads(first["evidence.json"])))
+            run_out = root / "run"
+            obs_export.main(["--trace", str(trace_path), "--out", str(run_out),
+                             "--run", records[0]["run"],
+                             "--resident", records[0]["resident"]])
+            by_run = json.loads((run_out / "selected_evidence.json").read_text(encoding="utf-8"))
+            self.assertEqual(by_run["selection"],
+                             {"run": records[0]["run"], "resident": records[0]["resident"]})
+            self.assertTrue(by_run["resident"])
+            for record in by_run["resident"] + by_run["evaluator"]:
+                self.assertEqual(record["run"], records[0]["run"])
+                self.assertEqual(record["resident"], records[0]["resident"])
+            with self.assertRaises(ValueError):
+                obs_export.build_package(records, raw_bytes=raw,
+                                         selection={"event_id": "missing:999"})
+            with self.assertRaises(ValueError):
+                obs_export.build_package(records, raw_bytes=raw, selection={})
+
     def test_pilot_report_metrics_and_determinism(self):
         pilot = obs_export.pilot_report()
         self.assertEqual(pilot["schema_version"], 1)
