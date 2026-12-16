@@ -653,6 +653,20 @@ Notes on the numbers and the boundaries:
 - The observation-only boundary is a convention for in-process code, not a sandbox. Nothing stops
   agent code from importing the environment module.
 
+## Meta-future screening (mf2)
+
+`lab.skill_prospective --protocol future` reuses the S0 needs world, `RefillPlanner` and the
+practice model to stage a predicted near-future need before a deadline (`none`, `random_prep`,
+`prepare`, eager `current`, marked true-rule `ceiling`), reporting per-seed success, urgent ticks,
+staged share, calm/urgent actions, nodes, plan-cell memory and CPU, with `test` refused.
+`lab.skill_meta --protocol method` learns four logistic scoring weights over full-history mean,
+recent EMA and untried features on fixed/switch/noisy train families and evaluates `fresh`,
+`method`, `reset`, `knowledge` (train consequence store), fixed `memory`/`recent`/`random`
+heuristics and marked `oracle` on held-out context/context_change families, separately reporting
+pre-life/val experiences, updates, replays, CPU and 32/64-byte state; `test` is refused. See
+[screening-meta-future.md](../docs/experiments/screening-meta-future.md) and
+[meta-future-val-manifest.txt](../docs/results/skill/meta-future-val-manifest.txt).
+
 ## Tests
 
 ```sh

@@ -174,3 +174,5 @@
 | [results/obs-package-manifest.txt](results/obs-package-manifest.txt) | OBS package `val` runs (p89b, p128b): command, trace/package hashes, limits, per-seed rows and short samples (no archive) |
 | [experiments/screening-obs-calibration.md](experiments/screening-obs-calibration.md) | OBS ob2 stable-baseline CUSUM calibration on 20 independent change-free and 10 changed `val` worlds, per-world rows, PELT trigger/offline PELT tool (not citable) |
 | [results/obs-calibration-manifest.txt](results/obs-calibration-manifest.txt) | OBS ob2 calibration `train`/`val` run: command, config, per-world/seed raw rows, PELT decision (no archive) |
+| [experiments/screening-meta-future.md](experiments/screening-meta-future.md) | M1.5 meta-future `val` pilot: future preparation staging and learned method transfer with strong controls and marked ceilings (not citable) |
+| [results/skill/meta-future-val-manifest.txt](results/skill/meta-future-val-manifest.txt) | Meta-future preparation/method `val` run: commands, settings, seeds, hashes and results summary (no archive) |
