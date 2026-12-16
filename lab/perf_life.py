@@ -1,9 +1,10 @@
 """Perf-life reference measurement: CPU per tick, RSS, saved state, scaling (val only).
 
-Reuses the existing resident life loops (``lab.long_life`` I0, ``lab.skill_sf_i0`` I0+SF ,
-``lab.i1_life`` I1 stages 1-3 when available).  No resident algorithm is changed.
-``test`` is refused.  Timings on a shared host are not citable; the reference run is not
-representative of the Dell Wyse 5070 target.
+Reuses the existing resident life loops (``lab.long_life`` I0, full updated SF
+``lab.skill_sf_i0`` SFI0Agent with BudgetSFJob over the TrackedContext cache, ``lab.i1_life``
+all stages 1-6).  No resident algorithm is changed.  ``test`` is refused.  Timings on a
+shared host are not citable; the reference run is not representative of the Dell Wyse 5070
+target.
 """
 from __future__ import annotations
 
@@ -39,6 +40,7 @@ except Exception:  # optional existing component
 
 CONFIGS = ("i0",) + (("i0_sf",) if _HAS_SF else ()) + (("i1",) if _HAS_I1 else ())
 DEFAULT_TICKS = 2000
+SF_MIN_TICKS = 6000  # enough ticks for BudgetSFJob prep+solve+GPI at BUDGET=16
 DEFAULT_POPULATIONS = (1, 4, 16)
 UNKNOWN = "unknown"
 
@@ -84,6 +86,11 @@ def _read_text(path):
 
 def _loadavg():
     return _read_text("/proc/loadavg").strip() or UNKNOWN
+
+
+def _uptime():
+    text = _read_text("/proc/uptime").strip()
+    return text.split()[0] if text else UNKNOWN
 
 
 def hardware_info():
@@ -179,116 +186,175 @@ class _I0Runner:
 
 
 class _I0SFRunner:
+    """I0 + full updated SF: SFI0Agent with BudgetSFJob over the context-cache model."""
+
     def __init__(self, split, index, seed, ticks):
         started = time.process_time_ns()
         from lab.skill import world
-        from lab.skill_model import FeatureModelAgent
-        from lab.skill_needs import PRACTICE, needs_task
+        from lab.skill_belief import TrackedContext
         from lab.skill_tasks import practice
         self.split, self.index, self.seed = split, index, seed
-        self.ticks = int(ticks)
-        env, task = world(split, index), needs_task(split, index)
-        model = FeatureModelAgent(0)
-        stream = practice(split, index, PRACTICE)
-        self.model_updates = skill_sf_i0._observe_stream(model, env, stream)
-        self.setup_experiences = len(stream)
-        max_level = skill_sf_i0.MAX_LEVEL
-        bundle = skill_sf_i0._model_bundle(model.predict, task, max_level)
-        solve = skill_sf_i0._solve_full(bundle)
+        self.ticks = max(int(ticks), SF_MIN_TICKS)
+        self.env = world(split, index)
+        self.task = skill_sf_i0.needs_task(split, index)
+        model = TrackedContext(seed)
         self.agent = skill_sf_i0.SFI0Agent(model, seed=seed, budget=skill_i0.BUDGET)
-        self.agent.attach_sf(bundle, solve, weights=skill_sf_i0.W_BEFORE)
-        self.env = env
+        for item, op in practice(split, index, skill_sf_i0.PRACTICE):
+            skill_i0._observe(self.agent, item, op, self.env.apply(item, op))
+        model.prepare()
+        self.model_updates = self.agent.stats["updates"]
+        self.setup_experiences = self.agent.stats["delivered"]
+        max_level = skill_sf_i0.MAX_LEVEL
+        self.max_level = max_level
+        self.agent.prepare_sf_budget(self.task, weights=skill_sf_i0.W_BEFORE,
+                                     max_level=max_level)
         change_tick = skill_sf_dynamic._change_tick(
             split, index, seed, self.ticks, skill_sf_i0.CHANGE_JITTER)
         self.source = skill_sf_i0.NeedsArmSource(
-            "sf_i0", self.ticks, change_tick, max_level)
+            "sf_budget", self.ticks, change_tick, max_level)
         self.source.bind(self.agent)
-        self.max_level = max_level
         self.setup_cpu_ns = time.process_time_ns() - started
 
     def run(self):
         meter = []
+        self.path_meter = skill_i0._PathMeter()
         self.result = skill_i0._needs_phase(
-            self.agent, self.env, self.split, self.index, self.seed, meter, None,
+            self.agent, self.env, self.split, self.index, self.seed, meter, self.path_meter,
             source=self.source, ticks=self.ticks, max_level=self.max_level)
         return meter
 
     def counts(self):
-        return {"experiences": self.setup_experiences,
-                "replays": 0,
-                "updates": self.model_updates,
-                "predictions": self.agent.stats.get("predictions", 0),
-                "lived": self.agent.stats.get("lived", 0),
+        agent = self.agent
+        stats = agent.stats
+        return {"experiences": stats["delivered"],
+                "replays": int(getattr(agent.model, "replays", 0)),
+                "updates": stats["updates"],
+                "predictions": stats["predictions"],
+                "lived": stats["lived"],
                 "setup_experiences": self.setup_experiences,
-                "life_experiences": self.agent.stats.get("delivered", 0),
+                "life_experiences": stats["delivered"] - self.setup_experiences,
                 "model_updates": self.model_updates,
-                "sf_updates": getattr(self.agent, "sf_updates", 0)}
+                "memory_contexts": getattr(agent.model, "contexts", None),
+                "memory_observations": skill_i0._memory_stats(agent)["observations"],
+                "memory_log": len(getattr(agent.model, "log", [])),
+                "sf_updates": getattr(agent, "sf_updates", 0),
+                "sf_ready": bool(getattr(agent, "sf_ready", False)),
+                "sf_invalidations": getattr(agent, "sf_invalidations", 0),
+                "sf_fallback_ticks": getattr(self.source, "fallback_ticks", 0),
+                "sf_budget_nodes": getattr(agent, "sf_budget_nodes", 0),
+                "sf_budget_max_per_tick": getattr(agent, "sf_budget_max_per_tick", 0),
+                "sf_budget_breakdown": dict(getattr(agent, "sf_budget_breakdown", {})),
+                "sf_budget_cpu_us": dict(getattr(agent, "sf_budget_cpu_us", {})),
+                "path_nodes_max": self.path_meter.fields()["nodes_max_per_tick"],
+                "combined_nodes_max_per_tick": self.source.combined_nodes_max_per_tick}
 
     def state_bytes(self):
-        return _save_state_bytes(Resident(self.agent, self.env), "full_i0_sf_resident")
+        return _save_state_bytes_sf(self.agent, self.env, "full_i0_sf_budget_resident")
 
 
 class _I1Runner:
-    """I1 stages 1-3 life of one resident (no assessment/fresh checks; fixed life length)."""
+    """I1 stages 1-6 life of one resident (current components: context + VOI)."""
 
     def __init__(self, split, index, seed, ticks):
         started = time.process_time_ns()
+        from lab.skill import practice_items
         self.split, self.index, self.seed = split, index, seed
         self.requested_ticks = int(ticks)
         self.env = i1_env.world(split, index)
-        self.stream = i1_env.knowledge_stream(split, index)
-        self.tasks = i1_env.a_tasks(split, index, i1_env.A_TASKS, self.env.rules)
+        self.stream = i1_env.knowledge_stream(split, index, i1_life.KNOWLEDGE)
+        self.heldout = i1_env.heldout_pairs(split, index, i1_life.HELDOUT)
+        pool = i1_env.a_tasks(split, index, i1_life.A_TASKS + i1_life.A_ASSESS,
+                              self.env.rules)
+        self.life_tasks = pool[:i1_life.A_TASKS]
+        self.assess_tasks = pool[i1_life.A_TASKS:i1_life.A_TASKS + i1_life.A_ASSESS]
         self.reverse = skill_i0._reverse(self.env.rules)
-        self.resident = i1_life.Resident("resident", self.env, seed)
-        self.base_voi = e5a_voi.E5aVoi("standard")
-        stride = i1_env.B_EPISODES + i1_env.B_ASSESS
-        self.life_b = i1_env.EpisodeSlice(self.base_voi, index * stride)
-        self.voi_ticks = 0
+        base_voi, stride = e5a_voi.E5aVoi("standard"), i1_life.B_EPISODES + i1_life.B_ASSESS
+        self.life_b = i1_env.EpisodeSlice(base_voi, index * stride)
+        self.assess_b = i1_env.EpisodeSlice(base_voi, index * stride + i1_life.B_EPISODES)
+        pool_items = sorted(practice_items(split, index))
+        self.start_item = pool_items[seed % len(pool_items)]
+        self.probes = i1_env.heldout_pairs(split, index, i1_life.CHANGE_PROBES)
+        self.changed_probes = [
+            pair for pair in self.probes
+            if self.env.rules.apply(*pair) != self.env.changed.apply(*pair)]
+        self.detour_env = i1_env.new_problem_world(split, index)
+        self.detour_tasks = i1_env.new_problem_tasks(split, index, i1_life.NEW_TASKS)
+        self.detour_reverse = skill_i0._reverse(self.detour_env)
+        self.resident = i1_life.Resident("current", self.env, seed,
+                                         i1_life.DEFAULT_COMPONENTS)
         self.setup_cpu_ns = time.process_time_ns() - started
 
     def run(self):
-        samples, agent, env = [], self.resident.transition, self.env
-        for item, op in self.stream:
-            started = time.process_time_ns()
-            result = env.apply(item, op)
-            if hasattr(agent, "stats"):
-                agent.stats["lived"] += 1
-            skill_i0._observe(agent, item, op, result)
-            samples.append(time.process_time_ns() - started)
-        for task in self.tasks:
-            meter = []
-            skill_i0._play_task(agent, env, task, self.reverse, True, meter)
-            samples.extend(meter)
-        voi = self.resident.voi
-        for position in range(i1_env.B_EPISODES):
-            episode = self.life_b.episode(self.split, position)
-            session = episode.begin()
-            voi.reset()
-            done = False
-            while not done:
-                started = time.process_time_ns()
-                action = voi.act(session.observation())
-                reward, done = session.step(action)
-                voi.observe(reward, done)
-                samples.append(time.process_time_ns() - started)
-                self.voi_ticks += 1
-        return samples
+        samples = []
+        r, env = self.resident, self.env
+        self.stages = {
+            "stage1": i1_life._stage1(
+                r, env, self.stream, self.heldout, learn=True, start_item=self.start_item,
+                source="delivered", cpu_samples=samples),
+            "stage2": i1_life._stage2(
+                r, env, self.life_tasks, self.reverse, source="own", cpu_samples=samples),
+            "stage3": i1_life._stage3(
+                r, self.life_b, self.assess_b, self.split, i1_life.B_EPISODES,
+                i1_life.B_ASSESS, cpu_samples=samples),
+            "stage4": i1_life._stage4(
+                r, env, self.split, self.index, self.seed, cpu_samples=samples),
+            "stage5": i1_life._stage5(
+                r, env, self.split, self.index, self.seed, self.probes,
+                cpu_samples=samples),
+            "stage6": i1_life._stage6(
+                r, env, self.split, self.index, self.seed, self.probes,
+                self.changed_probes, cpu_samples=samples),
+        }
+        return [sample * 1000.0 for sample in samples]  # i1 stage meters are us
 
     def counts(self):
         agent, voi = self.resident.transition, self.resident.voi
         stats = getattr(agent, "stats", {})
-        return {"experiences": stats.get("delivered", 0) + self.voi_ticks,
+        stage4_voi = sum(self.stages["stage4"][family]["resident"]["voi_ticks"]
+                         for family in i1_life.C_FAMILIES)
+        voi_ticks = self.stages["stage3"]["experiences"] + stage4_voi
+        memory = i1_life._memory_i1c(self.resident)
+        return {"experiences": stats.get("delivered", 0) + stats.get("own", 0) + voi_ticks,
                 "replays": int(getattr(agent.model, "replays", 0)),
                 "updates": stats.get("updates", 0) + getattr(voi, "updates", 0),
                 "predictions": stats.get("predictions", 0),
-                "lived": stats.get("lived", 0) + self.voi_ticks,
+                "lived": stats.get("lived", 0) + voi_ticks,
+                "delivered": stats.get("delivered", 0),
+                "own": stats.get("own", 0),
                 "transition_updates": stats.get("updates", 0),
                 "voi_updates": getattr(voi, "updates", 0),
+                "memory_contexts": memory["transition"].get("contexts"),
+                "memory_observations": memory["transition"].get("observations"),
                 "voi_memory_size": (int(voi.memory_size())
-                                    if hasattr(voi, "memory_size") else None)}
+                                    if hasattr(voi, "memory_size") else None),
+                "stages": list(self.resident.stages)}
 
     def state_bytes(self):
         return _save_state_bytes_i1(self.resident, self.env)
+
+
+def _save_state_bytes_sf(agent, env, scope):
+    """Save the full SF resident; the budget job's bound predict fields are restored after."""
+    from lab import skill_save, skill_sf
+    from lab.skill_sf_i0 import BudgetSFJob
+    added = {cls.__name__: cls for cls in (
+        BudgetSFJob, skill_sf.TransitionJob, skill_sf.StateTableJob,
+        skill_sf.BaseActionJob, skill_sf.GPISolve)}
+    missing = {k: v for k, v in added.items() if k not in skill_save._CLASSES}
+    skill_save._CLASSES.update(missing)
+    job = getattr(agent, "sf_budget", None)
+    detached = []
+    for obj in (job, getattr(job, "transitions", None)):
+        if obj is not None and hasattr(obj, "predict"):
+            detached.append((obj, obj.predict))
+            obj.predict = None
+    try:
+        return _save_state_bytes(Resident(agent, env), scope)
+    finally:
+        for obj, predict in detached:
+            obj.predict = predict
+        for name in missing:
+            skill_save._CLASSES.pop(name, None)
 
 
 def _save_state_bytes_i1(resident, env):
@@ -434,6 +500,93 @@ def _measure_scaling(config, split, seed, ticks, population):
     }
 
 
+def _measure_world_tick(split, index, ticks):
+    """Measure the world-only cost: one environment transition per tick on the same world."""
+    from lab.skill import world
+    from lab.skill_tasks import practice
+    pairs = practice(split, index, 96)
+    env = world(split, index)
+    ticks = max(1, int(ticks))
+    started = time.process_time_ns()
+    for tick in range(ticks):
+        item, op = pairs[tick % len(pairs)]
+        env.apply(item, op)
+    elapsed = time.process_time_ns() - started
+    return {"ticks": ticks, "world_tick_cpu_us_mean": elapsed / 1000.0 / ticks,
+            "world_tick_cpu_us_total": elapsed / 1000.0,
+            "scope": "one skill.World.apply transition per tick (the lab has no separate "
+                     "shared world loop)"}
+
+
+def world_cost(entry, hardware, world_tick_us, tick_rate, populations=(1,),
+               shares=(0.4, 0.5)):
+    """Whole-world clock cost and resident capacity formula from measured per-tick CPU.
+
+    Assumes: tick_rate world ticks per clock second; one resident tick costs the measured
+    mean CPU per tick; one shared world update per tick costs world_tick_us; linear scaling
+    in residents; one logical core provides 1 CPU-second per clock second.
+    """
+    if tick_rate <= 0:
+        raise ValueError("tick_rate must be positive")
+    resident_s = float(entry["cpu_us_mean"]) / 1e6
+    world_s = float(world_tick_us) / 1e6
+    cores = max(1, int(hardware.get("logical_cores") or 1))
+    cases = []
+    for population in populations:
+        cpu_s = tick_rate * (int(population) * resident_s + world_s)
+        cases.append({
+            "residents": int(population),
+            "cpu_s_per_clock_s": cpu_s,
+            "one_core_percent": 100.0 * cpu_s,
+            "all_cores_percent": 100.0 * cpu_s / cores})
+    fit = {}
+    for share in shares:
+        key = f"{int(round(share * 100))}%"
+        budget = float(share) * cores
+        all_cores = (math.floor((budget / tick_rate - world_s) / resident_s)
+                     if resident_s > 0 else None)
+        one_core = (math.floor((float(share) / tick_rate - world_s) / resident_s)
+                    if resident_s > 0 else None)
+        fit[key] = {
+            "budget_cpu_s_per_clock_s": budget,
+            "all_cores_residents": max(0, all_cores) if all_cores is not None else None,
+            "one_core_residents": max(0, one_core) if one_core is not None else None}
+    return {
+        "config": entry.get("config"),
+        "tick_rate_hz": float(tick_rate),
+        "resident_cpu_s_per_tick": resident_s,
+        "world_tick_cpu_s_per_tick": world_s,
+        "hardware_logical_cores": cores,
+        "assumptions": [
+            "tick_rate is world clock ticks per second (input, not a measured Wyse value)",
+            "resident tick cost is the measured mean CPU per tick for this config",
+            "one shared world update per tick costs the measured world transition CPU",
+            "CPU cost scales linearly with residents; one thread per resident",
+            "one logical core provides 1.0 CPU-second per clock second"],
+        "formula": ("cpu_s_per_clock_s(N) = tick_rate * (N * resident_cpu_s_per_tick "
+                    "+ world_tick_cpu_s_per_tick); all_cores_percent = 100 * "
+                    "cpu_s_per_clock_s / logical_cores; fit(S) = floor((S * "
+                    "logical_cores / tick_rate - world_tick_cpu_s_per_tick) / "
+                    "resident_cpu_s_per_tick)"),
+        "cases": cases,
+        "fit": fit}
+
+
+def render_world_costs(report):
+    lines = ["| config | tick rate Hz | residents | CPU s/s clock | % one core | "
+             "% all cores | 40% fit (all cores) | 50% fit (all cores) |",
+             "|---|---|---|---|---|---|---|---|"]
+    for entry in report.get("world_costs", []):
+        for case in entry["cases"]:
+            lines.append(
+                f"| {entry['config']} | {entry['tick_rate_hz']:g} | {case['residents']} | "
+                f"{case['cpu_s_per_clock_s']:.3f} | {case['one_core_percent']:.1f} | "
+                f"{case['all_cores_percent']:.1f} | "
+                f"{entry['fit']['40%']['all_cores_residents']} | "
+                f"{entry['fit']['50%']['all_cores_residents']} |")
+    return "\n".join(lines)
+
+
 def _isolated_measure(worker, config, split, seed, ticks, index):
     """Run one measurement in a clean process so /proc peak RSS is not an earlier test's."""
     with tempfile.TemporaryDirectory() as directory:
@@ -451,7 +604,7 @@ def _isolated_measure(worker, config, split, seed, ticks, index):
 
 def evaluate(split, configs=CONFIGS, ticks=DEFAULT_TICKS, seeds=(0,),
              populations=DEFAULT_POPULATIONS, scale_config=None, machine=UNKNOWN,
-             commit=UNKNOWN, dirty=UNKNOWN, image=UNKNOWN):
+             commit=UNKNOWN, dirty=UNKNOWN, image=UNKNOWN, tick_rate=10.0):
     if split != "val":
         raise ValueError("only val is allowed; train and test are refused")
     configs, seeds, populations = tuple(configs), tuple(seeds), tuple(populations)
@@ -459,14 +612,16 @@ def evaluate(split, configs=CONFIGS, ticks=DEFAULT_TICKS, seeds=(0,),
             or not seeds or any(not isinstance(seed, int) for seed in seeds)
             or not isinstance(ticks, int) or ticks < 1
             or not populations
-            or any(not isinstance(pop, int) or pop < 1 for pop in populations)):
-        raise ValueError("invalid configs, seeds, ticks or populations")
+            or any(not isinstance(pop, int) or pop < 1 for pop in populations)
+            or not isinstance(tick_rate, (int, float)) or tick_rate <= 0):
+        raise ValueError("invalid configs, seeds, ticks, populations or tick_rate")
     if scale_config is None:
         scale_config = "i0" if "i0" in configs else configs[0]
     if scale_config not in configs:
         raise ValueError("scale_config must be one of the selected configs")
     started = time.process_time_ns()
     load_before = _loadavg()
+    uptime_before = _uptime()
     rows = []
     for seed in seeds:
         for name in configs:
@@ -477,6 +632,9 @@ def evaluate(split, configs=CONFIGS, ticks=DEFAULT_TICKS, seeds=(0,),
         scaling.append(_isolated_measure(
             "scaling", scale_config, split, base_seed, ticks, population))
     load_after = _loadavg()
+    uptime_after = _uptime()
+    world_tick = _measure_world_tick(split, 0, ticks)
+    hardware = hardware_info()
     summary = []
     for name in configs:
         data = [row for row in rows if row["config"] == name]
@@ -487,6 +645,9 @@ def evaluate(split, configs=CONFIGS, ticks=DEFAULT_TICKS, seeds=(0,),
         for key in _row_metrics(data[0]):
             entry[key] = _median([row.get(key) for row in data])
         summary.append(entry)
+    world_costs = [world_cost(entry, hardware, world_tick["world_tick_cpu_us_mean"],
+                              tick_rate, populations)
+                   for entry in summary]
 
     return {
         "split": split, "configs": list(configs), "available_configs": list(CONFIGS),
@@ -494,11 +655,18 @@ def evaluate(split, configs=CONFIGS, ticks=DEFAULT_TICKS, seeds=(0,),
         "scale_config": scale_config, "privileged": [],
         "resident_algorithm_changes": False,
         "ceiling_oracle": None,
+        "world_tick": world_tick, "world_costs": world_costs,
         "manifest": {"commit": commit, "dirty": dirty, "image": image,
                      "python": platform.python_version(), "machine": machine,
                      "platform": platform.platform(),
-                     "loadavg_before": load_before, "loadavg_after": load_after},
-        "hardware": hardware_info(),
+                     "loadavg_before": load_before, "loadavg_after": load_after,
+                     "uptime_before": uptime_before, "uptime_after": uptime_after,
+                     "measurement_sequential": True,
+                     "tick_rate_hz": float(tick_rate),
+                     "hardware": {key: hardware.get(key) for key in (
+                         "cpu_model", "logical_cores", "physical_cores",
+                         "memory_total_kib")}},
+        "hardware": hardware,
         "rows": rows, "scaling": scaling, "summary": summary,
         "cpu_s": (time.process_time_ns() - started) / 1e9,
         "peak_rss_kib": max([row["rss_peak_kib"] for row in rows + scaling] or [0]),
@@ -553,6 +721,7 @@ def main(argv=None):
     parser.add_argument("--populations", default="1,4,16")
     parser.add_argument("--scale-config", default=None)
     parser.add_argument("--machine", default=UNKNOWN)
+    parser.add_argument("--tick-rate", type=float, default=10.0)
     for flag in ("--commit", "--dirty", "--image"):
         parser.add_argument(flag, default=UNKNOWN)
     parser.add_argument("--worker", choices=("row", "scaling"), help=argparse.SUPPRESS)
@@ -582,7 +751,7 @@ def main(argv=None):
         configs = [part.strip() for part in args.configs.split(",") if part.strip()]
         report = evaluate(args.split, configs, args.ticks, seeds, populations,
                           args.scale_config, args.machine, args.commit, args.dirty,
-                          args.image)
+                          args.image, args.tick_rate)
     except ValueError as error:
         print(f"lab.perf_life: {error}", file=sys.stderr)
         return 2
