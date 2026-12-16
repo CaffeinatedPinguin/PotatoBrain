@@ -12,6 +12,19 @@ from lab.skill_tasks import practice, tasks
 FIXTURES = Path(__file__).resolve().parent / "fixtures" / "trace"
 
 
+class CountingStringIO(io.StringIO):
+    """Count deterministic writer work (serialized records/bytes)."""
+    def __init__(self):
+        super().__init__()
+        self.writes = 0
+        self.bytes_written = 0
+
+    def write(self, text):
+        self.writes += 1
+        self.bytes_written += len(text)
+        return super().write(text)
+
+
 def build_i0_fixture():
     buffer, env = io.StringIO(), world("val", 0)
     writer = trace.TraceWriter(buffer, "fixture-i0", "val:0", "i0", clock=None, model="i0-context")
@@ -235,7 +248,7 @@ class AdapterTest(unittest.TestCase):
             started = time.process_time_ns()
             off = grid_eval.evaluate(E3a(5), factory(), "val", 3)
             off_us = (time.process_time_ns() - started) / 1000.0
-            buffer = io.StringIO()
+            buffer = CountingStringIO()
             writer = trace.TraceWriter(buffer, "e3-demo", "e3a:5:val", name, clock=None, model=name)
             environment, agent = trace_adapters.wrap_grid(E3a(5), factory(), writer)
             started = time.process_time_ns()
@@ -266,6 +279,9 @@ class AdapterTest(unittest.TestCase):
             actions = [r for r in records if r["type"] == "action"]
             self.assertTrue(actions[0]["data"]["forced"])
             self.assertEqual(actions[0]["data"]["action"], truths[0]["data"]["tour"][0])
+            self.assertEqual(buffer.writes, len(records))
+            self.assertGreater(buffer.bytes_written, 0)
+            self.assertGreaterEqual(buffer.writes, 3 * len(actions) + len(truths))
             for record in records:
                 if record["view"] == "resident":
                     self.assertFalse({"walls", "target"} & set(record["data"]))
@@ -279,11 +295,14 @@ class AdapterTest(unittest.TestCase):
                                      ["observed", "hypothesis", "action", "outcome"])
                     self.assertEqual(records[index + 1]["data"]["action"], plan[0])
                     self.assertFalse(records[index + 1]["data"]["forced"])
+                # Timing ratio >1.1 was a noisy host-dependent microbenchmark (CI observed
+                # 1.0789 vs local 1.55-2.65); keep timings informational and assert the
+                # deterministic writer work (one JSON write per record, 3+ per step).
                 manifest = {"run": "e3-demo", "schema": 1, "agent": name, "episodes": 3,
                             "decisions_equal": True, "off_cpu_us": off_us, "on_cpu_us": on_us,
-                            "overhead_ratio": on_us / off_us}
-                self.assertGreater(manifest["off_cpu_us"], 0.0)
-                self.assertGreater(manifest["overhead_ratio"], 1.1)
+                            "overhead_ratio": on_us / off_us,
+                            "trace_records": len(records), "trace_writes": buffer.writes,
+                            "trace_bytes": buffer.bytes_written}
                 print("manifest", json.dumps(manifest, sort_keys=True))
             else:
                 self.assertTrue(any(r["data"].get("forced") for r in actions))

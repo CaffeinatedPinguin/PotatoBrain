@@ -33,6 +33,10 @@ DIAG_ARMS = ("provided", "random_features", "linear_features", "supervised_featu
 FEATURE_ARMS = ("provided", "random_features", "linear_features", "supervised_features")
 READOUT_ARMS = ("random_features", "linear_features", "supervised_features")
 CONTROL_ARMS = ("needs_plan", "needs_fixed", "table_value", "oracle")
+READOUT2_RIDGES = (0.0, 1e-3, 1e-2, 1e-1, 1.0)
+READOUT2_ARMS = ("random_features", "linear_features", "supervised_features")
+CONTROL2_ARMS = ("provided", "needs_plan", "needs_fixed", "table_value", "oracle")
+INTERACTION_KINDS = ("state_only", "action_conditioned", "bilinear_action")
 MIN_GAP = 0.2
 METRICS = ("score", "alive", "reward_r2", "feature_r2_both", "feature_r2_need0",
            "feature_r2_need1", "experiences", "total_interactions", "practice_experiences",
@@ -121,6 +125,175 @@ def prediction_r2(train_features, train_targets, eval_features, eval_targets):
             "eval_r2": r2(eval_features, eval_targets)}
 
 
+def ridge_readout(phi, targets, states, ridge):
+    """Least-squares reward readout with an L2 penalty relative to mean Gram diagonal.
+
+    ``ridge == 0`` is the existing unregularized ``least_squares`` baseline.  The
+    penalty is ``ridge * trace(Gram) / d`` added to the centered feature Gram.
+    """
+    features = [phi[state] for state in states]
+    target = [targets[state] for state in states]
+    if ridge == 0.0:
+        return base.least_squares(features, target)[0]
+    n, d = len(features), len(features[0])
+    mean_f = [sum(row[i] for row in features) / n for i in range(d)]
+    mean_t = sum(target) / n
+    centered = [[row[i] - mean_f[i] for i in range(d)] for row in features]
+    target_c = [value - mean_t for value in target]
+    gram = [[sum(row[i] * row[j] for row in centered) for j in range(d)]
+            for i in range(d)]
+    rhs = [sum(row[i] * value for row, value in zip(centered, target_c))
+           for i in range(d)]
+    trace = sum(gram[i][i] for i in range(d))
+    penalty = ridge * max(trace / d, 1e-12) + 1e-12 * max(trace, 1.0)
+    for i in range(d):
+        gram[i][i] += penalty
+    aug = [gram[i][:] + [rhs[i]] for i in range(d)]
+    for col in range(d):
+        pivot = max(range(col, d), key=lambda row: abs(aug[row][col]))
+        aug[col], aug[pivot] = aug[pivot], aug[col]
+        if abs(aug[col][col]) < 1e-14:
+            continue
+        for row in range(col + 1, d):
+            factor = aug[row][col] / aug[col][col]
+            if factor:
+                for k in range(col, d + 1):
+                    aug[row][k] -= factor * aug[col][k]
+    weights = [0.0] * d
+    for row in range(d - 1, -1, -1):
+        if abs(aug[row][row]) >= 1e-14:
+            weights[row] = (aug[row][d] - sum(aug[row][k] * weights[k]
+                                              for k in range(row + 1, d))) / aug[row][row]
+    return weights
+
+
+def stream_coverage(transitions, count):
+    """Unique states and unique (state, operation) pairs in a transition prefix."""
+    subset = transitions[:count]
+    return (len({left for left, _, _ in subset}),
+            len({(left, op) for left, op, _ in subset}))
+
+
+def _fit_linear(features, targets, ridge=1e-6):
+    """Multi-output centered ridge linear fit; returns (weights[d][m], intercept[m])."""
+    n, d = len(features), len(features[0])
+    m = len(targets[0])
+    mean_f = [sum(row[i] for row in features) / n for i in range(d)]
+    mean_y = [sum(row[j] for row in targets) / n for j in range(m)]
+    centered = [[row[i] - mean_f[i] for i in range(d)] for row in features]
+    target_c = [[row[j] - mean_y[j] for j in range(m)] for row in targets]
+    gram = [[sum(row[i] * row[j] for row in centered) for j in range(d)]
+            for i in range(d)]
+    rhs = [[sum(row[i] * target[j] for row, target in zip(centered, target_c))
+            for j in range(m)] for i in range(d)]
+    trace = sum(gram[i][i] for i in range(d))
+    penalty = ridge * max(trace / d, 1e-12) + 1e-12 * max(trace, 1.0)
+    for i in range(d):
+        gram[i][i] += penalty
+    aug = [gram[i][:] + rhs[i][:] for i in range(d)]
+    for col in range(d):
+        pivot = max(range(col, d), key=lambda row: abs(aug[row][col]))
+        aug[col], aug[pivot] = aug[pivot], aug[col]
+        if abs(aug[col][col]) < 1e-14:
+            continue
+        for row in range(col + 1, d):
+            factor = aug[row][col] / aug[col][col]
+            if factor:
+                for k in range(col, d + m):
+                    aug[row][k] -= factor * aug[col][k]
+    weights = [[0.0] * m for _ in range(d)]
+    for row in range(d - 1, -1, -1):
+        if abs(aug[row][row]) < 1e-14:
+            continue
+        for j in range(m):
+            value = aug[row][d + j] - sum(aug[row][k] * weights[k][j]
+                                          for k in range(row + 1, d))
+            weights[row][j] = value / aug[row][row]
+    intercept = [mean_y[j] - sum(mean_f[i] * weights[i][j] for i in range(d))
+                 for j in range(m)]
+    return weights, intercept
+
+
+def _predict_linear(model, features):
+    weights, intercept = model
+    return [[intercept[j] + sum(row[i] * weights[i][j]
+                                for i in range(len(weights)))
+             for j in range(len(intercept))] for row in features]
+
+
+def _r2_multi(targets, predictions):
+    m = len(targets[0])
+    mean_t = [sum(row[j] for row in targets) / len(targets) for j in range(m)]
+    sst = [sum((row[j] - mean_t[j]) ** 2 for row in targets) for j in range(m)]
+    sse = [sum((row[j] - pred[j]) ** 2 for row, pred in zip(targets, predictions))
+           for j in range(m)]
+    values = [1.0 - sse[j] / sst[j] for j in range(m) if sst[j] > 1e-12]
+    return sum(values) / len(values) if values else 0.0
+
+
+def action_encoding_r2(train, eval_pairs, ridge=1e-6):
+    """Next-state prediction with state-only, additive-action and bilinear-action encodings.
+
+    ``train`` and ``eval_pairs`` contain ``(raw_state, op, raw_next_state)`` rows.
+    Additive appends an action one-hot to the raw state (shared state slopes).
+    Bilinear fits action-specific linear slopes/intercepts (equiv. action x state
+    product features) using the same train rows; a missing train action falls back to
+    the state-only model.  Diagnostic only, never a resident mechanism.
+    """
+    actions = sorted({op for _, op, _ in train} | {op for _, op, _ in eval_pairs})
+    train_x = [x for x, _, _ in train]
+    train_y = [y for _, _, y in train]
+    eval_x = [x for x, _, _ in eval_pairs]
+    eval_y = [y for _, _, y in eval_pairs]
+    results = {}
+    for kind in ("state_only", "action_conditioned"):
+        started = time.process_time()
+
+        def featurize(rows):
+            out = []
+            for x, op, _ in rows:
+                if kind == "state_only":
+                    out.append(list(x))
+                else:
+                    out.append(list(x) + [1.0 if k == op else 0.0 for k in actions])
+            return out
+
+        train_features, eval_features = featurize(train), featurize(eval_pairs)
+        model = _fit_linear(train_features, train_y, ridge)
+        learn_us = (time.process_time() - started) * 1e6
+        d = len(train_features[0])
+        results[kind] = {
+            "train_next_r2": _r2_multi(train_y, _predict_linear(model, train_features)),
+            "eval_next_r2": _r2_multi(eval_y, _predict_linear(model, eval_features)),
+            "feature_learn_cpu_us": learn_us,
+            "feature_params_cells": (d + 1) * len(train_y[0])}
+    started = time.process_time()
+    shared_model = _fit_linear(train_x, train_y, ridge)
+    per_action = {}
+    for op in actions:
+        subset_x = [x for x, a, _ in train if a == op]
+        subset_y = [y for _, a, y in train if a == op]
+        if subset_x:
+            per_action[op] = _fit_linear(subset_x, subset_y, ridge)
+    learn_us = (time.process_time() - started) * 1e6
+
+    def predict_rows(rows):
+        predictions = []
+        for x, op, _ in rows:
+            model = per_action.get(op, shared_model)
+            predictions.extend(_predict_linear(model, [x]))
+        return predictions
+
+    params = sum((len(model[0]) + 1) * len(train_y[0])
+                 for model in per_action.values())
+    results["bilinear_action"] = {
+        "train_next_r2": _r2_multi(train_y, predict_rows(train)),
+        "eval_next_r2": _r2_multi(eval_y, predict_rows(eval_pairs)),
+        "feature_learn_cpu_us": learn_us,
+        "feature_params_cells": params}
+    return results
+
+
 def nonlinear_train_metrics(model, pairs):
     """Training next-state reconstruction R^2 and MSE of the existing nonlinear model."""
     n, m = len(pairs), len(pairs[0][1])
@@ -138,8 +311,9 @@ def nonlinear_train_metrics(model, pairs):
     return (sum(values) / len(values) if values else 0.0), sum(sse) / (n * m)
 
 
-def coverage_rows(setups, split, model_seeds, max_level, budgets, readout_samples):
-    """Unique observed states in feature streams and readout streams (raw JSON rows)."""
+def coverage_rows(setups, split, model_seeds, max_level, budgets, readout_samples,
+                  state_actions=False):
+    """Unique observed states and state-action pairs in feature/readout streams."""
     total = total_states(max_level)
     rows = []
     for index, env, task, *_ in setups:
@@ -148,11 +322,15 @@ def coverage_rows(setups, split, model_seeds, max_level, budgets, readout_sample
                 env, task, max_level, max(budgets),
                 derive_seed("sf-features-stream", split, index, model_seed))
             for count in budgets:
-                rows.append({"kind": "feature_stream", "world": index,
-                             "model_seed": model_seed, "weight": None,
-                             "states_seen": count, "unique_states":
-                             len({left for left, _, _ in transitions[:count]}),
-                             "total_states": total, "privileged": False})
+                unique_states, unique_pairs = stream_coverage(transitions, count)
+                row = {"kind": "feature_stream", "world": index,
+                       "model_seed": model_seed, "weight": None,
+                       "states_seen": count, "unique_states": unique_states,
+                       "total_states": total, "privileged": False}
+                if state_actions:
+                    row["unique_state_actions"] = unique_pairs
+                    row["total_state_actions"] = total * OPS
+                rows.append(row)
             for weight_name, _ in sf.WEIGHTS:
                 seed = derive_seed("sf-features2-readout", split, index, model_seed,
                                    weight_name)
@@ -162,17 +340,24 @@ def coverage_rows(setups, split, model_seeds, max_level, budgets, readout_sample
                           if stream_counts else [])
                 for count in readout_samples:
                     if count >= total:
-                        rows.append({"kind": "readout_all_states", "world": index,
-                                     "model_seed": model_seed, "weight": weight_name,
-                                     "states_seen": count, "unique_states": total,
-                                     "total_states": total, "privileged": True})
+                        row = {"kind": "readout_all_states", "world": index,
+                               "model_seed": model_seed, "weight": weight_name,
+                               "states_seen": count, "unique_states": total,
+                               "total_states": total, "privileged": True}
+                        if state_actions:
+                            row["unique_state_actions"] = total * OPS
+                            row["total_state_actions"] = total * OPS
+                        rows.append(row)
                     else:
-                        lefts = [left for left, _, _ in stream[:count]]
-                        rows.append({"kind": "readout_stream", "world": index,
-                                     "model_seed": model_seed, "weight": weight_name,
-                                     "states_seen": count,
-                                     "unique_states": len(set(lefts)),
-                                     "total_states": total, "privileged": False})
+                        unique_states, unique_pairs = stream_coverage(stream, count)
+                        row = {"kind": "readout_stream", "world": index,
+                               "model_seed": model_seed, "weight": weight_name,
+                               "states_seen": count, "unique_states": unique_states,
+                               "total_states": total, "privileged": False}
+                        if state_actions:
+                            row["unique_state_actions"] = unique_pairs
+                            row["total_state_actions"] = total * OPS
+                        rows.append(row)
     return rows
 
 
@@ -222,6 +407,38 @@ def objective_rows(setups, split, model_seeds, max_level, budget, eval_count, wi
     return rows
 
 
+def interaction_rows(setups, split, model_seeds, max_level, budget, eval_count):
+    """Next-state linear predictors: state-only, additive-action and bilinear-action."""
+    rows = []
+    for index, env, task, *_ in setups:
+        for model_seed in model_seeds:
+            train = base.observe_transitions(
+                env, task, max_level, budget,
+                derive_seed("sf-features-stream", split, index, model_seed))
+            evaluation = base.observe_transitions(
+                env, task, max_level, eval_count,
+                derive_seed("sf-diagnostics-eval", split, index, model_seed))
+            cache = {}
+            for left, _, right in train + evaluation:
+                for state in (left, right):
+                    if state not in cache:
+                        cache[state] = base.raw_observation(state, max_level)
+            train_raw = [(cache[left], op, cache[right]) for left, op, right in train]
+            eval_raw = [(cache[left], op, cache[right]) for left, op, right in evaluation]
+            scores = action_encoding_r2(train_raw, eval_raw)
+            for kind in INTERACTION_KINDS:
+                rows.append({
+                    "world": index, "model_seed": model_seed, "kind": kind,
+                    "width": None, "feature_budget": budget,
+                    "eval_pairs": eval_count, "train_experiences": budget,
+                    "replays": 0, "updates": 0,
+                    "train_next_r2": scores[kind]["train_next_r2"],
+                    "eval_next_r2": scores[kind]["eval_next_r2"],
+                    "feature_learn_cpu_us": scores[kind]["feature_learn_cpu_us"],
+                    "feature_params_cells": scores[kind]["feature_params_cells"]})
+    return rows
+
+
 def optimization_rows(setups, split, model_seeds, max_level, budget, configs):
     """Training-loss progress of the existing small nonlinear learner."""
     rows = []
@@ -263,7 +480,8 @@ def _normalize_base_row(row):
 
 
 def _feature_arm_rows(arm, setups, split, model_seeds, rollout_seeds, practice_pairs,
-                      ticks, max_level, budget, widths, readout_samples):
+                      ticks, max_level, budget, widths, readout_samples,
+                      readout_ridges=None):
     total = total_states(max_level)
     rows = []
     for (index, env, task, cache, nexts, provided, actions, _true_cache, _true_nexts,
@@ -344,76 +562,99 @@ def _feature_arm_rows(arm, setups, split, model_seeds, rollout_seeds, practice_p
                             source, privileged = "observation_stream", False
                             unique = len(set(obs_states))
                             readout_targets = targets[weight_name]
-                        started = time.process_time()
-                        w_hat = base.limited_readout(phi, readout_targets, obs_states)
-                        readout_us = gen_us + (time.process_time() - started) * 1e6
-                        reward_r2 = base._r2(phi, readout_targets, w_hat)[1]
-                        started = time.process_time()
-                        action_map = sf.gpi_policy(nexts, table_psi, sf.BASES, w_hat)
-                        solve_cpu = (time.process_time() - started) * 1e6
-                        readout_supervision = arm in READOUT_ARMS
-                        feature_supervision = table["feature_supervised"]
-                        readout_exp = 0 if privileged else readout_n
-                        experiences = practice_pairs + (table["budget"] or 0) + readout_exp
-                        readout_knowledge = ("full_state_reward_readout" if privileged
-                                             else f"observation_reward_readout_{readout_n}")
-                        for rollout_seed in rollout_seeds:
+                        for ridge in ((None,) if readout_ridges is None
+                                      else readout_ridges):
                             started = time.process_time()
-                            out = sf.rollout(env, task, cache, weights,
-                                             action_map=action_map, seed=rollout_seed,
-                                             ticks=ticks, max_level=max_level)
-                            act_cpu = (time.process_time() - started) * 1e6
-                            row = base._row(
-                                index, model_seed, rollout_seed, weight_name, arm, out,
-                                feature_budget=table["budget"],
-                                provided_features=False,
-                                supervision=readout_supervision or feature_supervision,
-                                supervision_states=readout_n,
-                                provided_knowledge=_knowledge(arm),
-                                feature_experiences=table["budget"] or 0,
-                                practice_experiences=practice_pairs,
-                                reward_readout_experiences=readout_exp,
-                                readout_states=readout_n,
-                                experiences=experiences, total_interactions=experiences,
-                                updates=states,
-                                shared_updates=len(sf.BASES) * states * width,
-                                memory_cells=len(sf.BASES) * states * width + states
-                                + table["params"] + (width if readout_n else 0),
-                                feature_params_cells=table["params"],
-                                feature_learn_cpu_us=table["learn_us"],
-                                feature_prepare_cpu_us=table["prep_us"],
-                                readout_cpu_us=readout_us, solve_cpu_us=solve_cpu,
-                                shared_cpu_us=shared_cpu,
-                                act_cpu_us=act_cpu,
-                                reward_r2=reward_r2, feature_r2=feature_r2,
-                                feature_r2_both=feature_r2[0],
-                                feature_r2_need0=feature_r2[1],
-                                feature_r2_need1=feature_r2[2])
-                            row.update({
-                                "feature_width": width,
-                                "readout_unique_states": unique,
-                                "readout_source": source,
-                                "readout_privileged": privileged,
-                                "readout_supervision": readout_supervision,
-                                "readout_knowledge": readout_knowledge,
-                                "feature_supervision": feature_supervision,
-                                "feature_probe_examples": table["probe_examples"],
-                                "feature_probe_unique_states": table["probe_unique"]})
-                            rows.append(row)
+                            if ridge is None:
+                                w_hat = base.limited_readout(
+                                    phi, readout_targets, obs_states)
+                            else:
+                                w_hat = ridge_readout(
+                                    phi, readout_targets, obs_states, ridge)
+                            readout_us = (gen_us
+                                          + (time.process_time() - started) * 1e6)
+                            reward_r2 = base._r2(phi, readout_targets, w_hat)[1]
+                            started = time.process_time()
+                            action_map = sf.gpi_policy(
+                                nexts, table_psi, sf.BASES, w_hat)
+                            solve_cpu = (time.process_time() - started) * 1e6
+                            readout_supervision = arm in READOUT_ARMS
+                            feature_supervision = table["feature_supervised"]
+                            readout_exp = 0 if privileged else readout_n
+                            experiences = (practice_pairs + (table["budget"] or 0)
+                                           + readout_exp)
+                            readout_knowledge = (
+                                "full_state_reward_readout" if privileged
+                                else f"observation_reward_readout_{readout_n}")
+                            for rollout_seed in rollout_seeds:
+                                started = time.process_time()
+                                out = sf.rollout(
+                                    env, task, cache, weights,
+                                    action_map=action_map, seed=rollout_seed,
+                                    ticks=ticks, max_level=max_level)
+                                act_cpu = (time.process_time() - started) * 1e6
+                                row = base._row(
+                                    index, model_seed, rollout_seed, weight_name,
+                                    arm, out,
+                                    feature_budget=table["budget"],
+                                    provided_features=False,
+                                    supervision=(readout_supervision
+                                                 or feature_supervision),
+                                    supervision_states=readout_n,
+                                    provided_knowledge=_knowledge(arm),
+                                    feature_experiences=table["budget"] or 0,
+                                    practice_experiences=practice_pairs,
+                                    reward_readout_experiences=readout_exp,
+                                    readout_states=readout_n,
+                                    experiences=experiences,
+                                    total_interactions=experiences,
+                                    updates=states,
+                                    shared_updates=(len(sf.BASES) * states * width),
+                                    memory_cells=(len(sf.BASES) * states * width
+                                                  + states + table["params"]
+                                                  + (width if readout_n else 0)),
+                                    feature_params_cells=table["params"],
+                                    feature_learn_cpu_us=table["learn_us"],
+                                    feature_prepare_cpu_us=table["prep_us"],
+                                    readout_cpu_us=readout_us,
+                                    solve_cpu_us=solve_cpu,
+                                    shared_cpu_us=shared_cpu,
+                                    act_cpu_us=act_cpu,
+                                    reward_r2=reward_r2, feature_r2=feature_r2,
+                                    feature_r2_both=feature_r2[0],
+                                    feature_r2_need0=feature_r2[1],
+                                    feature_r2_need1=feature_r2[2])
+                                row.update({
+                                    "feature_width": width,
+                                    "readout_unique_states": unique,
+                                    "readout_source": source,
+                                    "readout_privileged": privileged,
+                                    "readout_supervision": readout_supervision,
+                                    "readout_knowledge": readout_knowledge,
+                                    "feature_supervision": feature_supervision,
+                                    "feature_probe_examples":
+                                        table["probe_examples"],
+                                    "feature_probe_unique_states":
+                                        table["probe_unique"]})
+                                if readout_ridges is not None:
+                                    row["readout_ridge"] = ridge
+                                rows.append(row)
     return rows
 
 
-def summarize_rows(rows, model_seeds, rollout_seeds, metrics=METRICS):
+def summarize_rows(rows, model_seeds, rollout_seeds, metrics=METRICS, extra_keys=()):
     groups = {}
     for row in rows:
         key = (row["arm"], row["feature_width"], row["feature_budget"],
-               row["readout_states"], row["readout_source"], row["weight"])
+               row["readout_states"], row["readout_source"], row["weight"],
+               *(row.get(name) for name in extra_keys))
         groups.setdefault(key, []).append(row)
     summary = []
     for key in sorted(groups, key=lambda item: (
             item[0], -1 if item[1] is None else item[1],
-            -1 if item[2] is None else item[2], item[3], item[5])):
-        arm, width, budget, readout_n, source, weight_name = key
+            -1 if item[2] is None else item[2], item[3], item[5],
+            *( -1 if value is None else value for value in item[6:]))):
+        arm, width, budget, readout_n, source, weight_name = key[:6]
         data = groups[key]
         per_seed = {}
         for seed in model_seeds:
@@ -447,6 +688,8 @@ def summarize_rows(rows, model_seeds, rollout_seeds, metrics=METRICS):
                  "feature_supervision": data[0].get("feature_supervision"),
                  "readout_privileged": data[0].get("readout_privileged"),
                  "per_seed": per_seed}
+        for name, value in zip(extra_keys, key[6:]):
+            entry[name] = value
         for metric in metrics:
             values = [seed_row[metric] for seed_row in per_seed.values()
                       if seed_row.get(metric) is not None]
@@ -489,9 +732,15 @@ def summarize_coverage(rows):
     summary = []
     for (kind, seen), data in sorted(groups.items()):
         values = [row["unique_states"] for row in data]
-        summary.append({"kind": kind, "states_seen": seen, "runs": len(data),
-                        "unique_states": median(values), "unique_min": min(values),
-                        "unique_max": max(values)})
+        entry = {"kind": kind, "states_seen": seen, "runs": len(data),
+                 "unique_states": median(values), "unique_min": min(values),
+                 "unique_max": max(values)}
+        if all("unique_state_actions" in row for row in data):
+            pairs = [row["unique_state_actions"] for row in data]
+            entry.update({"unique_state_actions": median(pairs),
+                          "unique_state_actions_min": min(pairs),
+                          "unique_state_actions_max": max(pairs)})
+        summary.append(entry)
     return summary
 
 
@@ -624,6 +873,97 @@ def evaluate_diagnostics(split, worlds=5, model_seeds=base.MODEL_SEEDS,
         "optimization_summary": summarize_optimization(optimization, model_seeds),
         "calibration": calibrate(summary)}
     return report
+
+
+def evaluate_diagnostics2(split, worlds=5, model_seeds=base.MODEL_SEEDS,
+                          rollout_seeds=base.ROLLOUT_SEEDS,
+                          practice_pairs=sf.PRACTICE, ticks=TICKS,
+                          max_level=sf.PILOT_MAX_LEVEL,
+                          feature_budget=FEATURE_BUDGET,
+                          readout_samples=READOUT_SAMPLES,
+                          readout_ridges=READOUT2_RIDGES,
+                          readout_arms=READOUT2_ARMS,
+                          readout_widths=(max(WIDTHS),),
+                          coverage_budgets=(32, 128, 512),
+                          interaction_eval=OBJECTIVE_EVAL,
+                          control_arms=CONTROL2_ARMS):
+    """Bounded readout-regularization, coverage and interaction diagnostics (val only)."""
+    base._check(split)
+    model_seeds, rollout_seeds = tuple(model_seeds), tuple(rollout_seeds)
+    readout_samples = tuple(readout_samples)
+    readout_ridges = tuple(readout_ridges)
+    readout_arms = tuple(readout_arms)
+    readout_widths = tuple(readout_widths)
+    coverage_budgets = tuple(coverage_budgets)
+    control_arms = tuple(control_arms)
+    total = total_states(max_level)
+    raw_dims = base.raw_dims(max_level)
+    if (worlds < 1 or ticks < 1 or practice_pairs < 0 or max_level < 1
+            or feature_budget < 1
+            or not model_seeds or any(not isinstance(s, int) for s in model_seeds)
+            or not rollout_seeds or any(not isinstance(s, int) for s in rollout_seeds)
+            or not readout_samples
+            or any(not isinstance(n, int) or not 1 <= n <= total
+                   for n in readout_samples)
+            or not readout_ridges
+            or any(not isinstance(r, (int, float)) or r < 0
+                   or r == float("inf") for r in readout_ridges)
+            or not readout_arms
+            or any(arm not in READOUT2_ARMS for arm in readout_arms)
+            or not readout_widths
+            or any(not isinstance(w, int) or not 1 <= w <= raw_dims
+                   for w in readout_widths)
+            or not coverage_budgets
+            or any(not isinstance(b, int) or b < 1 for b in coverage_budgets)
+            or not isinstance(interaction_eval, int) or interaction_eval < 1
+            or any(arm not in CONTROL2_ARMS for arm in control_arms)):
+        raise ValueError("invalid diagnostics2 settings")
+    started = time.process_time()
+    setups = base._setups(split, worlds, practice_pairs, max_level)
+    coverage = coverage_rows(setups, split, model_seeds, max_level,
+                             coverage_budgets, readout_samples, state_actions=True)
+    interaction = interaction_rows(setups, split, model_seeds, max_level,
+                                   feature_budget, interaction_eval)
+    readout_rows = []
+    for arm in readout_arms:
+        readout_rows.extend(_feature_arm_rows(
+            arm, setups, split, model_seeds, rollout_seeds, practice_pairs,
+            ticks, max_level, feature_budget, readout_widths, readout_samples,
+            readout_ridges))
+    control_rows = []
+    for arm in control_arms:
+        control_rows.extend(_normalize_base_row(row) for row in base._arm_rows(
+            arm, setups, split, model_seeds, rollout_seeds, practice_pairs, ticks,
+            max_level, (feature_budget,)))
+    return {
+        "experiment": "diagnostics2", "split": split, "worlds": worlds,
+        "model_seeds": list(model_seeds), "rollout_seeds": list(rollout_seeds),
+        "practice": practice_pairs, "ticks": ticks, "max_level": max_level,
+        "gamma": sf.GAMMA, "total_states": total,
+        "total_state_actions": total * OPS, "feature_budget": feature_budget,
+        "readout_arms": list(readout_arms), "readout_widths": list(readout_widths),
+        "readout_samples": list(readout_samples),
+        "readout_ridges": list(readout_ridges),
+        "coverage_budgets": list(coverage_budgets),
+        "interaction_eval": interaction_eval, "control_arms": list(control_arms),
+        "replays": 0,
+        "provided_knowledge": {
+            arm: _knowledge(arm) for arm in readout_arms + control_arms},
+        "weights": {name: list(weights) for name, weights in sf.WEIGHTS},
+        "transfer_weights": list(sf.TRANSFER_WEIGHTS),
+        "sanity_weights": list(sf.SANITY_WEIGHTS),
+        "cpu_s": time.process_time() - started,
+        "peak_rss_kib": int(resource.getrusage(resource.RUSAGE_SELF).ru_maxrss),
+        "readout_rows": readout_rows,
+        "readout_summary": summarize_rows(
+            readout_rows, model_seeds, rollout_seeds,
+            extra_keys=("readout_ridge",)),
+        "control_rows": control_rows,
+        "control_summary": summarize_rows(control_rows, model_seeds, rollout_seeds),
+        "coverage": coverage,
+        "coverage_summary": summarize_coverage(coverage),
+        "interaction": interaction,
+        "interaction_summary": summarize_objective(interaction, model_seeds)}
 
 
 def render_report(report):
@@ -794,6 +1134,102 @@ def render_report(report):
     return "\n".join(lines) + "\n"
 
 
+def render_report2(report):
+    """Render diagnostics2 tables from one JSON report (markdown text)."""
+    def fmt(value, digits=3):
+        if value is None:
+            return "-"
+        if isinstance(value, float):
+            return f"{value:.{digits}f}"
+        return str(value)
+
+    weights = [name for name, _ in sf.WEIGHTS]
+    seeds = report["model_seeds"]
+    summary = report["readout_summary"]
+    lines = [
+        "## Readout regularization (median over model seeds)", "",
+        "| arm | width | readout | ridge | weight | score | reward_r2 | "
+        + " | ".join(f"seed {seed}" for seed in seeds) + " |",
+        "|---|---|---|---|---|---|---|" + "---|" * len(seeds)]
+    for entry in summary:
+        seeds_r2 = " | ".join(
+            fmt(entry["per_seed"].get(str(seed), {}).get("reward_r2"))
+            for seed in seeds)
+        lines.append(
+            f"| {entry['arm']} | {fmt(entry['feature_width'])} | "
+            f"{entry['readout_states']} | {fmt(entry.get('readout_ridge'))} | "
+            f"{entry['weight']} | {fmt(entry['score'])} | "
+            f"{fmt(entry['reward_r2'])} | {seeds_r2} |")
+    lines += ["", "## Controls (median over model seeds)", "",
+              "| arm | width | " + " | ".join(weights) + " | seeds mix |",
+              "|---|---|" + "---|" * (len(weights) + 1)]
+    control_groups = {}
+    for entry in report["control_summary"]:
+        control_groups.setdefault((entry["arm"], entry["feature_width"]), {})[
+            entry["weight"]] = entry
+    for (arm, width), entries in sorted(
+            control_groups.items(),
+            key=lambda item: (item[0][0],
+                              -1 if item[0][1] is None else item[0][1])):
+        mix_entry = entries.get("mix")
+        seed_scores = " / ".join(
+            fmt(mix_entry["per_seed"].get(str(seed), {}).get("score"))
+            for seed in seeds) if mix_entry else "-"
+        lines.append(
+            f"| {arm} | {fmt(width)} | "
+            + " | ".join(fmt(entries[weight]["score"]) if weight in entries
+                         else "-" for weight in weights)
+            + f" | {seed_scores} |")
+    lines += ["", "## State coverage", "",
+              "| kind | states_seen | runs | unique states | min | max | "
+              "unique state-actions | min | max |", "|---|---|---|---|---|---|---|---|---|"]
+    for entry in report["coverage_summary"]:
+        lines.append(
+            f"| {entry['kind']} | {entry['states_seen']} | {entry['runs']} | "
+            f"{fmt(entry['unique_states'], 1)} | {entry['unique_min']} | "
+            f"{entry['unique_max']} | "
+            f"{fmt(entry.get('unique_state_actions'), 1)} | "
+            f"{fmt(entry.get('unique_state_actions_min'), 0)} | "
+            f"{fmt(entry.get('unique_state_actions_max'), 0)} |")
+    lines += ["", "## Interaction next-state prediction", "",
+              "| kind | budget | train R2 | eval R2 | seeds eval |",
+              "|---|---|---|---|---|"]
+    for entry in report["interaction_summary"]:
+        seed_evals = " / ".join(
+            fmt(entry["per_seed"].get(str(seed), {}).get("eval_next_r2"))
+            for seed in seeds)
+        lines.append(
+            f"| {entry['kind']} | {entry['feature_budget']} | "
+            f"{fmt(entry['train_next_r2'])} | {fmt(entry['eval_next_r2'])} | "
+            f"{seed_evals} |")
+    lines += ["", "## Costs (mix; median over seeds; CPU us not citable)", "",
+              "| arm | width | readout | ridge | practice | feature | readout_exp | "
+              "total_exp | replays | updates | shared_updates | memory_cells | params | "
+              "learn_cpu | readout_cpu | solve_cpu | shared_cpu | act_cpu |",
+              "|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|"]
+    for entry in summary:
+        if entry["weight"] != "mix":
+            continue
+        lines.append(
+            f"| {entry['arm']} | {fmt(entry['feature_width'])} | "
+            f"{entry['readout_states']} | {fmt(entry.get('readout_ridge'))} | "
+            f"{fmt(entry['practice_experiences'], 0)} | "
+            f"{fmt(entry['feature_experiences'], 0)} | "
+            f"{fmt(entry['reward_readout_experiences'], 0)} | "
+            f"{fmt(entry['experiences'], 0)} | {fmt(entry['replays'], 0)} | "
+            f"{fmt(entry['updates'], 0)} | {fmt(entry['shared_updates'], 0)} | "
+            f"{fmt(entry['memory_cells'], 0)} | "
+            f"{fmt(entry['feature_params_cells'], 0)} | "
+            f"{fmt(entry['feature_learn_cpu_us'], 0)} | "
+            f"{fmt(entry['readout_cpu_us'], 0)} | {fmt(entry['solve_cpu_us'], 0)} | "
+            f"{fmt(entry['shared_cpu_us'], 0)} | {fmt(entry['act_cpu_us'], 0)} |")
+    lines += ["", f"cpu_s={fmt(report['cpu_s'], 1)} "
+              f"peak_rss_kib={report['peak_rss_kib']} "
+              f"total_states={report['total_states']} "
+              f"total_state_actions={report['total_state_actions']} replays=0", ""]
+    return "\n".join(lines) + "\n"
+
+
 def main(argv=None) -> int:
     parser = argparse.ArgumentParser(prog="python -m lab.skill_sf_literature",
                                      description=__doc__)
@@ -807,6 +1243,11 @@ def main(argv=None) -> int:
     parser.add_argument("--feature-budget", type=int, default=FEATURE_BUDGET)
     parser.add_argument("--widths", default="3,8,16")
     parser.add_argument("--readout-states", default="64,512,4096")
+    parser.add_argument("--readout-ridges", default="0,0.001,0.01,0.1,1")
+    parser.add_argument("--coverage-budgets", default="32,128,512")
+    parser.add_argument("--control-arms", default=None)
+    parser.add_argument("--experiment", choices=("diagnostics", "diagnostics2"),
+                        default="diagnostics")
     parser.add_argument("--arms", default=None)
     parser.add_argument("--render-json", default=None)
     parser.add_argument("--out", default=None)
@@ -816,18 +1257,40 @@ def main(argv=None) -> int:
         return int(exit_code.code)
     if args.render_json:
         report = json.loads(Path(args.render_json).read_text(encoding="utf-8"))
-        print(render_report(report), end="")
+        renderer = (render_report2 if report.get("experiment") == "diagnostics2"
+                    else render_report)
+        print(renderer(report), end="")
         return 0
     if not args.out:
         parser.error("--out is required unless --render-json is used")
     try:
         ints = lambda text: [int(part) for part in text.split(",") if part.strip()]
+        floats = lambda text: [float(part) for part in text.split(",")
+                               if part.strip()]
         arms = (DIAG_ARMS if args.arms is None
-                else tuple(part.strip() for part in args.arms.split(",") if part.strip()))
-        report = evaluate_diagnostics(
-            args.split, args.worlds, ints(args.model_seeds), ints(args.rollout_seeds),
-            args.practice, args.ticks, args.max_level, args.feature_budget,
-            ints(args.widths), ints(args.readout_states), arms)
+                else tuple(part.strip() for part in args.arms.split(",")
+                           if part.strip()))
+        if args.experiment == "diagnostics2":
+            readout_arms = (READOUT2_ARMS if args.arms is None
+                            else tuple(part.strip() for part in args.arms.split(",")
+                                       if part.strip()))
+            control_arms = (CONTROL2_ARMS if args.control_arms is None
+                            else tuple(part.strip()
+                                       for part in args.control_arms.split(",")
+                                       if part.strip()))
+            report = evaluate_diagnostics2(
+                args.split, args.worlds, ints(args.model_seeds),
+                ints(args.rollout_seeds), args.practice, args.ticks,
+                args.max_level, args.feature_budget, ints(args.readout_states),
+                floats(args.readout_ridges), readout_arms,
+                (max(ints(args.widths)),), ints(args.coverage_budgets),
+                OBJECTIVE_EVAL, control_arms)
+        else:
+            report = evaluate_diagnostics(
+                args.split, args.worlds, ints(args.model_seeds),
+                ints(args.rollout_seeds), args.practice, args.ticks,
+                args.max_level, args.feature_budget, ints(args.widths),
+                ints(args.readout_states), arms)
     except ValueError as error:
         print(f"lab.skill_sf_literature: {error}", file=sys.stderr)
         return 2
