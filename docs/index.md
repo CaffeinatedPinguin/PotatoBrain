@@ -161,3 +161,5 @@
 | [results/skill/long-life-val-manifest.txt](results/skill/long-life-val-manifest.txt) | LL1 long-life `val` run: command, settings, results summary, seeds and continuity (no archive) |
 | [experiments/obs-package.md](experiments/obs-package.md) | OBS long real-trace package (p89b, p128b): real I0 `val` trace, independent per-run analysis with table/summary, owner ChatGPT instructions, limits/index, validity before/after and results (not citable) |
 | [results/obs-package-manifest.txt](results/obs-package-manifest.txt) | OBS package `val` runs (p89b, p128b): command, trace/package hashes, limits, per-seed rows and short samples (no archive) |
+| [experiments/screening-meta-future.md](experiments/screening-meta-future.md) | M1.5 meta-future `val` pilot: future preparation staging and learned method transfer with strong controls and marked ceilings (not citable) |
+| [results/skill/meta-future-val-manifest.txt](results/skill/meta-future-val-manifest.txt) | Meta-future preparation/method `val` run: commands, settings, seeds, hashes and results summary (no archive) |

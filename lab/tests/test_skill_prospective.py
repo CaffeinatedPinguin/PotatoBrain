@@ -227,5 +227,82 @@ class EvaluateTest(unittest.TestCase):
             self.assertFalse(refused.exists())
 
 
+class FuturePreparationTest(unittest.TestCase):
+    def test_leave_prefix_is_derived_from_predicted_consequences(self):
+        env, task = world("val", 0), needs_task("val", 0)
+        bit = next(b for b in task.bits if task.start[b] == 1)
+        prefix, used = sp._leave_prefix(env.apply, task.start, bit)
+        self.assertIsNotNone(prefix)
+        self.assertGreater(used, 0)
+        item = task.start
+        for op in prefix:
+            item = env.apply(item, op)
+        self.assertEqual(item[bit], 0)
+        stuck, stuck_nodes = sp._leave_prefix(lambda item, op: item, task.start, bit)
+        self.assertIsNone(stuck)
+        self.assertLessEqual(stuck_nodes, 1)
+
+    def test_prepare_stages_target_bit_before_urgent_demand(self):
+        env = task = levels = None
+        for index in range(20):
+            candidate_env, candidate_task = world("val", index), needs_task("val", index)
+            for need, bit in enumerate(candidate_task.bits):
+                if candidate_task.start[bit] == 1:
+                    lv = [13, 13]
+                    lv[need] = 12
+                    env, task, levels = candidate_env, candidate_task, lv
+                    break
+            if env is not None:
+                break
+        self.assertIsNotNone(env)
+        report = sp._run_future(env, task, env.apply, "prepare", 0, levels,
+                                calm=24, urgent=24, practice_pairs=0)
+        none = sp._run_future(env, task, env.apply, "none", 0, levels,
+                              calm=24, urgent=24, practice_pairs=0)
+        self.assertEqual(report["staged"], 1)
+        self.assertEqual(none["staged"], 0)
+        self.assertGreater(report["prep_actions"], 0)
+        self.assertGreater(report["prep_nodes"], 0)
+        self.assertEqual(none["prep_nodes"], 0)
+        self.assertEqual(report["success"], 1)
+        self.assertEqual(report["replays"], 0)
+        self.assertEqual(report["updates"], 0)
+
+    def test_evaluate_future_controls_refusals_and_cli(self):
+        report = sp.evaluate_future("val", 1, seeds=(0,), practice_pairs=16,
+                                    calm=4, urgent=12)
+        self.assertEqual(report["protocol"], "future")
+        self.assertEqual(report["split"], "val")
+        self.assertEqual(len(report["results"]), len(sp.FUTURE_VARIANTS))
+        self.assertEqual({row["variant"] for row in report["summary"]},
+                         set(sp.FUTURE_VARIANTS))
+        self.assertEqual(len(report["per_seed"]), len(sp.FUTURE_VARIANTS))
+        ceiling = [r for r in report["results"] if r["variant"] == "ceiling"][0]
+        self.assertTrue(ceiling["memory_unit"] == "not_applicable")
+        self.assertEqual(ceiling["practice_experiences"], 0)
+        for row in report["results"]:
+            if row["variant"] != "ceiling":
+                self.assertEqual(row["practice_experiences"], 16)
+            self.assertEqual(row["replays"], 0)
+            self.assertEqual(row["updates"], 0)
+        self.assertIn("prepare_minus_none", report["calibration"]["success_gaps"])
+        self.assertTrue(report["calibration"]["ceiling_marked"])
+        with self.assertRaises(ValueError):
+            sp.evaluate_future("test", 1, seeds=(0,))
+        with self.assertRaises(ValueError):
+            sp.evaluate_future("train", 1, seeds=(0,))
+        with tempfile.TemporaryDirectory() as directory:
+            out, refused = Path(directory) / "future.json", Path(directory) / "no.json"
+            code = sp.main(["--protocol", "future", "--worlds", "1", "--seeds", "0",
+                            "--practice", "8", "--calm", "4", "--future-urgent", "8",
+                            "--out", str(out)])
+            self.assertEqual(code, 0)
+            data = json.loads(out.read_text(encoding="utf-8"))
+            self.assertEqual(data["protocol"], "future")
+            self.assertEqual(sp.main(["--protocol", "future", "--split", "test",
+                                      "--out", str(refused)]), 2)
+            self.assertFalse(refused.exists())
+
+
 if __name__ == "__main__":
     unittest.main()

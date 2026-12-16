@@ -34,6 +34,9 @@ SUCCESS_RETURN = 0.6
 EXPERIENCE_MIN_REDUCTION, SHARE_WORLDS = 0.25, 0.75
 EFFECT_MIN_DIFF = 0.2
 UNKNOWN = "unknown"
+METHOD_ARMS = ("fresh", "method", "reset", "knowledge", "memory", "recent", "random", "oracle")
+METHOD_INIT_WEIGHTS = (-1.0, 2.0, 1.0, 1.0)
+METHOD_LR, METHOD_EMA = 0.05, 0.5
 
 
 def _obs(context: int | None) -> tuple[int, int]:
@@ -629,8 +632,306 @@ def evaluate(split: str = "val", worlds: int = WORLDS, seeds=SEEDS,
     }
 
 
+class ParamStrategy(Strategy):
+    """Learned scoring method: weights over full-history mean, recent evidence and untried status."""
+
+    name = "param"
+
+    def __init__(self, n_actions: int, seed: int, weights=None, initial: dict | None = None):
+        super().__init__(n_actions, seed)
+        self.weights = list(METHOD_INIT_WEIGHTS if weights is None else weights)
+        self.tie = tie_order(seed, n_actions, "param")
+        self.stats: dict = {}
+        if initial:
+            for obs, rows in initial.items():
+                store = []
+                for total, count in rows:
+                    mean = total / count if count else 0.0
+                    store.append([float(total), int(count), mean])
+                self.stats[obs] = store
+
+    def _rows(self, obs):
+        if obs not in self.stats:
+            self.stats[obs] = [[0.0, 0, 0.0] for _ in range(self.n_actions)]
+        return self.stats[obs]
+
+    def _features(self, row):
+        total, count, ema = row
+        return (1.0, total / count if count else 0.0, ema if count else 0.0,
+                1.0 if count == 0 else 0.0)
+
+    def _score(self, features):
+        return sum(weight * value for weight, value in zip(self.weights, features))
+
+    def act(self, observation) -> int:
+        rows = self._rows(observation)
+        best = None
+        for action in range(self.n_actions):
+            score = self._score(self._features(rows[action]))
+            key = (score, self.tie[action])
+            if best is None or key > best[0]:
+                best = (key, action)
+        return best[1]
+
+    def observe(self, observation, action: int, reward: int) -> None:
+        rows = self._rows(observation)
+        features = self._features(rows[action])
+        prediction = 1.0 / (1.0 + math.exp(-self._score(features)))
+        for index, value in enumerate(features):
+            updated = self.weights[index] + METHOD_LR * (reward - prediction) * value
+            self.weights[index] = min(5.0, max(-5.0, updated))
+        row = rows[action]
+        if row[1] == 0:
+            row[2] = float(reward)
+        else:
+            row[2] = (1.0 - METHOD_EMA) * row[2] + METHOD_EMA * reward
+        row[0] += reward
+        row[1] += 1
+        self.updates += 1
+
+
+@dataclass(frozen=True)
+class MethodPrior:
+    """Learned scoring weights from train families only (no consequence table)."""
+
+    weights: tuple[float, ...]
+    episodes: int
+    experiences: int
+    updates: int
+    cpu_us: float
+    split: str
+
+    @property
+    def bytes(self) -> int:
+        return len(self.weights) * 8
+
+
+def learn_method(split: str = "train", seed: int = 0, train_families=TRAIN_FAMILIES,
+                 episodes: int = TRAIN_EPISODES, ticks: int = TICKS,
+                 actions: int = ACTIONS) -> MethodPrior:
+    if split != "train":
+        raise ValueError("the pre-life method is learned from train worlds only")
+    train_families = tuple(train_families)
+    if not train_families or any(f not in TRAIN_FAMILIES for f in train_families):
+        raise ValueError(f"unknown train families; available: {', '.join(TRAIN_FAMILIES)}")
+    if not isinstance(episodes, int) or episodes < 1:
+        raise ValueError("episodes must be a positive integer")
+    begin = time.process_time_ns()
+    weights, seen, updates = list(METHOD_INIT_WEIGHTS), 0, 0
+    for family in train_families:
+        for episode in range(episodes):
+            problem = make_problem(split, family, 0, episode, ticks, actions)
+            strategy = ParamStrategy(actions,
+                                     derive_seed("skill-method-train-play", seed, family, episode),
+                                     tuple(weights))
+            _run_episode(problem, strategy, ticks)
+            weights = list(strategy.weights)
+            updates += strategy.updates
+            seen += 1
+    return MethodPrior(tuple(weights), seen, seen * ticks, updates,
+                       (time.process_time_ns() - begin) / 1000.0, split)
+
+
+def _method_arm_run(split: str, arm: str, seed: int, family: str, world: int,
+                    prior: MethodPrior | None, knowledge: dict | None, episodes: int,
+                    ticks: int, actions: int) -> dict:
+    begin = time.process_time_ns()
+    act_ns = 0
+    value_updates = method_updates = replays = 0
+    first_success = None
+    threshold_episode = None
+    returns = []
+    if arm in ("method", "reset") and prior is None:
+        raise ValueError(f"arm {arm!r} needs a train method prior")
+    if arm == "knowledge" and knowledge is None:
+        raise ValueError("knowledge arm needs a train consequence store")
+    pre_life_experiences = pre_life_updates = pre_life_cpu_us = pre_life_bytes = 0
+    if arm in ("method", "reset") and prior is not None:
+        pre_life_experiences, pre_life_updates = prior.experiences, prior.updates
+        pre_life_cpu_us, pre_life_bytes = prior.cpu_us, prior.bytes
+    if arm == "knowledge" and knowledge is not None:
+        pre_life_experiences, pre_life_updates = knowledge["experiences"], knowledge["updates"]
+        pre_life_cpu_us, pre_life_bytes = knowledge["cpu_us"], knowledge["bytes"]
+    weights = list(METHOD_INIT_WEIGHTS)
+    if arm == "method" and prior is not None:
+        weights = list(prior.weights)
+    prior_keys = set(knowledge["store"]) if arm == "knowledge" and knowledge else set()
+    knowledge_hits = 0
+    for episode in range(episodes):
+        problem = make_problem(split, family, world, episode, ticks, actions)
+        play_seed = derive_seed("skill-method-play", seed, family, world, episode)
+        if arm == "oracle":
+            value, first_tick = _oracle_episode(problem, ticks)
+        elif arm in ("memory", "recent", "random"):
+            name = {"memory": "count_greedy", "recent": "recent_greedy",
+                    "random": "random"}[arm]
+            strategy = make_strategy(name, actions, play_seed)
+            value, first_tick, spent = _run_episode(problem, strategy, ticks, measure=True)
+            act_ns += spent
+            value_updates += strategy.updates
+        else:
+            initial = knowledge["store"] if arm == "knowledge" and knowledge else None
+            strategy = ParamStrategy(actions, play_seed, tuple(weights), initial)
+            if arm == "knowledge":
+                knowledge_hits += sum(problem.observation(t) in prior_keys
+                                      for t in range(ticks))
+            value, first_tick, spent = _run_episode(problem, strategy, ticks, measure=True)
+            weights = list(strategy.weights)
+            method_updates += strategy.updates
+            value_updates += strategy.updates
+            act_ns += spent
+        returns.append(value)
+        if first_tick is not None and first_success is None:
+            first_success = episode * ticks + first_tick + 1
+        if threshold_episode is None and value >= SUCCESS_RETURN:
+            threshold_episode = episode + 1
+    experiences = episodes * ticks
+    reached = threshold_episode is not None
+    episodes_to_threshold = threshold_episode if reached else episodes + 1
+    experiences_to_threshold = (threshold_episode * ticks if reached
+                                else (episodes + 1) * ticks + 1)
+    prior_bytes = prior.bytes if arm == "method" and prior else 0
+    knowledge_bytes = knowledge["bytes"] if arm == "knowledge" and knowledge else 0
+    return {
+        "arm": arm, "family": family, "world": world, "seed": seed,
+        "ceiling": arm == "oracle", "prior_reset": arm == "reset",
+        "experiences": experiences, "replays": replays,
+        "meta_updates": 0, "value_updates": value_updates,
+        "method_updates": method_updates,
+        "pre_life_experiences": pre_life_experiences,
+        "pre_life_updates": pre_life_updates, "pre_life_cpu_us": pre_life_cpu_us,
+        "pre_life_bytes": pre_life_bytes,
+        "first_success_experiences": first_success if first_success is not None
+        else experiences + 1,
+        "episodes_to_threshold": episodes_to_threshold,
+        "experiences_to_threshold": experiences_to_threshold,
+        "threshold_reached": reached,
+        "return_all": sum(returns) / len(returns),
+        "return_last4": sum(returns[-min(4, len(returns)):])
+        / min(4, len(returns)),
+        "knowledge_hits": knowledge_hits,
+        "knowledge_facts": knowledge["facts"] if arm == "knowledge" and knowledge else 0,
+        "knowledge_bytes": knowledge_bytes,
+        "prior_bytes": prior_bytes, "state_bytes": prior_bytes + knowledge_bytes,
+        "weights": [round(weight, 6) for weight in weights],
+        "act_cpu_us": act_ns / 1000.0,
+        "val_cpu_us": (time.process_time_ns() - begin) / 1000.0,
+    }
+
+
+def evaluate_method(split: str = "val", worlds: int = WORLDS, seeds=SEEDS,
+                    train_episodes: int = TRAIN_EPISODES, val_episodes: int = VAL_EPISODES,
+                    ticks: int = TICKS, actions: int = ACTIONS, commit: str = UNKNOWN,
+                    dirty: str = UNKNOWN, image: str = UNKNOWN) -> dict:
+    """Learn method weights on train families and transfer to held-out val families."""
+    if split not in SPLITS or split == "test":
+        raise ValueError("split must be train or val; the test split is refused")
+    seeds = tuple(seeds)
+    if (not isinstance(worlds, int) or worlds < 1 or not seeds
+            or any(not isinstance(s, int) for s in seeds)):
+        raise ValueError("worlds must be positive and seeds integers")
+    if any(not isinstance(n, int) or n < 1 for n in (train_episodes, val_episodes, ticks)):
+        raise ValueError("episode and tick counts must be positive integers")
+    if not isinstance(actions, int) or actions < 2:
+        raise ValueError("actions must be an integer >= 2")
+    started = time.process_time_ns()
+    priors, knowledge, training = {}, {}, []
+    for seed in seeds:
+        prior = learn_method("train", seed, episodes=train_episodes, ticks=ticks, actions=actions)
+        facts = learn_knowledge("train", seed, episodes=train_episodes, ticks=ticks,
+                                actions=actions)
+        priors[seed], knowledge[seed] = prior, facts
+        training.append({
+            "seed": seed, "episodes": prior.episodes, "experiences": prior.experiences,
+            "updates": prior.updates, "replays": 0, "cpu_us": prior.cpu_us,
+            "bytes": prior.bytes, "weights": list(prior.weights),
+            "knowledge_experiences": facts["experiences"],
+            "knowledge_updates": facts["updates"], "knowledge_facts": facts["facts"],
+            "knowledge_bytes": facts["bytes"], "knowledge_cpu_us": facts["cpu_us"]})
+    rows = []
+    for family in VAL_FAMILIES:
+        for world in range(worlds):
+            for seed in seeds:
+                for arm in METHOD_ARMS:
+                    prior = priors[seed] if arm in ("method", "reset") else None
+                    saw_knowledge = knowledge.get(seed) if arm == "knowledge" else None
+                    rows.append(_method_arm_run(split, arm, seed, family, world, prior,
+                                                saw_knowledge, val_episodes, ticks, actions))
+    summary, paired = [], []
+    keys = ("first_success_experiences", "episodes_to_threshold", "experiences_to_threshold",
+            "return_all", "return_last4", "experiences", "value_updates", "method_updates",
+            "replays", "pre_life_experiences", "pre_life_updates", "pre_life_cpu_us",
+            "pre_life_bytes", "knowledge_hits", "prior_bytes", "state_bytes",
+            "act_cpu_us", "val_cpu_us")
+    for family in VAL_FAMILIES:
+        for arm in METHOD_ARMS:
+            selected = [r for r in rows if r["family"] == family and r["arm"] == arm]
+            fields = {key: _by_world(selected, key) for key in keys}
+            summary.append({
+                "family": family, "arm": arm, "ceiling": arm == "oracle",
+                "worlds": len(fields["return_all"]),
+                "threshold_reached_share": _mean(
+                    list(_by_world(selected, "threshold_reached").values())),
+                **{f"{key}_median": _median(list(values.values()))
+                   for key, values in fields.items()},
+                "return_all_spread": _spread(list(fields["return_all"].values())),
+                "experiences_to_threshold_spread": _spread(
+                    list(fields["experiences_to_threshold"].values()))})
+        for current, reference in (("method", "fresh"), ("method", "memory"),
+                                   ("method", "recent"), ("knowledge", "fresh"),
+                                   ("knowledge", "memory"), ("method", "oracle")):
+            paired.append(_paired(rows, family, current, reference))
+    effects = {}
+    for family in VAL_FAMILIES:
+        entry = {}
+        for name, current, reference in (("method_vs_fresh", "method", "fresh"),
+                                         ("method_vs_memory", "method", "memory"),
+                                         ("method_vs_recent", "method", "recent"),
+                                         ("knowledge_vs_fresh", "knowledge", "fresh"),
+                                         ("knowledge_vs_memory", "knowledge", "memory")):
+            comp = next(p for p in paired if p["family"] == family
+                        and p["current"] == current and p["reference"] == reference)
+            reduction = comp["experience_relative_reduction"]["median"]
+            share = comp["share_worlds_shorter"]
+            return_diff = comp["return_all_difference"]["median"]
+            entry[name] = {
+                "median_relative_reduction": reduction, "share_worlds_shorter": share,
+                "return_all_difference": return_diff,
+                "material": bool(reduction is not None and share is not None
+                                 and reduction >= EXPERIENCE_MIN_REDUCTION
+                                 and share >= SHARE_WORLDS)
+                or bool(return_diff is not None and return_diff >= EFFECT_MIN_DIFF),
+                "criterion": {"min_relative_reduction": EXPERIENCE_MIN_REDUCTION,
+                              "min_share_worlds": SHARE_WORLDS,
+                              "return_diff_material": EFFECT_MIN_DIFF}}
+        effects[family] = entry
+    rates = {entry["arm"]: entry["return_all_median"] for entry in summary}
+    method_rates = {a: v for a, v in rates.items() if a != "oracle"}
+    return {
+        "protocol": "method", "split": split, "worlds": worlds, "seeds": list(seeds),
+        "train_families": list(TRAIN_FAMILIES), "val_families": list(VAL_FAMILIES),
+        "arms": list(METHOD_ARMS), "actions": actions, "ticks": ticks,
+        "val_episodes": val_episodes, "train_episodes": train_episodes,
+        "success_return": SUCCESS_RETURN, "method_init_weights": list(METHOD_INIT_WEIGHTS),
+        "method_lr": METHOD_LR, "method_ema": METHOD_EMA,
+        "effect_min_diff": EFFECT_MIN_DIFF,
+        "training": training, "results": rows, "summary": summary,
+        "paired": paired, "effects": effects,
+        "calibration": {"oracle_return": rates.get("oracle"),
+                        "best_non_oracle": max(method_rates.values()) if method_rates else None,
+                        "inconclusive": {key: abs(value) < EFFECT_MIN_DIFF
+                                         for key, value in rates.items()
+                                         if value is not None and key != "oracle"}},
+        "manifest": {"commit": commit, "dirty": dirty, "image": image,
+                     "python": platform.python_version()},
+        "peak_rss_kib": _peak_rss_kib(),
+        "evaluate_cpu_us": (time.process_time_ns() - started) / 1000.0,
+    }
+
+
 def main(argv=None) -> int:
     parser = argparse.ArgumentParser(prog="python -m lab.skill_meta", description=__doc__)
+    parser.add_argument("--protocol", choices=("meta", "method"), default="meta")
     parser.add_argument("--split", choices=SPLITS, default="val")
     parser.add_argument("--worlds", type=int, default=WORLDS)
     parser.add_argument("--seeds", default=",".join(str(s) for s in SEEDS))
@@ -650,9 +951,10 @@ def main(argv=None) -> int:
         seeds = tuple(int(part) for part in args.seeds.split(",") if part.strip())
         if not seeds:
             raise ValueError("seeds must not be empty")
-        report = evaluate(args.split, args.worlds, seeds, args.train_episodes,
-                          args.val_episodes, args.ticks, args.actions,
-                          commit=args.commit, dirty=args.dirty, image=args.image)
+        runner = evaluate_method if args.protocol == "method" else evaluate
+        report = runner(args.split, args.worlds, seeds, args.train_episodes,
+                        args.val_episodes, args.ticks, args.actions,
+                        commit=args.commit, dirty=args.dirty, image=args.image)
     except ValueError as error:
         print(f"lab.skill_meta: {error}", file=sys.stderr)
         return 2
