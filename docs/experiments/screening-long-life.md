@@ -1193,35 +1193,262 @@ option planning rate 0 in every row. Overwrite selective options 0 except one ro
 16 rows `experienced_rate == yoked_fresh_rate == fresh_zero_rate == 0`, so `transfer_delta = 0`
 (<0.2); this is a **floor effect** on the 4 depth-8 held tasks (ceiling 1.0, yoked fresh also 0),
 so it is inconclusive rather than evidence that prior life does not hurt. The negative-transfer
-criterion is not met. For context, the **distribution** probe meets the registered `>=0.2`
-dose/criterion: target path coverage is ~0-.094 (<0.8) and 64 extra balanced target practice
-observations lift held rate from 0 to 1.0 in 5/8 rows (lift 1.0; .5 in w3-s1; 0 where already 1.0),
-while yoked fresh with the identical sequence matches experienced. **Interference** is not
-supported: old A facts are mostly wrong against target rules (.56-.81) and 60-118 stale entries
-are removed, but privileged cleanup never raises held rate by `>=0.2` (it matches active).
-**Retrieval** is not supported: context keeps 2 contexts but active vs best-stored path/task gaps
-are 0 in every row; overwrite has one context. **Planning** is not supported by the registered
-criterion: context active path prediction is .5-1.0 (median .906) yet no-plan and large-budget
-(256) rates equal active (gap 0; both 0 except worlds already solved). Overwrite shows lower path
-prediction (.06-.44), no cleanup lift, no extra-practice lift, and no retrieval gap: its failure
-on this pilot is unexplained by any single registered cause (recorded negative/inconclusive).
+criterion is not met. **Because every arm is at 0, this pilot cannot establish the absence of
+knowledge interference, bad context retrieval or planning problems either:** old A facts were
+mostly wrong against target rules (.56-.81) and 60-118 stale entries were removed, but cleanup
+never raised the 0 floor; contexts stayed 2 with 0 active/best gaps, and context active path
+prediction was .5-1.0 (median .906) while no-plan and large-budget (256) rates also stayed at 0;
+those zero gaps on a floored task are uninformative, not evidence against the causes. Only the
+**distribution** intervention changed the floor (`extra_practice` 64 balanced target pairs lifted
+0 -> 1.0 in 5/8 context rows; .5 in w3-s1; 0 where already 1.0), showing that at this difficulty
+additional balanced experiences helped, not which cause explains negative transfer. Overwrite
+(.06-.44 path prediction, no lifts) also remains unexplained/inconclusive on the floor.
 **Selective update** from #158 is executed on the resident's model/experience and produces
 invalidations/relearned only in one context row; stale vs updated option planning rate is 0 in
-every row, so the `>=0.2` support criterion is **not met** (negative/inconclusive); overwrite has
-no learned options (no solved target trajectories). Costs are reported separately per row
-(experiences, updates, replays 0, CPU, persistent/planning/state bytes); full gate timings are not
-citable. A caveat: existing `skill_options._verify_reachable` uses module `BITS=16`; to reuse it
-unchanged for this 8-bit family the selective probe pads item tuples to 16 bits (both constant
-tails), a coupling limitation, not a general 8-bit API.
+every row, so the `>=0.2` support criterion is **not met** on this floor (negative/inconclusive);
+overwrite has no learned options (no solved target trajectories). Costs are reported separately
+per row (experiences, updates, replays 0, CPU, persistent/planning/state bytes); full gate timings
+are not citable. A caveat: existing `skill_options._verify_reachable` uses module `BITS=16`; to
+reuse it unchanged for this 8-bit family the selective probe pads item tuples to 16 bits (both
+constant tails), a coupling limitation, not a general 8-bit API.
 
-## Research validity (after) (LL3)
+## Research validity (after) (LL3 r1)
 
 | # | Check against recorded Rows |
 |---|---|
-| 0-1 | New knowledge: one equal-experience yoked test on a structurally different composition target plus four cause probes shows a floor (0 vs 0 vs 0, ceiling 1.0), supports only insufficient target-experience distribution for context (`extra_practice` lift 1.0, path coverage .016), and records selective update negative; limited to 4 `val` worlds x 2 seeds x 2 variants, 400-tick life, depth-4/8 composition tasks, no `test`/`train`. |
+| 0-1 | New knowledge: one equal-experience yoked test on a structurally different composition target plus four cause probes shows a floor (0 vs 0 vs 0, ceiling 1.0); the floor leaves interference/retrieval/planning **inconclusive** (zero gaps cannot rule them out), only the extra-practice distribution intervention lifted 0 -> 1.0, and selective update is negative/inconclusive; limited to 4 `val` worlds x 2 seeds x 2 variants, 400-tick life, depth-4/8 composition tasks, no `test`/`train`. |
 | 2-3 | Leakage/controls: residents saw items/goals/ops/results only; probes/cleanup/extra practice/ceiling/provenance were evaluator copies marked privileged; yoked fresh received identical observation sequence/count/order (`yoked_fresh_experiences==target_experiences`, delta 0 all rows); overwrite/context controls and true-rules ceiling 1.0 ran; no oracle in resident. |
-| 4-5 | Difficulty/fairness: depth-8 held tasks are at floor for both fresh and experienced (yoked fresh and zero fresh 0), so negative-transfer comparison is inconclusive; ceiling saturated; same source life, task slices, action/tick limits and yoked stream; experiences/updates/replays/CPU/memory reported; gate timings not citable. |
+| 4-5 | Difficulty/fairness: depth-8 held tasks are at floor for both fresh and experienced (yoked fresh and zero fresh 0), so negative-transfer comparison and cause attributions are inconclusive; ceiling saturated; same source life, task slices, action/tick limits and yoked stream; experiences/updates/replays/CPU/memory reported; gate timings not citable. |
 | 6-7 | Held out: `val` only, 4 worlds, 2 seeds, held depth-8 composition tasks outside target life tasks, changed rule/tasks evaluator-only; per-world/seed rows and curves in JSON/output; differences <0.2 inconclusive; floor effect explicit. |
 | 8 | Lifelong/cost: one uninterrupted resident/model through source life and target phase; options learned from own trajectories and updated through shared model/experience (with 16-bit padding caveat); experiences/updates/replays0/CPU/persistent/planning/state bytes reported separately. |
-| 9 | Next smallest test: omit depth-8 floor or raise target experience budget equally for both arms so yoked fresh >0 and a <0.2/greater-than-0.2 transfer estimate is informative; test one balanced target-stream component (distribution) against yoked fresh and cleanup/retrieval controls; keep selective update negative unless the option-budget/learned-option prerequisite is met first; no 100k/1M run. |
+| 9 | Next smallest test (feedback r2): calibrate task difficulty on `train` so a fresh resident is neither at floor nor ceiling, then repeat diagnostics on `val` at calibrated difficulty with self-acquired main experiences and equal-budget delivered controls separating number, diversity and relevant coverage; no 100k/1M run. |
 
+# LL3 r2: train calibration and equal-budget number/diversity/coverage controls
+
+`val` screening, not citable; new section; the LL3 r1 results above are kept as recorded and their
+interpretation is corrected above. Manifest:
+[long-life3-val-manifest.txt](../results/skill/long-life3-val-manifest.txt) (appended r2 block).
+
+## Design before run
+
+Question: after calibrating held-task difficulty on `train` so a fresh resident is neither at floor
+nor ceiling, does a long-lived resident show negative transfer on the composite task family when
+its target experiences are self-acquired, and is any improvement explained by experience number,
+experience diversity or coverage of relevant transitions under an identical experience budget?
+
+**Calibration (registered before running).** Split `train`, worlds 0..3, seed 0, fresh `context`
+resident (no source life) given the fixed `composition_practice(train, index, B=64)` target stream
+of exactly 64 observations; evaluate frozen on 4 held tasks disjoint from the target life tasks at
+each candidate depth D in registered order `(4, 5, 6, 7, 8)` generated by existing `tasks(...,
+depth=D, env=composition_world)`. Criterion: select the first D in that order whose median fresh
+held solved rate over the 4 train worlds lies in `[0.2, 0.8]` (at least 0.2 from both 0 and 1);
+if none lies in the band, select the D whose median is closest to 0.5 and mark calibration false.
+The selected depth and its train medians are recorded; no tuning on `val` or `test`.
+
+**Main and controls (identical budget).** At the calibrated depth on `val`, worlds 0..3, seed 0,
+variants context/overwrite, target experience budget B=64 for every arm:
+- `main` (source `own`): one uninterrupted resident lives 400 ticks in the plain skill family A,
+  then acts on the 4 composition-world target life tasks until it has self-acquired exactly 64
+  target observations; probes and selective update run on its own state.
+- `yoked` (diagnostic delivered control): fresh resident of the same model class receives the
+  exact same 64 target observations, same count and order; isolates prior-life transfer.
+- `diverse` (delivered diagnostic): fresh receives 64 distinct/wide `composition_practice` pairs
+  (diversity high, relevant path coverage measured).
+- `repeat` (delivered diagnostic): fresh receives 64 observations cycling 4 practice pairs (same
+  budget, low diversity, low relevant coverage).
+- `coverage` (delivered diagnostic, marked privileged): fresh receives 64 observations cycling the
+  true shortest-path transitions of the held tasks (same budget, high relevant coverage).
+- `fresh_zero` (source `none`): fresh with 0 target experiences.
+All delivered arms are diagnostic controls only; the main resident never receives them. For every
+arm record frozen held rate at half budget (32) and full budget (64), distinct target pairs,
+observed coverage of held-path pairs, experiences, updates, replays (0), CPU and memory/state.
+
+**Decision criteria (registered before running).** Differences `<0.2` inconclusive. Negative
+transfer is claimed only if `main` final rate is below `yoked` by `>=0.2` on the median with
+per-world spread reported. Number effect is tested by full-vs-half-budget gain within each arm's
+identical stream; diversity by `diverse` vs `repeat` final rate at 64; relevant coverage by
+`coverage` vs `diverse` final rate at 64. Four-cause probes are read only as far as calibration
+gives non-floor/non-ceiling rates: cleanup lift `>=0.2` for interference, active-vs-best stored
+gap `>=0.2` with facts in state for retrieval, path prediction `>=0.8` with large-budget/planning
+gap `>=0.2` for planning, and coverage/extra-practice lift `>=0.2` for distribution. Selective
+update remains supported only if updated options beat stale by `>=0.2` after one changed rule.
+Decision: if negative transfer is supported, follow the probe-supported cause; if number,
+diversity or coverage separates at `>=0.2`, choose that single target-experience factor for the
+next I1 integration test; if no contrast reaches `0.2`, record negative/inconclusive and stop this
+direction. No 100k/1M run: no question/decision depends on longer life before this calibrated
+transfer comparison.
+
+## Research validity (before) (LL3 r2)
+
+| # | Answer |
+|---|---|
+| 0 | Value: removes the r1 floor by calibrating on `train` and separates number, diversity and relevant coverage at an identical 64-experience budget with self-acquired main and delivered diagnostic controls; worth one small pilot. |
+| 1 | Claim: only this toy composition family, train calibration + 4 `val` worlds, 64 target experiences, 400-tick source life and the registered contrasts; not general intelligence, architecture ranking or `test`. |
+| 2 | Leakage/controls: resident sees only items, goals, ops/results and reward; main actions are its own; delivered arms/coverage/probes/cleanup/ceiling are evaluator copies marked diagnostic/privileged; `test` and `train` refused by the `val` evaluator. |
+| 3 | Controls: our current solution context as main, overwrite strong control, yoked exact-sequence fresh, diverse/repeat/coverage equal-budget delivered controls, fresh-zero floor, marked TrueRules ceiling; existing cleanup/context/planning probes. |
+| 4 | Difficulty: calibration criterion fixed before run on train (`0.2 <= fresh median <= 0.8`); saturation or calibration failure reported; differences <0.2 inconclusive. |
+| 5 | Fair comparison: identical `val` worlds/seed/task limits and identical 64 target experiences for all delivered controls and main; experiences/updates/replays/CPU/memory reported separately; timings non-citable. |
+| 6 | Generalization: `val` held tasks disjoint from target life tasks, 4 worlds, world-parallel execution; changed rule evaluator-only; no `test`/`train` selection on val. |
+| 7 | Outcomes: per-world/variant/arm rows, half/full rates, medians and ranges from JSON; failures/floor/ceiling explicit. |
+| 8 | Lifelong/cost: one resident/model through source life and self-acquired target budget; controls share budget but not memory; options reuse existing selective update; costs separate. |
+| 9 | Next smallest test only if a registered contrast reaches `>=0.2`: test the winning single factor/fix; otherwise record negative and stop; no 100k/1M. |
+
+### Calibration revision r2b (registered before rerun, train only)
+
+The first registered depth calibration (depths 4/5/6/7/8 at budget 64 over four `train` worlds)
+returned train medians 1.0 at every depth (`calibrated=false`; world 0 was 0/.25 while worlds 1-3
+were 1.0), so it did not satisfy the fresh-not-floor/not-ceiling criterion and is recorded as a
+failed calibration attempt, not used for claims. Before rerunning we register a revised calibration
+on `train` only: 8 train worlds 0..7, seed 0, fixed structurally different target held set =
+`composition_tasks(train, index, depth=8, count=4)` (both gadgets), fresh `context` resident
+with no source life observed from `composition_practice(train, index, B)` for candidate target
+experience budgets B in registered order `(8, 16, 24, 32, 48, 64)`; criterion: select the first B
+whose median fresh held solved rate over the 8 train worlds lies in `[0.2, 0.8]`; if none, select
+closest to 0.5 and record `calibrated=false`. Target life tasks are `composition_open_tasks(depth=6,
+count=4)` (two-gadget open starts disjoint from both target held depth-8 starts and the depth-8
+composition tasks). The selected B becomes the identical target experience budget for main and all
+controls on `val` (4 worlds, seed 0, context/overwrite); all other main/control/probe/decision
+rules and `>=0.2` thresholds above stay unchanged. No `val` or `test` data is used for calibration.
+
+**Median implementation correction before rerun.** The first r2b calibration execution used the
+repository `_median` helper, which returns the upper middle element for even sample counts; with 8
+train worlds this reported 1.0 for B=64 although 5/8 worlds solved the held set (overall 0.625,
+standard median 0.5). Since the registered criterion says median without the upper-median
+convention, the calibration only is corrected to the standard median (average of the two middle
+values for even N); thresholds, budget order, split, held set and fresh stream are unchanged. The
+failed/upper-median run is recorded in the manifest, and the corrected calibration is rerun before
+the `val` diagnostics.
+
+**Calibration statistic revision r2c (registered before rerun).** The standard-median r2b run also
+failed on train: per-world held outcomes are binary (3 train worlds 0.0, 5 worlds 1.0), so the
+median is 1.0 even though 5/8 worlds solve (overall 0.625), and the fallback selected B=8 where all
+worlds are 0.0. Before the next rerun we fix the calibration statistic to the unweighted **mean**
+fresh held rate over the 8 train worlds (equivalent to the overall solved fraction over world-task
+cells), same budgets `(8,16,24,32,48,64)`, same train split/worlds/seed/stream/held set and same
+`[0.2, 0.8]` band; select first B whose mean lies in the band, else closest to 0.5 and
+`calibrated=false`. No `val` or `test` data enters this selection; thresholds, controls and `val`
+diagnostics are unchanged. Previous failed calibration attempts and the B=8 floor run are recorded
+as failed calibration attempts, not used for claims.
+
+## Results on `val` (LL3 r2, calibrated budget B=48, depth 8)
+
+Run 2026-12-16 in the full gate container (`timeout 900 bash .task/test.sh`): base commit `728321e`
+(r1 wip commit) with r2 worktree uncommitted (`dirty: yes`; do-not-commit instruction), image
+`python:3.13.18-slim`, `val` only; worlds 0..3, seed 0; variants context/overwrite; calibration
+train worlds 0..7 seed 0; 48 target experiences for every arm; world-parallel `jobs=4` inside test.
+Train calibration means fresh held-depth-8 solved rate: B 8/16/24/32/48/64 = 0/0/0/.125/.375/.625;
+selected B=48 (`calibrated=true`); per-world train B=48 rates: 0,0,1,0,1,0,1,0 (3/8 worlds; binary).
+Full gate: 648 lab tests 627.96 s OK (skipped 1), 21 runtime, 206 training 81.6 s, 55 bench OK;
+timings are shared-container, not citable. Manifest with per-row JSONs (r1 + r2 attempts):
+[long-life3-val-manifest.txt](../results/skill/long-life3-val-manifest.txt).
+
+### Per-world rows (val, seed 0, B=48; all 48 rows compact from JSON)
+
+`exp/upd` = total/updates; `half/final` = frozen held rate at 32/48 target experiences; `distinct`
+= distinct target pairs; `cov` = observed held-path coverage; CPU total us; persistent/state bytes;
+replays 0 all rows; main has life 281-322 experiences plus target 48 (overwrite all 48 target too);
+controls have exactly 48 target experiences; coverage arm privileged (true held path pairs).
+
+| variant | w | arm | exp/upd | half/final | distinct | cov | cpu_us | pers/state |
+|---|---|---|---|---|---|---|---|---|
+| context | 0 | main | 370/131 | 0/0 | 44 | .125 | 653874 | 34829/118284 |
+| context | 0 | yoked | 48/44 | 0/0 | 44 | .125 | 52372 | 10584/10584 |
+| context | 0 | fresh_zero | 0/0 | -/0 | 0 | 0 | 0 | 7839/7839 |
+| context | 0 | diverse | 48/48 | 0/1 | 48 | .03125 | 47171 | 11174/11174 |
+| context | 0 | repeat | 48/4 | 0/0 | 4 | 0 | 7441 | 8751/8751 |
+| context | 0 | coverage | 48/32 | 0/0 | 32 | 1 | 77411 | 10990/10990 |
+| context | 1 | main | 365/148 | 0/0 | 39 | .09375 | 1230732 | 33918/118647 |
+| context | 1 | yoked | 48/39 | 0/0 | 39 | .09375 | 84821 | 10331/10331 |
+| context | 1 | fresh_zero | 0/0 | -/0 | 0 | 0 | 0 | 7839/7839 |
+| context | 1 | diverse | 48/48 | 0/1 | 48 | 0 | 57710 | 11157/11157 |
+| context | 1 | repeat | 48/4 | 0/0 | 4 | 0 | 14953 | 8751/8751 |
+| context | 1 | coverage | 48/32 | 0/0 | 32 | 1 | 135114 | 10990/10990 |
+| context | 2 | main | 361/144 | 0/0 | 48 | .09375 | 1092909 | 32977/115702 |
+| context | 2 | yoked | 48/48 | 0/0 | 48 | .09375 | 61453 | 10647/10647 |
+| context | 2 | fresh_zero | 0/0 | -/0 | 0 | 0 | 0 | 7839/7839 |
+| context | 2 | diverse | 48/48 | 0/0 | 48 | .03125 | 47537 | 11157/11157 |
+| context | 2 | repeat | 48/4 | 0/0 | 4 | 0 | 15856 | 8955/8955 |
+| context | 2 | coverage | 48/32 | 0/0 | 32 | 1 | 141028 | 10990/10990 |
+| context | 3 | main | 329/185 | 0/0 | 43 | .09375 | 1421632 | 35095/126991 |
+| context | 3 | yoked | 48/43 | 0/0 | 43 | .09375 | 133587 | 10479/10479 |
+| context | 3 | fresh_zero | 0/0 | -/0 | 0 | 0 | 0 | 7839/7839 |
+| context | 3 | diverse | 48/48 | 0/1 | 48 | .03125 | 66374 | 11191/11191 |
+| context | 3 | repeat | 48/4 | 0/0 | 4 | 0 | 14993 | 8751/8751 |
+| context | 3 | coverage | 48/32 | 0/0 | 32 | 1 | 157350 | 10990/10990 |
+| overwrite | 0 | main | 370/126 | 0/0 | 41 | .125 | 651046 | 16325/54496 |
+| overwrite | 0 | yoked | 48/41 | 0/0 | 41 | .125 | 42684 | 6000/6000 |
+| overwrite | 0 | fresh_zero | 0/0 | -/0 | 0 | 0 | 0 | 3979/3979 |
+| overwrite | 0 | diverse | 48/48 | 0/1 | 48 | .03125 | 44893 | 6540/6540 |
+| overwrite | 0 | repeat | 48/4 | 0/0 | 4 | 0 | 5493 | 4194/4194 |
+| overwrite | 0 | coverage | 48/32 | 0/0 | 32 | 1 | 75002 | 6180/6180 |
+| overwrite | 1 | main | 365/147 | 0/0 | 41 | .09375 | 748624 | 17098/58488 |
+| overwrite | 1 | yoked | 48/41 | 0/0 | 41 | .09375 | 26833 | 5847/5847 |
+| overwrite | 1 | fresh_zero | 0/0 | -/0 | 0 | 0 | 0 | 3979/3979 |
+| overwrite | 1 | diverse | 48/48 | 0/1 | 48 | .03125 | 26290 | 6523/6523 |
+| overwrite | 1 | repeat | 48/4 | 0/0 | 4 | 0 | 5787 | 4194/4194 |
+| overwrite | 1 | coverage | 48/32 | 0/0 | 32 | 1 | 66362 | 6180/6180 |
+| overwrite | 2 | main | 361/122 | 0/0 | 27 | .0625 | 1008414 | 16213/53752 |
+| overwrite | 2 | yoked | 48/27 | 0/0 | 27 | .0625 | 19208 | 5434/5434 |
+| overwrite | 2 | fresh_zero | 0/0 | -/0 | 0 | 0 | 0 | 3979/3979 |
+| overwrite | 2 | diverse | 48/48 | 0/0 | 48 | .03125 | 22170 | 6523/6523 |
+| overwrite | 2 | repeat | 48/4 | 0/0 | 4 | 0 | 6416 | 4211/4211 |
+| overwrite | 2 | coverage | 48/32 | 0/0 | 32 | 1 | 71588 | 6180/6180 |
+| overwrite | 3 | main | 329/176 | 0/0 | 34 | .0625 | 1116099 | 18816/66674 |
+| overwrite | 3 | yoked | 48/34 | 0/0 | 34 | .0625 | 45761 | 5662/5662 |
+| overwrite | 3 | fresh_zero | 0/0 | -/0 | 0 | 0 | 0 | 3979/3979 |
+| overwrite | 3 | diverse | 48/48 | 0/1 | 48 | .0625 | 31457 | 6557/6557 |
+| overwrite | 3 | repeat | 48/4 | 0/0 | 4 | 0 | 5791 | 4194/4194 |
+| overwrite | 3 | coverage | 48/32 | 0/0 | 32 | 1 | 76867 | 6180/6180 |
+
+### Main probes and summary (medians over 4 worlds; per-row values in JSON/manifest)
+
+Main probes: context facts_old stored/wrong .3125/.6875, facts_new 1.0/.0355, removed 86.5,
+clean_rate 0, active_rate 0, contexts 2, path_prediction .6875, access/task gaps 0, no_plan 0,
+large_budget 0, observed/stored path coverage .09375, extra_practice_rate 1.0, distribution_lift
+1.0; selective options_before/after 0 (no solved target trajectories), invalidations/kept 0,
+stale/updated rates null/0. Overwrite: facts_old .3125/.6875, facts_new 1.0/0, removed 84,
+clean 0, active 0, contexts 1, path_prediction .21875, access/task gaps 0, no_plan/large_budget 0,
+observed/stored coverage .078125, extra 0/lift 0; selective options 0. Marked TrueRules ceilings
+1.0 on all 4 worlds. Median summaries: context main exp 363, upd 146, final 0, coverage .09375,
+CPU 1.162 s, persistent 34.4 kB/planning 175 B/state 118.5 kB; yoked CPU 73.1 ms/10.5 kB; diverse
+final 1.0, gain 1.0, distinct 48, cov .03125; repeat distinct 4/upd 4/final 0; coverage distinct
+32/cov 1/final 0. Overwrite main exp 363, upd 136.5, final 0, cov .078125, CPU .879 s, persistent
+16.7 kB/state 56.5 kB; yoked 34.8 ms; diverse final 1.0, gain 1.0; repeat/coverage final 0.
+
+### What r2 shows and does not show (calibration limits)
+
+- **Calibration was on train and binary per world:** train mean fresh rate .375 at B=48 lies in
+  `[0.2,0.8]`, but 3/8 train worlds solve all held tasks and 5/8 solve none; on `val` fresh
+  diverse is 1.0 in 3/4 worlds (0 in w2 context / w2 overwrite), i.e. per-world ceiling or floor
+  persists. This is reported as a calibration limitation; no `val`/`test` tuning was done.
+- **Main and yoked remain at floor (0) in all rows**, so negative transfer is still inconclusive:
+  `main - yoked = 0` (<0.2) at a floor, not evidence that prior life has no effect. Likewise the
+  zero cleanup/retrieval/planning gaps of main at 0 cannot establish absence of knowledge
+  interference, bad context retrieval or planning problems; probes are only lower-bound
+  observations on a floored self-acquired main arm (its path prediction .69/.22 context/overwrite,
+  old facts wrong .69, stale removal ~86 without clean-rate lift, extra balanced practice lifts
+  context 0 -> 1.0). Main acquired exactly 48 own target observations (self-acquired main; all
+  delivered controls had identical 48), but solved 0 target life tasks so selective update had no
+  options to update (negative/unexercised).
+- **Number vs diversity vs relevant coverage (identical 48 budget):** `diverse` reaches 1.0 in
+  3/4 worlds for both variants (median 1.0, gain 0->1 from half budget 24 to 48, half all 0);
+  `repeat` (4 repeated pairs) is 0 in all worlds (distinct 4, updates 4); `coverage` (32 true
+  held-path pairs repeated to 48, coverage 1.0) is 0 in all worlds. Thus at identical 48 budget,
+  **diversity** is supported (`diverse - repeat = 1.0 >= 0.2`) and **number** is supported within
+  the diverse stream (24 -> 48 gain 1.0; 0 experiences fresh-zero 0); **relevant path coverage
+  alone is not sufficient** (coverage 0 vs diverse 1.0, difference -1.0, while diverse observed
+  held-path coverage is only .03125 and still solves). These contrasts are on the fresh model
+  class, not a prior-life negative-transfer proof; per-world spread 0/1 is explicit.
+- **Costs:** all rows report experiences/updates/replays(0)/CPU/persistent/planning/state bytes;
+  main CPU ~0.65-1.42 s per 400-tick life+48 target experiences, controls 6-157 ms; timings in
+  shared gate container not citable.
+
+## Research validity (after) (LL3 r2)
+
+| # | Check against recorded Rows |
+|---|---|
+| 0-1 | Train-calibrated B=48 gave fresh train mean .375 (in band) but binary worlds; on `val` fresh diverse 1.0 (3/4) / 0 (1/4), main/yoked 0 floor. Supports diversity and number of experiences for fresh controls at identical B=48, not negative transfer or absence of interference/retrieval/planning; limited to 4 `val` worlds, seed 0, context/overwrite, depth-8 held tasks, no `test`. |
+| 2-3 | Leakage/controls: main self-acquired its 48 target observations; delivered controls all received exactly 48, yoked exact sequence/count/order; coverage control marked privileged (true held paths); probes/cleanup/ceiling privileged copies; no oracle in resident; `test`/train refused by val evaluator, calibration train-only. |
+| 4-5 | Difficulty/fairness: train calibration revision documented (upper median and standard median failures; mean accepted B=48); fresh per-world binary remains a limitation; identical experience budget 48 across main/controls; experiences/updates/replays/CPU/memory separate; gate timings not citable. |
+| 6-8 | Held-out depth-8 composition tasks disjoint from open-depth-6 life tasks; val worlds0..3 seed0 rows, train calibration rows; floor/ceiling explicit; one resident/model for main through life+self-acquired budget, options reuse attempted but no solved trajectories; costs reported apart. |
+| 9 | Next smallest test: replace all-or-nothing depth-8 held set with a graded task mix where fresh diverse is strictly between 0 and 1 in every train world (register before run), then repeat the same B comparison; keep main/yoked/coverage/repeat probes; no 100k/1M run. |
