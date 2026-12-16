@@ -1,0 +1,31 @@
+# ab3 new application of learned property with paid/unavailable tests and VOI val screening (not citable)
+date: 2026-12-16
+code_base_commit: 7c76eda36d560e3715fbf398168b8f085e93e2ef (main with ab1/ab2 in lab/skill_abstraction.py); working tree changes for ab3 uncommitted (repository rule forbids commit in this round, so dirty=yes)
+split: val
+worlds: 10
+seeds: 0,1,2 (model seeds)
+discovery_experience: 24 noisy/partial episodes (unchanged ab2 / NoPrototypeSetAgent)
+application_episodes_max: 40
+success_streak: 3 consecutive successful application episodes
+noise: 0.15 (flipped probe bit)
+dropout: 0.15 (missing probe reaction, observable -1)
+application: two objects with globally fresh opaque appearance IDs (pool 20000000..30000000, unique across application and unseen in discovery); target material is complement (m^3) of the discovery need material m, other object is m (decoy); object order shuffled; probe actions (object, probe) are one-use, four per episode
+application_costs: public per probe action from (1,4,10,20)
+application_availability: each probe action available with probability 0.7 (public flag)
+application_budget: 5 steps (up to 4 probes + final choice)
+application_reward: 20*success - probe costs (20 = existing e5a_voi.PAYOFF); probe reactions noisy/partial as above
+agents: voi,fresh,no_abstraction,appearance_memory,heuristic,ceiling
+voi: NoPrototypeSetAgent discovery -> complement target map -> ApplicationVoiAgent using e5a_voi._update_belief/_voi_gain and LearnedVoiAgent reliability counts
+fresh: same ApplicationVoiAgent with zero discovery and empty target map
+no_abstraction: NoTransferAgent discovery -> application appearance->need lookup, never probes
+appearance_memory: AppearanceMemoryAgent discovery -> complement target map with non-VOI confirm probing policy (current solution control)
+heuristic: NoPrototypeSetAgent discovery -> complement target map -> cheapest available probe once (e5a_voi cheapest_once style), no VOI
+ceiling: marked provided true target object; 0 probes/cost/updates; not a learner
+criteria: C1-C5 pre-registered in docs/experiments/screening-abstraction.md ab3 section before the recorded val run
+command: python -m lab.skill_abstraction --protocol ab3 --split val --worlds 10 --seeds 0,1,2 --experience 24 --new-episodes 40 --success-streak 3 --noise 0.15 --dropout 0.15 --commit local --dirty yes --image python:3.13.18-slim --out lab/runs/abstraction3-val.json
+recorded_run: same CLI/evaluate called in lab/tests/test_skill_abstraction.py by the gate; JSON written to a temporary file inside the read-only container, parsed and printed as tables (raw JSON not archived/committed)
+output: 180 per-world/per-seed rows, 6 summary cells, 18 per-seed cells; tables to be recorded in docs/experiments/screening-abstraction.md ab3 section
+results: medians in docs/experiments/screening-abstraction.md ab3 Results, from the JSON report: voi 0.5208 disc / 0.6625 new / net 10.6375 / thr_exp 11.5 ep 5.5 / share 1.0 / probes 40 / cost 114.5 / no_probe 6.5 / unnec 3.0; fresh -/0.5875/5.1625/35.0 ep10/1.0/52/299/5/19.5; no_abstraction 0.6458/0.4875/9.75/12.0 ep12/1.0/0/0/40/0; appearance_memory 0.625/0.675/-6.6125/11.5 ep4/1.0/93/807/0/69; heuristic 0.5208/0.675/9.1875/13.0 ep6/1.0/43/184/0/8.5; ceiling -/1.0/20.0/3.0 ep3/1.0/0/0/40/0; replays 0; C1 met, C2 partial/not met vs no_abstraction (+0.175<0.2), C3 met, C4 only literal small net +1.45, C5 met
+peak_rss_kib: 388624 (whole test process reported by the fast gate container, not citable)
+dirty: yes (uncommitted working tree; base main)
+timings: measured on shared host, not citable
