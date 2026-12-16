@@ -890,6 +890,75 @@ class I1dTest(unittest.TestCase):
         self.assertEqual(choice, ops[0])
         self.assertGreaterEqual(agent.skill_uses, 1)
 
+    def test_sf_decision_counts_budget_selective_skills_and_ablations(self):
+        from lab.skill_options import Option
+        from lab.skill_tasks import shortest_path
+        env = i1_env.world("val", 0)
+        self.assertGreater(self.rows["integrated"]["sf"]["initial"]["sf_decisions"], 0)
+        self.assertEqual(self.rows["integrated"]["sf"]["initial"]["fallback_decisions"], 0)
+        self.assertTrue(self.rows["integrated"]["sf"]["initial"]["policy_ready"])
+        self.assertEqual(self.rows["no_sf"]["sf"]["initial"]["sf_decisions"], 0)
+        self.assertGreater(self.rows["no_sf"]["sf"]["initial"]["fallback_decisions"], 0)
+        self.assertNotIn("sf_known_features", self.rows["no_sf"]["components"])
+        self.assertNotIn("selective_skills", self.rows["no_skills"]["components"])
+        self.assertNotIn("gap_voi", self.rows["no_gap_voi"]["components"])
+        self.assertFalse(self.rows["no_sf"]["diagnostic"])
+        # Selective invalidation keeps a still-valid option and updates only the changed one.
+        good = bad = None
+        candidates = [tuple((code >> bit) & 1 for bit in range(8))
+                      for code in range(256)]
+        for start in candidates:
+            for op in range(i1_life.OPS):
+                base = env.rules.apply(start, op)
+                changed = env.changed.apply(start, op)
+                effect = tuple((bit, base[bit]) for bit in range(8)
+                               if base[bit] != start[bit])
+                option = Option((op,), tuple((bit, start[bit]) for bit in range(8)),
+                                effect, 2)
+                if base == changed and good is None:
+                    good = option
+                if base != changed and bad is None:
+                    bad = option
+            if good is not None and bad is not None:
+                break
+        self.assertIsNotNone(good)
+        self.assertIsNotNone(bad)
+        agent = SkillI0Agent(ModelAgent(0), 0, budget=4)
+        agent.skills = (good, bad)
+        stats = agent.learn_skills([], env=env.changed)
+        self.assertIn(good, agent.skills)
+        self.assertEqual(stats["invalidation"]["kept"], 1)
+        self.assertEqual(stats["invalidation"]["invalidations"], 1)
+        self.assertGreater(stats["invalidation"]["experiences"], 0)
+        self.assertGreater(agent.stats["lived"], 0)
+        # One shared node budget per tick across option planning and I0 planning.
+        task = i1_env.a_tasks("val", 0, 1, env.rules)[0]
+        ops = shortest_path(env.rules, task.start, task.goal)
+        model = ModelAgent(0)
+        node = task.start
+        for op in ops:
+            nxt = env.rules.apply(node, op)
+            model.observe(node, op, nxt)
+            node = nxt
+        budgeted = SkillI0Agent(model, 0, budget=4)
+        budgeted.learn_skills([(task.start, tuple(ops), task.goal)] * 2)
+        budgeted.start_task()
+        with patch("lab.skill_options.plan_with_options",
+                   lambda model, start_item, goal, options=(), limit=None, blind=False:
+                   (None, min(2, limit))):
+            budgeted.decide(task.start, task.goal)
+        self.assertLessEqual(budgeted.last_used_nodes, 4)
+        self.assertLessEqual(budgeted.max_tick_nodes, 4)
+        self.assertEqual(budgeted.used_nodes_total,
+                         budgeted.skill_plan_nodes + budgeted.thinker_nodes)
+        budgeted.start_task()
+        choice = budgeted.decide(task.start, task.goal)
+        self.assertIn(choice, range(i1_life.OPS))
+        self.assertLessEqual(budgeted.last_used_nodes, 4)
+        self.assertLessEqual(budgeted.max_tick_nodes, 4)
+        self.assertEqual(budgeted.used_nodes_total,
+                         budgeted.skill_plan_nodes + budgeted.thinker_nodes)
+
     def test_failure_classification_per_attempt(self):
         from lab.skill_tasks import Task
         env = i1_env.world("val", 0)
@@ -995,7 +1064,10 @@ class I1dPilotTest(unittest.TestCase):
             self.assertEqual(len(report["rows"]), 5 * 3 * len(I1D_VARIANTS))
             self.assertEqual(len(report["summary"]), 3 * len(I1D_VARIANTS))
             text = render_report_i1d(report)
-            atexit.register(lambda: print("\n=== I1D PILOT ===\n" + text))
+            _, sep_r, rest_r = text.partition("\nPer-world ranges")
+            ranges_part = ("\nPer-world ranges" + rest_r.partition(
+                "\nCost, state and memory")[0] if sep_r else text)
+            atexit.register(lambda: print("\n=== I1D PILOT ===\n" + ranges_part))
             self.assertNotIn("pending", text)
             for marker in ("Correct composition hypothesis", "Failure causes", "Shared-memory",
                            "Per-world ranges", "diagnostic_correct_model", "int_res"):

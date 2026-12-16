@@ -154,7 +154,7 @@ def _transition_agent(name: str, env, seed: int, components=None):
 def _voi_agent(name: str, seed: int, components=None):
     active = resolve_components(components)
     if name in ("resident", "overwrite", "scratch", "delivered", "self", "integrated",
-                "diagnostic_model") + I1C_LEARNERS:
+                "diagnostic_model") + I1D_ABLATIONS + I1C_LEARNERS:
         if "voi" not in active:
             return NeverAgent()
         return ModelVoiAgent(seed) if "consequence" in active else LearnedVoiAgent(seed)
@@ -304,12 +304,22 @@ def _raw_predict(agent, item, op):
     return None if member is None else member.predict(item, op)
 
 
+class _PredictAdapter:
+    """Adapter exposing the active model's raw predict to existing option planning."""
+    def __init__(self, agent):
+        self.agent = agent
+        self.ops = OPS
+
+    def predict(self, item, op):
+        return _raw_predict(self.agent, item, op)
+
+
 def _task_snapshot(agent, env, task):
     from lab.skill_tasks import shortest_path
     path = shortest_path(env, task.start, task.goal)
     if path is None:
         return {"path": 0, "active_ok": True, "other_context_ok": False,
-                "missing": 0, "wrong": 0}
+                "alternative_path_known": True, "missing": 0, "wrong": 0}
     item, missing, wrong = task.start, 0, 0
     for op in path:
         truth = env.apply(item, op)
@@ -322,6 +332,7 @@ def _task_snapshot(agent, env, task):
         item = truth
     active_ok = missing == 0 and wrong == 0
     other_ok = False
+    alternative = active_ok
     if not active_ok:
         model = getattr(agent, "model", agent)
         for member in _other_components(model):
@@ -335,8 +346,12 @@ def _task_snapshot(agent, env, task):
             if ok:
                 other_ok = True
                 break
+        from lab.skill_options import plan_with_options
+        alt_path, _ = plan_with_options(_PredictAdapter(agent), task.start, task.goal,
+                                        (), limit=64)
+        alternative = alt_path is not None
     return {"path": len(path), "active_ok": active_ok, "other_context_ok": other_ok,
-            "missing": missing, "wrong": wrong}
+            "alternative_path_known": alternative, "missing": missing, "wrong": wrong}
 
 
 def _sequence_reaches_goal(agent, start, ops, goal):
@@ -350,13 +365,15 @@ def _sequence_reaches_goal(agent, start, ops, goal):
 
 
 def _classify_attempt(attempt):
+    """Evaluator diagnosis label (a heuristic, not a causal proof)."""
     if attempt.get("solved"):
         return "success"
     snapshot = attempt.get("knowledge") or {}
     if not snapshot.get("active_ok", True):
         if snapshot.get("other_context_ok"):
             return "wrong_context"
-        return "no_knowledge" if snapshot.get("missing", 0) else "wrong_hypothesis"
+        if not snapshot.get("alternative_path_known", False):
+            return "no_knowledge" if snapshot.get("missing", 0) else "wrong_hypothesis"
     if attempt.get("action_budget_hit") or (attempt.get("actions", 0) > 0
                                            and attempt.get("tick_budget_hit")):
         return "budget_limited"
@@ -370,45 +387,105 @@ def _classify_attempt(attempt):
 
 
 class SkillI0Agent(I0Agent):
-    """I0 planner that may follow a learned option path planned with the shared model."""
+    """I0 planner with learned options, one shared node budget per tick and selective skills."""
     def __init__(self, model, seed=0, budget=skill_i0.BUDGET):
         super().__init__(model, seed, budget)
         self.ops = OPS
+        self._budget_limit = budget
         self.skills = ()
         self.skill_path = ()
         self.skill_expected = ()
         self.skill_uses = 0
+        self.skill_plan_decisions = 0
+        self.fallback_decisions = 0
+        self.skill_plan_nodes = 0
+        self.thinker_nodes = 0
+        self.used_nodes_total = 0
+        self.last_used_nodes = 0
+        self.max_tick_nodes = 0
+        self.skill_invalidations = 0
+        self.skill_relearned = 0
+        self._last_skill_stats = {}
 
-    def learn_skills(self, trajectories):
+    def learn_skills(self, trajectories, env=None, start=None):
         from lab.skill_options import learn_options
         options, stats = learn_options(trajectories, min_support=1)
-        self.skills = tuple(options)
+        def signature(option):
+            return (option.ops, option.initiation, option.effect)
+
+        merged = {signature(option): option for option in self.skills}
+        added = 0
+        for option in options:
+            key = signature(option)
+            old = merged.get(key)
+            if old is None:
+                merged[key] = option
+                added += 1
+            elif option.support > old.support:
+                merged[key] = option
+        self.skills = tuple(merged.values())
+        invalidation = {"invalidations": 0, "relearned": 0, "experiences": 0,
+                        "updates": 0, "tests": 0, "before": len(self.skills),
+                        "after": len(self.skills), "kept": len(self.skills)}
+        if env is not None and self.skills:
+            from lab.skill_options import reverify_options
+            before = len(self.skills)
+            updated, inv = reverify_options(env, self.model, self.skills)
+            self.skills = updated
+            self.skill_invalidations += inv["invalidations"]
+            self.skill_relearned += inv["relearned"]
+            invalidation = {"invalidations": inv["invalidations"],
+                            "relearned": inv["relearned"],
+                            "experiences": inv["experiences"],
+                            "updates": inv["updates"], "tests": inv["tests"],
+                            "before": before, "after": len(updated),
+                            "kept": before - inv["invalidations"]}
+            self.stats["lived"] = self.stats.get("lived", 0) + inv["experiences"]
+            self.stats["own"] = self.stats.get("own", 0) + inv["experiences"]
+            self.stats["updates"] = self.stats.get("updates", 0) + inv["updates"]
         self.skill_path = ()
         self.skill_expected = ()
-        return stats
+        self._last_skill_stats = {
+            "trajectories": len(trajectories), "library": len(self.skills),
+            "memory_ops": sum(len(option.ops) for option in self.skills),
+            "added": added, "invalidation": invalidation,
+            "uses": self.skill_uses, "skill_plan_decisions": self.skill_plan_decisions,
+            "fallback_decisions": self.fallback_decisions,
+            "used_nodes_total": self.used_nodes_total,
+            "max_tick_nodes": self.max_tick_nodes,
+            "skill_invalidations": self.skill_invalidations,
+            "skill_relearned": self.skill_relearned,
+            "learned_candidates": stats.get("candidates", 0)}
+        return self._last_skill_stats
 
     def start_task(self):
         super().start_task()
         self.skill_path = ()
         self.skill_expected = ()
 
-    def _follow_skill(self, item, goal):
+    def _follow_skill(self, item, goal, limit):
+        skill_nodes = 0
         if self.skill_path and self.skill_expected and item == self.skill_expected[0]:
             op = self.skill_path[0]
             expected = self.predict(item, op)
             if expected is not None:
                 self.skill_path, self.skill_expected = self.skill_path[1:], self.skill_expected[1:]
                 self.skill_uses += 1
+                self.skill_plan_decisions += 1
                 self.last_path, self.last_nodes = "direct", 0
-                return op
+                return op, 0
         self.skill_path = ()
         self.skill_expected = ()
         if not self.skills:
-            return None
-        from lab.skill_options import plan_with_options
-        path, _ = plan_with_options(self, item, goal, self.skills, limit=self.budget)
+            return None, 0
+        from lab.skill_options import BUDGET as OPTION_BUDGET, plan_with_options
+        option_limit = min(limit, OPTION_BUDGET)
+        path, nodes = plan_with_options(self, item, goal, self.skills,
+                                        limit=option_limit)
+        skill_nodes = max(0, min(int(nodes), option_limit))
+        self.skill_plan_nodes += skill_nodes
         if not path:
-            return None
+            return None, skill_nodes
         states, node = [], item
         for op in path:
             nxt = self.predict(node, op)
@@ -418,19 +495,46 @@ class SkillI0Agent(I0Agent):
             states.append(node)
             node = nxt
         if not states or node != goal:
-            return None
+            return None, skill_nodes
         self.skill_path, self.skill_expected = tuple(path), tuple(states)
         op = self.skill_path[0]
         self.skill_path, self.skill_expected = self.skill_path[1:], self.skill_expected[1:]
         self.skill_uses += 1
+        self.skill_plan_decisions += 1
         self.last_path, self.last_nodes = "direct", 0
-        return op
+        return op, skill_nodes
 
     def decide(self, item, goal):
-        op = self._follow_skill(item, goal)
+        limit = self._budget_limit
+        op, skill_nodes = self._follow_skill(item, goal, limit)
         if op is not None:
+            used = skill_nodes
+            self.used_nodes_total += used
+            self.last_used_nodes = used
+            self.max_tick_nodes = max(self.max_tick_nodes, used)
+            self.last_nodes = used
+            self._tick_nodes = used
             return op
-        return super().decide(item, goal)
+        if self.thinker is None:
+            self.start_task()
+        remaining = max(0, limit - skill_nodes)
+        saved = self.budget
+        self.budget = remaining
+        try:
+            op = super().decide(item, goal)
+        finally:
+            self.budget = saved
+        thinker_nodes = int(getattr(self, "_tick_nodes", 0))
+        thinker_nodes = max(thinker_nodes, int(getattr(self, "last_nodes", 0)))
+        thinker_nodes = min(thinker_nodes, remaining)
+        self.thinker_nodes += thinker_nodes
+        used = skill_nodes + thinker_nodes
+        self.fallback_decisions += 1
+        self.used_nodes_total += used
+        self.last_used_nodes = used
+        self.max_tick_nodes = max(self.max_tick_nodes, used)
+        self.last_nodes = used
+        return op
 
 
 class MappingLearner:
@@ -2257,14 +2361,15 @@ def render_report_i1r(report: dict) -> str:
     return "\n".join(lines)
 
 
-I1D_VARIANTS = ("integrated", "current", "diagnostic_model", "ceiling")
+I1D_ABLATIONS = ("no_sf", "no_skills", "no_gap_voi")
+I1D_VARIANTS = ("integrated", "current") + I1D_ABLATIONS + ("diagnostic_model", "ceiling")
 DIAGNOSTIC_CAUSES = ("success", "no_knowledge", "wrong_context", "wrong_hypothesis",
                      "no_plan", "wrong_plan_execution", "budget_limited",
                      "wrong_inference")
 
 
 def _i1d_resident(name: str, env, seed: int):
-    if name == "integrated":
+    if name in ("integrated",) + I1D_ABLATIONS:
         from lab.skill_latent_life import LatentModel, _SFManager
         model = LatentModel(seed, capacity=4)
         transition = SkillI0Agent(model, seed)
@@ -2272,10 +2377,15 @@ def _i1d_resident(name: str, env, seed: int):
         resident.name, resident.env, resident.seed = name, env, seed
         resident.components = resolve_components(("voi", "latent_cause"))
         resident.transition, resident.voi = transition, LearnedVoiAgent(seed)
-        resident.acquirer = GapVoiAcquirer(seed, transition)
+        resident.acquirer = (SelfAcquirer(seed, transition) if name == "no_gap_voi"
+                             else GapVoiAcquirer(seed, transition))
         resident.stages = []
-        resident.sf = _SFManager("latent_sf", seed, latent_capacity=4)
-        resident.sf.agent = model
+        resident.use_sf = name != "no_sf"
+        resident.use_skills = name != "no_skills"
+        resident.sf = None
+        if resident.use_sf:
+            resident.sf = _SFManager("latent_sf", seed, latent_capacity=4)
+            resident.sf.agent = model
         resident.skill_trajectories = []
         return resident
     if name == "current":
@@ -2292,46 +2402,98 @@ def _i1d_resident(name: str, env, seed: int):
     raise ValueError(f"unknown i1d variant {name!r}")
 
 
+class _SFNeedSource:
+    """Need choice from an existing SF policy, with existing plan fallback and decision counts."""
+    def __init__(self, policy, max_level):
+        self.policy, self.max_level = policy, max_level
+        self.sf_decisions = self.fallback_decisions = 0
+        self.last_revalue_ns = 0
+
+    def choose(self, agent, task, item, levels, pre_levels, lengths, paths, rng, turn,
+               tick, path_nodes=0):
+        from lab import skill_sf
+        from lab.skill_needs import select_need
+        self.last_revalue_ns = 0
+        if self.policy is not None:
+            count = self.max_level + 1
+            state = (skill_sf._code(item) * count * count
+                     + pre_levels[0] * count + pre_levels[1])
+            if 0 <= state < len(self.policy):
+                self.sf_decisions += 1
+                return int(self.policy[state])
+        self.fallback_decisions += 1
+        return select_need("plan", levels, lengths, rng, turn)
+
+
 def _sf_stage(resident, world_env, split, index, seed, cpu_samples=None):
-    sf = getattr(resident, "sf", None)
-    if sf is None:
-        return None
     from lab import skill_sf
+    from lab.skill_i0 import _needs_phase
     from lab.skill_needs import TICKS as NEEDS_TICKS, needs_task
+    sf = getattr(resident, "sf", None)
     started = time.process_time_ns()
-    sf._prune()
-    task = needs_task(split, index)
     weights = (0.5, 1.0, 2.0)
-    bundle = sf.bundle(task, weights=weights)
-    model = sf.agent
-    version = (model.causes[model.active].version
-               if hasattr(model, "causes") and model.causes else 0)
-    out = skill_sf.rollout(world_env, task, bundle["cache"], weights,
-                           action_map=bundle["policy"], seed=seed,
-                           ticks=NEEDS_TICKS, max_level=skill_sf.PILOT_MAX_LEVEL)
+    policy = None
+    bundle = {"policy": None, "cells": 0, "source_index": None}
+    version = 0
+    if sf is not None:
+        sf._prune()
+        task = needs_task(split, index)
+        bundle = sf.bundle(task, weights=weights)
+        policy = bundle["policy"]
+        model = sf.agent
+        version = (model.causes[model.active].version
+                   if hasattr(model, "causes") and model.causes else 0)
+    source = _SFNeedSource(policy, skill_sf.PILOT_MAX_LEVEL)
+    meter = []
+    out = _needs_phase(resident.transition, world_env, split, index, seed, meter,
+                       source=source, ticks=NEEDS_TICKS,
+                       max_level=skill_sf.PILOT_MAX_LEVEL)
     elapsed = (time.process_time_ns() - started) / 1000.0
     if cpu_samples is not None:
         cpu_samples.append(elapsed)
-    return {"score": out["score"], "alive": out["alive"],
-            "builds": sf.builds, "reuses": sf.reuses, "switches": sf.switches,
-            "prunes": sf.prunes, "cached": len(sf._cache), "cells": bundle["cells"],
-            "source_index": bundle["source_index"], "version": version,
-            "cpu_us": elapsed}
+    return {"score": out["alive"], "alive": out["alive"],
+            "failures": out["failures"], "refills": out["refills"],
+            "unknown": out["unknown"], "policy_ready": policy is not None,
+            "sf_decisions": source.sf_decisions,
+            "fallback_decisions": source.fallback_decisions,
+            "builds": sf.builds if sf is not None else 0,
+            "reuses": sf.reuses if sf is not None else 0,
+            "switches": sf.switches if sf is not None else 0,
+            "prunes": sf.prunes if sf is not None else 0,
+            "cached": len(sf._cache) if sf is not None else 0,
+            "cells": bundle["cells"], "source_index": bundle["source_index"],
+            "version": version, "cpu_us": elapsed}
 
 
-def _learn_skills_stage(resident, cpu_samples=None):
+def _learn_skills_stage(resident, cpu_samples=None, env=None):
     agent = resident.transition
     if not hasattr(agent, "learn_skills"):
         return None
+    if not getattr(resident, "use_skills", True):
+        return {"trajectories": len(getattr(resident, "skill_trajectories", [])),
+                "library": 0, "memory_ops": 0, "added": 0,
+                "invalidation": {"invalidations": 0, "relearned": 0, "kept": 0,
+                                 "before": 0, "after": 0, "experiences": 0,
+                                 "updates": 0, "tests": 0},
+                "uses": 0, "skill_plan_decisions": 0, "fallback_decisions": 0,
+                "used_nodes_total": 0, "max_tick_nodes": 0,
+                "skill_invalidations": 0, "skill_relearned": 0, "cpu_us": 0.0}
     started = time.process_time_ns()
     trajectories = getattr(resident, "skill_trajectories", [])
-    stats = agent.learn_skills(trajectories)
+    stats = agent.learn_skills(trajectories, env=env)
     elapsed = (time.process_time_ns() - started) / 1000.0
     if cpu_samples is not None:
         cpu_samples.append(elapsed)
-    return {"trajectories": len(trajectories), "library": len(agent.skills),
-            "memory_ops": stats.get("memory_ops", 0), "uses": agent.skill_uses,
-            "cpu_us": elapsed}
+    out = dict(stats)
+    out["uses"] = agent.skill_uses
+    out["skill_plan_decisions"] = agent.skill_plan_decisions
+    out["fallback_decisions"] = agent.fallback_decisions
+    out["used_nodes_total"] = agent.used_nodes_total
+    out["max_tick_nodes"] = agent.max_tick_nodes
+    out["skill_invalidations"] = agent.skill_invalidations
+    out["skill_relearned"] = agent.skill_relearned
+    out["cpu_us"] = elapsed
+    return out
 
 
 def _i1d_world(split: str, index: int, seeds, variants):
@@ -2356,17 +2518,18 @@ def _i1d_world(split: str, index: int, seeds, variants):
         for name in variants:
             resident = _i1d_resident(name, env, seed)
             components = resident.components
-            integrated = name == "integrated"
+            composite = name in ("integrated",) + I1D_ABLATIONS
+            use_sf = getattr(resident, "use_sf", False)
+            use_skills = getattr(resident, "use_skills", False)
             samples = []
             start_item = pool_items[seed % len(pool_items)]
             s1 = _stage1(resident, env, stream, heldout, learn=True,
                          start_item=start_item, source="delivered", cpu_samples=samples)
             sf = {}
-            if integrated:
-                sf["initial"] = _sf_stage(resident, env.rules, split, index, seed, samples)
-                sf["initial_reuse"] = _sf_stage(resident, env.rules, split, index, seed,
-                                                samples)
-            trajectories = resident.skill_trajectories if integrated else None
+            sf["initial"] = _sf_stage(resident, env.rules, split, index, seed, samples)
+            sf["initial_reuse"] = _sf_stage(resident, env.rules, split, index, seed,
+                                            samples)
+            trajectories = resident.skill_trajectories if use_skills else None
             s2_diag = []
             s2 = _stage2(resident, env, life_tasks, reverse, source="own",
                          cpu_samples=samples, diagnosis=s2_diag, trajectories=trajectories)
@@ -2378,7 +2541,7 @@ def _i1d_world(split: str, index: int, seeds, variants):
                 env, assess_tasks, reverse)
             s2["assess_fresh_hits"] = int(round(s2["assess_fresh"] * len(assess_tasks)))
             skills_log = []
-            if integrated:
+            if composite:
                 skills_log.append(_learn_skills_stage(resident, samples))
             s3 = _stage3(resident, life_b, assess_b, split, B_EPISODES, B_ASSESS,
                          cpu_samples=samples)
@@ -2388,41 +2551,54 @@ def _i1d_world(split: str, index: int, seeds, variants):
             s5_diag = []
             s5 = _stage5(resident, env, split, index, seed, probes, cpu_samples=samples,
                          diagnosis=s5_diag, trajectories=trajectories)
-            if integrated:
-                skills_log.append(_learn_skills_stage(resident, samples))
-                sf["changed"] = _sf_stage(resident, env.changed, split, index, seed,
-                                          samples)
-            acquisition = "gap_voi" if integrated else "self"
+            if composite:
+                skills_log.append(_learn_skills_stage(
+                    resident, samples, env=(env.changed if use_skills else None)))
+            sf["changed"] = _sf_stage(resident, env.changed, split, index, seed, samples)
+            acquisition = ("gap_voi" if name in ("integrated", "no_sf", "no_skills")
+                           else "self")
             s6 = _stage6(resident, env, split, index, seed, probes, changed_probes,
                          cpu_samples=samples, acquisition=acquisition, diagnose=True)
-            if integrated:
-                sf["detour"] = _sf_stage(resident, detour_env, split, index, seed, samples)
+            sf["detour"] = _sf_stage(resident, detour_env, split, index, seed, samples)
             continuity = _continuity(resident, env, probes, detour_tasks,
                                      detour_reverse, detour_env)
             cpu = _cpu_distribution(samples)
             sf_cpu = sum(stage["cpu_us"] for stage in sf.values() if stage is not None)
             memory = _memory_i1c(resident)
-            model = getattr(resident.transition, "model", None)
             memory["sf"] = ({"builds": resident.sf.builds, "reuses": resident.sf.reuses,
                              "switches": resident.sf.switches, "prunes": resident.sf.prunes,
                              "cached": len(resident.sf._cache)}
-                            if integrated else None)
+                            if (composite and resident.sf is not None) else None)
             memory["skills"] = ({"library": len(resident.transition.skills),
                                  "uses": resident.transition.skill_uses}
-                                if integrated else None)
+                                if composite else None)
+            extra = []
+            if composite:
+                if use_sf:
+                    extra.append("sf_known_features")
+                if use_skills:
+                    extra.append("selective_skills")
+                if name != "no_gap_voi":
+                    extra.append("gap_voi")
             rows.append({
                 "variant": name, "world": index, "seed": seed,
                 "diagnostic": name == "diagnostic_model",
                 "privileged": name in ("ceiling", "diagnostic_model"),
-                "agent": name in ("integrated", "current"),
-                "components": sorted(components) + (
-                    ["sf_known_features", "selective_skills"] if integrated else []),
+                "agent": name in ("integrated", "current") + I1D_ABLATIONS,
+                "components": sorted(components) + extra,
                 "stages_run": list(resident.stages),
                 "stage1": s1, "stage2": s2, "stage3": s3, "stage4_r2": s4,
                 "stage5": s5, "stage6": s6, "sf": sf,
-                "skills": ({"log": skills_log, "library": len(resident.transition.skills),
-                            "uses": resident.transition.skill_uses}
-                           if integrated else None),
+                "skills": ({"log": skills_log,
+                            "library": len(resident.transition.skills),
+                            "uses": resident.transition.skill_uses,
+                            "used_nodes_total": resident.transition.used_nodes_total,
+                            "max_tick_nodes": resident.transition.max_tick_nodes,
+                            "skill_plan_decisions": resident.transition.skill_plan_decisions,
+                            "fallback_decisions": resident.transition.fallback_decisions,
+                            "skill_invalidations": resident.transition.skill_invalidations,
+                            "skill_relearned": resident.transition.skill_relearned}
+                           if composite else None),
                 "memory": memory,
                 "cpu_us": (s1["cpu_us"] + s2["cpu_us"] + s3["cpu_us"] + s4_cpu
                            + s5["cpu_us"] + s6["cpu_us"] + sf_cpu),
@@ -2547,9 +2723,9 @@ def render_report_i1d(report: dict) -> str:
     def md(cells):
         return "| " + " | ".join(str(cell) for cell in cells) + " |"
     cols = ["variant", "seed", "k_acc", "A_after", "B_succ", "int_res", "int_disc",
-            "int_fresh", "int_diag", "ch_unch", "ch_chg", "ch_rec", "det_after",
-            "det_fresh", "det_after_rec", "sf_init", "sf_chg", "sf_det", "sk_lib",
-            "sk_uses", "cpu_us", "state_bytes", "cont"]
+            "int_fresh", "int_diag", "int_ceil", "ch_unch", "ch_chg", "ch_rec",
+            "det_after", "det_fresh", "det_after_rec", "sf_init", "sf_chg", "sf_det",
+            "sk_lib", "sk_uses", "cpu_us", "state_bytes", "cont"]
     lines += ["", md(cols), md(["---"] * len(cols))]
     for row in report["summary"]:
         k, a, b = row["stage1"], row["stage2"], row["stage3"]
@@ -2568,6 +2744,7 @@ def render_report_i1d(report: dict) -> str:
             _f(s4["resident_discover"]["success"]),
             _f(s4["fresh_learning_discover"]["success"]),
             _f(s4["diagnostic_correct_model"]["success"]),
+            _f(s4["ceiling"]["success"]),
             _f(s5["unchanged_accuracy"]), _f(s5["changed_accuracy"]),
             _int_or_na(s5["recovery_experiences"]), _f(s6["after_solved_rate"]),
             _f(s6["fresh_solved_rate"]),
@@ -2599,9 +2776,10 @@ def render_report_i1d(report: dict) -> str:
                     sum(attempt["success"] for attempt in attempts),
                     _cause_text([attempt for attempt in attempts
                                  if not attempt["success"]])]))
-    lines += ["", "Failure causes per attempt by stage (counts over worlds).",
-              md(["variant", "seed", "source", "attempts"] + list(DIAGNOSTIC_CAUSES)),
-              md(["---"] * (4 + len(DIAGNOSTIC_CAUSES)))]
+    lines += ["", "Failure causes per attempt by stage (diagnostic labels, counts over worlds).",
+              md(["variant", "seed", "source", "attempts", "alt_known"]
+                 + list(DIAGNOSTIC_CAUSES)),
+              md(["---"] * (5 + len(DIAGNOSTIC_CAUSES)))]
     for variant in report["variants"]:
         for seed in report["seeds"]:
             group = [row for row in report["rows"]
@@ -2618,7 +2796,11 @@ def render_report_i1d(report: dict) -> str:
             }
             for source, rows in sources.items():
                 counts = _cause_counts(rows)
-                lines.append(md([variant, seed, source, len(rows)] + [
+                alt_known = sum(
+                    1 for attempt in rows
+                    if not (attempt.get("knowledge") or {}).get("active_ok", True)
+                    and (attempt.get("knowledge") or {}).get("alternative_path_known"))
+                lines.append(md([variant, seed, source, len(rows), alt_known] + [
                     counts[cause] for cause in DIAGNOSTIC_CAUSES]))
     lines += ["", "Interaction C policies (medians over worlds).",
               md(["variant", "seed", "policy", "success", "h0", "h1", "f0", "f1",
@@ -2651,11 +2833,14 @@ def render_report_i1d(report: dict) -> str:
                        if any(cell["flip1_success"] is not None for cell in cells)
                        else None),
                     best, "yes" if cells and cells[0].get("diagnostic") else "no"]))
-    lines += ["", "Shared-memory integration: per-cause SF tables and learned skills.",
+    lines += ["", "Shared-memory integration: per-cause SF tables, SF decisions and skills.",
               md(["variant", "seed", "sf_builds", "sf_reuses", "sf_switches",
                   "sf_prunes", "sf_cached", "sf_cells", "sf_i", "sf_c", "sf_d",
-                  "initial_reuse_ok", "skill_lib", "skill_ops", "skill_uses"]),
-              md(["---"] * 15)]
+                  "sf_dec_i", "fb_dec_i", "sf_dec_c", "fb_dec_c", "sf_dec_d",
+                  "fb_dec_d", "initial_reuse_ok", "skill_lib", "skill_ops",
+                  "skill_uses", "skill_nodes", "max_tick", "skill_dec",
+                  "i0_fallback", "skill_inv", "skill_rel"]),
+              md(["---"] * 27)]
     for variant in report["variants"]:
         for seed in report["seeds"]:
             group = [row for row in report["rows"]
@@ -2672,24 +2857,47 @@ def render_report_i1d(report: dict) -> str:
                     if value is not None:
                         values.append(value)
                 return _median(values) if values else None
-            skill_lib = _median(row["skills"]["library"] for row in group)
+            skill_rows = [row for row in group if row["skills"]]
+            skill_lib = _median(row["skills"]["library"] for row in skill_rows) if skill_rows else 0
             skill_ops = _median(row["skills"]["log"][-1]["memory_ops"]
-                                if row["skills"]["log"] else 0 for row in group)
+                                if row["skills"]["log"] else 0
+                                for row in skill_rows) if skill_rows else 0
+            reuse_ok = (
+                "n/a" if not all(row["sf"]["initial"].get("builds", 0) for row in group)
+                else "yes" if all(row["sf"]["initial_reuse"]["builds"]
+                                  == row["sf"]["initial"]["builds"]
+                                  and row["sf"]["initial_reuse"]["reuses"]
+                                  > row["sf"]["initial"]["reuses"]
+                                  and row["sf"]["initial_reuse"]["score"]
+                                  == row["sf"]["initial"]["score"] for row in group)
+                else "NO")
             lines.append(md([
                 variant, seed, med_sf("detour.builds"), med_sf("detour.reuses"),
                 med_sf("detour.switches"), med_sf("detour.prunes"),
                 med_sf("detour.cached"), med_sf("detour.cells"),
                 _f(med_sf("initial.score")), _f(med_sf("changed.score")),
                 _f(med_sf("detour.score")),
-                "yes" if all(row["sf"]["initial_reuse"]["builds"]
-                             == row["sf"]["initial"]["builds"]
-                             and row["sf"]["initial_reuse"]["reuses"]
-                             > row["sf"]["initial"]["reuses"]
-                             and row["sf"]["initial_reuse"]["score"]
-                             == row["sf"]["initial"]["score"] for row in group)
-                else "NO",
+                _int_or_na(med_sf("initial.sf_decisions")),
+                _int_or_na(med_sf("initial.fallback_decisions")),
+                _int_or_na(med_sf("changed.sf_decisions")),
+                _int_or_na(med_sf("changed.fallback_decisions")),
+                _int_or_na(med_sf("detour.sf_decisions")),
+                _int_or_na(med_sf("detour.fallback_decisions")), reuse_ok,
                 _int_or_na(skill_lib), _int_or_na(skill_ops),
-                _int_or_na(_median(row["skills"]["uses"] for row in group))]))
+                _int_or_na(_median(row["skills"]["uses"] for row in skill_rows)
+                           if skill_rows else 0),
+                _int_or_na(_median(row["skills"]["used_nodes_total"] for row in skill_rows)
+                           if skill_rows else 0),
+                _int_or_na(_median(row["skills"]["max_tick_nodes"] for row in skill_rows)
+                           if skill_rows else 0),
+                _int_or_na(_median(row["skills"]["skill_plan_decisions"]
+                                   for row in skill_rows) if skill_rows else 0),
+                _int_or_na(_median(row["skills"]["fallback_decisions"]
+                                   for row in skill_rows) if skill_rows else 0),
+                _int_or_na(_median(row["skills"]["skill_invalidations"]
+                                   for row in skill_rows) if skill_rows else 0),
+                _int_or_na(_median(row["skills"]["skill_relearned"]
+                                   for row in skill_rows) if skill_rows else 0)]))
     lines += ["", "Per-world ranges (min..max over worlds; no statistical interval is claimed).",
               md(["variant", "seed", "ch_chg", "det_after", "det_fresh",
                   "det_after_rec", "sf_chg", "sf_det"]),
