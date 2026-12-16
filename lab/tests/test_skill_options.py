@@ -335,5 +335,122 @@ class EvaluationTest(unittest.TestCase):
             self.assertFalse(output.exists())
 
 
+class _RecordingOptionAgent(options.OptionAgent):
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.seen = []
+
+    def observe(self, item, op, result):
+        self.seen.append((item, op, result))
+        super().observe(item, op, result)
+
+
+class ReachableCounterexamplesTest(unittest.TestCase):
+    def test_sk3_world_context_reachable_and_hazard_is_unavailable(self):
+        env, r = options.sk3_world("val", 0), options.roles("val", 0)
+        start = options.sk3_start_state("val", 0)
+        enable = r.chains[2][2]
+        self.assertEqual(start[r.trigger], 1)
+        self.assertEqual(start[enable], 1)
+        disabled = env.apply(start, r.ops[8])
+        self.assertEqual(disabled[enable], 0)
+        self.assertEqual(env.apply(disabled, r.ops[8]), start)
+        no_trigger = env.apply(start, r.ops[9])
+        self.assertEqual(no_trigger[r.trigger], 0)
+        self.assertEqual(env.apply(no_trigger, r.ops[9]), start)
+        toggled = env.apply(start, r.ops[10])
+        self.assertEqual(toggled[r.spare[0]], 1)
+        self.assertEqual(env.apply(toggled, r.ops[10]), start)
+        training = options.sk3_training_tasks("val", 0, 2)
+        for bit in r.chains[2]:
+            self.assertGreater(len({task.start[bit] for task in training}), 1)
+        true = options.true_options("val", 0)
+        for task in options.hazard_tasks("val", 0, 4):
+            self.assertFalse(any(option.matches(task.start) for option in true))
+            blind, _ = options.plan_with_options(
+                _BlindModel(env), task.start, task.goal, true, 1, blind=True)
+            self.assertIsNotNone(blind)
+            self.assertIsNone(options.plan_with_options(
+                _BlindModel(env), task.start, task.goal, true, 1)[0])
+
+    def test_reachable_refinement_is_contiguous_real_actions_and_classifies_causally(self):
+        env, r = options.sk3_world("val", 0), options.roles("val", 0)
+        start = options.sk3_start_state("val", 0)
+        agent = _RecordingOptionAgent(options.OPS, seed=0, mode="options",
+                                      limit=options.DISCOVERY_LIMIT)
+        for item, op in options.practice_pairs("val", 0, 256):
+            agent.observe(item, op, env.apply(item, op))
+        agent.prepare()
+        agent.seen.clear()
+        true = options.true_options("val", 0)
+        raw = (options.Option(true[0].ops, true[0].initiation + ((r.spare[0], 0),),
+                              true[0].effect, 2),)
+        refined, stats, current = options._reachable_refine(
+            env, agent, raw, start, use_voi=True)
+        seen = agent.seen
+        self.assertGreater(stats["tests"], 0)
+        self.assertEqual(stats["experiences"], len(seen))
+        self.assertEqual(stats["updates"], len(seen))
+        self.assertEqual(stats["experiences"], stats["travel_steps"] + stats["test_steps"])
+        self.assertEqual(seen[0][0], start)
+        for previous, step in zip(seen, seen[1:]):
+            self.assertEqual(step[0], previous[2])
+        self.assertEqual(current, seen[-1][2])
+        self.assertNotIn((r.spare[0], 0), refined[0].initiation)
+        for literal in true[0].initiation:
+            self.assertIn(literal, refined[0].initiation)
+
+    def test_evaluate3_voi_reachable_misuse_and_selective_invalidation_refuse_test(self):
+        report = options.evaluate3("val", 1, 2, (0,), 3, 256, 2, 2)
+        discovery = report["condition_discovery"][0]
+        self.assertFalse(discovery["test_state_reset"])
+        self.assertGreater(discovery["voi_experiences"], 0)
+        self.assertEqual(discovery["voi_updates"], discovery["voi_experiences"])
+        self.assertGreater(discovery["voi_dropped_literals"], 0)
+        self.assertLessEqual(discovery["voi_initiation_literals"],
+                             discovery["option_initiation_literals"])
+        self.assertFalse(any(row["harness_reset"]
+                             for row in report["condition_results"] if not row["privileged"]))
+        rows = {(row["agent"], row["family"]): row for row in report["condition_results"]}
+        self.assertEqual(rows[("voi", "hazard")]["solved"], 1.0)
+        self.assertLess(rows[("blind", "hazard")]["solved"], 1.0)
+        self.assertGreater(rows[("blind", "hazard")]["experienced_steps"],
+                           rows[("voi", "hazard")]["experienced_steps"])
+        self.assertEqual(rows[("given", "hazard")]["solved"], 1.0)
+        self.assertFalse(rows[("blind", "hazard")]["harness_reset"])
+        invalidation = report["invalidation_discovery"][0]
+        self.assertEqual((invalidation["selective_invalidations"],
+                          invalidation["selective_relearned"],
+                          invalidation["selective_kept"]), (1, 1, 1))
+        self.assertEqual(invalidation["selective_skills_after"], 2)
+        self.assertEqual((invalidation["reset_invalidations"],
+                          invalidation["reset_relearned"]), (2, 2))
+        self.assertGreater(invalidation["reset_experiences"],
+                           invalidation["selective_experiences"])
+        inv_rows = {row["agent"]: row for row in report["invalidation_results"]}
+        self.assertFalse(any(row["harness_reset"]
+                             for row in report["invalidation_results"]
+                             if not row["privileged"]))
+        self.assertEqual(inv_rows["selective"]["solved"], 1.0)
+        self.assertEqual(inv_rows["selective"]["retention_solved"], 1.0)
+        self.assertEqual(inv_rows["stale"]["solved"], 0.0)
+        self.assertEqual(inv_rows["scratch"]["solved"], 0.0)
+        self.assertEqual(inv_rows["given"]["solved"], 1.0)
+        self.assertEqual(inv_rows["selective"]["kept"], 1)
+        self.assertGreater(inv_rows["selective"]["experience_memory"], 0)
+        with self.assertRaises(ValueError):
+            options.evaluate3("test", 1, 1, (0,), 3, 256, 2, 2)
+        with tempfile.TemporaryDirectory() as directory:
+            output = Path(directory) / "out.json"
+            code = options.main(["--experiment", "discovery3", "--split", "test",
+                                 "--worlds", "1", "--tasks", "1", "--seeds", "0",
+                                 "--experience", "256", "--train-tasks", "2",
+                                 "--out", str(output)])
+            self.assertEqual(code, 2)
+            self.assertFalse(output.exists())
+
+
+
+
 if __name__ == "__main__":
     unittest.main()

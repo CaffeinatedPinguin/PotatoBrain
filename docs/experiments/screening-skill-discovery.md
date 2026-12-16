@@ -477,3 +477,269 @@ isolates invalidation/relearning rather than a fair discovery advantage.
 | 3-5 | Strong controls: fair `scratch`, `options`, `random`, `u1`, `ungated` share model, 384+32 observations, tasks, frozen test and B=3; `refined`/`reverify` are marked `harness_reset` (synthetic test-state reset) and excluded from fair comparisons; `stale`/`ungated`/`scratch` vs `reverify` on changed world with `given` ceiling; only `reverify` rows report invalidations/relearned 1; gaps <0.2 not claimed (refined vs ungated, refined vs U1 discrimination). |
 | 6-8 | Held out: worlds/roles/op labels, new composition and discrimination pairs with accidental literals violated, unseen context values, and one actual changed rule with new changed tasks; one family only, no `test` (refused API+CLI). Per-seed/agent/family rows in JSON and tables above; zero failures/timeouts; relearned matches true 10/10 with true-model diagnostic 1.000. Experiences, refinements/replays, actual updates, memory and CPU phases reported separately; not a long uninterrupted resident. |
 | 9 | Next smallest test: test reachable-state counterexamples (own actions/observations instead of synthetic reset) and a family where ungated/U1 macro application is unsafe without the applicable gate (not just slower), plus a multi-change sequence where stale skills must be invalidated while unchanged skills remain valid; otherwise record the necessary/accidental refinement direction harness-assisted only and invalidation positive vs stale. |
+
+# SK3: reachable counterexamples, causal/VOI test choice, negative consequences and selective invalidation
+
+`val` screening for candidate selection, not citable; run 2026-12-16 on dirty worktree
+`commit: 7f50723`, `dirty: yes`, image `python:3.13.18-slim`, Python 3.13.18. Command and seeds:
+[manifest](../results/skill/skill-discovery3-val-manifest.txt). Raw JSON stays in the git-ignored
+`lab/runs/skill-discovery3-val.json`; no archive is committed. CPU values are process_time values
+measured with `workers=2` and are not citable under parallel host load. The SK1/SK2 sections above
+and their results are unchanged; this is a new section in the same module (`--experiment discovery3`).
+
+## Design
+
+**Question.** Can a resident obtain counterexample states for option initiation literals through its own
+real actions (with the cost to reach them counted in experiences), choose which literal to test as a
+causal intervention using VOI instead of a fixed sequence, avoid real negative consequences when a
+skill's necessary condition is violated, and after one rule change invalidate only the changed skill
+while keeping the still-valid skill at lower cost than invalidating everything? This is qualitatively
+new relative to [lab/skill_fragments.py](../../lab/skill_fragments.py) (U1 length-2/3 contiguous
+fragments without initiation/effect), [lab/skill_hierarchy.py](../../lab/skill_hierarchy.py) (given
+subgoals/ideal model), [lab/skill_options.py](../../lab/skill_options.py) SK1/SK2 (synthetic-reset
+`harness_reset` counterexamples and fixed order), and the existing causal/VOI modules
+[lab/skill_causal.py](../../lab/skill_causal.py) and [lab/e5a_voi.py](../../lab/e5a_voi.py), which are
+reused here rather than duplicated.
+
+**Literature read.** No new external source was fetched this round; the sources already read and cited
+in the SK1/SK2 sections above are reused as read facts: Sutton, Precup & Singh (1999) (an option has
+an initiation set/policy/termination and options compose; planning with option models is not
+guaranteed cheaper), McGovern & Barto (2001) (subgoals/input sets from successful trajectories),
+Konidaris & Barto (2009) (initiation sets as classifiers from successful and failed executions), and
+the version-space page (eliminating hypotheses inconsistent with a counterexample). In-repo read
+sources are `lab/skill_causal.py` (Bayesian causal hypothesis likelihoods; VOI uses `PAYOFF * gain -
+cost`) and `lab/e5a_voi.py` (`PAYOFF=20`, expected net VOI). No citation is guessed.
+
+**One simplest mechanism chosen.** The SK1 16-bit/12-operation world is reused; only the unused C
+operations become reachable context controls: an enable bit toggles when A's last bit is 1, and while
+enabled two ops toggle the trigger and context spare0. C distractor bits are varied in training tasks
+so they do not enter initiation sets. Raw options still come from own successful training trajectories
+(2 options, 8 ops, 19 initiation literals/world vs 27 in SK2 because the C bits are varied). A
+counterexample test is a literal pattern: all other initiation literals hold and the target literal is
+reversed. The resident plans a bounded BFS to such a pattern with its learned model, executes every
+travel action and then the option's operations as real contiguous actions, calls `model.observe` on
+every step (no state teleport/reset), and compares the result with its stored effect. Causal belief is
+updated with `skill_causal._likelihood` over two explicit `Hypothesis` objects (necessary vs accidental
+literal, deterministic intervention), and the next literal is selected by `e5a_voi._voi_gain` with the
+public `e5a_voi.PAYOFF`, prior 0.5, reliability 1 and travel-step cost; a literal is dropped when the
+posterior necessary probability is < 0.5. `fixed` uses the same real-action tests in a fixed literal
+order. A newly added `blind` control uses the same refined options but applies their effect macro
+without checking initiation (`plan_with_options(..., blind=True)`), and `hazard` tasks start with a
+necessary chain bit already set and a 4-action resource budget, so the wrong application exhausts the
+resource instead of reaching the goal. After one real rule change (last B rule targets spare2),
+`selective` verifies each of its two options from a real reachable state, keeps unchanged A, and
+relearns changed B's effect plus the needed spare2 literal from the observed trajectory; `reset_all`
+detects the change, then wipes model and skills, redoes the 384 changed practice observations, 32
+changed training steps and reachable VOI refinement; `stale`/`ungated`/`scratch`/`given` are controls.
+
+**Controls.** Fair arms share the same practice/discovery observations, learned model, tasks, frozen
+test and `B = 3` (hazard action budget 4, planning limit 64): `scratch`, `options` (raw SK1-style gate),
+`fixed` (reachable literal tests fixed order), `voi` (reachable causal/VOI tests), `ungated` (own
+length-4 sequences without conditions), `random` (same count/length fragments), `u1` (existing
+fragments lengths 2/3) and `blind` (VOI options applied without conditions). `given` is the separate
+privileged marked ceiling (true rules/options supplied, 0 learned experiences). No non-given row has
+`harness_reset=True`; all test tasks are frozen (0 test observations/updates). Invalidation compares
+`selective` (1 skill invalidated/relearned, 1 kept), `reset_all` (2 invalidated/relearned), `stale`
+(old library), `ungated` (old fragments), `scratch` and privileged `given` (true changed rules/options).
+
+**Criteria fixed before the run.** (1) Reachable real-action refinement (no synthetic reset) must drop
+accidental literals (including context spare0) while keeping necessary literals; on held-out
+composition/discrimination/hazard it should match or beat raw `options` and the ungated/U1 controls
+without harness reset; VOI should test no more literals/experiences than fixed order while preserving
+task success (differences < 0.2 inconclusive; VOI may conservatively skip expensive tests). (2) On
+hazard tasks gated `voi` should solve and `blind` (wrong application without conditions) should fail
+by >= 0.2, costing extra resource steps. (3) After one rule change `selective` should record one
+invalidation and one retained valid skill, solve changed tasks >= 0.2 above `stale`/`ungated`/`scratch`,
+and cost fewer experiences than `reset_all`; `given` should be the ceiling. `test` is refused by API
+and CLI; no threshold is changed after results.
+
+## Research validity (before)
+
+| # | Answer |
+|---|---|
+| 0 | New knowledge: whether own real actions can reach counterexample states and refine skill conditions at measured experience cost, whether causal/VOI chooses tests versus fixed order, whether wrong application has real resource consequences, and whether selective invalidation beats wiping all skills after one rule change. Cost: 10 val worlds, 4 tasks/family/world, 3 seeds; worth it because SK2 refinement was harness-reset-only and had no negative-consequence or selective-invalidation cost comparison. |
+| 1 | Would support: on this crafted chain/context world, contiguous real-action counterexample tests refine options (composition/discrimination/hazard), VOI chooses tests by net value, blind application fails hazard tasks, and one changed rule only requires updating the changed skill. Does not show general intelligence, `test`, long uninterrupted life, other families or architecture ranking. |
+| 2 | Shortcuts/leakage: discovery, refinement, verification and relearn read only observations/model predictions; no roles/rules/oracle in resident arms; all non-given actions are contiguous `env.apply` transitions observed into the model (no teleport); `hazard` tests rule-violating misuse; `given` supplied ceiling is separate and marked privileged; changed tasks use the real changed world. |
+| 3 | Strong controls: fair `scratch`, `options`, `fixed`, `random`, `u1`, `ungated`, `blind` share the same observations/model/tasks/budget; `fixed` isolates VOI decision from real-action testing cost; `ungated`/`blind` isolate missing conditions; `given` is marked ceiling. Invalidation has `stale`, `ungated`, `scratch`, `reset_all` and `given`, plus A-retention tasks. |
+| 4 | Difficulty: `B=3` makes primitive depth-4/8 plans fail (`scratch`/`u1`/`random` low); raw `options` fail unseen context discrimination; `blind` has saturation on composition/discrimination but hazard exposes its failure; `given` is at ceiling and marked; VOI vs fixed may tie at ceiling on tasks and is reported as inconclusive, so VOI is judged on cost/literals too. |
+| 5 | Fair comparison: all non-given arms share 384 practice + 32 discovery observations, model, tasks, frozen test; only refinement/verification extra experiences, actual updates, memory pairs, literals and CPU are reported separately; replays 0; `given` is privileged 0-experience; `reset_all` pays its full 384 re-practice + 32 retraining + refinement cost. |
+| 6 | Held out: 10 val worlds, seeded roles/ops, held-out composition/discrimination pairs, hazard misuse tasks and one real rule change with changed tasks; one crafted family only, no `test`. |
+| 7 | Outcomes: per (world, seed, agent, family) rows and per-seed summaries in JSON and tables below; failures are budget hits, not timeouts; seeds are agent seeds separate from worlds; CPU is process_time under parallel load (non-citable). |
+| 8 | Lifelong residents: short screening, not one long life; reports real experiences, replays (0), actual model updates, distinct experience memory pairs, option literals/ops, refinement tests, invalidation/relearning and per-task CPU separately for practice, discovery, refinement, verification and change. |
+| 9 | Next smallest test: if VOI leaves expensive conservative literals, test a cheaper navigation plan or a cost model that includes option test steps; add an irreversible-state hazard and a multi-rule change where some skills remain valid; otherwise record this family positive for real-action refinement/misuse/selective invalidation and move to another family. |
+
+## Results on `val` (10 worlds, 3 seeds; 120 runs per agent/family; frozen test; CPU non-citable)
+
+Run in-process with `evaluate3('val', 10, 4, (0, 1, 2), 3, 384, 4, 2, workers=2)` because direct
+Docker CLI shell calls were permission-blocked in this worker (temporary harness removed); identical
+parameters to the command in the manifest. Raw JSON is structured as `condition_discovery`,
+`condition_results`, `condition_summary`, `invalidation_*` and per-world/seed rows.
+
+**Discovery and reachable refinement (10 worlds).** All 8/8 training tasks/world solved (80/80), 2
+options (8 ops) learned from own trajectories, 19 raw initiation literals/world (190 total) and 8
+effect literals/world. VOI tested 17.7 literals/world (177 total), dropped 7.7/world (77), kept
+10/world (100), with 58.0 travel steps + 70.8 option steps = 128.8 experiences/world (mean memory 11.3
+literals; VOI matches true 0/10 worlds because it conservatively leaves expensive literal(s): 1 in 9
+worlds, 4 in world2). Fixed order tested all 19 literals/world (190), dropped 9/world (90), kept
+10/world (100), 102.4 travel + 76 option steps = 178.4 experiences/world (10.0 literals; matches true
+10/10 worlds). Baseline is 384 practice + 32 discovery = 416 experiences/world; replays = 0. Fixed
+therefore costs 49.6 more experiences/world than VOI (+38.5 %) to drop the last conservative literals.
+Discovery timing means (process_time under workers=2, not citable): practice 55.34 ms, discovery
+186.52 ms, option learning 0.087 ms, U1 27.94 ms, ungated 27.75 ms; VOI refinement 1363.99 ms and
+fixed refinement 1179.75 ms/world (cached BFS still expensive in Python).
+
+Per-world refinement rows (VOI / fixed; literals are initiation literals after refinement):
+
+| world | VOI tests | VOI dropped | VOI literals | VOI travel + test steps | VOI exp / memory | fixed tests | fixed dropped | fixed literals | fixed travel + steps | fixed exp / memory |
+|---|---|---|---|---|---|---|---|---|---|---|
+| 0 | 18 | 8 | 11 | 59 + 72 | 131 / 536 | 19 | 9 | 10 | 107 + 76 | 183 / 551 |
+| 1 | 18 | 8 | 11 | 57 + 72 | 129 / 537 | 19 | 9 | 10 | 103 + 76 | 179 / 564 |
+| 2 | 15 | 5 | 14 | 41 + 60 | 101 / 508 | 19 | 9 | 10 | 96 + 76 | 172 / 554 |
+| 3 | 18 | 8 | 11 | 63 + 72 | 135 / 533 | 19 | 9 | 10 | 106 + 76 | 182 / 568 |
+| 4 | 18 | 8 | 11 | 63 + 72 | 135 / 537 | 19 | 9 | 10 | 107 + 76 | 183 / 557 |
+| 5 | 18 | 8 | 11 | 65 + 72 | 137 / 538 | 19 | 9 | 10 | 99 + 76 | 175 / 555 |
+| 6 | 18 | 8 | 11 | 59 + 72 | 131 / 538 | 19 | 9 | 10 | 105 + 76 | 181 / 553 |
+| 7 | 18 | 8 | 11 | 53 + 72 | 125 / 538 | 19 | 9 | 10 | 106 + 76 | 182 / 560 |
+| 8 | 18 | 8 | 11 | 61 + 72 | 133 / 539 | 19 | 9 | 10 | 94 + 76 | 170 / 560 |
+| 9 | 18 | 8 | 11 | 59 + 72 | 131 / 539 | 19 | 9 | 10 | 101 + 76 | 177 / 561 |
+
+**Condition outcomes (120 runs per agent/family; mean per row; `harness_reset` false all non-given).**
+
+| agent | composition solved / nodes / plan / steps | discrimination solved / nodes / steps | hazard solved / nodes / steps | memory skills / ops / literals | practice + discovery + refinement = updates | memory pairs | cpu ms/task comp / disc / hazard |
+|---|---|---|---|---|---|---|---|
+| scratch | 0.000 / 48.0 / — / 64.0 | 0.067 / 23.6 / 31.7 | 1.000 / 3.75 / 8.0 | 0 / 0 / 0 | 384 + 32 + 0 = 416 | 415.8 | 3.999 / 1.963 / 0.298 |
+| options (raw gate) | 0.500 / 25.5 / 8.0 / 48.0 | 0.058 / 23.5 / 31.6 | 1.000 / 3.75 / 8.0 | 2 / 8 / 19.0 | 384 + 32 + 0 = 416 | 415.8 | 2.190 / 2.008 / 0.306 |
+| fixed (reachable fixed) | 1.000 / 3.0 / 8.0 / 32.0 | 1.000 / 1.0 / 16.0 | 1.000 / 3.75 / 8.0 | 2 / 8 / 10.0 | 384 + 32 + 178.4 = 594.4 | 558.3 | 13.711 / 0.131 / 0.299 |
+| voi (reachable causal/VOI) | 1.000 / 3.0 / 8.0 / 32.0 | 0.950 / 2.15 / 16.8 | 1.000 / 3.75 / 8.0 | 2 / 8 / 11.3 | 384 + 32 + 128.8 = 544.8 | 534.3 | 1.733 / 0.226 / 0.297 |
+| ungated (no condition) | 1.000 / 3.0 / 8.0 / 32.0 | 1.000 / 1.0 / 16.0 | 1.000 / 3.75 / 8.0 | 2 / 8 / 0 | 384 + 32 + 0 = 416 | 415.8 | 0.472 / 0.170 / 0.446 |
+| random fragments | 0.000 / 48.0 / — / 64.0 | 0.067 / 23.6 / 31.7 | 1.000 / 3.75 / 8.0 | 2 / 8 / 0 | 384 + 32 + 0 = 416 | 415.8 | 6.487 / 3.228 / 0.446 |
+| u1 (lengths 2/3) | 0.000 / 48.0 / — / 64.0 | 0.867 / 5.68 / 18.4 | 1.000 / 1.0 / 8.0 | 10 / 24 / 0 | 384 + 32 + 0 = 416 | 415.8 | 11.464 / 1.412 / 0.247 |
+| blind (VOI options no gate) | 1.000 / 3.7 / 8.0 / 43.2 | 1.000 / 1.0 / 16.0 | 0.000 / 1.0 / 16.0 | 2 / 8 / 11.3 | 384 + 32 + 128.8 = 544.8 | 534.3 | 1.914 / 0.128 / 0.130 |
+| given (privileged ceiling) | 1.000 / 3.0 / 8.0 / 32.0 | 1.000 / 1.0 / 16.0 | 1.000 / 3.75 / 8.0 | 2 / 8 / 10 | 0 + 0 + 0 = 0 | 0 | 0.062 / 0.027 / 0.046 |
+
+Hazard action budget is 4; `blind` exhausts 4 actions/task (16.0 reported sum over 4 tasks/world)
+and fails all 80 tasks, while gated `voi`/`fixed` and primitive controls solve in 2 actions/task
+(8.0 per row); `blind` differs from `voi` by 1.000 on hazard though it ties at the ceiling on
+composition/discrimination (conditions happen to hold there). On `voi` vs `fixed`, task gaps are
+0.000 composition, 0.050 discrimination (< 0.2, inconclusive) and 0.000 hazard; VOI leaves 1/4
+expensive conservative literals and saves 49.6 experiences/world, while fixed matches true init in
+10/10 worlds and VOI in 0/10. `voi`/`options` composition gap is 0.500 (VOI better); `u1` discrimination
+is 0.867 vs `voi` 0.950 (gap 0.083 < 0.2, inconclusive); `ungated` and `given` are at ceiling on all
+three task families, so ranking against them there is saturated; `given` is privileged.
+
+**Per-seed solved matrix (10 worlds per cell; 40 tasks per cell).**
+
+| agent | family | seed0 | seed1 | seed2 |
+|---|---|---|---|---|
+| scratch | composition / discrimination / hazard | 0.000 / 0.025 / 1.000 | 0.000 / 0.050 / 1.000 | 0.000 / 0.125 / 1.000 |
+| options | composition / discrimination / hazard | 0.500 / 0.075 / 1.000 | 0.500 / 0.050 / 1.000 | 0.500 / 0.050 / 1.000 |
+| fixed | composition / discrimination / hazard | 1.000 / 1.000 / 1.000 | 1.000 / 1.000 / 1.000 | 1.000 / 1.000 / 1.000 |
+| voi | composition / discrimination / hazard | 1.000 / 0.950 / 1.000 | 1.000 / 0.950 / 1.000 | 1.000 / 0.950 / 1.000 |
+| ungated | composition / discrimination / hazard | 1.000 / 1.000 / 1.000 | 1.000 / 1.000 / 1.000 | 1.000 / 1.000 / 1.000 |
+| random | composition / discrimination / hazard | 0.000 / 0.025 / 1.000 | 0.000 / 0.050 / 1.000 | 0.000 / 0.125 / 1.000 |
+| u1 | composition / discrimination / hazard | 0.000 / 0.825 / 1.000 | 0.000 / 0.875 / 1.000 | 0.000 / 0.900 / 1.000 |
+| blind | composition / discrimination / hazard | 1.000 / 1.000 / 0.000 | 1.000 / 1.000 / 0.000 | 1.000 / 1.000 / 0.000 |
+| given | composition / discrimination / hazard | 1.000 / 1.000 / 1.000 | 1.000 / 1.000 / 1.000 | 1.000 / 1.000 / 1.000 |
+
+**Per-seed `voi` rows (10 worlds each; 40 tasks per cell; replays 0; practice/discovery/refinement =
+384/32/128.8, updates 544.8, memory 534.3 pairs, literals 11.3, skills/ops 2/8; all seeds same except
+CPU shown).**
+
+| family | seed | solved | nodes | experienced steps | cpu ms/task | plan length |
+|---|---|---|---|---|---|---|
+| composition | 0 | 1.000 | 3.000 | 32.0 | 1.715 | 8.0 |
+| composition | 1 | 1.000 | 3.000 | 32.0 | 1.742 | 8.0 |
+| composition | 2 | 1.000 | 3.000 | 32.0 | 1.741 | 8.0 |
+| discrimination | 0 | 0.950 | 2.150 | 16.8 | 0.227 | 4.0 |
+| discrimination | 1 | 0.950 | 2.150 | 16.8 | 0.227 | 4.0 |
+| discrimination | 2 | 0.950 | 2.150 | 16.8 | 0.226 | 4.0 |
+| hazard | 0 | 1.000 | 3.750 | 8.0 | 0.297 | 2.0 |
+| hazard | 1 | 1.000 | 3.750 | 8.0 | 0.296 | 2.0 |
+| hazard | 2 | 1.000 | 3.750 | 8.0 | 0.298 | 2.0 |
+
+**Rule change and selective invalidation (10 worlds; 40 changed tasks per row; 20 A-retention tasks).**
+Actual change: one rule (last B target becomes spare2). `selective` tests each of its two options once
+from a real reachable state (mean 12.3 experiences/world = 4.3 travel + 8 option steps; 2 tests/world),
+keeps A and updates B: invalidations 1, relearned 1, kept 1, skills 2 -> 2, changed tasks 1.000,
+A-retention 0.900. `stale`/`ungated`/`scratch` fail changed tasks (0.000); `given` reaches 1.000
+(privileged). `reset_all` invalidates 2 and relearns 2 after wiping model and skills, redoing 384
+changed practice + 32 changed training + reachable refinement: mean 550.1 change experiences/world
+(16.6 refinement tests, 106.4 test steps, 59.7 travel), total updates 1094.9 vs selective 557.1,
+memory pairs 529.2 vs 542.5, changed solved 0.950, A-retention 0.700. Selective changed tasks are 1.000
+vs stale 0.000 (gap 1.0) and vs reset_all 0.950 (gap 0.05, inconclusive on success); selective costs
+~44.7x fewer change experiences and ~2x fewer total updates than reset_all. Relearned selective
+library matches `true_changed_options` 0/10 because the old unreachable B3=0 literal is conservatively
+kept; the updated B effect and added spare2=0 literal still solve 1.000 changed tasks. Replays 0;
+change/test observations are counted separately from frozen test tasks.
+
+| agent | changed solved | A retention | nodes changed | memory skills/ops/literals | practice + discovery + refinement + change = updates | memory pairs | invalidations / relearned / kept | cpu ms/task |
+|---|---|---|---|---|---|---|---|---|
+| scratch | 0.000 | 0.083 | 48.0 | 0 / 0 / 0 | 384 + 32 + 0 + 0 = 416 | 415.8 | 0 / 0 / 0 | 3.968 |
+| stale (old library) | 0.000 | 0.900 | 48.0 | 2 / 8 / 11.3 | 384 + 32 + 128.8 + 0 = 544.8 | 534.3 | 0 / 0 / 2 | 5.516 |
+| ungated (old fragments) | 0.000 | 1.000 | 48.0 | 2 / 8 / 0 | 384 + 32 + 0 + 0 = 416 | 415.8 | 0 / 0 / 0 | 6.607 |
+| selective | 1.000 | 0.900 | 3.0 | 2 / 8 / 12.3 | 384 + 32 + 128.8 + 12.3 = 557.1 | 542.5 | 1 / 1 / 1 | 9.980 |
+| reset_all | 0.950 | 0.700 | 5.25 | 2 / 8 / 13.3 | 384 + 32 + 128.8 + 550.1 = 1094.9 | 529.2 | 2 / 2 / 0 | 14.946 |
+| given (privileged ceiling) | 1.000 | 1.000 | 3.0 | 2 / 8 / 10 | 0 + 0 + 0 + 0 = 0 | 0 | 0 / 0 / 0 | 0.063 |
+
+Per-seed invalidation rows (10 worlds each; 40 changed tasks per cell; 20 retention tasks; replays 0):
+
+| agent | seed | changed solved | retention | nodes | cpu ms/task | practice/discovery/refinement/change/updates | memory pairs | inv/rel/kept |
+|---|---|---|---|---|---|---|---|---|
+| selective | 0 | 1.000 | 0.900 | 3.0 | 9.816 | 384/32/128.8/12.3/557.1 | 542.5 | 1/1/1 |
+| selective | 1 | 1.000 | 0.900 | 3.0 | 10.276 | 384/32/128.8/12.3/557.1 | 542.5 | 1/1/1 |
+| selective | 2 | 1.000 | 0.900 | 3.0 | 9.850 | 384/32/128.8/12.3/557.1 | 542.5 | 1/1/1 |
+| reset_all | 0 | 0.950 | 0.700 | 5.25 | 14.927 | 384/32/128.8/550.1/1094.9 | 529.2 | 2/2/0 |
+| reset_all | 1 | 0.950 | 0.700 | 5.25 | 14.927 | 384/32/128.8/550.1/1094.9 | 529.2 | 2/2/0 |
+| reset_all | 2 | 0.950 | 0.700 | 5.25 | 14.983 | 384/32/128.8/550.1/1094.9 | 529.2 | 2/2/0 |
+| stale | 0 | 0.000 | 0.900 | 48.0 | 5.529 | 384/32/128.8/0/544.8 | 534.3 | 0/0/2 |
+| stale | 1 | 0.000 | 0.900 | 48.0 | 5.521 | 384/32/128.8/0/544.8 | 534.3 | 0/0/2 |
+| stale | 2 | 0.000 | 0.900 | 48.0 | 5.498 | 384/32/128.8/0/544.8 | 534.3 | 0/0/2 |
+| ungated | 0 | 0.000 | 1.000 | 48.0 | 6.650 | 384/32/0/0/416 | 415.8 | 0/0/0 |
+| ungated | 1 | 0.000 | 1.000 | 48.0 | 6.616 | 384/32/0/0/416 | 415.8 | 0/0/0 |
+| ungated | 2 | 0.000 | 1.000 | 48.0 | 6.554 | 384/32/0/0/416 | 415.8 | 0/0/0 |
+| scratch | 0 | 0.000 | 0.000 | 48.0 | 4.016 | 384/32/0/0/416 | 415.8 | 0/0/0 |
+| scratch | 1 | 0.000 | 0.100 | 48.0 | 3.932 | 384/32/0/0/416 | 415.8 | 0/0/0 |
+| scratch | 2 | 0.000 | 0.150 | 48.0 | 3.956 | 384/32/0/0/416 | 415.8 | 0/0/0 |
+| given | 0 | 1.000 | 1.000 | 3.0 | 0.066 | 0/0/0/0/0 | 0 | 0/0/0 |
+| given | 1 | 1.000 | 1.000 | 3.0 | 0.062 | 0/0/0/0/0 | 0 | 0/0/0 |
+| given | 2 | 1.000 | 1.000 | 3.0 | 0.061 | 0/0/0/0/0 | 0 | 0/0/0 |
+
+## What SK3 shows and what it does not
+
+- **Real reachable counterexamples work without a harness reset.** From 2 learned options and 19 raw
+  initiation literals/world, real contiguous travel+option executions drop 7.7 literals/world with VOI
+  (8 in 9 worlds, 5 in world2) and 9 with fixed order, keeping the necessary literals and raising held-out
+  composition from raw 0.500 to 1.000 (gap 0.500), discrimination from 0.058 to 0.950 (gap 0.892),
+  hazard stays 1.000 for gated controls. Every refinement/verification request is a real transition
+  sequence observed into the same model; all non-given `harness_reset` flags are false.
+- **VOI/causal choice trades cost for conservative literals.** VOI uses `skill_causal._likelihood`
+  updates and `e5a_voi._voi_gain`; it tests 17.7 vs fixed 19 literals/world and costs 128.8 vs 178.4
+  refinement experiences/world (49.6 fewer, -38.5 %), leaving 1 literal in 9 worlds (4 in world2) when
+  travel cost >= expected gain. It ties fixed on composition/hazard and is 0.050 below on discrimination
+  (< 0.2, inconclusive), so no task-superiority claim; fixed matches true literals 10/10, VOI 0/10.
+  Fair `ungated`/`given` are at ceiling, so task comparisons against them are saturated.
+- **Wrong application has a real resource consequence.** On hazard tasks that start with a necessary
+  chain bit already set, gated `voi`/`fixed` solve 1.000 in 2 actions (budget 4), while `blind` applies
+  the unchecked option macro, exhausts 4 actions/task and solves 0.000 (gap 1.000). `blind` still solves
+  composition/discrimination 1.000, so the hazard family is the discriminating test; this is a resource
+  budget/failure consequence, not an irreversible-state test.
+- **Selective invalidation keeps the unchanged skill and is much cheaper than wiping.** After one rule
+  change, `selective` records invalidations 1 / relearned 1 / kept 1, skills 2 -> 2, changed solved
+  1.000 and A-retention 0.900; `stale`/`ungated`/`scratch` fail changed tasks 0.000 (gaps 1.0);
+  `given` 1.000. `reset_all` wipes model+skills and spends mean 550.1 change experiences (44.7x
+  selective), total updates 1094.9 vs 557.1, yet solves 0.950 changed and 0.700 retention. Selective
+  matches `true_changed_options` 0/10 only because it keeps the unreachable conservative B3=0 literal;
+  it still solves all changed tasks. CPU values are process_time under parallel load and not citable.
+- **Not shown.** No general intelligence, `test` split, long uninterrupted life, cross-family transfer,
+  multi-rule/repeated changes, irreversible-state damage, or architecture ranking. VOI cost uses travel
+  steps only while reported experiences include option test steps; the C enable/context ops are an
+  engineered reachable mechanism; only one crafted chain world, 10 val worlds, 3 seeds and one budget.
+
+## Research validity (after)
+
+| # | Answer |
+|---|---|
+| 0-2 | `val` result: real-action reachable VOI refinement raises composition 0.500->1.000 and discrimination 0.058->0.950 without harness reset (all non-given `harness_reset` false); VOI leaves 1/4 expensive conservative literals (matches true 0/10 vs fixed 10/10) and costs 128.8 vs 178.4 experiences/world (saves 49.6, -38.5 %); task gaps vs fixed 0.000/0.050/0.000 (discrimination <0.2 inconclusive); `blind` fails hazard 0.000 vs gated 1.000 (gap 1.0) with 4 vs 2 actions/task; no oracle/rules read by resident arms, `given` separate privileged ceiling. |
+| 3-5 | Fair arms share 384 practice + 32 discovery, model, tasks, frozen test, B=3 (hazard action budget 4, planning 64); only refinement/change extra experiences, updates, memory and CPU are separated; replays 0. VOI is compared with fixed order (same real-action mechanism), raw options, scratch, random, U1, ungated and blind; given is privileged. Selective is compared with stale, ungated, scratch, reset_all and given, plus A-retention; gaps <0.2 not claimed; ungated/given saturated on task families. |
+| 6-8 | Held out: 10 val worlds/roles/op labels, new composition/discrimination/hazard pairs and one actual changed rule with changed tasks; one crafted family, no `test` (API+CLI refuse). Per-world/seed rows in JSON and per-seed tables above; failures are budget hits, no timeouts. Redoes measured separately (VOI 128.8, fixed 178.4, selective 12.3, reset_all 550.1 experiences; updates and memory pairs; CPU phases non-citable parallel process_time); not a long uninterrupted resident. |
+| 9 | Next smallest test: improve the cost model or navigation to drop the remaining expensive conservative literal and compare VOI vs fixed at equal true-literal recovery, add an irreversible-state hazard and a multi-rule change where a subset of skills remains valid; otherwise record the real-action/VOI/misuse/selective-invalidation direction positive on this family and move to another family. |
