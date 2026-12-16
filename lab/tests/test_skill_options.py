@@ -100,6 +100,175 @@ class DiscoveryMechanismTest(unittest.TestCase):
                          sorted(len(item.ops) for item in true))
 
 
+class _Recorder:
+    def __init__(self):
+        self.observed = []
+
+    def observe(self, item, op, result):
+        self.observed.append((item, op, result))
+
+
+class _EchoEnv:
+    def __init__(self):
+        self.seen = []
+
+    def apply(self, item, op):
+        self.seen.append(item)
+        return item
+
+
+class ConditionsAndInvalidationTest(unittest.TestCase):
+    def test_counterexample_refinement_drops_accidental_literals_only(self):
+        env, r = options.option_world("val", 0), options.roles("val", 0)
+        true = options.true_options("val", 0)
+        noisy = (
+            options.Option(true[0].ops, true[0].initiation + ((r.spare[0], 0), (r.chains[1][0], 0)),
+                           true[0].effect, 2),
+            options.Option(true[1].ops, true[1].initiation + ((r.chains[0][0], 1),
+                                                             (r.chains[2][0], 0)),
+                           true[1].effect, 2))
+        tasks = options.training_tasks("val", 0, 4)
+        bases = {option.ops: next(task.start for task in tasks
+                                  if all(task.start[bit] == value
+                                         for bit, value in option.initiation))
+                 for option in noisy}
+        model = _Recorder()
+        refined, stats = options.refine_options(env, noisy, model=model, bases=bases)
+        self.assertEqual(sorted(item.initiation for item in refined),
+                         sorted(item.initiation for item in true))
+        self.assertEqual((stats["tests"], stats["dropped_literals"], stats["kept_literals"]),
+                         (14, 4, 10))
+        self.assertEqual(stats["experiences"], stats["tests"] * options.SKILL_LENGTH)
+        self.assertEqual(stats["updates"], stats["experiences"])
+        self.assertEqual(len(model.observed), stats["updates"])
+        self.assertEqual(stats["pairs"], {(item, op) for item, op, _ in model.observed})
+
+    def test_refinement_uses_observed_base_and_observes_each_step(self):
+        option = options.Option((0,), ((0, 0),), ((0, 1),), 1)
+        base = (0, 0, 1, 1)
+        env, model = _EchoEnv(), _Recorder()
+        refined, stats = options.refine_options(
+            env, (option,), model=model, bases={option.ops: base})
+        self.assertEqual(env.seen, [(1, 0, 1, 1)])
+        self.assertEqual(len(model.observed), 1)
+        self.assertEqual((stats["experiences"], stats["updates"]), (1, 1))
+        self.assertEqual(refined[0].initiation, ())
+        _, stats_no_model = options.refine_options(env, (option,), bases={option.ops: base})
+        self.assertEqual(stats_no_model["updates"], 0)
+
+    def test_discrimination_tasks_are_forced_and_need_discriminated_conditions(self):
+        env, r = options.option_world("val", 0), options.roles("val", 0)
+        true = options.true_options("val", 0)
+        tasks = options.discrimination_tasks("val", 0, 4)
+        self.assertEqual(len({(task.start, task.goal) for task in tasks}), 4)
+        for task in tasks:
+            self.assertEqual(task.depth, options.SKILL_LENGTH)
+            a_task = task.start[r.trigger] == 1
+            path = r.ops[0:4] if a_task else r.ops[4:8]
+            self.assertEqual(_apply(env, task.start, path), task.goal)
+            self.assertIsNone(options.plan_with_options(
+                _BlindModel(env), task.start, task.goal, (), 3)[0])
+            option = true[0] if a_task else true[1]
+            self.assertTrue(option.matches(task.start))
+            self.assertEqual(options.plan_with_options(
+                _BlindModel(env), task.start, task.goal, (option,), 3)[0], list(path))
+        self.assertEqual(len(options.changed_tasks("val", 0, 4)), 4)
+        with self.assertRaises(ValueError):
+            options.changed_tasks("val", 0, 5)
+
+    def test_rule_change_invalidates_and_relearns_skill(self):
+        changed, original = options.changed_world("val", 0), options.option_world("val", 0)
+        r = options.roles("val", 0)
+        diffs = [i for i, (old, new) in enumerate(zip(original.rules, changed.rules))
+                 if old != new]
+        self.assertEqual(diffs, [r.ops[7]])
+        self.assertNotEqual(changed.rules[r.ops[7]], original.rules[r.ops[7]])
+        tasks = options.changed_tasks("val", 0, 4)
+        for task in tasks:
+            self.assertEqual(task.depth, 2 * options.SKILL_LENGTH)
+            path = r.ops[0:4] + r.ops[4:8]
+            self.assertEqual(_apply(changed, task.start, path), task.goal)
+            self.assertIsNone(options.plan_with_options(
+                _BlindModel(changed), task.start, task.goal, (), 3)[0])
+        supplied = options.true_changed_options("val", 0)
+        task = tasks[0]
+        model = _Recorder()
+        updated, stats = options.reverify_options(
+            changed, model, options.true_options("val", 0))
+        self.assertEqual((stats["invalidations"], stats["relearned"]), (1, 1))
+        self.assertEqual(stats["experiences"] > 8, True)
+        self.assertEqual(stats["updates"], stats["experiences"])
+        self.assertEqual(len(model.observed), stats["experiences"])
+        self.assertEqual((stats["removed_literals"], stats["added_literals"]), (1, 1))
+        self.assertEqual(list(updated[1].initiation), list(supplied[1].initiation))
+        self.assertEqual(updated[1].effect, supplied[1].effect)
+        self.assertEqual(options.plan_with_options(
+            _BlindModel(changed), task.start, task.goal, updated, 3)[0], list(path))
+        self.assertIsNone(options.plan_with_options(
+            _BlindModel(changed), task.start, task.goal, options.true_options("val", 0), 3)[0])
+
+    def test_evaluate2_and_cli_refuse_test(self):
+        report = options.evaluate2("val", 1, 2, (0,), 3, 256, 2, 2)
+        discovery = report["condition_discovery"][0]
+        self.assertEqual(discovery["option_library"], 2)
+        self.assertEqual(discovery["refined_library"], 2)
+        self.assertTrue(discovery["refined_matches_true"])
+        self.assertGreater(discovery["option_initiation_literals"],
+                           discovery["refined_initiation_literals"])
+        self.assertGreater(discovery["refinement_experiences"], 0)
+        self.assertEqual(discovery["refinement_updates"], discovery["refinement_experiences"])
+        self.assertEqual((discovery["refinement_removed_literals"],
+                          discovery["refinement_added_literals"]), (17, 0))
+        self.assertTrue(discovery["test_state_reset"])
+        rows = {(row["agent"], row["family"]): row for row in report["condition_results"]}
+        self.assertEqual(rows[("refined", "discrimination")]["solved"], 1.0)
+        self.assertEqual(rows[("refined", "composition")]["solved"], 1.0)
+        self.assertTrue(rows[("refined", "discrimination")]["harness_reset"])
+        self.assertFalse(rows[("options", "discrimination")]["harness_reset"])
+        self.assertFalse(rows[("given", "discrimination")]["harness_reset"])
+        self.assertLess(rows[("options", "discrimination")]["solved"], 1.0)
+        self.assertEqual(rows[("scratch", "discrimination")]["solved"], 0.0)
+        self.assertEqual(rows[("given", "discrimination")]["solved"], 1.0)
+        self.assertTrue(rows[("given", "discrimination")]["privileged"])
+        self.assertGreater(rows[("ungated", "composition")]["cpu_ms"], 0)
+        self.assertEqual(report["refined_matches_true_worlds"], 1)
+        invalidation = report["invalidation_discovery"][0]
+        self.assertEqual((invalidation["invalidations"], invalidation["relearned"]), (1, 1))
+        self.assertTrue(invalidation["relearned_matches_true"])
+        self.assertEqual((invalidation["change_removed_literals"],
+                          invalidation["change_added_literals"]), (1, 1))
+        self.assertEqual(invalidation["true_model_solved"], 1.0)
+        self.assertEqual(report["relearned_matches_true_worlds"], 1)
+        self.assertGreater(invalidation["change_experiences"], 0)
+        inv_rows = {row["agent"]: row for row in report["invalidation_results"]}
+        self.assertEqual(inv_rows["reverify"]["solved"], 1.0)
+        self.assertTrue(inv_rows["reverify"]["harness_reset"])
+        self.assertFalse(inv_rows["stale"]["harness_reset"])
+        self.assertEqual((inv_rows["reverify"]["invalidations"],
+                          inv_rows["reverify"]["relearned"]), (1, 1))
+        self.assertEqual((inv_rows["stale"]["invalidations"],
+                          inv_rows["stale"]["relearned"]), (0, 0))
+        self.assertEqual((inv_rows["scratch"]["invalidations"],
+                          inv_rows["scratch"]["relearned"]), (0, 0))
+        self.assertEqual((inv_rows["ungated"]["invalidations"],
+                          inv_rows["ungated"]["relearned"]), (0, 0))
+        self.assertEqual((inv_rows["given"]["invalidations"],
+                          inv_rows["given"]["relearned"]), (0, 0))
+        self.assertLess(inv_rows["stale"]["solved"], inv_rows["reverify"]["solved"])
+        self.assertEqual(inv_rows["scratch"]["solved"], 0.0)
+        self.assertEqual(inv_rows["given"]["solved"], 1.0)
+        with self.assertRaises(ValueError):
+            options.evaluate2("test", 1, 1, (0,), 3, 256, 2, 2)
+        with tempfile.TemporaryDirectory() as directory:
+            output = Path(directory) / "out.json"
+            code = options.main(["--experiment", "discovery2", "--split", "test",
+                                 "--worlds", "1", "--tasks", "1", "--seeds", "0",
+                                 "--experience", "256", "--train-tasks", "2",
+                                 "--out", str(output)])
+            self.assertEqual(code, 2)
+            self.assertFalse(output.exists())
+
+
 class EvaluationTest(unittest.TestCase):
     def test_evaluate_measures_controls_and_refuses_test(self):
         report = options.evaluate("val", 1, 2, (0,), 3, 256, 2, 2)

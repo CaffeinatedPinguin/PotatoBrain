@@ -1,0 +1,23 @@
+# SK2 skill discovery val screening (not citable)
+status: run 2026-12-15 (round 2 fixes: model observations wired; synthetic reset marked harness_reset)
+commit: local
+dirty: yes
+image: python:3.13.18-slim
+python: 3.13.18
+split: val
+worlds: 10
+seeds: 0,1,2 (agent seeds)
+budget: 3 nodes per plan call
+tasks: 4 per family per world (composition depth 8; discrimination depth 4; changed composition depth 8)
+experience: 384 practice pairs per world
+training: 4 distinct A + 4 distinct B depth-4 tasks per world; discovery planning limit 512
+conditions: refine raw option initiation with one-literal counterexample executions from synthetic test-state reset (marked test_state_reset/harness_reset; excluded from fair-information claims); every test step calls model.observe; min support 2, min length 3
+condition outcomes: raw options 0.500 composition / 0.058 discrimination; refined (harness_reset) 1.000 / 1.000; ungated (fair) 1.000 / 1.000; u1 (fair) 0.000 / 0.808; scratch 0.000 / 0.058; random 0.000 / 0.058; given 1.000 / 1.000 (privileged)
+literals: 27 raw/world -> 10 refined/world; removed 17/world (170 total), added 0; refined matches true 10/10 worlds
+invalidation: actual rule change = last B rule target becomes last spare bit; reverify executes each option once, invalidates/relearns on contradiction with model.observe on every verification/relearn test step; 10/10 worlds invalidated and relearned 1 skill; relative to old initiation removed 1/world added 1/world; candidate literals refuted 110 total; relearned matches true_changed_options 10/10 worlds; true-rule diagnostic planner solves 1.000 changed tasks
+invalidation outcomes: reverify (harness_reset) 1.000; stale 0.000; scratch 0.000; ungated 0.000; given 1.000 (privileged); only reverify rows carry invalidations/relearned 1 per world
+costs: 384 practice + 32 discovery + 108 refinement experiences/world (actual updates 524, memory pairs 523.8 vs 415.8 base); reverify adds 72 change experiences (actual updates 596, memory 591.8 pairs); 0 replays; refinement CPU mean 52.30 ms/world; per-seed CPU ms/task and memory in document tables
+controls: fair scratch, options (raw gate), random fragments, u1, ungated (own length-4 sequences no condition); harness-reset marked refined (counterexamples), reverify; privileged supplied-conditions ceiling given; invalidation scratch/stale/ungated/reverify/given
+notes: observation-only resident (no oracle/roles/rules read by refinement/reverify); synthetic test-state resets are not reachable own actions and are marked harness_reset; direct Docker CLI blocked in worker so val run used temporary in-process evaluate2 harness with identical parameters, removed after run; CPU process_time screening values, not citable under parallel load; test split refused
+command: docker run --rm --network none -v "$PWD:/w" -w /w python:3.13.18-slim python -m lab.skill_options --experiment discovery2 --split val --worlds 10 --tasks 4 --seeds 0,1,2 --budget 3 --experience 384 --train-tasks 4 --min-support 2 --commit local --dirty yes --image python:3.13.18-slim --out lab/runs/skill-discovery2-val.json
+output: lab/runs/skill-discovery2-val.json (git-ignored, not archived)
