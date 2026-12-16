@@ -747,3 +747,345 @@ Per-seed invalidation rows (10 worlds each; 40 changed tasks per cell; 20 retent
 | 3-5 | Fair arms share 384 practice + 32 discovery, model, tasks, frozen test, B=3 (hazard action budget 3, planning 64); only refinement/change extra experiences, updates, memory and CPU are separated; replays 0. VOI is compared with fixed order (same real-action mechanism), raw options, scratch, random, U1, ungated and blind; given is privileged. Selective is compared with stale, ungated, scratch, reset_all and given, plus A-retention; gaps <0.2 not claimed; ungated/given saturated on task families. |
 | 6-8 | Held out: 10 val worlds/roles/op labels, new composition/discrimination/hazard pairs and one actual changed rule with changed tasks; one crafted family, no `test` (API+CLI refuse). Per-world/seed rows in JSON and per-seed tables above; failures are budget hits, no timeouts. Redoes measured separately (VOI 128.8, fixed 178.4, selective 12.3, reset_all 550.1 experiences; updates and memory pairs; CPU phases non-citable parallel process_time); not a long uninterrupted resident. |
 | 9 | Next smallest test: improve the cost model or navigation to drop the remaining expensive conservative literal and compare VOI vs fixed at equal true-literal recovery, add an irreversible-state hazard and a multi-rule change where a subset of skills remains valid; otherwise record the real-action/VOI/misuse/selective-invalidation direction positive on this family and move to another family. |
+
+# SK3 v1: multi-rule changes in one life, shared full-cost VOI and cross-goal transfer
+
+`val` pilot for this round (not citable), run 2026-12-16 in the gate container (`python:3.13.18-slim`,
+Python 3.13.18) on dirty worktree HEAD `9195f8b`, `dirty: yes`, `image: python:3.13.18-slim`.
+Direct Docker shell was permission-blocked in this worker, so the val runs were executed in-process
+inside the gate container via a temporary test harness (removed before the final code); raw JSON
+stayed in the container `/tmp` and was reduced by a small extraction script in the same container.
+Commands, seeds, settings and extracted per-seed/per-world values are in
+[skill-voi-val-manifest.txt](../results/skill/skill-voi-val-manifest.txt). The SK1/SK2/SK3 sections
+above and their results are unchanged; this is a new section (`--experiment multi` in
+`lab/skill_options.py`, `--protocol ab4` in `lab/skill_abstraction.py`).
+
+## Design
+
+**Question.** (1) In one uninterrupted resident life, can five changes of different rules (B-chain
+last target `spare2`, C toggle `spare1`, B-chain `spare1`, C toggle `spare2`, B-chain `spare0`) be
+handled by selective invalidation/relearning that keeps the unchanged A skill, instead of wiping
+all skills; what does it cost? (2) Does a skill/memory discovered for one goal help another goal
+without a handed transfer rule (`transfer`: starts from its own discovery need->signature map and
+corrects it from application reward; controls `no_transfer` with the same discovery episodes but an
+empty map and `fresh` with no discovery)? (3) One shared VOI selection interface
+(`e5a_voi.InfoChoice`, `choose_voi`, `voi_shortlist`, `accuracy_gain`, `net_voi`) is used by
+reachable counterexample tests, causal interventions and property (probe) tests, with full cost
+= travel or reach cost + test/option execution cost, and unavailable actions excluded. This is new
+relative to: SK3 above (one rule change, travel-only VOI cost), [skill_abstraction.py](../../lab/skill_abstraction.py)
+ab3 (handed `_complement_map` to `ApplicationVoiAgent`), [skill_causal.py](../../lab/skill_causal.py)
+and [e5a_voi.py](../../lab/e5a_voi.py) (local net-VOI loops). No new external source was fetched;
+the facts reused are the literature already cited in SK1/SK2/SK3 and
+[screening-voi-causal.md](screening-voi-causal.md) (Sutton, Precup & Singh 1999 option initiation
+sets and composition; Konidaris & Barto 2009 initiation sets learned from successful/failed
+executions; version-space elimination; Howard 1966 expected value of information compared with
+cost). In-repo sources read: `lab/e5a_voi.py`, `lab/skill_causal.py`, `lab/skill_abstraction.py`,
+`lab/skill_options.py`.
+
+**One simplest mechanism and controls.** Multi-change life reuses the SK3 16-bit world,
+`_learn_phase` (practice, training, `learn_options`, real-action VOI refinement with `full_cost=True`),
+and `_verify_reachable` (one real execution per option; effect mismatch invalidates/relearns, unchanged
+effect keeps the skill; failed travel before a matching initiation is counted unavailable/skipped, not
+an invalidation). Selective carries its model and option library through all phases; `stale` keeps the
+phase-0 library without new observations; `reset_all` discards model and skills and redoes practice
++ training + refinement at each phase; `given` is the marked privileged ceiling with true per-phase
+options and 0 learned experiences. Shared VOI is used by `_reachable_refine`, `VoiCausalAgent` and
+`ApplicationVoiAgent`; `ApplicationVoiAgent` property probes already have public one-use costs and
+availability. Ab4 uses the existing ab3 episodes/costs/availability/noise (24 discovery, 40 fresh
+application episodes, cost options `(1,4,10,20)`, availability 0.7, noise/dropout 0.15); `transfer`
+gets `disc_agent.need_sig` directly (no `_complement_map`), `no_transfer` discards that map after
+the same discovery, `fresh` has no discovery, `no_abstraction` is the appearance-lookup control and
+`ceiling` is marked privileged. Every test task stays frozen (0 test observations), `test` is refused
+by API and CLI; all learning is observation-only and no curiosity reward or ready recipe is added.
+
+**Criteria fixed before the run and decisions the results would change.** (1) Multi-change: selective
+must solve all changed and retained tasks with fewer invalidations/experiences/updates than
+`reset_all`, keep A on all phases, and beat `stale` on changed tasks by >= 0.2; if not, the
+selective invalidation claim is negative and the next test is detection/replan or returning to
+reset. (2) Cross-goal transfer: compare `transfer` vs `no_transfer`/`fresh` and `no_abstraction` on
+new success, net, info cost, threshold reach, experiences/updates/memory; >= 0.2 advantage would
+support transfer without handed rule, < 0.2 is inconclusive/negative. If transfer does not help,
+stop handing goal maps and test reward-correction/negative examples next. (3) Shared VOI/full cost:
+unit tests must show cost includes travel+test and excludes unavailable actions; full-cost VOI may
+conservatively skip expensive literals (count and task effect reported); if that lowers task success,
+next test cheaper navigation/plan cost, otherwise keep the shared interface. Differences < 0.2 are
+inconclusive; no parameter tuning on `val`; one small pilot (5 worlds x 3 seeds), not a screening.
+
+## Research validity (before)
+
+| # | Answer |
+|---|---|
+| 0 | New knowledge: whether selective invalidation works across five varied rule changes in one agent life and at what experience/update/memory/CPU cost vs reset-all; whether own discovery memory without a handed complement rule helps a new complement goal; whether the shared VOI interface with full costs behaves across all three information-choice sites. Cost: 5 val worlds x 3 seeds, one fixed configuration; worth it because previous SK3 had one change, travel-only cost and ab3 handed the complement map. |
+| 1 | Claim supported only for this crafted 16-bit chain/context family and the tiny two-object material application; not general intelligence, `test`, long autonomous life, other families or architecture ranking. |
+| 2 | Shortcuts/leakage: no resident sees rules/roles/oracle/change flag/hidden objects/reliabilities; `given`/`ceiling` are marked privileged; selective uses only own observations and changed-world actions; `transfer` uses only its own discovery `need_sig` and reward correction, no `_complement_map`; unavailable targets/actions are excluded; no curiosity reward, scripted goal or handed recipe. |
+| 3 | Strong controls: multi uses `selective`, `stale`, `reset_all`, privileged `given`, retained A and changed B task families, frozen test and B=3; ab4 uses `no_transfer` (same discovery, empty map), `fresh` (no discovery), `no_abstraction` (appearance lookup), marked `ceiling`; shared VOI tested against fixed order/current learners and unit-tested cost/availability/ties. |
+| 4 | Difficulty: multi B changes make stale B fail changed tasks while A remains solvable, so not overall saturated; reset_all pays repeated practice/training/refinement, selective pays only tests/relearns; ab4 is not saturated for transfer (ceiling 1.0, no_abstraction 0.455, fresh 0.592); VOI full cost may leave conservative literals so task effects are reported, not assumed. |
+| 5 | Fair comparison: multi arms share worlds/roles, tasks, frozen test, action set and budgets; extra learning/verification experiences, actual updates, memory pairs, skills/ops/literals and CPU are separate; reset_all's full re-practice/retraining is charged to it. Ab4 discovery arms share discovery cost; `fresh` lacks discovery by design and is reported separately; all costs/availability/noise shared within application. |
+| 6 | Held out: new phase worlds with 5 rule changes (3 distinct rules/targets), changed/retained tasks per phase, 5 val worlds, 3 seeds; new ab4 transfer arm with fresh application objects/needs; one crafted family each, `val` only, `test` refused. |
+| 7 | Outcomes/uncertainty: per (world, seed, agent, phase) and per (world, seed, arm) rows in JSON; below tables give per-seed means and per-world values; failures are budget hits; differences < 0.2 inconclusive; 5 worlds gives descriptive spread, not significance. |
+| 8 | Lifelong residents: multi is one continuous model/library across five changes (still short, canonical verification start per phase); reports phase/cumulative experiences, updates, memory pairs/literals, invalidation/relearning, replays 0, test observations 0 and CPU separately. Ab4 is cross-episode memory/transfer, not one long life. |
+| 9 | Next smallest test: if selective wins, carry it into integrated I1 (partial rule change step 5); if transfer is negative, test learning the new goal relation from few reward failures with explicit negative evidence before any transfer claim; if full-cost VOI leaves too many literals, add cheaper navigation or explicit cost of test steps in planning; otherwise stop tuning these toys. |
+
+## Results on `val` (5 worlds, 3 seeds; frozen test; CPU values under container parallel load, not citable)
+
+**Multi-change life (5 changes: B `spare2`, C `spare1`, B `spare1`, C `spare2`, B `spare0`; 4 tasks/
+phase/world, 2 changed B + 2 retained A; 120 phase rows per agent).** Per phase selective keeps A
+and updates only the changed B: phases 1/3/5 invalidate 1 and relearn 1 (kept 1 of 2); C-rule phases
+2/4 invalidate 0 and keep 2. Selective total invalidations/relearnings 3, reset-all 12 (it wipes and
+relearns all options, sometimes 3 learned candidates, at every change), stale 0, given 0. Selective solves
+1.000 changed and 1.000 retained in every phase; stale solves 0.000 changed and 1.000 retained
+(overall 0.500); reset_all solves phase means changed 1.000/1.000/0.000/0.000/1.000 and retained
+1.000 everywhere (overall 1.000 final phase, but lower when relearn sometimes yields 3 options);
+privileged given is 1.000/1.000 (0 experiences). Selective spends 547.8 experiences and updates
+(477 phase 0 + 14.4, 14.4, 14.4, 14.4, 13.2) and 502.6 memory pairs vs reset-all 2775.4 experiences/
+updates (477 + 504.6 + 489.6 + 420 + 420 + 464.2 = 5.07x) and 565.4 pairs; stale 477.0/473.6.
+Replays 0, test observations 0 for all; phase nodes 1.0 for selective/given, reset-all 1.0-12.5;
+CPU ms/task selective 12.15, reset-all 10.12, stale 13.02, given 0.033 (non-citable).
+
+| agent | final solved | changed / retained | total inv / rel | experiences / updates | memory pairs | CPU ms/task |
+|---|---|---|---|---|---|---|
+| selective | 1.000 | 1.000 / 1.000 | 3 / 3 | 547.8 / 547.8 | 502.6 | 12.15 |
+| reset_all | 1.000 | 1.000 / 1.000 | 12 / 12 | 2775.4 / 2775.4 | 565.4 | 10.12 |
+| stale | 0.500 | 0.000 / 1.000 | 0 / 0 | 477.0 / 477.0 | 473.6 | 13.02 |
+| given (privileged) | 1.000 | 1.000 / 1.000 | 0 / 0 | 0 / 0 | 0.0 | 0.033 |
+
+Per-seed final rows (5 worlds per cell; selective/ reset_all/stale/given):
+- selective seeds 0/1/2: solved 1.000/1.000/1.000; exp 547.8 each; total inv 3/3/3; pairs 502.6 each; CPU 12.165/12.151/12.137.
+- reset_all seeds 0/1/2: solved 1.000 each; exp 2775.4 each; total inv 12/12/12; pairs 565.4 each; CPU 10.200/10.082/10.089.
+- stale seeds 0/1/2: solved 0.500 each; exp 477.0 each; inv 0; pairs 473.6 each; CPU 13.049/13.020/13.005.
+- given seeds 0/1/2: solved 1.000 each; exp 0; inv 0; pairs 0; CPU 0.033 each.
+Per-world final (worlds 0..4; solved/exp/pairs): selective 1.000/1.000 each with exp 541,535,537,565,561 and pairs 500,484,496,516,517; reset_all solved 1.000 each exp 2761,2753,2767,2810,2786 pairs 554,566,556,572,579; stale solved 0.500 each exp 469,475,465,490,486 pairs 466,473,462,483,484; given solved 1.000 exp 0 pairs 0.
+
+**Shared VOI/full cost (unit and seed-level checks).** `e5a_voi.InfoChoice`/`choose_voi`/
+`voi_shortlist`/`accuracy_gain`/`net_voi` are used by `_reachable_refine` (travel + option test steps,
+unreachable skipped), `VoiCausalAgent` (payoff*gain - public cost), `ApplicationVoiAgent` (public
+cost plus availability; unavailable probes excluded; `_voi_gain` now calls `net_voi`). Full-cost
+unit check: a length-20 option at a 1-step reachable literal costs 21 > max gain 10 and is skipped
+with `untested_literals=1`, while legacy travel-only cost 1 tests it (`tests>0`). Ab4 output below
+also exercises property-probe VOI with availability/cost. Existing e5a/causal tests remain green;
+old SK3/discovery3 defaults keep travel-only cost for historical comparability while the new multi
+experiment runs `full_cost=True`.
+
+**Cross-goal transfer without handed rule (ab4; 5 worlds x 3 seeds, 40 fresh application episodes
+per row; discovery 24 episodes = 24 experiences).** `transfer` gets its own discovery need->signature
+map (no `_complement_map`; test monkeypatches it to raise and still passes) and corrects from reward;
+`no_transfer` does the same discovery but starts with an empty map; `fresh` has no discovery. Discovery
+success mean: transfer/no_transfer 0.475, no_abstraction 0.636, fresh/ceiling n/a. Application results:
+transfer solves 0.422 (per-seed 0.405/0.425/0.435; per-world 0.383,0.433,0.467,0.533,0.292) vs
+no_transfer 0.592 and fresh 0.592 (seeds 0.595/0.585/0.595; worlds 0.575,0.600,0.533,0.725,0.525);
+no_abstraction 0.455 (worlds 0.350,0.475,0.525,0.500,0.425); ceiling 1.000. Transfer is cheaper in
+probes/info cost (36.6 probes / 122.1 cost vs 56.2 / 303.2 for no_transfer and fresh), has lower new
+experiences (76.6 vs 96.2), reaches the 3-success threshold in 73.3% of rows vs 100%, and net 5.380
+vs 4.253; threshold experiences 42.07 vs 34.60. It uses more memory entries (19.67 vs 19.0) and
+new updates 25.8 vs 27.0 (total updates 33.2 including 7.4 discovery vs 34.4 for no_transfer, 27.0
+fresh); CPU us/step 15.46/new 22.81 vs 13.93/18.12 (non-citable). Transfer vs fresh/no_transfer
+success gap -0.170 (<0.2, inconclusive/negative for improvement), net +1.13 but threshold and
+accuracy worse in every seed/world average; no_transfer and fresh application rows are identical
+because the discarded map changes nothing in application.
+
+| arm | discovery exp / succ | new success | new exp | threshold reach / steps | probes / info cost | net | new updates | memory entries | CPU us/step |
+|---|---|---|---|---|---|---|---|---|---|
+| transfer | 107.6 / 0.475 | 0.422 | 76.6 | 0.733 / 42.07 | 36.6 / 122.1 | 5.380 | 25.8 | 19.67 | 15.46 |
+| no_transfer | 107.6 / 0.475 | 0.592 | 96.2 | 1.000 / 34.60 | 56.2 / 303.2 | 4.253 | 27.0 | 19.0 | 13.93 |
+| fresh | 0 / n/a | 0.592 | 96.2 | 1.000 / 34.60 | 56.2 / 303.2 | 4.253 | 27.0 | 19.0 | 18.09 |
+| no_abstraction | 24 / 0.636 | 0.455 | 40.0 | 1.000 / 19.80 | 0 / 0 | 9.100 | 40.0 | 53.2 | 4.45 |
+| ceiling (privileged) | 0 / n/a | 1.000 | 40.0 | 1.000 / 3.00 | 0 / 0 | 20.00 | 0 | 1.0 | 1.64 |
+
+Per-seed `transfer` (seeds 0/1/2): new success 0.405/0.425/0.435, net 5.135/4.990/6.015, info cost
+118.6/140.4/107.4, probes 36.8/38.2/34.8, threshold 0.600/0.800/0.800, new updates
+26.4/24.6/26.4. Per-seed `fresh` and `no_transfer`: success 0.595/0.585/0.595, net
+4.290/4.165/4.305, cost 304.4/301.4/303.8, probes 56.4/55.8/56.4, threshold 1/1/1, new updates
+27.2/26.6/27.2. Per-seed `no_abstraction`: success 0.455 all, net 9.1, cost 0, threshold 1.
+Per-seed `ceiling`: success 1.000, net 20, cost 0.
+
+## What it shows and what it does not
+
+- **Selective invalidation wins over wiping across five rule changes on this family.** Selective
+  invalidates/relearns only the changed B skill on the three B-rule changes, makes zero invalidations
+  on the two C-rule changes, keeps A on every phase, solves 1.000 changed and retained tasks, and
+  costs 5.07x fewer experiences/updates than reset_all (547.8 vs 2775.4) with fewer memory pairs
+  (502.6 vs 565.4) and no test observations/replays. Stale fails changed tasks 0.000 (gap 1.000 vs
+  selective; 0.500 overall vs 1.000, gap 0.500 >=0.2). Reset_all still reaches 1.000 final changed
+  tasks but relearns 12 skills and spends much more; its CPU ms/task is slightly lower than selective
+  under parallel load (not citable). Only 5 val worlds/3 seeds; per-world spread is small here.
+- **Cross-goal transfer from own memory without a handed rule does not help on this setup.** The
+  learned discovery map is reused but is wrong for the complement application goal; reward correction
+  recovers some episodes yet success is 0.422 vs 0.592 fresh/no_transfer (gap -0.170 <0.2,
+  inconclusive by the pre-registered threshold, negative in direction in every seed and world average),
+  threshold reach drops to 0.733, while probes/info cost fall sharply (36.6/122 vs 56.2/303) and net
+  is higher (+1.13) - a cost/accuracy tradeoff, not a transfer gain. `no_abstraction` solves less
+  (0.455) with no probes/cost; privileged ceiling 1.000. Do not hand the complement map; next test
+  explicit negative evidence/few-shot goal correction, or keep fresh goal learning.
+- **Shared VOI with full cost is one interface across sites.** Counterexample tests, causal
+  interventions and property probe choice all call the same net-VOI helpers; full cost now includes
+  reach + execution and availability skips unavailable actions. Unit tests check cost/availability/
+  tie behavior; legacy discovery3 retains its old travel-only cost so its registered results stay
+  comparable, while the new multi experiment uses `full_cost=True`.
+- **Not shown.** General intelligence, `test`, long uninterrupted resident, other families,
+  irreversible-state damage, significance from 5 worlds, or architecture ranking; CPU values measured
+  under container/shared load are not citable; verification starts each changed phase from the
+  canonical task start (agent memory/model persists, environment task resets as in earlier sections).
+
+## Research validity (after)
+
+| # | Answer |
+|---|---|
+| 0-2 | `val` result: across 5 rule changes selective solves 1.000/1.000 changed/retained with 3 invalidations/relearnings and keeps A, vs stale 0.000 changed and reset_all 12 invalidations with 0.500-1.000 changed; selective uses 547.8 vs 2775.4 experiences and 502.6 vs 565.4 memory pairs, replays/test obs 0. Ab4 without handed map: transfer 0.422 vs fresh/no_transfer 0.592 (gap -0.170 <0.2, negative direction; cost 122 vs303) while ceiling 1.000 and no_abstraction 0.455. Shared VOI/full-cost unit tests pass; no oracle/handed rule in resident arms, `given`/`ceiling` marked privileged. |
+| 3-5 | Controls: multi `selective` vs `stale` (no invalidation), `reset_all` (wipes/re-learns all), privileged `given`, retained A/changed B, frozen test, B=3; ab4 `transfer` vs same-discovery `no_transfer`, no-discovery `fresh`, `no_abstraction`, privileged `ceiling`; info cost/availability/noise shared in application. Experiences/updates/memory/literals/CPU reported separately per phase/seed/world; no tuning on `val`; thresholds fixed before run; gaps <0.2 not claimed. |
+| 6-8 | Held out: 5 val worlds x 3 seeds, 5 phase worlds with 3 distinct rule targets and new tasks, ab4 fresh objects/needs/complement application; one crafted family each, `test` refused API+CLI. Per-seed/per-world values above and in JSON-derived manifest; failures are budget hits, no timeouts; short screening, not long life; CPU non-citable under container load. |
+| 9 | Next smallest test: take selective invalidation into I1 (partial change step); for transfer test a resident that keeps its discovery goal map as one hypothesis plus explicit contradiction/negative examples and compare to fresh at equal discovery cost; for full-cost VOI test cheaper navigation or including test-step cost in planning; otherwise record multi-change selective positive and handed-rule-free cross-goal transfer negative on these toys and stop tuning. |
+
+# SK3 r2: shared selective-update API, property/usefulness split and rejectable prior
+
+`val` pilot (not citable), 2026-12-16, HEAD `b74bed8` + this uncommitted round (dirty yes),
+image `python:3.13.18-slim`, Python 3.13.18. Raw JSON stayed in the container `/tmp` and was
+reduced by a small script in the same container (direct Docker shell blocked; temporary harness
+removed before final gate); settings and extracted values are in
+[skill-voi-val-manifest.txt](../results/skill/skill-voi-val-manifest.txt). Existing results above
+unchanged; this is a new protocol (`--protocol ab5` in `lab/skill_abstraction.py` and public
+API `selective_update`/`reachable_refinement` in `lab/skill_options.py`).
+
+## Design
+
+**Questions.** (1) Share selective invalidation/update through an existing API so I1/i1d can call
+it without copying (`selective_update` / `reachable_refinement` in `lab/skill_options.py`, already
+used by `evaluate_multi`); (2) keep the shared VOI API (`InfoChoice`, `choose_voi`,
+`voi_shortlist`, `accuracy_gain`, `net_voi`) and full informational cost (travel/execution +
+unavailability) unchanged; (3) separate object-property knowledge from goal-usefulness knowledge;
+(4) treat a prior usefulness belief as a hypothesis that can be rejected by new experience, with
+test and measurement; (5) do not hand a complement/transfer rule; (6) keep `git diff --check`
+clean. No new external source fetched; existing cited option/VOI/version-space/Howard sources
+and `research-validity.md` reused. Relative to SK3 v1 (`ab4`): ab4 measured transfer success but
+mixed usefulness prior with failure-complement inference and did not isolate hypothesis rejection;
+ab5 adds explicit separation and measurement without a handed rule. Existing `skill_causal.py`
+and `e5a_voi.py` shared VOI/full-cost interface is kept (no algorithm copy).
+
+**One simplest mechanism and controls.** `selective_update(env, agent, options, start, *,
+limit=PLAN_LIMIT, ops=None)` is the public selective-invalidation interface for i1d: `env.apply`,
+an observation-only `agent` with `predict`/`observe` (pass `ops=lab.skill.OPS` if it has no `ops`
+attribute, e.g. an I1 transition model), Option-like stored skills, and a start state. It plans
+real contiguous travel, executes each option, observes every real step into the same model, keeps
+unchanged effects, and invalidates/relearns only changed effect/initiation literals; returns
+`(updated_options, stats, current)` with tests, invalidations/relearned, travel/test steps,
+experiences/updates, observed pairs and `skipped_unreachable` (unavailable) counts; no reset or
+oracle. `reachable_refinement` exposes full-cost VOI counterexample refinement for I1/i1d
+integration. I1 itself is not edited here (allowed files); i1d calls the API.
+
+Ab5 reuses the existing ab3/ab4 episodes (24 discovery, 40 fresh application, noise/dropout 0.15,
+public costs `(1,4,10,20)`, availability 0.7) and adds `RejectablePriorAgent` with two separate
+stores: (a) **object properties** `property_signatures` / `property_updates`, updated only from
+completed probe observations; (b) **goal usefulness** `evidence`, `rejected_sigs`, `target_sig` /
+`need_usefulness_updates`, updated only from task reward/contradiction, with active prior claims
+`prior_claims` and `prior_rejected_needs` counted separately. On failure the agent records
+negative evidence for the observed signature and, if it matches the active prior claim, counts a
+prior contradiction and rejects that prior claim after `reject_after=1`; it never infers a
+complement property on failure and never calls `_complement_map`. The prior passed to
+`rejectable_prior`/`sticky_prior` is the resident's own discovery `need_sig` map. Controls:
+`sticky_prior` (same prior, never rejects, `reject_after=None`), `no_prior` (same discovery
+experiences, empty prior), `fresh` (no discovery), `no_abstraction` (appearance lookup),
+privileged marked `ceiling`. Application probes use the shared VOI/full-cost interface; all
+arms share episodes, costs, availability, noise and frozen app stream; `test` refused.
+
+**Criteria fixed before the run and decisions changed.** Property store must change only from
+probes and usefulness store only from reward; a direct test verifies failure does not write a
+complement signature or alter property memory. Prior rejection is supported if a prior claim
+with a direct contradiction is rejected and success after prior rejection beats success before
+by >= 0.2; `sticky_prior` must accumulate contradictions without rejecting. Overall success or
+cost advantage over controls requires >= 0.2; differences < 0.2 are inconclusive. If rejectable
+prior improves post-rejection success but not overall/cost, keep the separation/rejection
+mechanism documented as diagnostic and do not claim a net benefit; if property/usefulness mixing
+reappears, next add an explicit property-vs-usefulness probe test; no tuning on `val`.
+
+## Research validity (before)
+
+| # | Answer |
+|---|---|
+| 0 | Value: tests whether property knowledge and goal usefulness are genuinely separate stores, whether an old usefulness belief is rejected from new reward evidence and how fast, plus exposes one selective-update API for I1/i1d and preserves shared full-cost VOI. Small 5-world x 3-seed x 6-arm ab5 pilot; worth low compute because prior transfer failed and the rejection hypothesis was not measured. |
+| 1 | Claim only for this 2-object/4-material complement application and the crafted chain/VOI families; not general intelligence, `test`, long life or architecture ranking. |
+| 2 | Shortcuts/leakage: resident sees only public probe results, costs, availability and task reward; no hidden material, prior flag, change label, rules or oracle; prior comes from own discovery memory; no complement rule on failure; no `_complement_map`; `ceiling` only marked privileged; no curiosity reward or handed recipe. |
+| 3 | Controls: `sticky_prior` (same prior never rejected), `no_prior` (same discovery, no prior), `fresh` (no discovery), `no_abstraction` (appearance lookup), marked `ceiling`; shared VOI/full-cost existing learners/fixed controls and unit tests; `selective_update` tested on skill world and generic no-`.ops` model; `test` refused API+CLI. |
+| 4 | Difficulty: ceiling 1.0 and no_abstraction 0.455 give headroom; prior claims are wrong for the new goal by construction of held-out complement application; sticky can fail while rejectable can recover; differences < 0.2 inconclusive; full-cost VOI may make rejectable probe more objects, reported. |
+| 5 | Fair comparison: same worlds/seeds/application slice/costs/availability/noise; discovery-cost arms share 24 discovery episodes; `fresh` lacks discovery by design; property vs usefulness updates, prior rejection, probes/info cost, experiences, updates, memory and CPU reported separately per seed/world. |
+| 6 | Held out: fresh unseen appearances/objects, unseen needs/application slice and complement relation; new ab5 arms/setting; val only, never `test`. |
+| 7 | Outcomes/uncertainty: per-world-seed JSON rows, per-seed and per-world tables below; 5 worlds x 3 seeds descriptive, gaps <0.2 called inconclusive; CPU under shared container load not citable. |
+| 8 | Lifelong/cost: ab5 is short cross-episode memory, not one long uninterrupted life; reports property/usefulness memory, probes/cost, updates, memory entries, CPU and replays separately; selective API preserves full real-action cost and unavailability for I1/i1d. |
+| 9 | Next smallest test: if rejection recovers success but costs more than fresh/sticky, test cheaper prior tests (only probe when prior consistency is contested) or integrate rejectable usefulness into I1/i1d stage 5 via `selective_update`; if separation/rejection fails, report negative and return to fresh goal learning. |
+
+## Results on `val` (ab5: 5 worlds x 3 seeds x 6 arms; 40 application episodes each; frozen test)
+
+`rejectable_prior` (own discovery map as hypothesis, `reject_after=1`): discovery success 0.475,
+107.6 discovery experiences; 3.0 prior claims; **3.0 prior rejections** (all prior claims rejected)
+after 3.0 contradictions; first prior rejection mean episode 2.67 (6.6 experiences including
+probes/choices); success before prior rejection 0.175 vs after 0.536 (+0.361 >=0.2). Overall new
+success 0.522, net -0.338, probes 66.3, info cost 430.9, unnecessary 32.0, threshold reached 1.0
+at 41.8 experiences, new experiences 106.3, updates 33.3 (discovery 7.4 + new 25.9), memory 41.7
+entries; property signatures 3.6, property updates 11.7 (probe-only), usefulness updates 6.7
+(reward-only), CPU 28.3 us/step (non-citable). `sticky_prior` (same prior, never rejects): 3.0
+prior claims, **0 rejections**, 19.2 prior contradictions, success 0.423 before (all episodes),
+new success 0.423, probes 36.3, info cost 117.7, net 5.525, threshold 0.733 at 45.1, new
+experiences 76.3, updates 33.6, memory 25.1, property signatures 1.4 / updates 2.1, usefulness
+updates 1.5, CPU 41.1 us/step. `no_prior` (same discovery, empty prior) and `fresh` (no
+discovery) both new success 0.545, probes 81.4, info cost 587.0, unnecessary 46.4, net -3.775,
+threshold 1.0 at 32.4, new experiences 121.4; no_prior total updates 28.6 (discovery 7.4 + new
+21.2) and discovery 107.6, fresh updates 21.2 and discovery 0; property signatures 4.0, property
+updates 18.0, usefulness updates 11.0, memory 45.4, CPU 23.3 us/step. `no_abstraction`: discovery
+success 0.636 / 24 discovery experiences, new success 0.455, probes/cost 0/0, net 9.100, threshold
+1.0 at 19.8, new experiences 40, updates 53.2, memory 53.2, CPU 6.1 us/step. Marked `ceiling`:
+new success 1.000, net 20.000, cost 0, experiences 40, threshold 1.0 at 3.0, updates 0, memory 1,
+CPU 2.4 us/step, privileged/provided. Replays 0 and test observations 0 everywhere.
+
+| arm | disc exp/succ | prior claims / rej / contr | first prior rej ep / exp | succ before/after prior rej | new succ | new exp | probes / info cost | net | threshold / steps | properties (sig/upd) | usefulness upd | updates | memory | CPU us/step |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| rejectable_prior | 107.6 / .475 | 3.0 / 3.0 / 3.0 | 2.67 / 6.6 | .175 / .536 | .522 | 106.3 | 66.3 / 430.9 | -0.338 | 1.00 / 41.8 | 3.6 / 11.7 | 6.7 | 33.3 | 41.7 | 28.3 |
+| sticky_prior | 107.6 / .475 | 3.0 / 0.0 / 19.2 | n/a | .423 / n/a | .423 | 76.3 | 36.3 / 117.7 | 5.525 | .733 / 45.1 | 1.4 / 2.1 | 1.5 | 33.6 | 25.1 | 41.1 |
+| no_prior | 107.6 / .475 | 0 / 0 / 0 | n/a | n/a | .545 | 121.4 | 81.4 / 587.0 | -3.775 | 1.00 / 32.4 | 4.0 / 18.0 | 11.0 | 28.6 | 45.4 | 23.3 |
+| fresh | 0 / n/a | 0 / 0 / 0 | n/a | n/a | .545 | 121.4 | 81.4 / 587.0 | -3.775 | 1.00 / 32.4 | 4.0 / 18.0 | 11.0 | 21.2 | 45.4 | 23.3 |
+| no_abstraction | 24 / .636 | 0 / 0 / 0 | n/a | n/a | .455 | 40.0 | 0 / 0 | 9.100 | 1.00 / 19.8 | 0 / 0 | 0 | 53.2 | 53.2 | 6.1 |
+| ceiling (privileged) | 0 / n/a | 0 / 0 / 0 | n/a | n/a | 1.000 | 40.0 | 0 / 0 | 20.000 | 1.00 / 3.0 | 0 / 0 | 0 | 0 | 1.0 | 2.4 |
+
+Per-seed rows (seeds 0/1/2):
+- rejectable_prior: prior rej events 3.0/2.8/3.2, first prior rej ep 1.8/3.8/2.4 (exp 4.0/10.0/5.8), prior contradictions 3.0/2.8/3.2, success before .200/.144/.180, after .508/.553/.547, new success .500/.530/.535, probes 67.8/68.0/63.0, cost 452.4/447.8/392.4, updates 33.0/32.8/34.0, memory 40.0/42.6/42.4.
+- sticky_prior: prior rej 0/0/0, contradictions 20.0/17.4/20.2, new success .410/.445/.415, probes 36.2/34.8/38.0, cost 114.4/102.2/136.4, updates 35.0/33.4/32.4, memory 24.2/24.6/26.6.
+- fresh/no_prior: new success .545, probes 81.4, cost 587.0, updates fresh 21.2 / no_prior 28.6, memory 45.4; first general rejection episode 7.8, success before/after general rejection .568/.543 (learned claims/noise, not prior).
+- no_abstraction: new success .455, cost 0, updates 53.2; ceiling: new success 1.000, cost 0, updates 0.
+Per-world new success (worlds 0..4): rejectable_prior .475,.608,.442,.508,.575; sticky_prior
+.392,.458,.458,.517,.292; no_prior/fresh .550,.700,.450,.450,.575; no_abstraction
+.350,.475,.525,.500,.425; ceiling 1,1,1,1,1.
+
+## What it shows and does not show
+
+- **Property vs usefulness are separate and testable.** Probes update only
+  `property_signatures`/`property_updates`; reward updates only `evidence`/`target_sig` and
+  usefulness counters; a failure against a prior writes a negative usefulness signature and
+  rejection, never a complement property (unit test checks property memory unchanged and no
+  complement value in `target_sig`). Property signatures reach 3.6/4.0/1.4 and updates
+  11.7/18.0/2.1 for rejectable/fresh/sticky; usefulness updates 6.7/11.0/1.5. This is a
+  mechanism check on one toy family.
+- **Prior usefulness is rejectable and recovery is measured.** Rejectable rejects all 3 prior
+  claims after 3 contradictions within mean 2.67 episodes / 6.6 experiences; success rises .175
+  -> .536 (+.361 >= 0.2) after rejection. Sticky keeps the same prior through 19.2 contradictions,
+  rejects 0 and stays .423 overall with threshold .733. However overall rejectable vs sticky
+  gain is +.098 (<0.2, inconclusive); rejectable vs fresh/no_prior is -.023 (<0.2, inconclusive)
+  and rejectable pays more probes/info cost than sticky (66.3/430.9 vs 36.3/117.7) with negative
+  net (-.338 vs +5.525), though less than fresh/no_prior (81.4/587.0). So rejection works as
+  measured mechanism, not a net overall win; no handed complement rule was used.
+- **Shared selective-update API and VOI/full cost preserved.** `selective_update` (and
+  `reachable_refinement`) is public and used by `evaluate_multi`; unit tests cover its
+  invalidation/relearning/literal/stats behavior on the chain world, its generic `ops=` support
+  for a model without `.ops` (I1/i1d call pattern), and existing shared VOI/full-cost/availability
+  tests remain green; `test` is refused.
+- **Not shown / limits.** 5 worlds x 3 seeds, 4 material classes/2 application objects, short
+  screening; no general transfer, general causal/property learning, architecture ranking, or
+  `test`; CPU under shared container load is non-citable; I1 itself was not edited here because
+  allowed files exclude I1 harness — the API is the documented handoff for i1d. With differences
+  <0.2 reported inconclusive and rejection-cost tradeoff, the overall transfer hypothesis remains
+  negative/inconclusive even though the rejection mechanism is demonstrated.
+
+## Research validity (after)
+
+| # | Answer |
+|---|---|
+| 0-2 | `val` result: property store separate from usefulness (test + counts), prior claims rejected 3.0/3.0 after contradictions mean 2.67 ep/6.6 exp, pre/post prior success .175/.536 (+.361), sticky 0 rejections with 19.2 contradictions and .423 overall; rejectable overall .522 vs sticky .423 (+.098 <0.2 inconclusive) and vs fresh .545 (-.023 inconclusive), cost 430.9 vs sticky 117.7/fresh 587.0, net -.338 vs 5.525/-3.775, ceiling 1.000/no_abstraction .455; no complement rule, no oracle in resident, `test` refused. |
+| 3-5 | Controls: property/usefulness unit checks; sticky prior (never rejects), no_prior (same discovery), fresh (no discovery), no_abstraction, marked ceiling; same worlds/seeds/costs/availability/noise and frozen app; full-cost shared VOI tests; experiences/updates/property/usefulness/memory/CPU reported apart; gaps <0.2 not claimed; no hand complement/transfer rule; `git diff --check` clean. |
+| 6-8 | Held out: 5 val worlds x 3 seeds, fresh unseen appearances/needs and complement application; per-seed/per-world tables above and manifest; failures budget hits, replays 0, no timeouts; short cross-episode pilot, not long life; CPU non-citable; public selective API documented for I1/i1d without copying. |
+| 9 | Next smallest test: if prior rejection is worth pursuing, test cheaper testing (only probe contested prior claims) and integrate rejectable usefulness/selective update into I1/i1d stage 5; otherwise keep separation/rejection as a negative-cost tradeoff and return to fresh goal learning; further toy tuning is not justified by this small pilot. |

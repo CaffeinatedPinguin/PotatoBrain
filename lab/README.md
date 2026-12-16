@@ -425,6 +425,33 @@ CPU phases and supports `--workers N` for independent worlds. Results are record
 of `docs/experiments/screening-skill-discovery.md` with manifest
 `docs/results/skill/skill-discovery3-val-manifest.txt`.
 
+`--experiment multi` runs the SK3 v1 multi-rule-change life on `val` (`test` refused): the SK3 world
+undergoes 5 cumulative changes of 3 rules (B last target spare2/spare1/spare0 and C toggle rules) in
+one resident life; `selective` verifies and invalidates/relearns only changed skills, `stale` keeps
+the old library, `reset_all` discards model+skills and redoes practice/training/refinement each phase,
+`given` is the marked privileged ceiling; reports changed/retained tasks, invalidation/relearning,
+phase/cumulative experiences, updates, memory, replays and CPU with `full_cost=True` VOI (travel +
+option test steps; unreachable skipped). Shared VOI selection (`e5a_voi.InfoChoice/choose_voi/
+accuracy_gain/net_voi`) is used by counterexample tests, causal interventions and property probes.
+`lab.skill_abstraction --protocol ab4` adds cross-goal transfer arms on the ab3 world: `transfer`
+starts from its own discovery need->signature map (no handed `_complement_map`) and corrects from
+reward, controls `no_transfer` (same discovery, empty map), `fresh`, `no_abstraction` and marked
+`ceiling`. Results are in the SK3 v1 section of `docs/experiments/screening-skill-discovery.md`
+and [screening-voi-causal.md](../docs/experiments/screening-voi-causal.md), manifest
+[skill-voi-val-manifest.txt](../docs/results/skill/skill-voi-val-manifest.txt).
+
+SK3 r2 exposes `skill_options.selective_update(env, agent, options, start, *, limit=PLAN_LIMIT,
+ops=None)` (plus `reachable_refinement`) as the shared selective-invalidation API for I1/i1d: real
+contiguous actions, observation-only model (`ops=lab.skill.OPS` when the model has no `ops`),
+keep unchanged skills, invalidate/relearn only changed effect/initiation, stats include full
+travel/test experiences/updates and unavailable skips; `evaluate_multi` calls it. `lab.skill_abstraction
+--protocol ab5` adds `rejectable_prior`, `sticky_prior`, `no_prior`, `fresh`, `no_abstraction` and
+marked `ceiling`: object property signatures (probe-only) are stored separately from goal usefulness
+(reward-only), the prior discovery map is a rejectable hypothesis after contradictions and no
+complement rule is used on failure; reports prior rejection events/episodes/experiences, before/after
+success, property/usefulness memory, probes/info cost, updates and CPU per seed/world. See the SK3
+r2 section of `docs/experiments/screening-skill-discovery.md` and the same manifest.
+
 ## Context and evidence screening (W1/W2/W12)
 
 ## E5a material information (step 1)

@@ -311,3 +311,27 @@ seed 0/1/2; changed row shows first 4 changed-block world intervention counts fo
 | 4-5 | Floor/ceiling reported: e5a never .650-.750 vs ceiling 1.000; `scripted` .890-.990; causal correlational .425 vs ceiling 1.000 and random .900 at high cost; fair same worlds/actions/costs/seeds/feedback; experiences, replays (0), updates, memory, CPU separate; pre-registered 0.2 threshold kept and all sub-0.2 results called inconclusive (Q2 stale-learned success +.017/any-p3 +.187; Q3 overall expl +.125; Q4 +.05/-.117). |
 | 6-7 | Held-out new schedules cost_change/reliability_change/change at episode 50 and partial forward->fork structure family on val-derived worlds; 3 model seeds x 100 e5a worlds and x40 causal episodes, per-seed rows, partial block summaries, paired bootstrap CIs for e5a, failures/timeouts (0 timeouts except none; all replays 0); old variants/results untouched; run is dirty screening not final citable proof. |
 | 8-9 | Cross-episode carry measured without full residents: e5a persistent counts have higher memory (~10-17 entries) and updates; causal memory uses more interventions in this pilot (3.65 vs 2.30) despite changed-block accuracy +0.317, memory_voi lowers cost 1.95 vs 3.10 with overall accuracy +0.05 (<0.2) and seed-1 changed drop; next smallest discriminator: change detection/re-testing policy that lowers p3 verification and memory cost without extra probes, and a causal carry rule that saves interventions on partially changed problems (e.g. test-and-revise on contradiction) before any longer integrated life; otherwise stop this toy line rather than tuning val. |
+
+## SK3 v1 follow-up: one shared VOI interface and full informational cost
+
+`val` pilot (not citable), 2026-12-16, HEAD `9195f8b` dirty yes, image `python:3.13.18-slim`.
+This is a new subsection appended to the unchanged results above; full design, before/after
+research validity and val tables are in the SK3 v1 section of
+[screening-skill-discovery.md](screening-skill-discovery.md) with manifest
+[skill-voi-val-manifest.txt](../results/skill/skill-voi-val-manifest.txt).
+
+**Question and change.** The existing E5a4/VOI and causal modules had local candidate loops, and the
+SK3 counterexample test charged only travel steps while property probes had public cost/availability.
+`lab/e5a_voi.py` now exposes `accuracy_gain`, `net_voi`, `InfoChoice`, `voi_shortlist` and `choose_voi`
+(shared rule: available actions only, value = payoff * expected gain - full cost, ties by rng/order);
+`_voi_gain` delegates to it. `lab/skill_causal.VoiCausalAgent`, `lab/skill_abstraction.
+ApplicationVoiAgent` (property tests with public costs and availability) and
+`lab/skill_options._reachable_refine` (counterexample tests with full cost = travel + option test
+steps, unreachable targets counted unavailable) all call the shared interface. Existing causal/e5a
+behavior and results are unchanged; unit tests cover cost, availability, ties and the full-cost
+skip (`tests=0` at cost 21 > gain 10, legacy cost 1 tests); the multi-life val pilot in the linked
+manifest reports selective invalidation/full-cost outcomes and the ab4 transfer check. No new
+external source was fetched; Howard (1966) VOI net-cost rationale and the earlier cited sources
+stand. Not shown: general causal discovery, architecture ranking, `test` (refused) or long life;
+CPU values under container load are not citable; next test is cheaper navigation/test-cost planning
+if full-cost VOI leaves conservative literals.

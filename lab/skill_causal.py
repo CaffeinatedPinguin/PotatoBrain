@@ -414,17 +414,13 @@ class VoiCausalAgent(CausalAgent):
     """Strong VOI control: e5a_voi's net VOI rule (payoff * gain - cost)."""
 
     def _choose_action(self):
-        best_value, candidates = None, []
+        candidates = []
         for action in self._actions():
             _, var, _ = _decode_action(action, self.variant)
-            value = e5a_voi.PAYOFF * self._expected_gain(action) - self.costs[var]
-            if best_value is None or value > best_value + 1e-9:
-                best_value, candidates = value, [action]
-            elif abs(value - best_value) <= 1e-9:
-                candidates.append(action)
-        if best_value is None or best_value <= 1e-9:
-            return None
-        return self._random.choice(candidates)
+            candidates.append(e5a_voi.InfoChoice(
+                action, self._expected_gain(action), self.costs[var]))
+        chosen, _ = e5a_voi.choose_voi(candidates, rng=self._random)
+        return chosen
 
 
 class _PersistentCausal:

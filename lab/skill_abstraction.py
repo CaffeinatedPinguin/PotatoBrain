@@ -24,7 +24,7 @@ from pathlib import Path
 
 from .env import SPLITS, derive_seed
 from .e5a_voi import (PAYOFF as VOI_PAYOFF, LearnedVoiAgent,
-                      _update_belief, _voi_gain)
+                      _update_belief, _voi_gain, accuracy_gain, choose_voi, InfoChoice)
 from .skill_analogy import _ints
 
 OBJECTS, MATERIALS, PROBES = 4, 4, 2
@@ -652,6 +652,10 @@ APP3_FRESH_BASE = 20_000_000
 AB3_ARMS = ("voi", "fresh", "no_abstraction", "appearance_memory",
             "heuristic", "ceiling")
 AB3_DISCOVERY = {"voi", "heuristic", "appearance_memory", "no_abstraction"}
+AB4_ARMS = ("transfer", "no_transfer", "fresh", "no_abstraction", "ceiling")
+AB5_ARMS = ("rejectable_prior", "sticky_prior", "no_prior", "fresh",
+            "no_abstraction", "ceiling")
+AB5_DISCOVERY = {"rejectable_prior", "sticky_prior", "no_prior", "no_abstraction"}
 
 
 def episodes2(split, index, noise=NOISE, dropout=DROPOUT, new_episodes=NEW_EPISODES):
@@ -888,20 +892,16 @@ class ApplicationVoiAgent(BaseAgent):
         return self._choose(0)
 
     def _voi_action(self):
-        best_gain, best = None, []
+        candidates = []
         for action in range(APP3_CHOOSE):
-            if action in self._used or not self._available[action]:
-                continue
             obj, probe = divmod(action, PROBES)
-            gain = _voi_gain(self._belief, obj, self._q(probe), self._costs[action])
-            if gain <= 1e-9:
-                continue
-            if best_gain is None or gain > best_gain + 1e-9:
-                best_gain, best = gain, [action]
-            elif abs(gain - best_gain) <= 1e-9:
-                best.append(action)
-        if best:
-            return self._probe(self._rng.choice(best))
+            candidates.append(InfoChoice(
+                action, accuracy_gain(self._belief, obj, self._q(probe)),
+                self._costs[action],
+                available=action not in self._used and self._available[action]))
+        chosen, _ = choose_voi(candidates, rng=self._rng)
+        if chosen is not None:
+            return self._probe(chosen)
         return self._choose(0 if self._belief >= 0.5 else 1)
 
     def _heuristic_action(self):
@@ -975,6 +975,184 @@ class ApplicationVoiAgent(BaseAgent):
                 + sum(len(partial) for partial in self._partial)
                 + sum(2 for _, total in self._qmodel.counts if total > 0)
                 + len(self._used) + len(self._records) + 2)
+
+
+class RejectablePriorAgent(ApplicationVoiAgent):
+    """ab5: prior goal usefulness is a rejectable hypothesis separate from property knowledge.
+
+    Object property knowledge (completed probe signatures) is stored only in
+    ``property_signatures``/``property_updates`` from probe observations; reward
+    updates only usefulness evidence ``evidence``, ``rejected_sigs`` and the
+    accepted ``target_sig`` map.  No complement rule is used on failure: a
+    contradiction rejects the prior claim for that need (``reject_after``) and
+    the agent probes properties before choosing a non-rejected signature.
+    ``reject_after=None`` is the sticky-prior control that never rejects.
+    """
+
+    def __init__(self, seed=0, prior=None, policy="voi", reject_after=1):
+        self._initial_prior = dict(prior or {})
+        self.reject_after = reject_after
+        super().__init__(seed, {}, policy)
+        self._reset_knowledge()
+
+    def _reset_knowledge(self):
+        self.prior_claims = dict(self._initial_prior)
+        self.target_sig = dict(self._initial_prior)
+        self.rejected_needs = set()
+        self.prior_rejected_needs = set()
+        self.rejected_sigs = {}
+        self.evidence = {}
+        self.contradiction_counts = {}
+        self.property_signatures = set()
+        self.property_updates = 0
+        self.usefulness_updates = 0
+        self.prior_rejections = 0
+        self.prior_contradictions = 0
+        self.prior_confirmations = 0
+
+    def reset_life(self):
+        super().reset_life()
+        self._reset_knowledge()
+
+    def reset(self):
+        super().reset()
+        self._property_recorded = set()
+
+    def _ingest(self, observation):
+        super()._ingest(observation)
+        last_action, last_reaction = observation[APP3_OBJECTS + 1: APP3_OBJECTS + 3]
+        if (isinstance(last_action, int) and 0 <= last_action < APP3_CHOOSE
+                and last_reaction in (0, 1)):
+            obj, _ = divmod(last_action, PROBES)
+            if len(self._partial[obj]) == PROBES and obj not in self._property_recorded:
+                sig = (self._partial[obj][0], self._partial[obj][1])
+                self._property_recorded.add(obj)
+                self.property_updates += 1
+                self.property_signatures.add(sig)
+
+    def _fallback_choice(self):
+        rejected = self.rejected_sigs.get(self._need, set())
+        safe, unknown = [], []
+        for obj in range(APP3_OBJECTS):
+            partial = self._partial[obj]
+            if len(partial) == PROBES:
+                sig = (partial[0], partial[1])
+                if sig not in rejected:
+                    safe.append(obj)
+            else:
+                unknown.append(obj)
+        return safe[0] if safe else (unknown[0] if unknown else 0)
+
+    def _unknown_action(self):
+        for obj in range(APP3_OBJECTS):
+            if len(self._partial[obj]) >= PROBES:
+                continue
+            choices = [a for a in range(APP3_CHOOSE)
+                       if a // PROBES == obj and a % PROBES not in self._partial[obj]
+                       and a not in self._used and self._available[a]]
+            if choices:
+                return self._probe(min(choices, key=lambda a: (self._costs[a], a)))
+        return self._choose(self._fallback_choice())
+
+    def act(self, observation):
+        self._ingest(observation)
+        self._taken = None
+        target = self.target_sig.get(self._need)
+        if self._steps_left <= 1:
+            if target is not None:
+                return self._choose(0 if self._belief >= 0.5 else 1)
+            return self._choose(self._fallback_choice())
+        if target is None:
+            return self._unknown_action()
+        if self.policy == "heuristic":
+            return self._heuristic_action()
+        if self.policy == "confirm":
+            return self._confirm_action(target)
+        return self._voi_action()
+
+    def _evidence(self, need, sig, useful):
+        bucket = self.evidence.setdefault(need, {}).setdefault(sig, [0, 0])
+        bucket[0 if useful else 1] += 1
+        self.usefulness_updates += 1
+
+    def _reject_claim(self, need, claim):
+        if need in self.rejected_needs:
+            return
+        prior = (need not in self.prior_rejected_needs
+                 and self.prior_claims.get(need) == claim)
+        if self.target_sig.get(need) == claim:
+            del self.target_sig[need]
+        self.rejected_sigs.setdefault(need, set()).add(claim)
+        self.rejected_needs.add(need)
+        if prior:
+            self.prior_rejected_needs.add(need)
+            self.prior_rejections += 1
+        self.need_updates += 1
+        self.updates += 1
+
+    def observe(self, reward, done):
+        if not done or self._taken is None or self._taken < APP3_CHOOSE:
+            return
+        chosen = self._taken - APP3_CHOOSE
+        success = int(reward == VOI_PAYOFF - self._spent)
+        hidden = chosen if success else 1 - chosen
+        need = self._need
+        started = time.process_time_ns()
+        changed = False
+        claim = self.target_sig.get(need)
+        if self._records and claim is not None:
+            for action, match in self._records:
+                obj, probe = divmod(action, PROBES)
+                self._qmodel.counts[probe][0] += int(match == int(obj == hidden))
+                self._qmodel.counts[probe][1] += 1
+                self.reliability_updates += 1
+                self.updates += 1
+                changed = True
+        partial = self._partial[chosen]
+        sig = (partial[0], partial[1]) if len(partial) == PROBES else None
+        if sig is not None:
+            self._evidence(need, sig, bool(success))
+            if success:
+                if self.target_sig.get(need) != sig:
+                    self.target_sig[need] = sig
+                    self.need_updates += 1
+                    self.updates += 1
+                    changed = True
+                self.rejected_sigs.get(need, set()).discard(sig)
+                if need not in self.rejected_needs and self.prior_claims.get(need) == sig:
+                    self.prior_confirmations += 1
+            else:
+                self.rejected_sigs.setdefault(need, set()).add(sig)
+                if claim is not None and claim == sig:
+                    is_prior = (need not in self.prior_rejected_needs
+                                and self.prior_claims.get(need) == claim)
+                    if is_prior:
+                        self.prior_contradictions += 1
+                    count = self.contradiction_counts.get(need, 0) + 1
+                    self.contradiction_counts[need] = count
+                    if (self.reject_after is not None and count >= self.reject_after
+                            and need not in self.rejected_needs):
+                        self._reject_claim(need, claim)
+                        changed = True
+        elif not success and claim is not None:
+            is_prior = (need not in self.prior_rejected_needs
+                        and self.prior_claims.get(need) == claim)
+            if is_prior:
+                self.prior_contradictions += 1
+            count = self.contradiction_counts.get(need, 0) + 1
+            self.contradiction_counts[need] = count
+            if (self.reject_after is not None and count >= self.reject_after
+                    and need not in self.rejected_needs):
+                self._reject_claim(need, claim)
+                changed = True
+        if changed:
+            self.train_ns += time.process_time_ns() - started
+
+    def memory_size(self):
+        return (super().memory_size() + len(self.property_signatures)
+                + sum(len(v) for v in self.rejected_sigs.values())
+                + sum(len(v) for v in self.evidence.values())
+                + len(self.rejected_needs) + 2)
 
 
 class AppLookupAgent(BaseAgent):
@@ -1297,7 +1475,7 @@ def evaluate_ab3(split, worlds=10, seeds=(0, 1, 2), agents=AB3_ARMS,
             or not 0 <= dropout <= 1 or noise + dropout > 1 + 1e-12:
         raise ValueError("noise and dropout must be probabilities with noise+dropout <= 1")
     for name in agents:
-        if name not in AB3_ARMS:
+        if name not in AB3_ARMS and name not in AB4_ARMS:
             raise ValueError(f"unknown agent: {name}")
     q_true = ((1.0 - noise - dropout) / (1.0 - dropout)) if dropout < 1.0 else 0.5
     rows = []
@@ -1305,7 +1483,10 @@ def evaluate_ab3(split, worlds=10, seeds=(0, 1, 2), agents=AB3_ARMS,
         for seed in seeds:
             for world in range(worlds):
                 discovery_eps, app_eps = episodes3(split, world, noise, dropout, new_episodes)
-                discovery_eps = discovery_eps[:experience] if name in AB3_DISCOVERY else ()
+                if name in AB3_DISCOVERY or name in ("transfer", "no_transfer"):
+                    discovery_eps = discovery_eps[:experience]
+                else:
+                    discovery_eps = ()
                 trace = hashlib.sha256(split.encode("ascii"))
                 trace.update(struct.pack("<QQ", world, seed))
                 steps = act_ns = peak_memory = app_steps = app_act_ns = 0
@@ -1332,8 +1513,8 @@ def evaluate_ab3(split, worlds=10, seeds=(0, 1, 2), agents=AB3_ARMS,
                     return reward
 
                 disc_agent = None
-                if name in AB3_DISCOVERY:
-                    if name in ("voi", "heuristic"):
+                if name in AB3_DISCOVERY or name in ("transfer", "no_transfer"):
+                    if name in ("voi", "heuristic", "transfer", "no_transfer"):
                         disc_agent = NoPrototypeSetAgent(seed)
                     elif name == "appearance_memory":
                         disc_agent = AppearanceMemoryAgent(seed)
@@ -1349,6 +1530,10 @@ def evaluate_ab3(split, worlds=10, seeds=(0, 1, 2), agents=AB3_ARMS,
                     target = (_complement_map(disc_agent.need_sig)
                               if name == "voi" else {})
                     agent = ApplicationVoiAgent(seed, target, "voi")
+                elif name == "transfer":
+                    agent = ApplicationVoiAgent(seed, dict(disc_agent.need_sig), "voi")
+                elif name == "no_transfer":
+                    agent = ApplicationVoiAgent(seed, {}, "voi")
                 elif name == "heuristic":
                     agent = ApplicationVoiAgent(seed, _complement_map(disc_agent.need_sig),
                                                 "heuristic")
@@ -1518,6 +1703,275 @@ def _group3(rows, by_seed):
     return out
 
 
+def evaluate_ab4(split, worlds=10, seeds=(0, 1, 2), agents=AB4_ARMS,
+                 experience=EXPERIENCE, new_episodes=NEW_EPISODES,
+                 noise=NOISE, dropout=DROPOUT, success_streak=SUCCESS_STREAK,
+                 commit="unknown", dirty="unknown", image="unknown"):
+    """Cross-goal transfer from own discovery memory without a handed transfer rule."""
+    report = evaluate_ab3(split, worlds, seeds, agents, experience, new_episodes,
+                          noise, dropout, success_streak, commit, dirty, image)
+    report["protocol"] = "ab4"
+    report["manifest"]["transfer"] = (
+        "transfer starts from its own discovery need->signature map (no handed "
+        "complement map) and corrects it from application rewards; no_transfer gets "
+        "the same discovery episodes with an empty map; fresh has no discovery")
+    return report
+
+
+AB5_KEYS = (
+    "discovery_success", "discovery_experiences", "new_success", "new_experiences",
+    "net", "threshold_reached", "new_experiences_to_threshold", "probes", "info_cost",
+    "probe_episodes", "no_probe_episodes", "unnecessary_probes", "prior_claims",
+    "rejection_events", "rejected_needs", "first_rejection_episode",
+    "first_rejection_experience", "success_before_rejection",
+    "success_after_rejection", "prior_rejection_events", "prior_rejected_needs",
+    "first_prior_rejection_episode", "first_prior_rejection_experience",
+    "success_before_prior_rejection", "success_after_prior_rejection",
+    "prior_contradictions", "prior_confirmations",
+    "property_signatures", "property_updates", "usefulness_updates", "replays",
+    "updates", "discovery_updates", "new_updates", "memory_entries",
+    "cpu_us_per_step", "new_cpu_us_per_step",
+)
+
+
+def evaluate_ab5(split, worlds=5, seeds=(0, 1, 2), agents=AB5_ARMS,
+                 experience=EXPERIENCE, new_episodes=NEW_EPISODES,
+                 noise=NOISE, dropout=DROPOUT, success_streak=SUCCESS_STREAK,
+                 reject_after=1, commit="unknown", dirty="unknown", image="unknown"):
+    """Property/usefulness separation and rejection of prior goal hypotheses (val only)."""
+    if split not in SPLITS or split == "test":
+        raise ValueError("abstraction runs on val (or train), never test")
+    if not isinstance(worlds, int) or worlds < 1 or not seeds:
+        raise ValueError("worlds and seeds must be positive")
+    if not isinstance(experience, int) or isinstance(experience, bool) \
+            or not 0 <= experience <= EXPERIENCE:
+        raise ValueError("experience must be in 0..EXPERIENCE")
+    if not isinstance(new_episodes, int) or new_episodes < 1:
+        raise ValueError("new episodes must be positive")
+    if not isinstance(success_streak, int) or success_streak < 1:
+        raise ValueError("success streak must be positive")
+    if not isinstance(noise, (int, float)) or isinstance(noise, bool) or not 0 <= noise <= 1 \
+            or not isinstance(dropout, (int, float)) or isinstance(dropout, bool) \
+            or not 0 <= dropout <= 1 or noise + dropout > 1 + 1e-12:
+        raise ValueError("noise and dropout must be probabilities with noise+dropout <= 1")
+    for name in agents:
+        if name not in AB5_ARMS:
+            raise ValueError(f"unknown agent: {name}")
+    q_true = ((1.0 - noise - dropout) / (1.0 - dropout)) if dropout < 1.0 else 0.5
+    rows = []
+    for name in agents:
+        for seed in seeds:
+            for world in range(worlds):
+                discovery_eps, app_eps = episodes3(split, world, noise, dropout, new_episodes)
+                disc_agent = None
+                if name in AB5_DISCOVERY:
+                    if name == "no_abstraction":
+                        disc_agent = NoTransferAgent(seed)
+                    else:
+                        disc_agent = NoPrototypeSetAgent(seed)
+                    disc_agent.reset_life()
+                disc_steps = disc_hits = 0
+                peak_memory = 0
+                if disc_agent is not None:
+                    for episode in discovery_eps[:experience]:
+                        session, done = episode.begin(), False
+                        disc_agent.reset()
+                        reward = 0
+                        while not done:
+                            action = disc_agent.act(session.observation())
+                            reward, done = session.step(action)
+                            disc_agent.observe(reward, done)
+                            disc_steps += 1
+                            peak_memory = max(peak_memory, int(disc_agent.memory_size()))
+                        disc_hits += reward
+                disc_metrics = (_metrics3(disc_agent) if disc_agent is not None
+                                else {key: 0 for key in (
+                                    "updates", "need_updates", "reliability_updates",
+                                    "appearance_updates", "prototype_updates")})
+                if name == "ceiling":
+                    agent = AppCeilingAgent()
+                elif name == "no_abstraction":
+                    agent = AppLookupAgent(seed, disc_agent.appearance_need,
+                                           disc_agent.failed)
+                else:
+                    prior = (dict(disc_agent.need_sig)
+                             if name in ("rejectable_prior", "sticky_prior") else {})
+                    agent = RejectablePriorAgent(
+                        seed, prior, "voi",
+                        reject_after if name != "sticky_prior" else None)
+                agent.reset_life()
+                prior_claims = len(getattr(agent, "prior_claims", {}))
+                steps = act_ns = app_steps = app_act_ns = 0
+                probes_life = info_cost_life = probe_episodes = unnecessary = 0
+                successes, step_counts = [], []
+                rejection_events = rejected_now = 0
+                first_rejection_episode = first_rejection_experience = None
+                before_rej, after_rej = [], []
+                prior_events = prior_rejected_now = 0
+                first_prior_episode = first_prior_experience = None
+                before_prior, after_prior = [], []
+                for episode_index, episode in enumerate(app_eps, 1):
+                    session = episode.begin()
+                    if getattr(agent, "privileged", False) and hasattr(agent, "set_episode"):
+                        agent.set_episode(episode)
+                    agent.reset()
+                    done, ep_steps, ep_success, ep_probes = False, 0, 0, 0
+                    true_belief = 0.5
+                    had_rejection = first_rejection_episode is not None
+                    rejected_before = set(getattr(agent, "rejected_needs", ()))
+                    had_prior_rejection = first_prior_episode is not None
+                    prior_before = set(getattr(agent, "prior_rejected_needs", ()))
+                    while not done:
+                        observation = session.observation()
+                        started = time.process_time_ns()
+                        action = agent.act(observation)
+                        elapsed = time.process_time_ns() - started
+                        act_ns += elapsed
+                        app_act_ns += elapsed
+                        if action < APP3_CHOOSE:
+                            obj, probe = divmod(action, PROBES)
+                            if _voi_gain(true_belief, obj, q_true,
+                                         episode.costs[action]) <= 1e-9:
+                                unnecessary += 1
+                        reward, done = session.step(action)
+                        if action < APP3_CHOOSE:
+                            ep_probes += 1
+                            probes_life += 1
+                            info_cost_life += episode.costs[action]
+                            reaction = session._last[1]
+                            if reaction in (0, 1):
+                                probe = action % PROBES
+                                match = int(reaction == SIGNATURES[
+                                    episode.target_material][probe])
+                                true_belief = _update_belief(
+                                    true_belief, action // PROBES, q_true, match)
+                        else:
+                            ep_success = int(
+                                episode.materials[action - APP3_CHOOSE]
+                                == episode.target_material)
+                        agent.observe(reward, done)
+                        ep_steps += 1
+                        steps += 1
+                        app_steps += 1
+                        peak_memory = max(peak_memory, int(agent.memory_size()))
+                    if ep_probes:
+                        probe_episodes += 1
+                    rejected_after = set(getattr(agent, "rejected_needs", ()))
+                    new_rejected = rejected_after - rejected_before
+                    if new_rejected:
+                        rejection_events += len(new_rejected)
+                        if first_rejection_episode is None:
+                            first_rejection_episode = episode_index
+                            first_rejection_experience = steps
+                    rejected_now = len(rejected_after)
+                    prior_after = set(getattr(agent, "prior_rejected_needs", ()))
+                    new_prior = prior_after - prior_before
+                    if new_prior:
+                        prior_events += len(new_prior)
+                        if first_prior_episode is None:
+                            first_prior_episode = episode_index
+                            first_prior_experience = steps
+                    prior_rejected_now = len(prior_after)
+                    (after_rej if had_rejection else before_rej).append(ep_success)
+                    (after_prior if had_prior_rejection else before_prior).append(ep_success)
+                    successes.append(ep_success)
+                    step_counts.append(ep_steps)
+                metrics = _metrics3(agent)
+                hits = sum(successes)
+                used_episodes = _first_streak(successes, success_streak)
+                reached = used_episodes is not None
+                threshold_steps = sum(step_counts[:(used_episodes or len(successes))])
+                rows.append({
+                    "agent": name, "seed": seed, "world": world,
+                    "provided": name in PROVIDED,
+                    "discovery_success": (disc_hits / len(discovery_eps[:experience])
+                                          if name in AB5_DISCOVERY and experience else None),
+                    "discovery_experiences": disc_steps,
+                    "new_success": hits / len(app_eps),
+                    "new_experiences": step_counts and sum(step_counts),
+                    "net": (VOI_PAYOFF * hits - info_cost_life) / len(app_eps),
+                    "threshold_reached": reached,
+                    "new_experiences_to_threshold": threshold_steps,
+                    "probes": probes_life, "info_cost": info_cost_life,
+                    "probe_episodes": probe_episodes,
+                    "no_probe_episodes": len(app_eps) - probe_episodes,
+                    "unnecessary_probes": unnecessary,
+                    "prior_claims": prior_claims,
+                    "rejection_events": rejection_events,
+                    "rejected_needs": rejected_now,
+                    "first_rejection_episode": first_rejection_episode,
+                    "first_rejection_experience": first_rejection_experience,
+                    "success_before_rejection": (sum(before_rej) / len(before_rej)
+                                                 if before_rej else None),
+                    "success_after_rejection": (sum(after_rej) / len(after_rej)
+                                                if after_rej else None),
+                    "prior_rejection_events": prior_events,
+                    "prior_rejected_needs": prior_rejected_now,
+                    "first_prior_rejection_episode": first_prior_episode,
+                    "first_prior_rejection_experience": first_prior_experience,
+                    "success_before_prior_rejection": (sum(before_prior) / len(before_prior)
+                                                       if before_prior else None),
+                    "success_after_prior_rejection": (sum(after_prior) / len(after_prior)
+                                                      if after_prior else None),
+                    "prior_contradictions": getattr(agent, "prior_contradictions", 0),
+                    "prior_confirmations": getattr(agent, "prior_confirmations", 0),
+                    "property_signatures": len(getattr(agent, "property_signatures", ())),
+                    "property_updates": getattr(agent, "property_updates", 0),
+                    "usefulness_updates": getattr(agent, "usefulness_updates", 0),
+                    "replays": 0,
+                    "updates": disc_metrics["updates"] + metrics["updates"],
+                    "discovery_updates": disc_metrics["updates"],
+                    "new_updates": metrics["updates"],
+                    "memory_entries": peak_memory,
+                    "cpu_us_per_step": act_ns / max(steps, 1) / 1000.0,
+                    "new_cpu_us_per_step": app_act_ns / max(app_steps, 1) / 1000.0,
+                })
+    return {
+        "protocol": "ab5", "split": split, "worlds": worlds, "seeds": list(seeds),
+        "agents": list(agents), "experience": experience, "new_episodes": new_episodes,
+        "success_streak": success_streak, "reject_after": reject_after,
+        "noise": noise, "dropout": dropout,
+        "manifest": {
+            "python": platform.python_version(), "commit": commit,
+            "dirty": dirty, "image": image,
+            "provided_ceiling": "ceiling receives the true target object; not a learner",
+            "knowledge_split": "probe-only property_signatures vs reward-only usefulness"
+                               " evidence/target_sig; no complement inference on failure",
+            "transfer_rule": "prior is own discovery need->signature map; rejectable "
+                             "hypothesis vs sticky control; no _complement_map",
+        },
+        "rows": rows, "summary": _group5(rows, False), "by_seed": _group5(rows, True),
+    }
+
+
+def _group5(rows, by_seed):
+    out = []
+    for name in dict.fromkeys(row["agent"] for row in rows):
+        groups = {}
+        for row in rows:
+            if row["agent"] != name:
+                continue
+            key = row["seed"] if by_seed else name
+            groups.setdefault(key, []).append(row)
+        for key, group in groups.items():
+            entry = {"agent": name, "provided": name in PROVIDED}
+            if by_seed:
+                entry["seed"] = key
+                entry["worlds"] = len(group)
+            else:
+                entry["rows"] = len(group)
+            for field in AB5_KEYS:
+                values = [row[field] for row in group if row[field] is not None]
+                entry[field] = _median(values) if values else None
+                if not by_seed:
+                    entry[field + "_min"] = min(values) if values else None
+                    entry[field + "_max"] = max(values) if values else None
+            entry["threshold_share"] = (sum(row["threshold_reached"] for row in group)
+                                       / len(group))
+            out.append(entry)
+    return out
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(prog="python -m lab.skill_abstraction",
                                      description=__doc__)
@@ -1528,7 +1982,7 @@ def main(argv=None):
     parser.add_argument("--agents", default=None)
     parser.add_argument("--experience", type=int, default=EXPERIENCE)
     parser.add_argument("--transfer", type=int, default=TRANSFER)
-    parser.add_argument("--protocol", choices=("ab1", "ab2", "ab3"), default="ab1")
+    parser.add_argument("--protocol", choices=("ab1", "ab2", "ab3", "ab4", "ab5"), default="ab1")
     parser.add_argument("--noise", type=float, default=NOISE)
     parser.add_argument("--dropout", type=float, default=DROPOUT)
     parser.add_argument("--new-episodes", type=int, default=NEW_EPISODES)
@@ -1538,10 +1992,22 @@ def main(argv=None):
     parser.add_argument("--image", default="unknown")
     args = parser.parse_args(argv)
     agents = (tuple(args.agents.split(",")) if args.agents is not None else
-              (AB3_ARMS if args.protocol == "ab3" else
-               (AB2_ARMS if args.protocol == "ab2" else AGENT_NAMES)))
+              (AB5_ARMS if args.protocol == "ab5" else
+               (AB4_ARMS if args.protocol == "ab4" else
+                (AB3_ARMS if args.protocol == "ab3" else
+                 (AB2_ARMS if args.protocol == "ab2" else AGENT_NAMES)))))
     try:
-        if args.protocol == "ab3":
+        if args.protocol == "ab5":
+            report = evaluate_ab5(args.split, args.worlds, _ints(args.seeds, "seeds"),
+                                  agents, args.experience, args.new_episodes, args.noise,
+                                  args.dropout, args.success_streak,
+                                  commit=args.commit, dirty=args.dirty, image=args.image)
+        elif args.protocol == "ab4":
+            report = evaluate_ab4(args.split, args.worlds, _ints(args.seeds, "seeds"),
+                                  agents, args.experience, args.new_episodes,
+                                  args.noise, args.dropout, args.success_streak,
+                                  args.commit, args.dirty, args.image)
+        elif args.protocol == "ab3":
             report = evaluate_ab3(args.split, args.worlds, _ints(args.seeds, "seeds"), agents,
                                   args.experience, args.new_episodes, args.noise,
                                   args.dropout, args.success_streak,
