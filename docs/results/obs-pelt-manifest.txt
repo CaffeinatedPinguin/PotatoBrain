@@ -1,0 +1,69 @@
+# OBS ob3 PELT/online split and I1 stage-6 package manifest (not citable), run 2026-12-16
+status: run 2026-12-16 in Docker python:3.13.18-slim via the lab test process (harness shell blocked direct docker; canonical commands below use the same code paths); commit 9195f8b, dirty yes (not committed this round; screening on dirty worktree is a pilot, not final proof); timings under parallel suite load not citable; peak RSS shared process high-water mark
+split: train + val (val worlds 0-11 change-free, disjoint val worlds 12-17 changed; test refused by online/offline reports, write_i0_change_free_trace/write_i0_long_trace, obs_export/obs_package and CLI)
+existing results: screening-obs005.md, screening-obs-calibration.md ob2, obs-merge-manifest.txt, obs-calibration-manifest.txt, obs-package-manifest.txt and their numbers/thresholds are unchanged; test never used
+pelt-command: docker run --rm --network none -e PYTHONDONTWRITEBYTECODE=1 -v "$PWD:/w" -w /w python:3.13.18-slim python -m lab.obs_analyst --pelt --out lab/runs/obs-pelt.json
+pelt-json: 77292 bytes; sha256 f268aa5426e0283e9394e724a5866e4219992b2ec3b11ea8e53b042a835fdc5c
+pelt-config: window 10; aggregation_gap_ticks 20; online stable window_median baseline_windows 4 allowance 0.5 threshold 16.0; online control mean baseline_windows 1 allowance 0.5 threshold 30.0; offline PELT penalty_grid 8,16,32,64,128 min_size 10 target_rate_per_1000 2.0 selected_penalty 128.0; mode_separation online=online_detection_report/_online_extracted_report(CUSUM), offline=offline_pelt_report/_pelt_extracted_report(PELT), state_carried_between_runs false; train worlds 0-1 seeds 0,1; val worlds 0-11 seed 0; changed worlds 12-17 seed 0; learn 32; task_count 120; change_task_counts 120/120/160; relevant prediction_quality/skill_success; artifact environment; split train+val
+train_selection: 4 runs all unique (ticks 2847, 0 duplicates); grid:
+  penalty 8.0: events 40 rate 14.050 by_signal action_distribution 36, environment 4
+  penalty 16.0: events 48 rate 16.860 by_signal action_distribution 44, environment 4
+  penalty 32.0: events 10 rate 3.512 by_signal action_distribution 6, environment 4
+  penalty 64.0: events 6 rate 2.107 by_signal action_distribution 2, environment 4
+  penalty 128.0: events 2 rate 0.702 by_signal environment 2 (selected)
+train_rows (world seed ticks records lived delivered replays updates trace_bytes duplicate_of):
+  0 0 788 35677 583 583 0 418 8698907 -
+  0 1 785 35924 579 579 0 420 8758818 -
+  1 0 651 27348 520 520 0 425 6664856 -
+  1 1 623 24021 516 516 0 415 5854780 -
+val_change_free_summary (12 unique runs, 7697 ticks; rate per 1000 ticks, run bootstrap 95%):
+  stable: raw 115, events 14, rate 1.819, ci95 [1.055,2.601], by_signal action_distribution 13/1.689 [1.035,2.456], environment 0/0 [0,0], prediction_quality 0/0 [0,0], skill_success 1/0.130 [0,0.393]
+  control: raw 202, events 14, rate 1.819, ci95 [1.316,2.339], by_signal action_distribution 10/1.299 [0.789,1.799], environment 0/0 [0,0], prediction_quality 0/0 [0,0], skill_success 4/0.520 [0,1.179]
+  pelt: raw 9, events 8, rate 1.039, ci95 [0.520,1.576], by_signal action_distribution 3/0.390 [0,0.777], environment 5/0.650 [0.256,1.058], prediction_quality 0/0 [0,0], skill_success 0/0 [0,0]
+val_change_free_rows (world seed ticks records lived delivered replays updates predictions trace_bytes duplicate extract_cpu_us | stable events(raw) | control events(raw) | pelt events(raw); all duplicate_of null):
+  0 0 612 22159 516 516 0 429 21062 5355992 - 230103.4 | 0(0) | 1(29) skill_success:1 | 0(0)
+  1 0 638 24993 525 525 0 407 23861 6039734 - 260795.67 | 2(30) action_distribution:1,skill_success:1 | 2(66) action_distribution:1,skill_success:1 | 1(1) action_distribution:1
+  2 0 653 27245 520 520 0 397 26103 6585907 - 291695.54 | 0(0) | 1(6) action_distribution:1 | 1(1) environment:1
+  3 0 630 24330 519 519 0 422 23212 5880768 - 265698.69 | 0(0) | 2(29) skill_success:2 | 1(2) environment:1
+  4 0 643 26489 522 522 0 400 25355 6402842 - 285895.63 | 1(12) action_distribution:1 | 1(25) action_distribution:1 | 1(1) environment:1
+  5 0 644 26344 519 519 0 409 25212 6366753 - 284488.12 | 1(22) action_distribution:1 | 1(7) action_distribution:1 | 2(2) action_distribution:1,environment:1
+  6 0 614 23311 514 514 0 397 22214 5635004 - 257193.99 | 1(2) action_distribution:1 | 1(5) action_distribution:1 | 1(1) environment:1
+  7 0 653 25484 531 531 0 409 24331 6161143 - 275169.06 | 2(8) action_distribution:2 | 1(4) action_distribution:1 | 0(0)
+  8 0 642 26130 523 523 0 431 24996 6316665 - 285580.63 | 1(1) action_distribution:1 | 2(7) action_distribution:2 | 0(0)
+  9 0 633 23906 535 535 0 421 22769 5779050 - 258256.72 | 3(9) action_distribution:3 | 1(4) action_distribution:1 | 0(0)
+  10 0 629 24364 515 515 0 402 23251 5914337 - 263736.0 | 1(1) action_distribution:1 | 0(0) | 0(0)
+  11 0 706 34445 511 511 0 405 33259 8360756 - 371780.93 | 2(30) action_distribution:2 | 1(20) action_distribution:1 | 1(1) action_distribution:1
+val_changed_rows (world seed ticks records change_ticks lived delivered replays updates predictions trace_bytes solved | stable false(events)/sens/delay | control false(events)/sens/delay | pelt false(events)/sens/delay):
+  12 0 2357 108349 679,1542 1759 1759 0 1046 104326 25648506 A116/B114/A2 160 | 1(3)/0.0/null | 1(3)/0.0/null | 2(7)/0.0/null
+  13 0 2180 93784 638,1337 1709 1709 0 1044 89988 22194104 A119/B115/A2 160 | 0(0)/0.0/null | 2(7)/0.5/107 skill_success | 1(5)/0.0/null
+  14 0 2286 110656 825,1488 1664 1664 0 1049 106799 26184612 A101/B117/A2 160 | 1(3)/0.0/null | 1(3)/0.0/null | 3(7)/0.0/null
+  15 0 2049 77850 618,1251 1718 1718 0 1050 74176 18422025 A119/B117/A2 160 | 0(1)/0.0/null | 1(3)/0.0/null | 1(4)/0.0/null
+  16 0 2126 82704 636,1321 1741 1741 0 1064 78930 19572977 A118/B118/A2 160 | 1(4)/0.0/null | 1(3)/0.0/null | 1(3)/0.0/null
+  17 0 2013 72653 609,1236 1715 1715 0 1071 69018 17193321 A118/B120/A2 160 | 0(0)/0.0/null | 2(6)/0.5/53 skill_success | 1(3)/0.0/null
+pelt changed event signals by world: w12 action4+env3, w13 action2+env3, w14 action5+env2, w15 env4, w16 env3, w17 env3 (no prediction_quality/skill_success changepoints)
+val_changed_summary:
+  stable: false_alarms 3, sensitivity_mean 0.0 range [0.0,0.0] ci95 [0.0,0.0], delays none mean/range/ci null, detected_worlds 0, detected_signals [], missed_signals [prediction_quality, skill_success]
+  control: false_alarms 8, sensitivity_mean 0.16666666666666666 range [0.0,0.5] ci95 [0.0,0.3333], delays [107,53] mean 80 range [53,107] ci95 [53.0,107.0], detected_worlds 2, detected_signals [skill_success], missed_signals [prediction_quality, skill_success]
+  pelt: false_alarms 9, sensitivity_mean 0.0 range [0.0,0.0] ci95 [0.0,0.0], delays none mean/range/ci null, detected_worlds 0, detected_signals [], missed_signals [prediction_quality, skill_success]
+decision: PELT val false-alarm 1.039<=2.0 but changed sensitivity 0.0 is not >= online+0.2; negative/inconclusive offline diagnostic only, never online, no val tuning; online/offline split kept
+cpu_memory_note: detector CPU on extracted evidence per row in JSON (stable ~2.2-10.7 ms, control ~2.5-10.5 ms, PELT ~0.20-2.76 s; extract ~0.23-1.03 s); analysis adds 0 experiences/replays/updates; timings under parallel load not citable; peak RSS shared high-water mark
+i1-command: docker run --rm --network none -e PYTHONDONTWRITEBYTECODE=1 -v "$PWD:/w" -w /w python:3.13.18-slim python -m lab.obs_package --suite i1-stage6 --split val --worlds 3 --seeds 0,1,2 --variants self --out lab/runs/obs-i1-stage6 --summary lab/runs/obs-i1-stage6.json
+i1-json: summary JSON 30061 bytes sha256 87b60f2414c674a7e62bb215d0629db764bee120d28238539e782471f279cd14 (non-citable pilot); trace 39861 records, 1449 ticks, 10249379 bytes, 9 runs, sha256 e60b57a21c27de91ea218aae36998c06dd9b21a283184634e4be9a206fa03a49
+i1-package: 6 files; total_bytes 193570 <= 196608; deterministic true repeats 2; limits max_alerts 8 max_evaluator_records 32 max_evidence_bytes 131072 max_fragments 6 max_metric_entries 64 max_records_per_fragment 120 max_report_alerts 8 max_results_bytes 16384 padding_ticks 2; package_limits max_files 6 max_total_bytes 196608 (unchanged)
+i1-package-files: report.md 4678 sha256 ecb5c1c567dae903b09053fe00f507b8b814ef42ad0456346fd58518c087a6fb; metrics.json 78081 sha256 d4c494c4147206069d99270d25818f4855a2ae2b2290242da42e885c88ec9ccb; evidence.json 42662 sha256 8f6e79fe07f7ae986fb4fadb5ff4ef99e40fbe7e577c4fad693adeee776a09c2; manifest.json 1611 sha256 2a0a0ba96788c1b4c356c3ba70baa71599b521f3e8668b148795ef5a79862f27; questions.md 1538 sha256 3fcb9c0c8fee0bfe69507f951be51faf67a058f68cecfad74715e69e6ab1bdc9; selected_evidence.json 65000 sha256 a6cfdb7b13a2a2f165ae0a938587dc30fba3db8250ce67bf148961b9f4f23202
+i1-package-totals: files 6; alerts 18 listed 8; fragments 1; evidence_bytes 42662; evidence_truncated true; selected_records 97; selected_truncated true; selected_bytes 65000; evaluator_truth_records 0 (trace resident-only; evaluator section separated/empty); export experiences/replays/updates 0/0/0; source experiences 576 delivered 0 replays 0 updates 486 predictions 432; export_cpu_us 21571860.25 (not citable); peak_rss_kib 476468 (shared high-water)
+i1-selection: run i1-stage6-self-val-w00-s0; selected_row: world 0 seed 0 variant self experiences lived 64 delivered 0 replays 0 updates 60 predictions 48; stage6 after_solved_rate 0.75 (3/4), fresh_solved_rate 1.0 (4/4), gain -0.25, scratch 0.0, ceiling 1.0, target 0.5, after_recovery 32, fresh_recovery 32, old_unchanged 0.4, old_changed 0.3333333333333333; warmup stage1_knowledge_accuracy 0.3125, stage2_solved_rate 0.75, stage3_assess_success_after 0.9, stage5_unchanged 0.5333333333333333, stage5_changed 0.3333333333333333
+i1-failed_runs (5/9): i1-stage6-self-val-w00-s0, i1-stage6-self-val-w00-s2, i1-stage6-self-val-w01-s1, i1-stage6-self-val-w01-s2, i1-stage6-self-val-w02-s1
+i1-rows (run world seed after/fresh solved_rate recovery_after/fresh old_unchanged old_changed lived delivered replays updates predictions):
+  w00-s0 0 0 0.75/1.0 32/32 0.400 0.333 64 0 0 60 48
+  w00-s1 0 1 1.0/1.0 64/64 0.511 0.667 64 0 0 62 48
+  w00-s2 0 2 0.25/1.0 16/16 0.644 0.667 64 0 0 51 48
+  w01-s0 1 0 1.0/1.0 64/64 0.326 0.200 64 0 0 60 48
+  w01-s1 1 1 0.25/1.0 null/64 0.791 0.400 64 0 0 52 48
+  w01-s2 1 2 0.25/1.0 32/32 0.628 0.200 64 0 0 59 48
+  w02-s0 2 0 1.0/1.0 64/64 0.465 0.200 64 0 0 59 48
+  w02-s1 2 1 0.25/1.0 null/32 0.744 0.600 64 0 0 41 48
+  w02-s2 2 2 0.0/0.0 null/null 0.465 0.200 64 0 0 42 48
+i1-seed_rows: seed 0 runs 3 records 5916 ticks 439 experiences 192 delivered 0 replays 0 updates 179 predictions 144 trace_cpu_us 1651513.88; seed 1 runs 3 records 17343 ticks 513 experiences 192 delivered 0 replays 0 updates 155 predictions 144 trace_cpu_us 1869139.3; seed 2 runs 3 records 16602 ticks 497 experiences 192 delivered 0 replays 0 updates 152 predictions 144 trace_cpu_us 1874183.19 (trace CPU not citable)
+tests: fast gate lab/tests + new lab/tests/test_obs_pelt.py; test split refused in online_detection_report, offline_pelt_report, build_i1_stage6_trace, run_i1_package, obs_export/obs_package CLI
+limitations: small n (train 4, val 12 change-free, 6 disjoint changed worlds; package 3 worlds x 3 seeds one variant), PELT penalty selection uses a small train set; timings not citable; dirty worktree pilot not final proof; no test split; no oracle in resident; PELT negative/inconclusive on changed-world sensitivity; I1 stage-6 failure cause unresolved

@@ -221,3 +221,195 @@ are not citable, the worktree was dirty (commit 548269b + changes) so this is a 
 proof, and `n=10` changed worlds with seed 0 is small. The smallest next test is a fixed
 cost/penalty PELT comparison on the same changed `val` worlds plus one held-out changed-world
 set, without tuning on `test`.
+
+## OBS ob3: offline PELT on real resident traces, online/offline split and I1 stage-6 evidence package
+
+New section; all ob2 results, thresholds, commands and manifests above are unchanged. Only `val`
+(plus the existing `train` threshold-selection split) is used; `test` is refused before output.
+Raw traces/JSON stay in git-ignored `lab/runs/`; manifest:
+[obs-pelt-manifest.txt](../results/obs-pelt-manifest.txt). Module: `lab/obs_analyst.py`,
+`lab/obs_package.py`, `lab/obs_export.py`; tests: `lab/tests/test_obs_analyst.py`,
+`lab/tests/test_obs_package.py`, new `lab/tests/test_obs_pelt.py`.
+
+### Design (registered before the run)
+
+**Question.** Does the existing exact offline PELT (`lab/obs_analyst.py: pelt_change_points`) find
+behavior changes in **real** resident `val` traces with a controlled false-alarm rate, useful
+sensitivity and finite delay, compared with our current online CUSUM as the strong control, and how
+does historical offline analysis stay separate from online detection? This is a diagnostic
+question about an existing resident, not a new memory/planning/SF capability.
+
+**Difference from existing experiments.** `screening-obs-calibration.md` (ob2) calibrated online
+CUSUM baselines and only unit-tested PELT on synthetic known change points; PELT was never run on
+real resident traces. `lab/obs_analyst.py` already has `pelt_change_points`, `extract_evidence`,
+`cusum_detect`/`_cusum_extracted`, `aggregate_alerts`, `bootstrap_rate_per_1000`;
+`screening-obs005.md` and `obs-merge-manifest.txt` hold earlier online detector results;
+`obs-package.md` (p89b/p128b/ob2) exports I0 real traces and selected evidence but has no I1
+stage-6 failed-attempt package. This section adds no new detector family and no new resident
+mechanism.
+
+**Sources read for this section (no Web Search).** Killick, R., Fearnhead, P., Eckley, I. A.
+(2012), "Optimal detection of changepoints with a linear computational cost", *JASA*
+107(500):1590-1598, read at [ar5iv:1101.1438](https://ar5iv.labs.arxiv.org/html/1101.1438):
+Section 2 Eq. (1) minimises `sum C(segment) + beta f(m)`; Algorithm 2 (PELT) keeps candidates
+`R_{tau*+1} = {tau in R_{tau*} U {tau*} : F(tau) + C(y_{tau+1:tau*}) + K <= F(tau*)}`; Theorem 3.1
+states pruning keeps the exact minimum; Section 3.1 notes `K=0` for the log-likelihood/piecewise
+cost and worst-case `O(n^2)`; Theorem 3.2 gives `O(n)` expected cost under linear penalty and
+segment assumptions. It is explicitly an **offline** multiple-changepoint method, not an online
+alert. Tabular CUSUM equations are the ones cited in the ob2 section above (Page 1954; NIST/SEMATECH
+6.3.2.3); no other source is claimed as newly read.
+
+**One simplest mechanism reused.** `offline_pelt_report(records, ...)` runs the existing
+`extract_evidence` per independent `(run, world, resident)` and the existing
+`pelt_change_points` (Algorithm 2, L2 segment cost, `K=0`, `min_size` samples) on one numeric
+series per signal and run: `prediction_quality`/`skill_success` keep their numeric values;
+integer categorical values (actions) keep their numeric values and other categorical values use
+deterministic sorted category codes from that run's own complete series (offline only, no state
+from another run). No
+online/historical state is shared: `online_detection_report` and `offline_pelt_report` are separate
+functions with separate reports (`mode: "online"` CUSUM alerts vs `mode: "offline"` PELT segment
+change points), fresh per run, and both refuse `test`. `pelt_report` evaluates both kinds on the
+same real trace evidence; the existing `obs_export`/`obs_package` package and selection code
+stays in charge of evidence packaging.
+
+**Strong control.** Our current online CUSUM on main: `baseline_mode="mean"`,
+`baseline_windows=1`, recorded threshold `30.0` (`obs-merge-manifest.txt`), plus the ob2
+train-selected stable-baseline CUSUM (`baseline_mode="window_median"`, `baseline_windows=4`,
+threshold `16.0`); both on the same extracted resident evidence, window 10, allowance 0.5, 20-tick
+same-signal aggregation. Evaluator records are ignored by extraction and never enter detection.
+No threshold is re-tuned after any new result.
+
+**Pre-registered size, splits and criteria.**
+
+- PELT penalty grid fixed before the run: `8, 16, 32, 64, 128`, `min_size=10` samples, aggregation
+  gap 20 ticks. Penalty selection uses only 4 `train` change-free runs (worlds 0-1 x seeds 0,1,
+  unique behavioral signatures): smallest penalty whose pooled unique-run aggregated PELT
+  changepoint event rate is `<= 2.0` per 1000 ticks, else the last grid point.
+- Change-free `val`: worlds 0-11 x seed 0 = 12 independent runs (fresh traces from existing
+  `write_i0_change_free_trace`, fixed before run). `val` changed: worlds 12-17 x seed 0 = 6
+  disjoint independent worlds (existing `write_i0_long_trace`, learn 32, task counts A/B/A2 =
+  120/120/160, changed=2).
+- Relevant direct-change signals are `prediction_quality` and `skill_success`; `environment` is
+  the marked artifact/ceiling signal excluded from direct-change labels; `action_distribution` is
+  reported but not counted as direct detection. Only first change (A -> B) is scored. Sensitivity =
+  detected relevant signals / 2; delay = first scored event end/point tick minus change tick
+  (`null` if none); false-alarm rate = aggregated events per 1000 ticks with 2000-resample
+  run-level bootstrap 95% interval (seed 0) over unique runs; per-world rows/ranges reported
+  separately. Differences `< 0.2` are inconclusive; a negative result is valid.
+- Decision rules fixed before the run: (a) PELT is never used as an online detector, even if it
+  scores well; (b) if selected PELT has `val` false-alarm rate `<= 2.0/1000` and changed-world
+  sensitivity at least `+0.2` above both online controls it is recorded as a useful offline
+  historical diagnostic; otherwise it is recorded negative/inconclusive with its interval/spread and
+  no val tuning is added; (c) the online/offline split is kept if mechanism tests show per-run
+  isolation, run order/presence invariance and `test` refusal.
+- Experiences, delivered, replays, updates, predictions, CPU and memory are reported separately per
+  world/seed; detector adds 0 resident experiences/replays/updates; timings under parallel load are
+  not citable; peak RSS is the shared process high-water mark.
+- I1 stage-6 evidence package source fixed before the run: `val` worlds 0-2 x seeds 0,1,2, variant
+  `self` (existing R2 acquisition with `current` components) through stages 1-6 using existing
+  `lab.i1_life` functions; stage 6 self-chosen detour experiences and frozen task attempts are
+  traced read-only; one failed run (`after_solved_rate < fresh_solved_rate`, else first run) is
+  selected by run id through the existing selection path. Package/report limits are unchanged
+  (`EXPORT_LIMITS`, 6 files, `max_total_bytes=196608`, selected evidence `<= 65536` bytes); two
+  builds must be byte-identical; `test` is refused before output; export adds 0/0/0
+  experiences/replays/updates. Decision: keep the I1 stage-6 package generator if the real package
+  is deterministic, within the unchanged limits, resident/evaluator separated, hashes match and the
+  selected failed run is present; otherwise record the failure and do not loosen limits.
+
+## Results on `train`/`val` (ob3, 2026-12-16 run)
+
+Run in Docker `python:3.13.18-slim` through the `pelt_report` path in the lab test process
+(harness shell blocked direct Docker; temporary test removed before the final tree), **dirty
+worktree commit 9195f8b** (not committed this round; pilot, not final proof). Canonical CLI:
+`python -m lab.obs_analyst --pelt --out lab/runs/obs-pelt.json`. JSON 77 292 bytes, sha256
+`f268aa5426e0283e9394e724a5866e4219992b2ec3b11ea8e53b042a835fdc5c`; all values below were
+rendered from that JSON by a small script, not from memory; full per-world rows, CPU and trace
+bytes are in [obs-pelt-manifest.txt](../results/obs-pelt-manifest.txt). Timings are under
+parallel suite load and not citable; peak RSS is a shared process high-water mark. `test` was
+never used; existing results/thresholds above are unchanged. `online` and `offline` reports are
+separate (`mode: "online"` CUSUM alerts vs `mode: "offline"` PELT changepoints, fresh per run,
+`state_carried_between_runs: false`; tests cover run order/presence invariance and `test` refusal).
+
+**Train penalty selection** (4 change-free `train` runs, worlds 0-1 x seeds 0,1; 2847 ticks, all
+4 unique; target `<= 2.0` events/1000 ticks): grid 8:40 (action 36, env 4) 14.050; 16:48 (44/4)
+16.860; 32:10 (6/4) 3.512; 64:6 (2/4) 2.107; 128:2 (env 2) **0.702** -> selected penalty
+**128.0** (`min_size=10`, aggregation gap 20).
+
+**Change-free `val`** (12 independent worlds 0-11 x seed 0, 7697 ticks; all unique):
+
+| method | setting | raw | events | rate/1000 | CI95 | action / env / pred / skill |
+|---|---|---|---|---|---|---|
+| stable online | threshold 16.0 | 115 | 14 | 1.819 | [1.055, 2.601] | 13 / 0 / 0 / 1 |
+| control online | threshold 30.0 | 202 | 14 | 1.819 | [1.316, 2.339] | 10 / 0 / 0 / 4 |
+| offline PELT | penalty 128.0 | 9 | 8 | 1.039 | [0.520, 1.576] | 3 / 5 / 0 / 0 |
+
+Per-world change-free rows (replays 0, duplicate_of null all 12; lived=delivered; full
+experiences/updates/predictions/trace bytes/CPU are in the manifest):
+
+| world | ticks | records | lived | updates | predictions | trace bytes | stable events (raw) | control events (raw) | PELT events (raw) |
+|---|---|---|---|---|---|---|---|---|---|
+| 0 | 612 | 22159 | 516 | 429 | 21062 | 5355992 | 0 (0) | 1 (29, skill) | 0 (0) |
+| 1 | 638 | 24993 | 525 | 407 | 23861 | 6039734 | 2 (30, action+skill) | 2 (66, action+skill) | 1 (1, action) |
+| 2 | 653 | 27245 | 520 | 397 | 26103 | 6585907 | 0 (0) | 1 (6, action) | 1 (1, env) |
+| 3 | 630 | 24330 | 519 | 422 | 23212 | 5880768 | 0 (0) | 2 (29, skill) | 1 (2, env) |
+| 4 | 643 | 26489 | 522 | 400 | 25355 | 6402842 | 1 (12, action) | 1 (25, action) | 1 (1, env) |
+| 5 | 644 | 26344 | 519 | 409 | 25212 | 6366753 | 1 (22, action) | 1 (7, action) | 2 (2, action+env) |
+| 6 | 614 | 23311 | 514 | 397 | 22214 | 5635004 | 1 (2, action) | 1 (5, action) | 1 (1, env) |
+| 7 | 653 | 25484 | 531 | 409 | 24331 | 6161143 | 2 (8, action) | 1 (4, action) | 0 (0) |
+| 8 | 642 | 26130 | 523 | 431 | 24996 | 6316665 | 1 (1, action) | 2 (7, action) | 0 (0) |
+| 9 | 633 | 23906 | 535 | 421 | 22769 | 5779050 | 3 (9, action) | 1 (4, action) | 0 (0) |
+| 10 | 629 | 24364 | 515 | 402 | 23251 | 5914337 | 1 (1, action) | 0 (0) | 0 (0) |
+| 11 | 706 | 34445 | 511 | 405 | 33259 | 8360756 | 2 (30, action) | 1 (20, action) | 1 (1, action) |
+
+**Changed `val` per world** (disjoint worlds 12-17 x seed 0, 6 independent worlds; A/B/A2
+120/120/160, learn 32, changed=2; false alarms are events before the first change; sensitivity =
+detected relevant signals / 2; delay ticks or null):
+
+| world | change ticks | stable false (events) | stable sens/delay | control false (events) | control sens/delay | PELT false (events) | PELT sens/delay |
+|---|---|---|---|---|---|---|---|
+| 12 | 679,1542 | 1 (3) | 0.0 / null | 1 (3) | 0.0 / null | 2 (7) | 0.0 / null |
+| 13 | 638,1337 | 0 (0) | 0.0 / null | 2 (7) | 0.5 / 107 (skill) | 1 (5) | 0.0 / null |
+| 14 | 825,1488 | 1 (3) | 0.0 / null | 1 (3) | 0.0 / null | 3 (7) | 0.0 / null |
+| 15 | 618,1251 | 0 (1) | 0.0 / null | 1 (3) | 0.0 / null | 1 (4) | 0.0 / null |
+| 16 | 636,1321 | 1 (4) | 0.0 / null | 1 (3) | 0.0 / null | 1 (3) | 0.0 / null |
+| 17 | 609,1236 | 0 (0) | 0.0 / null | 2 (6) | 0.5 / 53 (skill) | 1 (3) | 0.0 / null |
+
+Changed summary (6 worlds; means/ranges/bootstrap CIs over worlds; delays list): stable mean
+sensitivity 0.0, range [0.0, 0.0], CI95 [0.0, 0.0], delays none, false alarms 3, detected worlds
+0; control mean 0.167, range [0.0, 0.5], CI95 [0.0, 0.3333], delays [107, 53], mean 80, range
+[53, 107], CI95 [53, 107], false alarms 8, detected worlds 2 (`skill_success` only);
+offline PELT mean 0.0, range [0.0, 0.0], CI95 [0.0, 0.0], delays none, false alarms 9, detected
+worlds 0. `prediction_quality` was detected in 0/6 worlds by all three; PELT changepoints were
+only `environment`/`action_distribution`, never the direct-change signals; control's 2 detections
+are below the practical +0.2 threshold (0.167 vs 0.0 = +0.167 < 0.2) and its CI includes 0, so
+the difference is inconclusive, while its 8 false alarms vs PELT 9 are not an improvement claim.
+PELT's false-alarm difference -0.780/1000 vs online (1.039 vs 1.819) is larger than 0.2 but the
+CIs overlap and the changed-world sensitivity result is 0/6 vs 2/6: the practical target is not
+met and statistical uncertainty (`n=6` disjoint changed worlds, intervals include 0) remains.
+No `test` or new parameter tuning was used.
+
+**Experiences, updates, CPU and memory apart.** All change-free/val/changed rows: replays 0,
+delivered=lived (val lived 511-535, changed lived 1664-1759), updates from the real I0 trace
+(changed 1044-1071); PELT/online analysis adds 0 experiences, 0 replays and 0 updates. Detector
+CPU on extracted evidence is reported per row (`stable` ~2.2-10.7 ms, `control` ~2.5-10.5 ms,
+PELT ~0.2-2.75 s per run; `extract_evidence` ~0.23-1.03 s per row) and trace generation/bytes are
+per row in the manifest; shared-host timings are not citable, peak RSS is a shared high-water
+mark. Train rows (worlds 0-1 x seeds 0,1): ticks 788/785/651/623, records 35677/35924/27348/24021,
+lived 583/579/520/516, updates 418/420/425/415, all duplicate_of null.
+
+**Decision (per registered rules).** PELT val false-alarm rate 1.039/1000 is `<= 2.0`, but its
+changed-world sensitivity 0.0 is not `>= online + 0.2`; therefore PELT is recorded as a
+negative/inconclusive offline diagnostic on these real traces, kept only as a historical tool,
+never online, with no further tuning on `val`. The online/offline interface split is kept
+(mechanism tests pass). Next smallest test: one held-out changed task family or more disjoint
+changed worlds (not tuning the penalty on `val`).
+
+## Research validity (after) — ob3
+
+| # | Check |
+|---|---|
+| 0-1 | New knowledge: first real-trace PELT evaluation and explicit online/offline split; PELT selected penalty 128 on train gives lower pooled val false-alarm rate 1.039/1000 (CI [0.520, 1.576]) than online 1.819 ([1.055, 2.601]/[1.316, 2.339]) but 0/6 changed-world sensitivity vs control 2/6 (`skill_success`, delays 107/53) and 8-9 false alarms; negative/inconclusive for detection gain. Does not show superiority, causality or general intelligence. |
+| 2-3 | Leakage/controls: detectors read resident events only; evaluator ignored; thresholds/penalty train-only or pre-registered; two strong online controls on same evidence/window/aggregation; each run/signal fresh, no state transferred; `test` refused and tested. |
+| 4-5 | Difficulty/fairness: 12 change-free and 6 disjoint changed val worlds are small; `prediction_quality` 0/6 all methods, direct-change sensitivity floor/low; differences `< 0.2` (control sensitivity +0.167) and overlapping CIs called inconclusive; same evidence/settings; experiences/updates/replays/CPU/memory reported apart; timings not citable. |
+| 6-8 | Generalization/uncertainty/lifelong: val only (12+6 worlds; train 4), one task family/one resident type; per-world rows and ranges, bootstrap CIs; no `test`; analysis adds 0 experiences/replays/updates; peak RSS shared. |
+| 9 | Next: one held-out changed task family or more disjoint changed worlds with fixed penalty 128; do not tune penalty on val; keep PELT offline-only until a positive, discriminating result exists. |

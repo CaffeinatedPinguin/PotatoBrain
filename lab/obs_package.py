@@ -6,7 +6,7 @@ conversation-sized limits, an ``index.md`` and a per-seed summary. No LLM, API,
 network or autonomous experiment execution; ``test`` is refused before any output.
 """
 from __future__ import annotations
-import argparse, hashlib, io, json, sys, time
+import argparse, copy, hashlib, io, json, sys, time
 from pathlib import Path
 from lab import obs_export, skill_i0, trace, trace_adapters
 from lab.skill import world
@@ -104,6 +104,134 @@ def build_i0_trace(split="val", worlds=10, seeds=(0, 1, 2)):
     return records, raw, rows
 
 
+class _SharedTracedModel(trace_adapters.TracedModel):
+    """Traced model whose deep copy keeps writing to the same trace."""
+    def __deepcopy__(self, memo):
+        clone = object.__new__(type(self))
+        memo[id(self)] = clone
+        clone.model = copy.deepcopy(self.model, memo)
+        clone._trace = self._trace
+        return clone
+
+
+class _SharedTracedI0(trace_adapters.TracedI0):
+    """Traced transition proxy whose frozen copies keep writing to the same trace."""
+    def __deepcopy__(self, memo):
+        clone = object.__new__(type(self))
+        memo[id(self)] = clone
+        clone.agent = copy.deepcopy(self.agent, memo)
+        clone._trace = self._trace
+        clone._decided = self._decided
+        clone._awaiting = copy.deepcopy(self._awaiting, memo)
+        return clone
+
+
+def _parse_variants(text):
+    if isinstance(text, str):
+        variants = tuple(part.strip() for part in text.split(",") if part.strip())
+    else:
+        variants = tuple(text)
+    from lab import i1_life
+    if not variants or any(name not in i1_life.VARIANTS_I1R for name in variants):
+        raise ValueError("variants must be a non-empty subset of self, explore, gap_voi")
+    return variants
+
+
+def build_i1_stage6_trace(split="val", worlds=3, seeds=(0, 1, 2), variants=("self",)):
+    """Run existing I1 lives through stages 1-6 and trace stage-6 attempts read-only."""
+    _check_split(split)
+    seeds = _parse_seeds(seeds)
+    variants = _parse_variants(variants)
+    if not isinstance(worlds, int) or isinstance(worlds, bool) or worlds < 1:
+        raise ValueError("worlds must be a positive integer")
+    from lab import i1_life
+    buffer = io.StringIO()
+    writer = trace.TraceWriter(buffer, "i1-stage6", f"{split}:0", "i1-stage6",
+                               clock=None, model="i1-stage6")
+    rows = []
+    for index in range(worlds):
+        env = i1_life.world(split, index)
+        stream = i1_life.knowledge_stream(split, index, i1_life.KNOWLEDGE)
+        heldout = i1_life.heldout_pairs(split, index, i1_life.HELDOUT)
+        pool = i1_life.a_tasks(split, index, i1_life.A_TASKS + i1_life.A_ASSESS,
+                               env.rules)
+        life_tasks = pool[:i1_life.A_TASKS]
+        reverse = i1_life._reverse(env.rules)
+        base_voi, stride = i1_life.e5a_voi.E5aVoi("standard"), (
+            i1_life.B_EPISODES + i1_life.B_ASSESS)
+        life_b = i1_life.EpisodeSlice(base_voi, index * stride)
+        assess_b = i1_life.EpisodeSlice(base_voi, index * stride + i1_life.B_EPISODES)
+        pool_items = sorted(i1_life.practice_items(split, index))
+        probes = i1_life.heldout_pairs(split, index, i1_life.CHANGE_PROBES)
+        changed_probes = [pair for pair in probes
+                          if env.rules.apply(*pair) != env.changed.apply(*pair)]
+        for seed in seeds:
+            for variant in variants:
+                resident = i1_life.Resident("current", env, seed,
+                                            i1_life.DEFAULT_COMPONENTS)
+                resident.acquirer = i1_life._make_acquirer(
+                    variant, seed, resident.transition)
+                started = time.process_time_ns()
+                start_item = pool_items[seed % len(pool_items)]
+                s1 = i1_life._stage1(resident, env, stream, heldout, learn=True,
+                                     start_item=start_item, source="delivered")
+                s2 = i1_life._stage2(resident, env, life_tasks, reverse, source="own")
+                s3 = i1_life._stage3(resident, life_b, assess_b, split,
+                                     i1_life.B_EPISODES, i1_life.B_ASSESS)
+                i1_life._stage4_r2(resident, env, split, index, seed)
+                s5 = i1_life._stage5(resident, env, split, index, seed, probes)
+                before = i1_life._counts(resident.transition)
+                before_replays = i1_life._replays(resident.transition)
+                run_id = f"i1-stage6-{variant}-{split}-w{index:02d}-s{seed}"
+                writer.run, writer.world = run_id, f"{split}:{index}"
+                writer.resident = f"i1-stage6-{variant}-s{seed}"
+                base = 0 if writer.last_tick < 0 else writer.last_tick + 1
+                start_seq = writer.seq
+                tracer = trace_adapters.I0Trace(writer)
+                tracer.tick = base
+                agent = resident.transition
+                if getattr(agent, "model", None) is not None:
+                    agent.model = _SharedTracedModel(agent.model, tracer)
+                resident.transition = _SharedTracedI0(agent, tracer)
+                s6 = i1_life._stage6(
+                    resident, env, split, index, seed, probes, changed_probes,
+                    acquisition=variant)
+                after = i1_life._counts(resident.transition)
+                after_replays = i1_life._replays(resident.transition)
+                elapsed = time.process_time_ns() - started
+                stage6 = {key: s6.get(key) for key in (
+                    "experiences", "new_experiences", "tasks", "after_solved_rate",
+                    "fresh_solved_rate", "scratch_solved_rate", "ceiling_solved_rate",
+                    "after_solved", "fresh_solved", "gain_after_minus_fresh", "target",
+                    "after_recovery_experiences", "fresh_recovery_experiences",
+                    "old_unchanged_accuracy", "old_changed_accuracy", "replays",
+                    "cpu_us", "curve")}
+                rows.append({
+                    "run": run_id, "split": split, "world": index, "seed": seed,
+                    "variant": variant,
+                    "records": writer.seq - start_seq,
+                    "ticks": tracer.tick - base,
+                    "experiences": {
+                        "lived": after["lived"] - before["lived"],
+                        "delivered": after["delivered"] - before["delivered"],
+                        "replays": after_replays - before_replays},
+                    "updates": after["updates"] - before["updates"],
+                    "predictions": after["predictions"] - before["predictions"],
+                    "warmup": {
+                        "stage1_knowledge_accuracy": s1.get("knowledge_accuracy"),
+                        "stage2_solved_rate": s2.get("solved_rate"),
+                        "stage3_assess_success_after": s3.get("assess_success_after"),
+                        "stage5_unchanged_accuracy": s5.get("unchanged_accuracy"),
+                        "stage5_changed_accuracy": s5.get("changed_accuracy")},
+                    "stage6": stage6,
+                    "trace_cpu_us": round(elapsed / 1000.0, 2),
+                })
+    text = buffer.getvalue()
+    raw = text.encode("utf-8")
+    records = trace.read_jsonl(text.splitlines())
+    return records, raw, rows
+
+
 def _index_text(files, limits, source, max_total_bytes):
     manifest = json.loads(files["manifest.json"])
     lines = [
@@ -174,6 +302,150 @@ def build_conversation_package(records, raw_bytes, *, source=None, limits=None,
                 f"max_total_bytes {max_total_bytes} is too small for package metadata")
         effective["max_evidence_bytes"] = next_bytes
     raise ValueError("package size did not converge within the evidence limit")
+
+
+def build_i1_selected_package(records, raw_bytes, *, selection, results=None, seed=None,
+                              limits=None,
+                              max_total_bytes=PACKAGE_LIMITS["max_total_bytes"],
+                              command=None):
+    """Build the bounded export with selected evidence; global limits stay unchanged."""
+    if not isinstance(max_total_bytes, int) or max_total_bytes < 1:
+        raise ValueError("max_total_bytes must be a positive integer")
+    effective = dict(EXPORT_LIMITS)
+    if limits:
+        effective.update(limits)
+    for _ in range(20):
+        files = obs_export.build_package(records, raw_bytes=raw_bytes, results=results,
+                                         seed=seed, limits=effective, command=command,
+                                         selection=selection)
+        if len(files) > PACKAGE_LIMITS["max_files"]:
+            raise ValueError("package file limit exceeded")
+        total = sum(len(text.encode("utf-8")) for text in files.values())
+        if total <= max_total_bytes:
+            return files, total
+        evidence_bytes = len(files["evidence.json"].encode("utf-8"))
+        other_bytes = total - evidence_bytes
+        next_bytes = min(effective["max_evidence_bytes"],
+                         max_total_bytes - other_bytes - 1024)
+        if next_bytes < 2048:
+            raise ValueError(
+                f"max_total_bytes {max_total_bytes} is too small for package metadata")
+        effective["max_evidence_bytes"] = next_bytes
+    raise ValueError("package size did not converge within the evidence limit")
+
+
+def run_i1_package(split="val", worlds=3, seeds=(0, 1, 2), variants=("self",), *,
+                   out_dir, summary_path=None, selection_run=None, limits=None,
+                   max_total_bytes=PACKAGE_LIMITS["max_total_bytes"]):
+    """Run real I1 stage-6 lives, export the bounded package and return its summary."""
+    _check_split(split)
+    seeds = _parse_seeds(seeds)
+    variants = _parse_variants(variants)
+    records, raw, rows = build_i1_stage6_trace(split, worlds, seeds, variants)
+    if selection_run is not None:
+        if selection_run not in {row["run"] for row in rows}:
+            raise ValueError("selection run not found in I1 stage-6 trace")
+        selected = next(row for row in rows if row["run"] == selection_run)
+    else:
+        selected = next((row for row in rows if (
+            (row["stage6"]["after_solved_rate"] or 0.0)
+            < (row["stage6"]["fresh_solved_rate"] or 0.0))), rows[0])
+    selection = {"run": selected["run"]}
+    seed_text = ",".join(str(seed) for seed in seeds)
+    variant_text = ",".join(variants)
+    command = (f"python -m lab.obs_package --suite i1-stage6 --split {split} "
+               f"--worlds {worlds} --seeds {seed_text} --variants {variant_text} --out <dir>")
+    compact_rows = [{
+        "run": row["run"], "world": row["world"], "seed": row["seed"],
+        "variant": row["variant"], "experiences": row["experiences"],
+        "updates": row["updates"], "predictions": row["predictions"],
+        "warmup": row["warmup"],
+        "stage6": {key: value for key, value in row["stage6"].items() if key != "curve"}}
+        for row in rows]
+    results = {
+        "source": "I1 stage-6 real val lives (stages 1-6, existing i1_life functions)",
+        "split": split, "worlds": worlds, "seeds": seeds, "variants": variants,
+        "runs": len(rows), "selection": selection, "stage6_rows": compact_rows}
+    outputs, export_ns = [], 0
+    for _ in range(2):
+        started = time.process_time_ns()
+        files, total = build_i1_selected_package(
+            records, raw, selection=selection, results=results,
+            max_total_bytes=max_total_bytes, command=command, limits=limits)
+        export_ns += time.process_time_ns() - started
+        outputs.append(files)
+    deterministic = outputs[0] == outputs[1]
+    if not deterministic:
+        raise ValueError("package build is not deterministic")
+    package = outputs[0]
+    obs_export.write_package(out_dir, package)
+    metrics = json.loads(package["metrics.json"])
+    evidence = json.loads(package["evidence.json"])
+    files_info = {
+        name: {"sha256": hashlib.sha256(text.encode("utf-8")).hexdigest(),
+               "bytes": len(text.encode("utf-8"))}
+        for name, text in sorted(package.items())}
+    seed_rows = []
+    for seed in seeds:
+        subset = [row for row in rows if row["seed"] == seed]
+        seed_rows.append({
+            "seed": seed, "runs": len(subset),
+            "records": sum(row["records"] for row in subset),
+            "ticks": sum(row["ticks"] for row in subset),
+            "experiences": sum(row["experiences"]["lived"] for row in subset),
+            "delivered": sum(row["experiences"]["delivered"] for row in subset),
+            "replays": sum(row["experiences"]["replays"] for row in subset),
+            "updates": sum(row["updates"] for row in subset),
+            "predictions": sum(row["predictions"] for row in subset),
+            "trace_cpu_us": round(sum(row["trace_cpu_us"] for row in subset), 2)})
+    failed_rows = [row for row in rows if (
+        (row["stage6"]["after_solved_rate"] or 0.0)
+        < (row["stage6"]["fresh_solved_rate"] or 0.0))]
+    summary = {
+        "package_version": PACKAGE_VERSION, "export_version": obs_export.EXPORT_VERSION,
+        "schema_version": trace.SCHEMA_VERSION,
+        "split": split, "worlds": worlds, "seeds": seeds, "variants": list(variants),
+        "variant": "i1-stage6", "selection": selection,
+        "selected_row": compact_rows[[row["run"] for row in rows].index(
+            selected["run"])],
+        "failed_runs": [row["run"] for row in failed_rows],
+        "limits": metrics["evidence"]["limits"],
+        "package_limits": {"max_files": PACKAGE_LIMITS["max_files"],
+                           "max_total_bytes": max_total_bytes},
+        "trace": {"records": len(records), "bytes": len(raw),
+                  "sha256": hashlib.sha256(raw).hexdigest(),
+                  "ticks": sum(row["ticks"] for row in rows), "runs": len(rows)},
+        "package": {
+            "files": len(package), "total_bytes": total,
+            "deterministic": deterministic, "repeats": 2,
+            "export_cpu_us": round(export_ns / 2000.0, 2),
+            "peak_rss_kib": obs_export._peak_rss_kib(),
+            "alerts": metrics["analyst"]["alerts_total"],
+            "alerts_listed": len(metrics["analyst"]["alerts"]),
+            "fragments": len(evidence["fragments"]),
+            "evidence_bytes": len(package["evidence.json"].encode("utf-8")),
+            "evidence_truncated": metrics["evidence"]["truncated"],
+            "selected_records": metrics["selected_evidence"]["record_count"],
+            "selected_truncated": metrics["selected_evidence"]["truncated"],
+            "selected_bytes": metrics["selected_evidence"]["bytes"],
+            "evaluator_truth_records": metrics["evidence"]["evaluator_truth_records"],
+            "source_experiences": sum(row["experiences"]["lived"] for row in rows),
+            "source_delivered": sum(row["experiences"]["delivered"] for row in rows),
+            "source_replays": sum(row["experiences"]["replays"] for row in rows),
+            "source_updates": sum(row["updates"] for row in rows),
+            "source_predictions": sum(row["predictions"] for row in rows),
+            "export_experiences": 0, "export_replays": 0, "export_updates": 0,
+            "files_sha256": files_info},
+        "seed_rows": seed_rows,
+        "rows": rows,
+        "compact_rows": compact_rows,
+    }
+    if summary_path is not None:
+        path = Path(summary_path)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(json.dumps(summary, indent=2, sort_keys=True) + "\n",
+                        encoding="utf-8")
+    return summary
 
 
 def run_package(split="val", worlds=10, seeds=(0, 1, 2), *, out_dir,
@@ -283,14 +555,24 @@ def main(argv=None):
         prog="python -m lab.obs_package",
         description="Package a long real I0 val stream for external analysis")
     parser.add_argument("--split", default="val")
+    parser.add_argument("--suite", choices=("i0", "i1-stage6"), default="i0")
     parser.add_argument("--worlds", type=int, default=10)
     parser.add_argument("--seeds", default="0,1,2")
+    parser.add_argument("--variants", default="self",
+                        help="I1 stage-6 variants: self, explore, gap_voi")
+    parser.add_argument("--run", default=None,
+                        help="I1 stage-6 run id to select for selected_evidence.json")
     parser.add_argument("--out", type=Path, default=Path("lab/runs/obs-package"))
     parser.add_argument("--summary", type=Path, default=None)
     args = parser.parse_args(argv)
     try:
-        run_package(args.split, args.worlds, args.seeds, out_dir=args.out,
-                    summary_path=args.summary)
+        if args.suite == "i1-stage6":
+            run_i1_package(args.split, args.worlds, args.seeds, args.variants,
+                           out_dir=args.out, summary_path=args.summary,
+                           selection_run=args.run)
+        else:
+            run_package(args.split, args.worlds, args.seeds, out_dir=args.out,
+                        summary_path=args.summary)
     except (ValueError, OSError) as error:
         print(f"lab.obs_package: {error}", file=sys.stderr)
         return 2

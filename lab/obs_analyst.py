@@ -741,6 +741,152 @@ def pelt_change_points(values, penalty, min_size=1):
     return sorted(points)
 
 
+PELT_PENALTY_GRID = (8.0, 16.0, 32.0, 64.0, 128.0)
+PELT_MIN_SIZE = 10
+PELT_TARGET_RATE = 2.0
+ONLINE_STABLE = {"threshold": 16.0, "window": DEFAULT_WINDOW, "baseline_windows": 4,
+                 "allowance": CUSUM_ALLOWANCE, "baseline_mode": "window_median"}
+ONLINE_CONTROL = {"threshold": 30.0, "window": DEFAULT_WINDOW, "baseline_windows": 1,
+                  "allowance": CUSUM_ALLOWANCE, "baseline_mode": "mean"}
+
+
+def _refuse_test(records):
+    if any("test" in str(record.get("world", "")).split(":") for record in records):
+        raise ValueError("test split is refused; use val or train traces")
+
+
+def _pelt_series(signal, samples):
+    values = [item["value"] for item in samples]
+    if signal not in CATEGORICAL:
+        return [float(value) for value in values]
+    if all(isinstance(value, int) and not isinstance(value, bool) for value in values):
+        return [float(value) for value in values]
+    keys = [json.dumps(value, sort_keys=True) for value in values]
+    order = {key: float(index) for index, key in enumerate(sorted(set(keys)))}
+    return [order[key] for key in keys]
+
+
+def _pelt_extracted_report(extracted, *, penalty, min_size, aggregation_gap):
+    change_points, raw_events = {}, []
+    for signal in SIGNALS:
+        samples = extracted["signals"][signal]
+        indices = pelt_change_points(_pelt_series(signal, samples), penalty=penalty,
+                                     min_size=min_size)
+        change_points[signal] = [
+            {"signal": signal, "index": index, "seq": samples[index]["seq"],
+             "tick": samples[index]["tick"]} for index in indices]
+        for point in change_points[signal]:
+            raw_events.append({
+                "signal": signal, "method": "pelt",
+                "tick_range": [point["tick"], point["tick"]],
+                "first_tick_range": [point["tick"], point["tick"]],
+                "statistic": 0.0, "threshold": penalty})
+    events = aggregate_alerts(raw_events, aggregation_gap)
+    return {"mode": "offline", "method": "pelt", "penalty": penalty,
+            "min_size": min_size, "raw_points": len(raw_events),
+            "raw_events": raw_events, "events": events,
+            "events_by_signal": dict(sorted(Counter(
+                event["signal"] for event in events).items())),
+            "change_points": change_points,
+            "change_point_counts": {signal: len(points)
+                                    for signal, points in change_points.items()},
+            "samples": {signal: len(extracted["signals"][signal]) for signal in SIGNALS}}
+
+
+def _online_extracted_report(extracted, *, threshold, window, baseline_windows,
+                             allowance, baseline_mode, aggregation_gap):
+    result = _cusum_extracted(extracted, threshold=threshold, window=window,
+                              baseline_windows=baseline_windows, allowance=allowance,
+                              all_alerts=True, baseline_mode=baseline_mode)
+    events = aggregate_alerts(result["alerts"], aggregation_gap)
+    return {"mode": "online", "method": "cusum",
+            "settings": {"threshold": threshold, "window": window,
+                         "baseline_windows": baseline_windows, "allowance": allowance,
+                         "baseline_mode": baseline_mode,
+                         "aggregation_gap": aggregation_gap},
+            "raw_alerts": len(result["alerts"]), "alerts": result["alerts"],
+            "events": events,
+            "events_by_signal": dict(sorted(Counter(
+                event["signal"] for event in events).items())),
+            "signals": result["signals"],
+            "unavailable": len(result["unavailable"])}
+
+
+def online_detection_report(records, *, threshold=30.0, window=DEFAULT_WINDOW,
+                            baseline_windows=1, allowance=CUSUM_ALLOWANCE,
+                            baseline_mode="mean", aggregation_gap=AGGREGATION_GAP):
+    """Online CUSUM alert report; fresh state per (run, world, resident), never offline."""
+    _refuse_test(records)
+    groups = split_runs(records)
+    gap_map = _analysis_gaps(records, groups) if groups else {}
+    runs, events = [], []
+    for (run, world, resident), items in groups.items():
+        extracted = extract_evidence(items, gaps=gap_map.get((run, world, resident)))
+        report = _online_extracted_report(
+            extracted, threshold=threshold, window=window,
+            baseline_windows=baseline_windows, allowance=allowance,
+            baseline_mode=baseline_mode, aggregation_gap=aggregation_gap)
+        tagged = [dict(alert, run=run, world=world, resident=resident)
+                  for alert in report["events"]]
+        events.extend(tagged)
+        runs.append({
+            "run": run, "world": world, "resident": resident,
+            "records": sum(1 for r in items if r["view"] == "resident"),
+            "raw_alerts": report["raw_alerts"], "events": len(tagged),
+            "events_by_signal": report["events_by_signal"],
+            "unavailable": report["unavailable"],
+            "event_ranges": [[event["signal"], event["tick_range"]] for event in tagged],
+            "signals": report["signals"]})
+    return {"mode": "online", "method": "cusum", "state_carried_between_runs": False,
+            "settings": {"threshold": threshold, "window": window,
+                         "baseline_windows": baseline_windows, "allowance": allowance,
+                         "baseline_mode": baseline_mode,
+                         "aggregation_gap": aggregation_gap},
+            "runs": runs, "events": events,
+            "summary": {"runs": len(runs), "events": len(events),
+                        "events_by_signal": dict(sorted(Counter(
+                            event["signal"] for event in events).items()))}}
+
+
+def offline_pelt_report(records, *, penalty=32.0, min_size=PELT_MIN_SIZE,
+                        aggregation_gap=AGGREGATION_GAP):
+    """Offline historical PELT report; whole-run series only, fresh per run, never online."""
+    _refuse_test(records)
+    if penalty <= 0 or min_size < 1:
+        raise ValueError("penalty must be positive and min_size at least 1")
+    groups = split_runs(records)
+    gap_map = _analysis_gaps(records, groups) if groups else {}
+    runs, events = [], []
+    for (run, world, resident), items in groups.items():
+        extracted = extract_evidence(items, gaps=gap_map.get((run, world, resident)))
+        report = _pelt_extracted_report(
+            extracted, penalty=penalty, min_size=min_size, aggregation_gap=aggregation_gap)
+        tagged = [dict(event, run=run, world=world, resident=resident)
+                  for event in report["events"]]
+        events.extend(tagged)
+        runs.append({
+            "run": run, "world": world, "resident": resident,
+            "records": sum(1 for r in items if r["view"] == "resident"),
+            "source_seqs": sorted({point["seq"] for points in
+                                   report["change_points"].values() for point in points}),
+            "raw_points": report["raw_points"], "events": len(tagged),
+            "events_by_signal": report["events_by_signal"],
+            "change_points": {signal: [{"seq": point["seq"], "tick": point["tick"]}
+                                       for point in points]
+                              for signal, points in report["change_points"].items()},
+            "change_point_counts": report["change_point_counts"],
+            "samples": report["samples"],
+            "event_ranges": [[event["signal"], event["tick_range"]] for event in tagged]})
+    return {"mode": "offline", "method": "pelt", "state_carried_between_runs": False,
+            "settings": {"penalty": penalty, "min_size": min_size,
+                         "aggregation_gap": aggregation_gap},
+            "runs": runs, "events": events,
+            "summary": {"runs": len(runs), "raw_points": sum(r["raw_points"] for r in runs),
+                        "events": len(events),
+                        "events_by_signal": dict(sorted(Counter(
+                            event["signal"] for event in events).items()))}}
+
+
 def aggregate_alerts(alerts, gap=AGGREGATION_GAP):
     """Merge nearby same-signal alerts, never across different runs."""
     groups = defaultdict(list)
@@ -1504,6 +1650,297 @@ def calibration_report(runs_dir=Path("lab/runs"), train_worlds=(0, 1, 2, 3),
     }
 
 
+def _bootstrap_mean(values, resamples=2000, seed=0):
+    if not values:
+        return None
+    rng, count = random.Random(seed), len(values)
+    means = sorted(sum(values[rng.randrange(count)] for _ in range(count)) / count
+                   for _ in range(resamples))
+    return [round(means[int(0.025 * (resamples - 1))], 4),
+            round(means[int(0.975 * (resamples - 1))], 4)]
+
+
+def _pelt_metrics(events, raw_alerts, meta):
+    metrics = _long_detector_metrics(events, raw_alerts, meta)
+    changes = sorted(meta.get("change_ticks") or [])
+    relevant = sorted(set(meta.get("affected_signals") or SIGNALS))
+    boundary = changes[0] if changes else None
+    delays = {}
+    for signal in relevant:
+        after = [event for event in events
+                 if boundary is not None and event["tick_range"][0] >= boundary
+                 and event["signal"] == signal]
+        delays[signal] = (min(event["first_tick_range"][1] - boundary
+                              for event in after) if after else None)
+    metrics.update(sensitivity=(len(metrics["detected_signals"]) / len(relevant))
+                   if relevant else None, delay_by_signal=delays)
+    return metrics
+
+
+def pelt_report(runs_dir=Path("lab/runs"), train_worlds=(0, 1),
+                train_seeds=(0, 1), val_worlds=tuple(range(12)),
+                val_seeds=(0,), changed_worlds=tuple(range(12, 18)),
+                changed_seeds=(0,), learn=32, task_count=120,
+                change_task_counts=(120, 120, 160), window=DEFAULT_WINDOW,
+                aggregation_gap=AGGREGATION_GAP, penalty_grid=PELT_PENALTY_GRID,
+                min_size=PELT_MIN_SIZE, target_rate=PELT_TARGET_RATE):
+    """Evaluate offline PELT and online CUSUM controls on real train/val traces."""
+    from . import trace_adapters
+    runs_dir = Path(runs_dir)
+    runs_dir.mkdir(parents=True, exist_ok=True)
+    penalty_grid = tuple(float(value) for value in penalty_grid)
+    if not penalty_grid or window < 1 or min_size < 1:
+        raise ValueError("invalid PELT report parameters")
+    stable = dict(ONLINE_STABLE, window=window)
+    control = dict(ONLINE_CONTROL, window=window)
+    methods = ("stable", "control", "pelt")
+    train_entries, train_seen = [], {}
+    for world in train_worlds:
+        for seed in train_seeds:
+            path = runs_dir / f"obs-pelt-train-w{world}-s{seed}.jsonl"
+            meta = write_i0_change_free_trace(path, split="train", index=world, seed=seed,
+                                              learn=learn, task_count=task_count)
+            records = trace.load_jsonl(path)
+            extracted = extract_evidence(records)
+            signature = _behavior_signature(extracted)
+            duplicate_of = train_seen.get(signature)
+            if duplicate_of is None:
+                train_seen[signature] = [world, seed]
+            row = _run_row(meta, extracted, len(records), path.stat().st_size)
+            row.update(world=world, seed=seed,
+                       duplicate_of=list(duplicate_of) if duplicate_of else None)
+            train_entries.append({"meta": meta, "row": row, "extracted": extracted,
+                                  "duplicate_of": duplicate_of})
+    unique_train = [entry for entry in train_entries if entry["duplicate_of"] is None]
+    candidates = []
+    for penalty in penalty_grid:
+        counts, ticks_total = Counter(), 0
+        for entry in unique_train:
+            ticks_total += entry["meta"]["ticks"]
+            report = _pelt_extracted_report(entry["extracted"], penalty=penalty,
+                                            min_size=min_size,
+                                            aggregation_gap=aggregation_gap)
+            for event in report["events"]:
+                counts[event["signal"]] += 1
+        total = sum(counts.values())
+        candidates.append({"penalty": penalty, "events": total, "ticks": ticks_total,
+                           "rate_per_1000": (round(1000.0 * total / ticks_total, 3)
+                                             if ticks_total else None),
+                           "by_signal": dict(counts)})
+    selected = next((item for item in candidates
+                     if item["rate_per_1000"] is not None
+                     and item["rate_per_1000"] <= target_rate), candidates[-1])
+    penalty = selected["penalty"]
+    train_selection = {
+        "penalty": penalty, "events": selected["events"], "ticks": selected["ticks"],
+        "runs": len(train_entries), "unique_runs": len(unique_train),
+        "rate_per_1000": selected["rate_per_1000"], "by_signal": selected["by_signal"],
+        "grid": candidates, "min_size": min_size, "aggregation_gap": aggregation_gap,
+        "target_rate": target_rate}
+
+    def detect(name, extracted, aggregation):
+        started = time.process_time_ns()
+        if name == "pelt":
+            result = _pelt_extracted_report(
+                extracted, penalty=penalty, min_size=min_size,
+                aggregation_gap=aggregation)
+        else:
+            settings = stable if name == "stable" else control
+            result = _online_extracted_report(
+                extracted, threshold=settings["threshold"], window=settings["window"],
+                baseline_windows=settings["baseline_windows"],
+                allowance=settings["allowance"], baseline_mode=settings["baseline_mode"],
+                aggregation_gap=aggregation)
+        cpu_us = round((time.process_time_ns() - started) / 1000.0, 2)
+        return result, cpu_us
+
+    val_rows, val_seen, val_ticks = [], {}, []
+    totals = {name: {"runs": [], "by_signal": {s: [] for s in SIGNALS}, "raw": 0}
+              for name in methods}
+    for world in val_worlds:
+        for seed in val_seeds:
+            path = runs_dir / f"obs-pelt-val-w{world}-s{seed}.jsonl"
+            meta = write_i0_change_free_trace(path, split="val", index=world, seed=seed,
+                                              learn=learn, task_count=task_count)
+            records = trace.load_jsonl(path)
+            started = time.process_time_ns()
+            extracted = extract_evidence(records)
+            extract_us = round((time.process_time_ns() - started) / 1000.0, 2)
+            signature = _behavior_signature(extracted)
+            duplicate_of = val_seen.get(signature)
+            unique = duplicate_of is None
+            if unique:
+                val_seen[signature] = [world, seed]
+                val_ticks.append(meta["ticks"])
+            row = _run_row(meta, extracted, len(records), path.stat().st_size)
+            row.update(world=world, seed=seed, extract_cpu_us=extract_us,
+                       duplicate_of=list(duplicate_of) if duplicate_of else None,
+                       analysis={})
+            for name in methods:
+                result, cpu_us = detect(name, extracted, aggregation_gap)
+                events = result["events"]
+                counts = Counter(event["signal"] for event in events)
+                raw = (result["raw_points"] if name == "pelt"
+                       else result["raw_alerts"])
+                row["analysis"][name] = {
+                    "mode": result["mode"], "events": len(events), "raw": raw,
+                    "events_by_signal": dict(sorted(counts.items())),
+                    "event_ranges": [[event["signal"], event["tick_range"]]
+                                     for event in events],
+                    "cpu_us": cpu_us}
+                if name == "pelt":
+                    row["analysis"][name].update(penalty=penalty, min_size=min_size,
+                                                 change_point_counts=result[
+                                                     "change_point_counts"])
+                else:
+                    row["analysis"][name]["threshold"] = result["settings"]["threshold"]
+                if unique:
+                    totals[name]["runs"].append(len(events))
+                    totals[name]["raw"] += raw
+                    for signal in SIGNALS:
+                        totals[name]["by_signal"][signal].append(counts.get(signal, 0))
+            val_rows.append(row)
+    val_summary = {}
+    for name in methods:
+        overall = bootstrap_rate_per_1000(totals[name]["runs"], val_ticks)
+        extra = ({"penalty": penalty, "min_size": min_size} if name == "pelt"
+                 else {"threshold": (stable if name == "stable" else control)["threshold"],
+                       "baseline_mode": (stable if name == "stable"
+                                         else control)["baseline_mode"],
+                       "baseline_windows": (stable if name == "stable"
+                                            else control)["baseline_windows"]})
+        val_summary[name] = {
+            **extra, "method": "pelt" if name == "pelt" else "cusum",
+            "raw": totals[name]["raw"], "events": overall["events"],
+            "ticks": overall["ticks"], "runs": len(val_rows),
+            "unique_runs": len(val_ticks), "rate_per_1000": overall["rate"],
+            "ci95": overall["ci95"], "ci_method": overall["ci_method"],
+            "by_signal": {signal: bootstrap_rate_per_1000(
+                totals[name]["by_signal"][signal], val_ticks) for signal in SIGNALS}}
+
+    changed_rows = []
+    for world in changed_worlds:
+        for seed in changed_seeds:
+            path = runs_dir / f"obs-pelt-changed-w{world}-s{seed}.jsonl"
+            started = time.process_time_ns()
+            meta = trace_adapters.write_i0_long_trace(
+                path, split="val", index=world, seed=seed, learn=learn,
+                task_counts=change_task_counts)
+            meta["generation_cpu_us"] = round(
+                (time.process_time_ns() - started) / 1000.0, 2)
+            records = trace.load_jsonl(path)
+            started = time.process_time_ns()
+            extracted = extract_evidence(records)
+            extract_us = round((time.process_time_ns() - started) / 1000.0, 2)
+            row = _run_row(meta, extracted, len(records), path.stat().st_size)
+            row.update(world=world, seed=seed, task_counts=meta["task_counts"],
+                       solved=meta["solved"], change_ticks=meta["change_ticks"],
+                       extract_cpu_us=extract_us, analysis={})
+            relevant = sorted(set(meta.get("affected_signals") or SIGNALS))
+            for name in methods:
+                result, cpu_us = detect(name, extracted, aggregation_gap)
+                events = result["events"]
+                raw_alerts = result["raw_events"] if name == "pelt" else result["alerts"]
+                metrics = _pelt_metrics(events, raw_alerts, meta)
+                metrics.update(cpu_us=cpu_us, mode=result["mode"],
+                               events_by_signal=result["events_by_signal"],
+                               raw=result["raw_points"] if name == "pelt"
+                               else result["raw_alerts"])
+                if name == "pelt":
+                    metrics.update(penalty=penalty, min_size=min_size,
+                                   change_point_counts=result["change_point_counts"])
+                else:
+                    metrics.update(threshold=result["settings"]["threshold"],
+                                   baseline_windows=result["settings"]["baseline_windows"],
+                                   baseline_mode=result["settings"]["baseline_mode"])
+                metrics["relevant_signals"] = relevant
+                row["analysis"][name] = metrics
+            changed_rows.append(row)
+    by_world = []
+    for world in changed_worlds:
+        subset = [row for row in changed_rows if row["world"] == world]
+        entry = {"world": world, "runs": len(subset),
+                 "seeds": [row["seed"] for row in subset]}
+        for name in methods:
+            analyses = [row["analysis"][name] for row in subset]
+            sensitivities = [item["sensitivity"] for item in analyses
+                             if item["sensitivity"] is not None]
+            delays = [item["delay_ticks"] for item in analyses
+                      if item["delay_ticks"] is not None]
+            entry[name] = {
+                "false_alarms": sum(item["false_alarms"] or 0 for item in analyses),
+                "sensitivity": (sum(sensitivities) / len(sensitivities)
+                                if sensitivities else None),
+                "delay_ticks": (sum(delays) / len(delays)) if delays else None,
+                "detected_signals": sorted({signal for item in analyses
+                                            for signal in item["detected_signals"]}),
+                "missed_signals": sorted({signal for item in analyses
+                                          for signal in item["missed_signals"]})}
+        by_world.append(entry)
+    changed_summary = {}
+    for name in methods:
+        analyses = [row["analysis"][name] for row in changed_rows]
+        sensitivities = [item["sensitivity"] for item in analyses
+                         if item["sensitivity"] is not None]
+        delays = [item["delay_ticks"] for item in analyses
+                  if item["delay_ticks"] is not None]
+        changed_summary[name] = {
+            "method": "pelt" if name == "pelt" else "cusum",
+            "runs": len(changed_rows),
+            "false_alarms": sum(item["false_alarms"] or 0 for item in analyses),
+            "sensitivity_mean": (sum(sensitivities) / len(sensitivities)
+                                 if sensitivities else None),
+            "sensitivity_range": ([min(sensitivities), max(sensitivities)]
+                                  if sensitivities else None),
+            "sensitivity_ci95": _bootstrap_mean(sensitivities),
+            "delay_ticks_mean": (sum(delays) / len(delays)) if delays else None,
+            "delay_ticks_range": ([min(delays), max(delays)] if delays else None),
+            "delay_ticks_ci95": _bootstrap_mean(delays),
+            "delays": delays,
+            "detected_worlds": sum(1 for value in sensitivities if value > 0),
+            "detected_signals": sorted({signal for item in analyses
+                                        for signal in item["detected_signals"]}),
+            "missed_signals": sorted({signal for item in analyses
+                                      for signal in item["missed_signals"]})}
+    return {
+        "split": "train+val",
+        "config": {
+            "window": window, "aggregation_gap_ticks": aggregation_gap,
+            "stable": dict(stable), "control": dict(control),
+            "pelt": {"penalty_grid": list(penalty_grid), "selected_penalty": penalty,
+                     "min_size": min_size, "target_rate_per_1000": target_rate},
+            "train_worlds": list(train_worlds), "train_seeds": list(train_seeds),
+            "val_worlds": list(val_worlds), "val_seeds": list(val_seeds),
+            "changed_worlds": list(changed_worlds), "changed_seeds": list(changed_seeds),
+            "learn": learn, "task_count": task_count,
+            "change_task_counts": list(change_task_counts),
+            "relevant_signals": ["prediction_quality", "skill_success"],
+            "artifact_signals": ["environment"],
+            "mode_separation": {
+                "online": "online_detection_report / _online_extracted_report (CUSUM)",
+                "offline": "offline_pelt_report / _pelt_extracted_report (PELT)",
+                "state_carried_between_runs": False},
+            "cpu_scope": "resident trace generation, extract_evidence and detector CPU separate; "
+                         "timings not citable under parallel load",
+            "split": "train+val"},
+        "train_rows": [entry["row"] for entry in train_entries],
+        "train_selection": train_selection,
+        "online": {"mode": "online", "method": "cusum",
+                   "strong_control": "control (mean, 10-sample baseline, threshold 30.0)",
+                   "second_control": "stable (window_median, 4-window baseline, threshold 16.0)",
+                   "val_change_free": {name: val_summary[name]
+                                       for name in ("stable", "control")},
+                   "val_changed": {name: changed_summary[name]
+                                   for name in ("stable", "control")}},
+        "offline": {"mode": "offline", "method": "pelt",
+                    "val_change_free": val_summary["pelt"],
+                    "val_changed": changed_summary["pelt"]},
+        "val_change_free_rows": val_rows,
+        "val_changed_rows": changed_rows,
+        "changed_by_world": by_world,
+        "peak_rss_note": "process high-water mark, shared across rows"}
+
+
 def _detector_alerts(extracted, method, threshold, *, window, baseline_windows,
                      persist, all_alerts=True, baseline_mode="mean",
                      allowance=CUSUM_ALLOWANCE):
@@ -1763,6 +2200,8 @@ def main(argv=None):
                         help="compare window, G-test and CUSUM detectors on change-free runs")
     parser.add_argument("--calibration", action="store_true",
                         help="calibrate stable-baseline CUSUM on train/val change-free runs")
+    parser.add_argument("--pelt", action="store_true",
+                        help="evaluate offline PELT and online CUSUM on real train/val traces")
     parser.add_argument("--runs-dir", type=Path, default=Path("lab/runs"))
     parser.add_argument("--method", choices=("effect", "count", "gtest", "cusum"),
                         default="effect")
@@ -1774,15 +2213,17 @@ def main(argv=None):
     parser.add_argument("--out", type=Path)
     args = parser.parse_args(argv)
     modes = (int(args.long) + int(args.detectors) + int(args.calibration)
-             + int(args.trace is not None))
+             + int(args.pelt) + int(args.trace is not None))
     if modes > 1:
-        raise SystemExit("choose one of --long, --detectors, --calibration or --trace")
+        raise SystemExit("choose one of --long, --detectors, --calibration, --pelt or --trace")
     if args.long:
         result = long_report(runs_dir=args.runs_dir)
     elif args.detectors:
         result = detector_report(runs_dir=args.runs_dir)
     elif args.calibration:
         result = calibration_report(runs_dir=args.runs_dir)
+    elif args.pelt:
+        result = pelt_report(runs_dir=args.runs_dir)
     elif args.trace is None:
         result = pilot_report()
     else:
