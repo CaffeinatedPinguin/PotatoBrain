@@ -640,3 +640,168 @@ in contexts; fresh 1 build; marked ceiling 0.
 | 4-5 | Difficulty: N1 ceiling .5786 unsaturated, latent A2 .4381 (overwrite A1/B .4381, A2 .2988), context .1571, fresh .0167; differences <0.2 marked inconclusive; 4-task transition block coarse/floor-like reported honestly. Same streams/tasks/worlds/seeds for all; experiences, replays, builds/reuses/switches/prunes, state bytes, pairs/log, CPU (shared load, not citable) separated; fresh 0 experiences, oracle 0. |
 | 6-7 | Held out: 8 `val` worlds, seed 0 (all arms deterministic; no model-seed variation measured), 6 contexts > capacity, unseen probe pairs; no `test`/new task family. Per-world long rows in manifest/doc, per-world/per-phase rows in JSON (not archived); no timeouts/missing rows; differences <0.2 inconclusive. |
 | 8-9 | One manager per run without reset; midpoint save/resume exact for 8/8 long worlds; latent 0 replays, 2-3 SF builds/1 reuse, 15-26 KB long state vs context 270-298 KB and ~200k replays; contexts cap2 shows prunes/evictions. Next smallest: changed dynamics/weights schedule separating stale/refreshed SF and a larger held-out task block; do not run `test` without a registered protocol. |
+
+# lcsf: context SF cache + resumable budgeted SF job, bounded task/weight cache, switch task family (`val`, not citable)
+
+Round 2026-12-16. New `val` screening with no experiment registered; `test` is refused.
+Existing results above are unchanged. It follows the lc2 stale/weights/schedule note and the
+sf2 non-saturated-task note.
+
+## Design (registered before the run)
+
+Question: can the latent-context SF cache reuse the genuinely resumable `BudgetSFJob` stepwise
+inside a per-tick node budget (decision never blocked), bound its memory across many tasks and
+reward weights inside one context, avoid recomputing consequence predictions when only need
+weights change, terminate under frequent knowledge changes without restart looping, and run on a
+task family where the simple strong controls (`weighted_plan`, `replan`) do not reach the marked
+optimum? It differs from p20c/lc2 in `docs/experiments/screening-latent-cause.md` (synchronous
+`_solve_full`, unbounded task/weight entries, no restart-progress mechanism, saturated task) and
+from sf2 in `docs/experiments/screening-sf-i0.md` (fallback base task, no cache/weight split).
+
+Literature: no new external source was fetched in this round. No new paper quote is claimed;
+the existing grounding in this document (Gershman/Blei/Niv 2010, Gershman/Blei 2011,
+Adams/MacKay 2007) and in `screening-sf-i0.md` (Barreto et al. 2016/2019, actually read in
+earlier rounds as recorded there) remains for the reused mechanisms (CRP causes, SF/GPI).
+
+One simplest mechanism, no new solver: `_SFManager` (in `lab/skill_latent_life.py`) caches
+consequence tables by `(persistent context id, task, representation, max_level)` and keeps a
+bounded per-entry LRU policy map by reward weights; `_build`/cache jobs use the existing
+`BudgetSFJob` (prep -> states -> base actions -> `SuccessorSolveSet` -> `GPISolve`) stepped by
+`advance(budget)`/`bundle(budget)`, with job state serialized as plain save-whitelisted data.
+A weight-only change updates job weights or runs only resumable `GPISolve` on existing tables.
+LRU caps: consequence entries 4, policy weights per entry 4. Model-version changes restart an
+unfinished job at most `restart_limit=2`; then the current job is allowed to finish as a marked
+approximation, and a ready stale entry refreshes only after `settle_ticks=4` stable ticks (also a
+global burst cap on starts); a cheap weight-aware fallback answers while pending. `local_sf` is
+the existing `TruncatedLocalPolicy` (horizon 8) measured for quality vs memory against full SF.
+Task family: N1 needs task (`needs_task`) with a hidden need-weight schedule alternating
+`W_BEFORE=(0,1,0)` and `W_AFTER=(0,0,1)` every `period=4` ticks over 240 ticks, level 2; the
+learner sees only its features, actions and scalar reward; `oracle` is a marked privileged
+true-rule finite-horizon DP with the known schedule (evaluation only). Controls: existing
+`weighted_plan` (need-aware deadline), `replan` (from-scratch DP on detected weight change),
+pre-solved `full_sf` (existing SF GPI), `local_sf`, `lcsf` (budgeted cache manager) and marked
+`oracle`. Settings fixed before the run: `val` worlds 0-3, seeds 0-1, practice 96 pairs,
+240 ticks, `max_level=2`, per-tick budget 512, period 4, cache caps 4/4, `test` refused.
+Criteria fixed before the run: (1) mechanism checks all hold on every check world
+(`decision_ok`, per-tick nodes <= budget, equal policy to unlimited solve, consequence
+recomputations on weight-only change = 0, LRU task/weight bounds + evictions > 0); (2)
+frequent knowledge changes: job finishes within the 8000-step limit, restarts <= 2, at least one
+forced approximation, per-tick nodes <= budget; (3) task family: marked `oracle` is not a floor
+(`oracle > 0.2`) and `oracle - max(weighted_plan, replan) >= 0.2` on the median over worlds and
+seeds; differences < 0.2 are inconclusive; (4) local vs full quality gap is compared with the
+0.2 rule and memory cells ratio reported; local SF continues only if quality gap < 0.2.
+Decisions changed by the outcome: if (3) fails, the family is not used for the next big
+experiment; if (4) shows a >= 0.2 loss, do not keep local SF; if (1)-(2) fail, reject the
+budgeted-cache/progress integration; a negative result is valid. Per-world/per-seed rows and
+separate experiences/replays/updates/CPU/memory are reported; shared-container timings are not
+citable.
+
+## Research validity (before)
+
+| # | Answer |
+|---|---|
+| 0 | Value: settles whether the latent-context cache can use the existing resumable `BudgetSFJob` per tick without blocking decisions, whether task/weight memory can be bounded and weight-only changes can reuse consequence tables, whether frequent knowledge changes terminate, and whether a non-saturated hidden-switch task family separates simple strong controls from the marked ceiling; needed before a larger integrated experiment. |
+| 1 | Claim limited to this 8-bit N1 `val` family (4 worlds, seeds 0-1), fixed hidden 4-tick weight alternation, 240 ticks, level 2, one learned model from 96 clean observations and the 0.2 rule. Does not show general intelligence, `test`, architecture selection, new feature discovery or a lifelong stream beyond these checks. |
+| 2 | Observation-only: learners see item/levels/actions and scalar reward only; no phase/schedule/change tick/rule labels; marked `oracle` is privileged true-rule scheduled DP (evaluation only, `privileged=true`); `test` refused in API and CLI. |
+| 3 | Strong controls: existing `weighted_plan` (need-aware deadline), from-scratch `replan` DP, pre-solved `full_sf` GPI, existing `local_sf` truncated horizon-8 policy, budgeted `lcsf`, plus marked `oracle`; all share worlds, practice observations, task, weights schedule, ticks and budget; mechanism checks compare to unlimited solve and use LRU caps separately. |
+| 4 | Difficulty/ceiling: `oracle` is below 1 (0.5) but above floor and separates the strong controls by >= 0.2 at period 4 (pilot selection before registration showed period 2 controls near zero/floor-like and periods >= 6 saturated; period 4 keeps controls nonzero and gap .246); any difference < 0.2 is inconclusive, so tied learned arms are not ranked. |
+| 5 | Fairness/costs: same 96 practice observations and frozen model for learned arms, same per-tick budget and schedule; experiences, replays, model updates, weight changes, consequence/policy builds, solve nodes, memory cells/cache entries (full vs local), and CPU (solve/policy/revalue/act; shared container, not citable) are separate. |
+| 6 | Generalization: held out are `val` worlds 0-3, seeds 0-1, unseen task starts/probes implicit in the N1 task generator; no `test`, no new world family; task family adds only a hidden reward-weight schedule. |
+| 7 | Outcomes/uncertainty: per-world/per-seed rows and per-seed summary in JSON; deterministic learned arms repeat across seeds except timing fields; all runs finish; timings under shared container load are not citable; peak memory cells reported, not isolated RSS. |
+| 8 | Lifelong cost: one manager/stream per run without resets, persistent cache entries with LRU and job state; limits: lcsf budget run has 240 ticks, while standalone mechanism checks cover multi-thousand-tick budget/partial-save and frequent-change completion; no full I0 task stream. |
+| 9 | Next smallest test: if this family is used for the next big experiment, add a predictive weight-change learner or longer adaptation horizon so SF/GPI can approach the marked scheduled ceiling; otherwise keep the working budgeted-cache/LRU/local-memory pieces and do not run `test`. |
+
+## Results on `val`
+
+Run 2026-12-16 in the fast-gate `python:3.13.18-slim` container on the working tree
+(`commit=local`, `dirty=yes`; no commit, not citable); values are from the report JSON
+(summary/calibration/mechanism/checks) produced by the command and extraction script in
+[lcsf-val-manifest.txt](../results/skill/lcsf-val-manifest.txt). Medians over seeds 0-1 of
+per-seed means over `val` worlds 0-3 (8 rows per arm), 96 practice observations, 240 ticks,
+`max_level=2`, per-tick budget 512, hidden weights alternate `(0,1,0)`/`(0,0,1)` every 4 ticks,
+`replays=0`, `unknown=0`, `deferred=0`, `experiences=96` (`oracle=0`), `model_updates=96`
+(`oracle=0`), weight/tracker changes 59. CPU microseconds are shared-container timings and are
+**not citable**.
+
+| arm | score | alive | failures | refills | memory cells | table cells | local cells | consequence builds | policy builds | solve nodes | fallback ticks | revalue cells | act CPU us (not citable) |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| weighted_plan | .2542 | .0042 | 120.25 | 119.5 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 6581.8 |
+| replan | .2542 | .0042 | 120.0 | 119.75 | 552960 | 0 | 0 | 0 | 0 | 0 | 0 | 16797312 | 3782482.9 |
+| full_sf | .2542 | .0042 | 120.25 | 119.5 | 29952 | 29952 | 0 | 1 | 60 | 0 | 0 | 135936 | 1017872.7 |
+| local_sf | .2542 | .0042 | 120.25 | 119.5 | 4.5 | 0 | 4.5 | 0 | 0 | 0 | 0 | 0 | 16497.3 |
+| lcsf | .2542 | .0042 | 120.25 | 119.5 | 7488 | 7488 | 0 | 1 | 4 | 121322.25 | 240 | 9216 | 753423.2 |
+| oracle (marked) | .5000 | .0042 | 120.0 | 119.75 | 552960 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 5659.9 |
+
+Model fit CPU is 5257.7 us for non-oracle arms; local work is 15344 simulated steps with 240
+calls and 4.5 cached action cells; lcsf per-tick nodes mean 505.5 and max 512 (combined max
+512), `cache_entries=1`, `cache_weights=0`, `cache_evictions=0`, `fallback_requests=240`,
+`solve_cpu_us=623705.9`, `policy_cpu_us=114216.8` (not citable). All learned arms have identical
+per-seed/per-world scores: .2541667 on every world 0-3 and both seeds; `oracle` .5 on every
+world/seed (`privileged=true`, ceiling marked). The marked `oracle` is not a floor (0.5 > 0.2)
+and not 1; calibration: `oracle_minus_best_control = .2458 >= 0.2`,
+`ceiling_separates_controls=true`, `ceiling_saturated=false`, `floor=false`; every learned arm
+is -0.2458 below the oracle (>0.2), and all learned-arm differences are 0 (<0.2, inconclusive,
+no superiority claim between weighted_plan/replan/full_sf/local_sf/lcsf). The lcsf arm stayed on
+its weight-aware fallback all 240 ticks because the 4-tick weight changes kept the resumable GPI
+policy job pending (`fallback_ticks=240`); its consequence job still built tables once
+(`consequence_builds=1`) within the per-tick budget (max 512) and every tick returned a decision.
+
+### Mechanism checks (per check world, JSON `checks`/`mechanism`)
+
+All registered mechanism flags are true on all 4 check worlds: `decision_ok`, `budget_ok`
+(per-tick nodes <= 32 in the standalone check, and <= 512 in the lcsf run), `equal_policy` (the
+budgeted finish equals the unlimited `_solve_full` policy), `same_tables` and `same_cache`
+(weight-only change reused the consequence objects), `task_ok` and `weight_ok` (LRU bounds held
+with evictions > 0), `progress_terminated`, `progress_budget_ok` and `progress_restarts_bounded`
+(restarts <= 2). `revalue_consequence_recomputed_max = 0`: a weight-only change recomputed only
+the GPI policy, never the consequence bundle; the lcsf run has `consequence_builds=1` while
+`policy_builds=4` and `full_sf` has `consequence_builds=1` with `policy_builds=60`. Bounded
+check (cache caps 2/2 in the check) reports task entries <= 2, weight policies <= 2, task and
+weight evictions >= 1, and the manager default caps are 4 entries / 4 weights. Frequent-change
+check forced at least one approximate completion (`progress_forced_finishes_min >= 1`), kept
+restarts <= 2 and finished within the 8000-step limit; the unit regression also checks partial
+stepwise job save/resume exactness and the frequent-change forced approximation counter.
+`test` is refused by `evaluate_lcsf` and the CLI; the local/unit tests also cover the stepwise
+budget, cache LRU, weight-only recomputation count and frequent-change termination.
+
+### Answers to owner questions (short)
+
+1. **Stepwise `BudgetSFJob` in the context cache.** `_SFManager` no longer calls `_solve_full`
+   synchronously: `_build`/jobs use `BudgetSFJob` stepped by `advance(budget)`/`bundle(budget)`
+   with save-whitelisted job state; every tick returns a fallback decision immediately while
+   nodes stay within the budget. The standalone check equals the unlimited policy exactly.
+2. **Bounded memory for many tasks and weights.** Consequence tables are cached by
+   `(context, task, representation, max_level)` with an LRU cap (default 4) and policies by
+   weight inside the entry with an LRU cap (default 4), with counters and eviction; check with
+   caps 2/2 evicts both tasks and weights while keeping entries <= caps (unit test also checks
+   this).
+3. **Weight change != consequence recomputation.** Tables and transition cache are shared
+   across weights; changing weights only runs resumable `GPISolve` (policy job) or updates the
+   pending job's weights. Check rows have zero consequence recomputations; lcsf/full_sf policy
+   builds grow with weight changes while `consequence_builds` stays 1.
+4. **Frequent knowledge changes cannot loop forever.** Restarts are capped at 2 and a stable
+   refresh requires `settle_ticks=4`; after the cap the current job finishes as a marked
+   approximation (`forced_finishes`, `approximate_completions`) and a global burst cap limits
+   new starts. The check and unit test terminate within the limit with restarts <= 2 and forced
+   approximations recorded, never exceeding the per-tick budget.
+5. **Task family where simple strong controls do not reach the optimum.** The hidden 4-tick
+   alternating weight family gives weighted_plan and replan .2542 versus marked true-rule oracle
+   .5 (gap .2458 >= .2, oracle not floor and <1); the ceiling is marked privileged and the
+   family is not saturated. All learned arms tie on this family (inconclusive), so it separates
+   the strong simple controls from the ceiling but does not show an SF advantage yet.
+6. **Local SF memory vs quality.** Local truncated SF (horizon 8, 4.5 cached action cells, 240
+   calls, 15344 simulated steps, ~16.5 ms act CPU not citable) matches full SF quality on this
+   family (.2542 vs .2542, gap 0 < 0.2) with memory ratio 4.5/29952 = 0.00015 (about 6,657x
+   fewer cells); the registered criterion says continue local SF when quality loss < 0.2, with
+   the caveat that both are below the oracle ceiling so this is no-loss/memory evidence, not a
+   quality win.
+
+### Research validity (after)
+
+| # | Check against the recorded run |
+|---|---|
+| 0-1 | Answers all six scope questions with mechanism checks and a non-saturated `val` task family; limited to 4 worlds, seeds 0-1, 240 ticks, level 2, hidden 4-tick weights and the 0.2 rule; no `test`, general intelligence, architecture selection or publication claim. |
+| 2-3 | Observation-only boundary held (only items/levels/actions/scalar reward; no schedule/phase/rule label in learners); `oracle` is marked privileged and not a learner; `test` refused; strong controls weighted_plan, replan, full_sf, local_sf, lcsf and marked oracle share worlds, practice stream, task, budget and schedule; weight-only reuse checked against consequence build counts and identical tables/cache. |
+| 4-5 | Ceiling non-saturated: oracle .5 (not 1, not floor), best control .2542, gap .2458 >= .2; learned-arm ties (<.2) are inconclusive and not ranked; experiences 96 (oracle 0), replays 0, model updates 96, weight changes 59, consequence/policy builds, solve nodes, memory/table/local/cache cells and CPU fields reported separately; timing values are shared-container and not citable. |
+| 6-7 | Held out: `val` worlds 0-3, seeds 0-1, per-world/per-seed rows and per-seed summary in JSON; deterministic scores across seeds/worlds here; no timeouts/missing rows. |
+| 8-9 | One manager/stream per run without resets; budgeted job state save/resume exact in unit test, frequent changes terminate with capped restarts/forced approximation; lcsf needs-policy stayed on fallback during 4-tick changes and did not beat weighted_plan. Limitation: dirty working tree (no commit), short 240-tick lcsf run, hidden schedule oracle privileged. Next smallest test: use this family for the next big experiment with a predictive weight learner or longer horizon if SF is to approach the marked ceiling; otherwise keep the budgeted-cache/LRU/local-memory pieces; never tune on `test`. |

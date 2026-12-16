@@ -333,6 +333,123 @@ class BudgetSFJob:
         return self.done
 
 
+def job_state(job):
+    """Plain, save-whitelisted snapshot of a ``BudgetSFJob`` (no job objects stored)."""
+    data = {
+        "task": [list(job.task.start), list(job.task.bits)],
+        "max_level": job.max_level, "bases": list(job.bases),
+        "weights": list(job.weights), "nodes": dict(job.nodes),
+        "cpu_ns": dict(job.cpu_ns), "last_nodes": job.last_nodes,
+        "last_breakdown": None if job.last_breakdown is None else dict(job.last_breakdown),
+        "last_cpu_ns": None if job.last_cpu_ns is None else dict(job.last_cpu_ns),
+        "generation": job.generation, "ticks": job.ticks,
+        "update_pending": job._update_pending,
+        "update_cpu_pending_ns": job._update_cpu_pending_ns,
+        "stage": job.stage, "done": job.done, "item_next": job.item_next,
+        "tables": job.tables, "policy": job.policy, "solve": job.solve,
+        "transitions": None, "states": None, "actions": None, "gpi": None,
+    }
+    if job.transitions is not None:
+        t = job.transitions
+        data["transitions"] = {
+            "cache": t.cache, "item_next": t.item_next, "code": t.code,
+            "need": t.need, "row": t.row, "last_nodes": t.last_nodes,
+            "done": t.done}
+    if job.states is not None:
+        s = job.states
+        data["states"] = {
+            "item_next": s.item_next, "count": s.count, "level2": s.level2,
+            "total": s.total, "nexts": s.nexts, "features": s.features,
+            "first": s.first, "second": s.second, "index": s.index,
+            "last_nodes": s.last_nodes, "done": s.done}
+    if job.actions is not None:
+        a = job.actions
+        data["actions"] = {
+            "nexts": a.nexts, "cache": a.cache, "count": a.count,
+            "level2": a.level2, "actions": a.actions, "lengths": a.lengths,
+            "code": a.code, "index": a.index, "last_nodes": a.last_nodes,
+            "done": a.done}
+    if job.gpi is not None:
+        g = job.gpi
+        data["gpi"] = {
+            "nexts": g.nexts, "tables": g.tables, "weights": list(g.weights),
+            "policy": g.policy, "index": g.index, "done": g.done,
+            "last_nodes": g.last_nodes}
+    return data
+
+
+def job_from_state(data, predict):
+    """Rebuild a transient ``BudgetSFJob`` from ``job_state`` using this predict."""
+    job = BudgetSFJob.__new__(BudgetSFJob)
+    job.predict = predict
+    job.task = NeedsTask(tuple(data["task"][0]), tuple(data["task"][1]))
+    job.max_level, job.bases = data["max_level"], tuple(data["bases"])
+    job.weights = tuple(data["weights"])
+    job.nodes, job.cpu_ns = dict(data["nodes"]), dict(data["cpu_ns"])
+    job.last_nodes = data["last_nodes"]
+    job.last_breakdown = (None if data["last_breakdown"] is None
+                          else dict(data["last_breakdown"]))
+    job.last_cpu_ns = (None if data["last_cpu_ns"] is None
+                       else dict(data["last_cpu_ns"]))
+    job.generation, job.ticks = data["generation"], data["ticks"]
+    job._update_pending = data["update_pending"]
+    job._update_cpu_pending_ns = data["update_cpu_pending_ns"]
+    job.stage, job.done = data["stage"], data["done"]
+    job.item_next, job.tables, job.policy = (
+        data["item_next"], data["tables"], data["policy"])
+    job.transitions = job.states = job.actions = job.solve = job.gpi = None
+    job.solve = data["solve"]
+    t = data["transitions"]
+    if t is not None:
+        obj = skill_sf.TransitionJob.__new__(skill_sf.TransitionJob)
+        obj.predict, obj.task, obj.cache = predict, job.task, t["cache"]
+        obj.item_next, obj.code, obj.need = t["item_next"], t["code"], t["need"]
+        obj.row, obj.last_nodes, obj.done = t["row"], t["last_nodes"], t["done"]
+        if hasattr(obj.cache, "predict"):
+            obj.cache.predict = predict
+        owner = getattr(predict, "__self__", None)
+        if owner is not None:
+            obj.cache.owner = owner
+        job.transitions = obj
+    s = data["states"]
+    if s is not None:
+        obj = skill_sf.StateTableJob.__new__(skill_sf.StateTableJob)
+        for name in ("item_next", "count", "level2", "total", "nexts", "features",
+                     "first", "second", "index", "last_nodes", "done"):
+            setattr(obj, name, s[name])
+        obj.max_level = data["max_level"]
+        job.states = obj
+    a = data["actions"]
+    if a is not None:
+        obj = skill_sf.BaseActionJob.__new__(skill_sf.BaseActionJob)
+        obj.nexts, obj.cache, obj.count = a["nexts"], a["cache"], a["count"]
+        if job.transitions is not None:
+            obj.cache = job.transitions.cache
+        obj.level2, obj.actions, obj.lengths = a["level2"], a["actions"], a["lengths"]
+        obj.code, obj.index = a["code"], a["index"]
+        obj.last_nodes, obj.done = a["last_nodes"], a["done"]
+        job.actions = obj
+    g = data["gpi"]
+    if g is not None:
+        obj = skill_sf.GPISolve.__new__(skill_sf.GPISolve)
+        obj.nexts, obj.tables, obj.weights = g["nexts"], g["tables"], tuple(g["weights"])
+        obj.policy, obj.index = g["policy"], g["index"]
+        obj.done, obj.last_nodes = g["done"], g["last_nodes"]
+        job.gpi = obj
+    return job
+
+
+def job_weights(state, weights, predict):
+    """Change only the requested reward weights of a pending job (reuse tables)."""
+    job = job_from_state(state, predict)
+    job.weights = tuple(weights)
+    if job.stage == "gpi":
+        job.gpi = skill_sf.GPISolve(
+            job.states.nexts, job.tables, job.bases, job.weights)
+        job.policy, job.done = None, False
+    return job_state(job)
+
+
 def coupled_needs_task(env, split, index, max_level=MAX_LEVEL, attempts=32):
     """Seeded hard needs task: shorter refill path incidentally refills the other need.
 

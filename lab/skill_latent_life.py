@@ -26,11 +26,14 @@ from lab.skill import BITS, OPS, Rule, World, world
 from lab.skill_agents import ModelAgent
 from lab.skill_belief import BeliefAgent, TrackedContext, unseen_pairs
 from lab.skill_eval import _median
-from lab.skill_i0 import I0Agent, TrueRules, _checkpoint, _observe, _reverse
+from lab.skill_i0 import (I0Agent, TrueRules, _PathMeter, _checkpoint, _needs_phase,
+                          _observe, _reverse)
 from lab.skill_latent import (LatentCauseAgent, ReplayUniformAgent,
                               _accuracy, _hits, _lag, _memory)
-from lab.skill_needs import TICKS as NEEDS_TICKS, needs_task
+from lab.skill_model import FeatureModelAgent
+from lab.skill_needs import NeedsTask, TICKS as NEEDS_TICKS, needs_task
 from lab.skill_noise import WindowAgent
+from lab.skill_sf_dynamic import PriorityTracker
 from lab.skill_tasks import practice
 from lab.skill_transfer import target_world
 
@@ -52,6 +55,21 @@ SF_ARMS = ("latent_sf", "stale_sf", "refresh_sf", "overwrite_sf", "context_sf",
 SF_WEIGHTS = (("mix", (0.5, 1.0, 2.0)),)
 SF_MAX_LEVEL = skill_sf.PILOT_MAX_LEVEL
 SF_TICKS = NEEDS_TICKS
+SF_CACHE_CAP, SF_WEIGHT_CAP = 4, 4
+SF_RESTART_LIMIT, SF_SETTLE_TICKS = 2, 4
+LCSF_PRACTICE, LCSF_TICKS = 96, 240
+LCSF_MAX_LEVEL, LCSF_BUDGET, LCSF_PERIOD = 2, 512, 4
+LCSF_ARMS = ("weighted_plan", "replan", "full_sf", "local_sf", "lcsf", "oracle")
+LCSF_METRICS = (
+    "score", "alive", "failures", "refills", "unknown", "deferred", "experiences",
+    "replays", "model_updates", "weight_changes", "tracker_changes", "memory_cells",
+    "table_cells", "local_cells", "local_calls", "local_work", "cache_entries",
+    "cache_weights", "cache_evictions", "policy_evictions", "consequence_builds",
+    "policy_builds", "solve_nodes", "sf_nodes_mean", "sf_nodes_max",
+    "combined_nodes_max", "fallback_ticks", "fallback_requests", "stale_hits",
+    "job_restarts", "forced_finishes", "approximate", "revalue_cells",
+    "revalue_cpu_us", "solve_cpu_us", "policy_cpu_us", "model_cpu_us",
+    "act_cpu_us", "cpu_us_max")
 UNKNOWN = "unknown"
 LIFE_METRICS = (
     "experiences", "replays", "updates", "false_changes", "detection_lag", "detected",
@@ -343,15 +361,40 @@ def evaluate_life(split: str, worlds: int = 4, seeds=(0, 1, 2), scenarios=SCENAR
 SF_REPRESENTATION = "needs-alive3"
 
 
-class _SFManager:
-    """Successor features stored per persistent context id (switch) or stale/refresh ablations.
+class _FallbackPolicy:
+    """Cheap weight-aware need fallback while no consequence tables are ready yet."""
 
-    The cache key includes the persistent context id, task, representation, max level and
-    reward weights; the model version is a cheap per-cause counter, not a rescan of results.
-    Evicted latent contexts have their SF tables dropped in the same step (no orphans).
+    def __init__(self, weights, max_level):
+        self.weights, self.max_level = tuple(weights), max_level
+
+    def __getitem__(self, state):
+        count = self.max_level + 1
+        l0, l1 = divmod(state % (count * count), count)
+        _, w1, w2 = self.weights
+        s0 = l0 / w1 if w1 > 0 else float("inf")
+        s1 = l1 / w2 if w2 > 0 else float("inf")
+        if s0 == float("inf") and s1 == float("inf"):
+            return 0 if l0 <= l1 else 1
+        return 0 if s0 <= s1 else 1
+
+
+class _SFManager:
+    """Per-context SF cache with a stepwise resumable job, bounded task/weight memory.
+
+    Consequence tables are cached by (persistent context id, task, representation, max level)
+    and policies by reward weight inside the entry, so a weight change only re-solves GPI.
+    The cache is bounded by LRU over entries and over policy weights; evicted latent contexts
+    drop all their tables in the same step. With ``tick_budget`` set, all table/GPI work is
+    done by ``advance``/``bundle`` in per-tick node budgets and a cheap fallback answers
+    decisions while a job is unfinished. Model changes restart an unfinished job only up to
+    ``restart_limit`` times, otherwise the current job finishes as a marked approximation
+    and a stable refresh is scheduled later, so frequent changes cannot loop forever.
     """
 
-    def __init__(self, arm: str, seed: int, latent_capacity: int = 4) -> None:
+    def __init__(self, arm: str, seed: int, latent_capacity: int = 4,
+                 cache_capacity: int = SF_CACHE_CAP, weight_capacity: int = SF_WEIGHT_CAP,
+                 tick_budget: int | None = None, restart_limit: int = SF_RESTART_LIMIT,
+                 settle_ticks: int = SF_SETTLE_TICKS) -> None:
         if arm in ("latent_sf", "stale_sf", "refresh_sf"):
             self.agent = LatentCauseAgent(seed, capacity=latent_capacity)
         elif arm == "overwrite_sf":
@@ -362,12 +405,32 @@ class _SFManager:
             self.agent = ModelAgent(seed)
         else:
             raise ValueError(f"unknown SF arm {arm!r}")
+        for name, value in (("cache_capacity", cache_capacity), ("weight_capacity",
+                           weight_capacity), ("restart_limit", restart_limit)):
+            if not isinstance(value, int) or value < 1:
+                raise ValueError(f"{name} must be a positive integer")
+        if tick_budget is not None and (not isinstance(tick_budget, int) or tick_budget < 1):
+            raise ValueError("tick_budget must be a positive integer or None")
+        if not isinstance(settle_ticks, int) or settle_ticks < 0:
+            raise ValueError("settle_ticks must be a non-negative integer")
         self.arm, self._cache, self._stale, self._fresh = arm, {}, None, None
         self._last_key, self._versions = None, {}
+        self.cache_capacity, self.weight_capacity = cache_capacity, weight_capacity
+        self.tick_budget, self.restart_limit = tick_budget, restart_limit
+        self.settle_ticks = settle_ticks
         self.builds = self.reuses = self.switches = self.prunes = 0
-        self.solve_cpu_us = 0.0
+        self.solve_cpu_us = self.policy_cpu_us = 0.0
+        self.consequence_builds = self.policy_builds = 0
+        self.cache_evictions = self.policy_evictions = 0
+        self.job_restarts = self.forced_finishes = self.stale_hits = 0
+        self.approximate_completions = 0
+        self.fallback_requests = self.weight_requests = self.knowledge_changes = 0
+        self.advance_nodes = self.advance_max = 0
+        self.clock = self._change_clock = self._burst_starts = 0
 
     def observe(self, item, op, result) -> None:
+        self.clock += 1
+        key0, _, _, version0 = self._active()
         if not isinstance(self.agent, LatentCauseAgent):
             model = self._active_model()
             old = getattr(model, "_results", {}).get(op, {}).get(item)
@@ -378,6 +441,10 @@ class _SFManager:
             new = getattr(new_model, "_results", {}).get(op, {}).get(item)
             if new_model is not model or old != new:
                 self._versions[key] = self._versions.get(key, 0) + 1
+        key1, _, _, version1 = self._active()
+        if key0 != key1 or version0 != version1:
+            self.knowledge_changes += 1
+            self._change_clock = self.clock
         self._prune()
 
     def predict(self, item, op):
@@ -420,28 +487,235 @@ class _SFManager:
             del self._cache[key]
         self.prunes += len(dead)
 
+    def _stable(self):
+        return self.clock - self._change_clock >= self.settle_ticks
+
+    def _can_start(self):
+        if self.tick_budget is None or self._stable():
+            self._burst_starts = 0
+            return True
+        return self._burst_starts < self.restart_limit + 1
+
+    def _start_job(self, entry, model, task, max_level, version, index, weights):
+        job = skill_sf_i0.BudgetSFJob(
+            model.predict, task, max_level, skill_sf.BASES, tuple(weights))
+        entry["job_state"] = skill_sf_i0.job_state(job)
+        entry["job_version"], entry["seen_version"] = version, version
+        entry["requested_weights"] = tuple(weights)
+        entry["ready"], entry["approximate"], entry["stale"] = False, False, False
+        entry["tables"] = entry["nexts"] = entry["features"] = None
+        entry["actions"] = entry["cache"] = None
+        entry["cells"], entry["source_index"] = 0, index
+        entry["policies"], entry["policy_order"] = {}, []
+        entry["policy_job"], entry["start_pending"] = None, False
+        self.consequence_builds += 1
+        self.builds += 1
+        if self.tick_budget is not None and not self._stable():
+            self._burst_starts += 1
+
+    def _evict_for_new(self):
+        if len(self._cache) >= self.cache_capacity:
+            victim = min(self._cache, key=lambda key: self._cache[key]["last_used"])
+            del self._cache[victim]
+            self.cache_evictions += 1
+
+    def _note_version(self, entry, model, task, max_level, version, index):
+        entry["seen_version"] = version
+        if entry["job_state"] is not None:
+            if entry["restarts"] < self.restart_limit and self._can_start():
+                entry["restarts"] += 1
+                self.job_restarts += 1
+                self._start_job(entry, model, task, max_level, version, index,
+                                entry["requested_weights"])
+            else:
+                entry["approximate"] = True
+                if not entry["forced_counted"]:
+                    entry["forced_counted"] = True
+                    self.forced_finishes += 1
+                entry["dirty"] = True
+            return True
+        if self.tick_budget is not None and not self._stable():
+            entry["stale"] = True
+            self.stale_hits += 1
+            return False
+        entry["restarts"], entry["forced_counted"] = 0, False
+        self._start_job(entry, model, task, max_level, version, index,
+                        entry["requested_weights"])
+        return True
+
+    def _store_policy(self, entry, weights, bundle):
+        policies, order = entry["policies"], entry["policy_order"]
+        if weights in policies:
+            order.remove(weights)
+        policies[weights] = bundle
+        order.append(weights)
+        self.policy_builds += 1
+        while len(order) > self.weight_capacity:
+            old = order.pop(0)
+            policies.pop(old, None)
+            self.policy_evictions += 1
+
+    def _finish_job(self, entry, job, model, version):
+        entry["job_state"] = None
+        entry["ready"] = True
+        entry["tables"] = job.tables
+        entry["nexts"] = job.states.nexts if job.states is not None else None
+        entry["features"] = job.states.features if job.states is not None else None
+        entry["actions"] = (job.actions.actions if job.actions is not None
+                            else (job.solve.actions if job.solve is not None else None))
+        cache = job.transitions.cache if job.transitions is not None else None
+        if cache is None and job.actions is not None:
+            cache = job.actions.cache
+        entry["cache"] = cache
+        if cache is not None:
+            cache.owner = model
+        entry["bases"] = tuple(job.bases)
+        entry["cells"] = (sum(len(v) for v in job.tables.values()) * skill_sf.FEATURES
+                          + len(entry["nexts"]))
+        changed = entry.get("job_version") != entry.get("seen_version")
+        entry["approximate"] = bool(entry.get("approximate")) or changed
+        if entry["approximate"]:
+            self.approximate_completions += 1
+        if changed:
+            entry["stale"] = True
+        entry["build_version"], entry["job_version"] = entry.get("seen_version"), None
+        if job.policy is not None:
+            weights = tuple(job.weights)
+            bundle = {"cache": entry["cache"], "policy": job.policy,
+                      "cells": entry["cells"], "source_index": entry["source_index"],
+                      "tables": entry["tables"], "nexts": entry["nexts"],
+                      "features": entry["features"], "actions": entry["actions"],
+                      "bases": entry["bases"], "weights": weights, "ready": True,
+                      "approximate": entry["approximate"]}
+            self._store_policy(entry, weights, bundle)
+
+    def _step_job(self, entry, model, task, max_level, version, budget):
+        started = time.process_time()
+        job = skill_sf_i0.job_from_state(entry["job_state"], model.predict)
+        job.step(max(0, budget))
+        nodes = job.last_nodes
+        elapsed = time.process_time() - started
+        self.solve_cpu_us += elapsed
+        entry["job_state"] = skill_sf_i0.job_state(job)
+        if job.done:
+            self._finish_job(entry, job, model, version)
+        return nodes
+
+    def _start_policy_job(self, entry, weights):
+        entry["policy_job"] = {
+            "weights": tuple(weights), "policy": bytearray(len(entry["nexts"])),
+            "index": 0, "done": False, "last_nodes": 0}
+        self.builds += 1
+
+    def _step_policy(self, entry, budget):
+        pj = entry["policy_job"]
+        started = time.process_time()
+        job = skill_sf.GPISolve(entry["nexts"], entry["tables"], entry["bases"],
+                                pj["weights"])
+        job.policy, job.index, job.done = pj["policy"], pj["index"], pj["done"]
+        job.step(max(0, budget))
+        pj["policy"], pj["index"] = job.policy, job.index
+        pj["done"], pj["last_nodes"] = job.done, job.last_nodes
+        elapsed = time.process_time() - started
+        self.policy_cpu_us += elapsed
+        if job.done:
+            weights = tuple(pj["weights"])
+            bundle = {"cache": entry["cache"], "policy": job.policy,
+                      "cells": entry["cells"], "source_index": entry["source_index"],
+                      "tables": entry["tables"], "nexts": entry["nexts"],
+                      "features": entry["features"], "actions": entry["actions"],
+                      "bases": entry["bases"], "weights": weights, "ready": True,
+                      "approximate": entry["approximate"]}
+            entry["policy_job"] = None
+            self._store_policy(entry, weights, bundle)
+        return job.last_nodes
+
+    def _fallback(self, entry, weights, max_level):
+        self.fallback_requests += 1
+        return {"cache": entry.get("cache"), "policy": _FallbackPolicy(weights, max_level),
+                "cells": 0, "source_index": entry["source_index"], "ready": False,
+                "approximate": entry.get("approximate", False), "fallback": "greedy",
+                "weights": tuple(weights)}
+
+    def advance(self, budget=None):
+        """Step unfinished SF table/GPI work of active cache entries within ``budget`` nodes."""
+        if budget is None:
+            budget = self.tick_budget if self.tick_budget is not None else skill_sf_i0.BUDGET
+        self.clock += 1
+        if self._stable():
+            self._burst_starts = 0
+        if budget <= 0:
+            return 0
+        key, model, index, version = self._active()
+        active = [(ckey, entry) for ckey, entry in self._cache.items()
+                  if ckey[0] == key and (entry["job_state"] is not None
+                                         or entry["policy_job"] is not None)]
+        if not active:
+            active = [(ckey, entry) for ckey, entry in self._cache.items()
+                      if entry["job_state"] is not None or entry["policy_job"] is not None]
+        active.sort(key=lambda pair: pair[1]["last_used"], reverse=True)
+        used = 0
+        for ckey, entry in active:
+            if used >= budget:
+                break
+            remaining = budget - used
+            start, bits = entry["task_key"]
+            task = NeedsTask(tuple(start), tuple(bits))
+            max_level = ckey[3]
+            same = ckey[0] == key
+            if same and entry["seen_version"] != version:
+                self._note_version(entry, model, task, max_level, version, index)
+            if entry["job_state"] is not None and remaining > 0:
+                nodes = self._step_job(entry, model, task, max_level, version, remaining)
+                used += nodes
+                remaining = budget - used
+            if (entry["job_state"] is None and entry["policy_job"] is not None
+                    and remaining > 0):
+                used += self._step_policy(entry, remaining)
+        self.advance_nodes += used
+        self.advance_max = max(self.advance_max, used)
+        return used
+
+    def step(self, budget=None):
+        return self.advance(budget)
+
     def _build(self, model, task, max_level, weights, index):
         started = time.process_time()
         prepare = getattr(model, "prepare", None)
         if prepare is not None:
             prepare()
-        bundle = skill_sf_i0._model_bundle(model.predict, task, max_level)
-        solve = skill_sf_i0._solve_full(bundle)  # #134 resumable SF mechanism
-        table = solve["tables"]
-        policy = skill_sf.gpi_policy(bundle["nexts"], table, skill_sf.BASES, weights)
-        cache = bundle["cache"]
+        job = skill_sf_i0.BudgetSFJob(
+            model.predict, task, max_level, skill_sf.BASES, tuple(weights))
+        guard = 0
+        while not job.done:
+            job.step(1 << 16)
+            guard += 1
+            if not job.done and job.last_nodes == 0:
+                job.step(1)
+            if guard > 100000:
+                raise RuntimeError("budgeted SF job did not finish")
+        table = job.tables
+        cache = job.transitions.cache
         cache.owner = model  # restore per-context bound predict after save/resume
         self.builds += 1
-        self.solve_cpu_us += (time.process_time() - started) * 1e6
-        cells = sum(len(v) for v in table.values()) * skill_sf.FEATURES + len(bundle["nexts"])
-        return {"cache": cache, "policy": policy, "cells": cells, "source_index": index}
+        self.consequence_builds += 1
+        self.policy_builds += 1
+        elapsed = time.process_time() - started
+        self.solve_cpu_us += elapsed
+        self.policy_cpu_us += elapsed
+        cells = sum(len(v) for v in table.values()) * skill_sf.FEATURES + len(job.states.nexts)
+        return {"cache": cache, "policy": job.policy, "cells": cells, "source_index": index,
+                "tables": table, "nexts": job.states.nexts, "features": job.states.features,
+                "actions": job.actions.actions, "bases": tuple(job.bases),
+                "weights": tuple(weights), "ready": True, "approximate": False}
 
-    def bundle(self, task, max_level=SF_MAX_LEVEL, weights=None, representation=None):
+    def bundle(self, task, max_level=SF_MAX_LEVEL, weights=None, representation=None,
+               budget=None):
+        self.clock += 1
         key, model, index, version = self._active()
         weights = tuple(SF_WEIGHTS[0][1] if weights is None else weights)
         representation = SF_REPRESENTATION if representation is None else representation
-        task_key = (task.start, tuple(task.bits))
-        cache_key = (key, task_key, representation, max_level, weights)
+        task_key = (tuple(task.start), tuple(task.bits))
         if self.arm == "fresh_sf":
             if self._fresh is None:
                 self._fresh = self._build(model, task, max_level, weights, index)
@@ -450,22 +724,98 @@ class _SFManager:
             if self._stale is None:
                 self._stale = self._build(model, task, max_level, weights, index)
             return self._stale
-        if self.arm == "latent_sf":
-            if self._last_key is not None and key != self._last_key:
-                self.switches += 1
-            self._last_key = key
-            cached = self._cache.get(cache_key)
-            if cached is not None and cached[0] == version:
-                self.reuses += 1
-                return cached[1]
-            bundle = self._build(model, task, max_level, weights, index)
-            self._cache[cache_key] = (version, bundle)
-            return bundle
-        if self.arm == "refresh_sf":
-            if self._last_key is not None and key != self._last_key:
-                self.switches += 1
-            self._last_key = key
-        return self._build(model, task, max_level, weights, index)
+        if self.arm != "latent_sf":
+            if self.arm == "refresh_sf":
+                if self._last_key is not None and key != self._last_key:
+                    self.switches += 1
+                self._last_key = key
+            return self._build(model, task, max_level, weights, index)
+        if self._last_key is not None and key != self._last_key:
+            self.switches += 1
+        self._last_key = key
+        if self._stable():
+            self._burst_starts = 0
+        ckey = (key, task_key, representation, max_level)
+        entry = self._cache.get(ckey)
+        if entry is None:
+            self._evict_for_new()
+            entry = {"task_key": task_key, "bases": tuple(skill_sf.BASES),
+                     "ready": False, "job_state": None, "tables": None,
+                     "nexts": None, "features": None, "actions": None, "cache": None,
+                     "cells": 0, "source_index": index, "build_version": version,
+                     "seen_version": version, "job_version": None, "restarts": 0,
+                     "approximate": False, "stale": False, "last_used": self.clock,
+                     "policies": {}, "policy_order": [], "policy_job": None,
+                     "requested_weights": weights, "forced_counted": False,
+                     "start_pending": False}
+            self._cache[ckey] = entry
+            if self.tick_budget is None or self._can_start():
+                self._start_job(entry, model, task, max_level, version, index, weights)
+            else:
+                entry["start_pending"] = True
+            new_entry = True
+        else:
+            new_entry = False
+            entry["last_used"] = self.clock
+            if entry["seen_version"] != version:
+                self._note_version(entry, model, task, max_level, version, index)
+            elif (entry["job_state"] is None and entry["stale"] and self._stable()
+                  and self._can_start()):
+                entry["restarts"], entry["forced_counted"] = 0, False
+                self._start_job(entry, model, task, max_level, version, index,
+                                entry["requested_weights"])
+            if entry["requested_weights"] != weights:
+                entry["requested_weights"] = weights
+                self.weight_requests += 1
+                if entry["job_state"] is not None:
+                    entry["job_state"] = skill_sf_i0.job_weights(
+                        entry["job_state"], weights, model.predict)
+                else:
+                    entry["policies"].pop(weights, None)
+                    if weights in entry["policy_order"]:
+                        entry["policy_order"].remove(weights)
+        if (entry["job_state"] is None and not entry["ready"]
+                and entry.get("start_pending")
+                and (self.tick_budget is None or self._can_start())):
+            self._start_job(entry, model, task, max_level, version, index,
+                            entry["requested_weights"])
+        if entry["job_state"] is not None:
+            step = None if (budget is None and self.tick_budget is None) else (
+                self.tick_budget if budget is None else budget)
+            if step is None:
+                guard = 0
+                while entry["job_state"] is not None:
+                    nodes = self._step_job(entry, model, task, max_level, version, 1 << 16)
+                    guard += 1
+                    if entry["job_state"] is not None and nodes == 0:
+                        break
+                    if guard > 100000:
+                        raise RuntimeError("SF job did not finish")
+            elif step > 0:
+                self._step_job(entry, model, task, max_level, version, step)
+        if entry["job_state"] is None and entry["ready"]:
+            had_policy = weights in entry["policies"]
+            if not had_policy:
+                if entry["policy_job"] is None or entry["policy_job"]["weights"] != weights:
+                    self._start_policy_job(entry, weights)
+                step = None if (budget is None and self.tick_budget is None) else (
+                    self.tick_budget if budget is None else budget)
+                if step is None:
+                    guard = 0
+                    while entry["policy_job"] is not None:
+                        nodes = self._step_policy(entry, 1 << 16)
+                        guard += 1
+                        if entry["policy_job"] is not None and nodes == 0:
+                            break
+                        if guard > 100000:
+                            raise RuntimeError("SF policy did not finish")
+                elif step > 0 and entry["policy_job"] is not None:
+                    self._step_policy(entry, step)
+            if weights in entry["policies"]:
+                if had_policy and not new_entry:
+                    self.reuses += 1
+                return entry["policies"][weights]
+        return self._fallback(entry, weights, max_level)
 
 
 def evaluate_sf(split: str, worlds: int = 2, seeds=(0, 1, 2), arms=SF_ARMS) -> dict:
@@ -624,7 +974,7 @@ def _integrated_stream(split, index, scenario, long_a, long_b, context_phase,
 def _semantic_hash(manager, env):
     from lab import skill_save
     clone = copy.deepcopy(manager)
-    clone.solve_cpu_us = 0.0
+    clone.solve_cpu_us = clone.policy_cpu_us = 0.0
     return skill_save.state_hash(skill_save.Resident(clone, env))
 
 
@@ -857,13 +1207,480 @@ def evaluate_integrated(split: str, worlds: int = 8, seeds=(0,), arms=INTEGRATED
             "continuity_summary": continuity_summary}
 
 
-def evaluate(split: str, worlds: int = 4, sf_worlds: int = 2, seeds=(0, 1, 2),
-             scenarios=SCENARIOS, agents=AGENTS, sf_arms=SF_ARMS, suite: str = "both",
-             commit: str = UNKNOWN, dirty: str = UNKNOWN, image: str = UNKNOWN) -> dict:
+def _lcsf_weight(tick, period):
+    return skill_sf_i0.W_BEFORE if (tick // period) % 2 == 0 else skill_sf_i0.W_AFTER
+
+
+def _weighted_score(phi, weights):
+    total = sum(weights)
+    return sum(f * w for f, w in zip(phi, weights)) / total if total else 0.0
+
+
+def _lcsf_layers(nexts, features, ticks, period):
+    old, layers = [0.0] * len(nexts), [None] * ticks
+    for tick in range(ticks - 1, -1, -1):
+        weights = _lcsf_weight(tick, period)
+        reward = [_weighted_score(f, weights) for f in features]
+        new, act = [0.0] * len(nexts), bytearray(len(nexts))
+        for state, (left, right) in enumerate(nexts):
+            v0, v1 = old[left], old[right]
+            if v1 > v0:
+                new[state], act[state] = reward[state] + v1, 1
+            else:
+                new[state] = reward[state] + v0
+        old, layers[tick] = new, act
+    return layers
+
+
+def _fit_lcsf_model(split, index, practice_pairs):
+    env, task = world(split, index), needs_task(split, index)
+    model = FeatureModelAgent(0)
+    updates, started = 0, time.process_time_ns()
+    for item, op in practice(split, index, practice_pairs):
+        old = model._results.get(op, {}).get(item)
+        result = env.apply(item, op)
+        model.observe(item, op, result)
+        updates += int(old != model._results[op][item])
+    model.prepare()
+    return env, task, model, updates, (time.process_time_ns() - started) / 1000.0
+
+
+def _table_cells(tables, states):
+    return sum(len(v) for v in tables.values()) * skill_sf.FEATURES + states
+
+
+def _feed_manager(manager, env, split, index, practice_pairs):
+    for item, op in practice(split, index, practice_pairs):
+        manager.observe(item, op, env.apply(item, op))
+
+
+class _LCSFSource:
+    """Weight-changing needs source for one lcsf arm (one changing-weight task family)."""
+
+    def __init__(self, arm, manager, task, bundle, tables, oracle_layers, ticks, max_level,
+                 period):
+        self.arm, self.manager, self.task = arm, manager, task
+        self.nexts, self.features, self.actions = (
+            bundle["nexts"], bundle["features"], bundle["actions"])
+        self.tables, self.oracle_layers = tables, oracle_layers
+        self.ticks, self.max_level, self.period = ticks, max_level, period
+        self.states = len(self.nexts)
+        self.tracker, self.weights = PriorityTracker(), tuple(skill_sf_i0.W_BEFORE)
+        self.score_sum = self.revalue_cells = self.replan_cells = 0
+        self.revalue_cpu_us = self.table_cells = 0.0
+        self.local_calls = self.local_work = self.local_cells = 0
+        self.old_local_calls = self.old_local_work = 0
+        self.sf_nodes_total = self.sf_nodes_max = self.combined_nodes_max = 0
+        self.fallback_ticks = self.policy = self.layers = self.local = None
+        self.fallback_ticks = 0
+        if arm == "full_sf":
+            self.policy = skill_sf.gpi_policy(
+                self.nexts, tables, skill_sf.BASES, self.weights)
+            self.table_cells = _table_cells(tables, self.states)
+        elif arm == "local_sf":
+            self.local = skill_sf.TruncatedLocalPolicy(
+                self.nexts, self.actions, self.features, skill_sf.BASES, self.weights,
+                skill_sf_i0.LOCAL_HORIZON)
+        elif arm == "replan":
+            started = time.process_time_ns()
+            self.layers = skill_sf.value_layers(
+                self.nexts, self.features, self.weights, ticks=self.ticks)
+            self.revalue_cpu_us += (time.process_time_ns() - started) / 1000.0
+            self.revalue_cells += self.states * self.ticks
+            self.replan_cells += self.states * self.ticks
+        elif arm == "oracle":
+            self.layers = oracle_layers
+
+    def choose(self, agent, task, item, levels, pre_levels, lengths, paths, rng, turn,
+               tick, path_nodes=0):
+        phi = (int(levels[0] > 0 and levels[1] > 0), int(levels[0] > 0),
+               int(levels[1] > 0))
+        reward = _weighted_score(phi, _lcsf_weight(tick, self.period))
+        self.score_sum += reward
+        if self.tracker.observe(phi, reward):
+            self.weights = self.tracker.weights()
+            started = time.process_time_ns()
+            if self.arm == "replan":
+                remaining = self.ticks - tick
+                self.layers = skill_sf.value_layers(
+                    self.nexts, self.features, self.weights, ticks=remaining)
+                self.revalue_cpu_us += (time.process_time_ns() - started) / 1000.0
+                self.revalue_cells += self.states * remaining
+                self.replan_cells += self.states * remaining
+            elif self.arm == "full_sf":
+                self.policy = skill_sf.gpi_policy(
+                    self.nexts, self.tables, skill_sf.BASES, self.weights)
+                self.revalue_cpu_us += (time.process_time_ns() - started) / 1000.0
+                self.revalue_cells += self.states
+            elif self.arm == "local_sf":
+                self.old_local_calls += self.local.calls
+                self.old_local_work += self.local.work
+                self.local = skill_sf.TruncatedLocalPolicy(
+                    self.nexts, self.actions, self.features, skill_sf.BASES,
+                    self.weights, skill_sf_i0.LOCAL_HORIZON)
+        count = self.max_level + 1
+        state = skill_sf._code(item) * count * count + pre_levels[0] * count + pre_levels[1]
+        if self.arm == "weighted_plan":
+            target = skill_sf.weighted_plan_target(levels, lengths, self.weights)
+        elif self.arm == "replan":
+            target = self.layers[self.ticks - tick - 1][state]
+        elif self.arm == "oracle":
+            target = self.layers[tick][state]
+        elif self.arm == "full_sf":
+            target = self.policy[state]
+        elif self.arm == "local_sf":
+            target = self.local[state]
+            self.local_calls = self.old_local_calls + self.local.calls
+            self.local_work = self.old_local_work + self.local.work
+            self.local_cells = max(self.local_cells, self.local.memory_cells())
+        else:
+            remaining = max(0, getattr(agent, "budget", LCSF_BUDGET) - path_nodes)
+            nodes = self.manager.advance(remaining)
+            self.sf_nodes_total += nodes
+            self.sf_nodes_max = max(self.sf_nodes_max, nodes)
+            self.combined_nodes_max = max(self.combined_nodes_max, path_nodes + nodes)
+            bundle = self.manager.bundle(
+                task, max_level=self.max_level, weights=self.weights, budget=0)
+            if not bundle.get("ready"):
+                self.fallback_ticks += 1
+            target = bundle["policy"][state]
+        return int(target)
+
+    def metrics(self):
+        out = {key: 0 for key in LCSF_METRICS}
+        out.update({
+            "score": self.score_sum / self.ticks if self.ticks else 0.0,
+            "weight_changes": self.tracker.changes,
+            "tracker_changes": self.tracker.changes,
+            "table_cells": self.table_cells,
+            "local_cells": self.local_cells,
+            "local_calls": self.local_calls,
+            "local_work": self.local_work,
+            "sf_nodes_mean": self.sf_nodes_total / self.ticks if self.ticks else 0.0,
+            "sf_nodes_max": self.sf_nodes_max,
+            "combined_nodes_max": self.combined_nodes_max,
+            "fallback_ticks": self.fallback_ticks,
+            "revalue_cells": self.revalue_cells,
+            "revalue_cpu_us": self.revalue_cpu_us,
+            "solve_cpu_us": 0.0, "policy_cpu_us": 0.0,
+        })
+        if self.arm == "full_sf":
+            out.update({"memory_cells": self.table_cells,
+                        "consequence_builds": 1,
+                        "policy_builds": 1 + self.tracker.changes})
+        elif self.arm == "local_sf":
+            out.update({"memory_cells": self.local_cells, "local_cells": self.local_cells})
+        elif self.arm == "replan":
+            out["memory_cells"] = self.states * self.ticks
+        elif self.arm == "oracle":
+            out["memory_cells"] = self.states * self.ticks
+        elif self.arm == "lcsf":
+            mgr = self.manager
+            cells = sum(entry["cells"] for entry in mgr._cache.values())
+            policies = sum(
+                len(bundle["policy"]) for entry in mgr._cache.values()
+                for bundle in entry["policies"].values()
+                if isinstance(bundle.get("policy"), (bytes, bytearray)))
+            out.update({
+                "weight_changes": mgr.weight_requests,
+                "memory_cells": cells + policies, "table_cells": cells,
+                "cache_entries": len(mgr._cache),
+                "cache_weights": sum(len(e["policies"]) for e in mgr._cache.values()),
+                "cache_evictions": mgr.cache_evictions,
+                "policy_evictions": mgr.policy_evictions,
+                "consequence_builds": mgr.consequence_builds,
+                "policy_builds": mgr.policy_builds,
+                "solve_nodes": mgr.advance_nodes,
+                "sf_nodes_mean": mgr.advance_nodes / self.ticks if self.ticks else 0.0,
+                "fallback_requests": mgr.fallback_requests,
+                "stale_hits": mgr.stale_hits,
+                "job_restarts": mgr.job_restarts,
+                "forced_finishes": mgr.forced_finishes,
+                "approximate": int(any(e.get("approximate") for e in mgr._cache.values())),
+                "revalue_cells": mgr.policy_builds * self.states,
+                "solve_cpu_us": mgr.solve_cpu_us * 1e6,
+                "policy_cpu_us": mgr.policy_cpu_us * 1e6,
+            })
+        return out
+
+
+def _lcsf_run_row(arm, env, task, split, index, seed, model, model_updates, model_cpu_us,
+                  bundle, tables, oracle_layers, ticks, max_level, period, practice_pairs,
+                  budget, cache_capacity, weight_capacity):
+    manager = None
+    if arm == "lcsf":
+        manager = _SFManager("latent_sf", seed, cache_capacity=cache_capacity,
+                             weight_capacity=weight_capacity, tick_budget=budget)
+        _feed_manager(manager, env, split, index, practice_pairs)
+    source = _LCSFSource(arm, manager, task, bundle, tables, oracle_layers, ticks,
+                         max_level, period)
+    agent = I0Agent(model, seed=seed, budget=budget)
+    meter, path_meter = [], _PathMeter()
+    result = _needs_phase(agent, env, split, index, seed, meter, path_meter,
+                          source=source, ticks=ticks, max_level=max_level)
+    row = source.metrics()
+    row.update({
+        "arm": arm, "world": index, "seed": seed, "privileged": arm == "oracle",
+        "ceiling": arm == "oracle", "alive": result["alive"],
+        "failures": result["failures"], "refills": result["refills"],
+        "unknown": result["unknown"], "deferred": result["deferred"],
+        "experiences": 0 if arm == "oracle" else practice_pairs, "replays": 0,
+        "model_updates": 0 if arm == "oracle" else model_updates,
+        "model_cpu_us": model_cpu_us,
+        "act_cpu_us": sum(meter) / 1000.0 if meter else 0.0,
+        "cpu_us_max": max(meter) / 1000.0 if meter else 0.0,
+    })
+    return row
+
+
+def _lcsf_revalue_check(split, index, seed, practice_pairs):
+    env, task, model, _, _ = _fit_lcsf_model(split, index, practice_pairs)
+    manager = _SFManager("latent_sf", seed)
+    _feed_manager(manager, env, split, index, practice_pairs)
+    before = manager.bundle(task, max_level=1, weights=skill_sf_i0.W_BEFORE)
+    consequence = manager.consequence_builds
+    policy = manager.policy_builds
+    after = manager.bundle(task, max_level=1, weights=skill_sf_i0.W_AFTER)
+    return {
+        "consequence_recomputed": manager.consequence_builds - consequence,
+        "policy_recomputes": manager.policy_builds - policy,
+        "same_tables": before.get("tables") is after.get("tables"),
+        "same_cache": before.get("cache") is after.get("cache"),
+        "policy_changed": bytes(before["policy"]) != bytes(after["policy"]),
+    }
+
+
+def _lcsf_cache_check(split, index, seed, practice_pairs):
+    env, task, _, _, _ = _fit_lcsf_model(split, index, practice_pairs)
+    tasks, other = [task], 1
+    while len(tasks) < 4:
+        candidate = needs_task(split, (index + other) % 30)
+        other += 1
+        if (candidate.start, candidate.bits) not in {(t.start, t.bits) for t in tasks}:
+            tasks.append(candidate)
+        if other > 40:
+            break
+    tasks_manager = _SFManager("latent_sf", seed, cache_capacity=2, weight_capacity=2)
+    _feed_manager(tasks_manager, env, split, index, practice_pairs)
+    for item in tasks:
+        tasks_manager.bundle(item, max_level=1, weights=skill_sf_i0.W_BEFORE)
+    weight_manager = _SFManager("latent_sf", seed, cache_capacity=2, weight_capacity=2)
+    _feed_manager(weight_manager, env, split, index, practice_pairs)
+    for weights in (skill_sf_i0.W_BEFORE, skill_sf_i0.W_AFTER, (0.5, 1.0, 2.0),
+                    (1.0, 0.0, 0.0)):
+        weight_manager.bundle(task, max_level=1, weights=weights)
+    entry = next(iter(weight_manager._cache.values()))
+    return {
+        "task_max_entries": 2,
+        "task_ok": len(tasks_manager._cache) <= 2,
+        "task_entries": len(tasks_manager._cache),
+        "task_evictions": tasks_manager.cache_evictions,
+        "weight_ok": len(entry["policies"]) <= 2,
+        "weight_policies": len(entry["policies"]),
+        "weight_evictions": weight_manager.policy_evictions,
+        "weight_consequence_builds": weight_manager.consequence_builds,
+        "weight_policy_builds": weight_manager.policy_builds,
+    }
+
+
+def _lcsf_budget_check(split, index, seed, practice_pairs, budget=32, max_level=1,
+                       limit=8000):
+    env, task, _, _, _ = _fit_lcsf_model(split, index, practice_pairs)
+    manager = _SFManager("latent_sf", seed, tick_budget=budget)
+    _feed_manager(manager, env, split, index, practice_pairs)
+    weights = tuple(SF_WEIGHTS[0][1])
+    ticks = max_nodes = total = fallback = 0
+    ready = decision_ok = False
+    while ticks < limit:
+        nodes = manager.advance(budget)
+        max_nodes = max(max_nodes, nodes)
+        total += nodes
+        bundle = manager.bundle(task, max_level=max_level, weights=weights, budget=0)
+        ticks += 1
+        policy = bundle["policy"]
+        last_state = (1 << BITS) * (max_level + 1) ** 2 - 1
+        decision_ok = all(policy[s] in (0, 1) for s in (0, last_state))
+        if not bundle.get("ready"):
+            fallback += 1
+        else:
+            ready = True
+            break
+        if ticks > 20 and nodes == 0:
+            break
+    final = manager.bundle(task, max_level=max_level, weights=weights, budget=0)
+    full_bundle = skill_sf_i0._model_bundle(manager._active_model().predict, task, max_level)
+    full_solve = skill_sf_i0._solve_full(full_bundle)
+    expected = skill_sf.gpi_policy(
+        full_bundle["nexts"], full_solve["tables"], skill_sf.BASES, weights)
+    equal_policy = ready and list(final.get("policy", [])) == list(expected)
+    return {
+        "budget": budget, "budget_ready": ready, "budget_ok": max_nodes <= budget,
+        "budget_max_nodes": max_nodes, "budget_nodes": total, "budget_ticks": ticks,
+        "budget_fallback_ticks": fallback, "decision_ok": decision_ok,
+        "equal_policy": equal_policy,
+    }
+
+
+def _lcsf_progress_check(split, index, seed, practice_pairs, budget=32, max_level=1,
+                         change_every=3, limit=8000):
+    env, task, _, _, _ = _fit_lcsf_model(split, index, practice_pairs)
+    manager = _SFManager("latent_sf", seed, tick_budget=budget, restart_limit=2,
+                         settle_ticks=4)
+    pairs = practice(split, index, practice_pairs)
+    first_item, first_op = pairs[0]
+    first_result = env.apply(first_item, first_op)
+    for _ in range(12):
+        manager.observe(first_item, first_op, first_result)
+    manager.bundle(task, max_level=max_level, budget=0)
+    fresh = [(it, op) for it, op in pairs if (it, op) != (first_item, first_op)]
+    ticks = position = max_nodes = fallback = 0
+    ready, approximate = False, False
+    while ticks < limit:
+        if ticks % change_every == 0 and position < len(fresh):
+            item, op = fresh[position]
+            position += 1
+            manager.observe(item, op, env.apply(item, op))
+        nodes = manager.advance(budget)
+        max_nodes = max(max_nodes, nodes)
+        bundle = manager.bundle(task, max_level=max_level, budget=0)
+        ticks += 1
+        if not bundle.get("ready"):
+            fallback += 1
+        else:
+            ready, approximate = True, bool(bundle.get("approximate"))
+            break
+    return {
+        "progress_ready": ready, "progress_terminated": ready and ticks < limit,
+        "progress_ticks": ticks, "progress_max_nodes": max_nodes,
+        "progress_budget_ok": max_nodes <= budget, "progress_fallback_ticks": fallback,
+        "progress_restarts": manager.job_restarts,
+        "progress_forced_finishes": manager.forced_finishes,
+        "progress_knowledge_changes": manager.knowledge_changes,
+        "progress_approximate": approximate,
+        "progress_approximate_completions": manager.approximate_completions,
+        "progress_restarts_bounded": manager.job_restarts <= 2,
+    }
+
+
+def _lcsf_summarize(rows, seeds):
+    summary = []
+    for arm in LCSF_ARMS:
+        data = [row for row in rows if row["arm"] == arm]
+        if not data:
+            continue
+        per_seed = {}
+        for seed in seeds:
+            runs = [row for row in data if row["seed"] == seed]
+            if runs:
+                per_seed[str(seed)] = {
+                    key: sum(float(row[key]) for row in runs) / len(runs)
+                    for key in LCSF_METRICS}
+        entry = {"arm": arm, "runs": len(data), "privileged": arm == "oracle",
+                 "per_seed": per_seed}
+        entry.update({key: _median([p[key] for p in per_seed.values()])
+                      for key in LCSF_METRICS})
+        summary.append(entry)
+    return summary
+
+
+def evaluate_lcsf(split: str, worlds: int = 4, seeds=(0, 1), practice_pairs=LCSF_PRACTICE,
+                  ticks=LCSF_TICKS, max_level=LCSF_MAX_LEVEL, budget=LCSF_BUDGET,
+                  period=LCSF_PERIOD, cache_capacity=SF_CACHE_CAP,
+                  weight_capacity=SF_WEIGHT_CAP, arms=LCSF_ARMS, checks=True,
+                  commit: str = UNKNOWN, dirty: str = UNKNOWN, image: str = UNKNOWN) -> dict:
+    """Latent-cause context cache + resumable SF budget on a hidden-switch task family."""
     if split not in SPLITS or split == "test":
         raise ValueError("only train or val are allowed; the test split is refused")
-    if suite not in ("both", "life", "sf", "integrated"):
-        raise ValueError("suite must be both, life, sf or integrated")
+    seeds, arms = tuple(seeds), tuple(arms)
+    if (worlds < 1 or not seeds or any(not isinstance(seed, int) for seed in seeds)
+            or not arms or any(arm not in LCSF_ARMS for arm in arms)
+            or practice_pairs < 0 or ticks < 2 or max_level < 1 or budget < 1
+            or period < 1 or cache_capacity < 1 or weight_capacity < 1):
+        raise ValueError("invalid worlds, seeds, arms or lcsf settings")
+    rows, check_rows = [], []
+    for index in range(worlds):
+        env, task, model, model_updates, model_cpu_us = _fit_lcsf_model(
+            split, index, practice_pairs)
+        bundle = skill_sf_i0._model_bundle(model.predict, task, max_level)
+        tables = skill_sf_i0._solve_full(bundle)["tables"]
+        true_next, _ = skill_sf.model_transitions(env.apply, task)
+        true_nexts, true_features = skill_sf.state_tables(true_next, task, max_level)
+        oracle_layers = _lcsf_layers(true_nexts, true_features, ticks, period)
+        for seed in seeds:
+            for arm in arms:
+                rows.append(_lcsf_run_row(
+                    arm, env, task, split, index, seed, model, model_updates,
+                    model_cpu_us, bundle, tables, oracle_layers, ticks, max_level, period,
+                    practice_pairs, budget, cache_capacity, weight_capacity))
+        if checks:
+            seed = seeds[0]
+            check_rows.append({
+                "world": index, "seed": seed,
+                **_lcsf_revalue_check(split, index, seed, practice_pairs),
+                **_lcsf_cache_check(split, index, seed, practice_pairs),
+                **_lcsf_budget_check(split, index, seed, practice_pairs, max_level=max_level),
+                **_lcsf_progress_check(split, index, seed, practice_pairs, max_level=max_level),
+            })
+    summary = _lcsf_summarize(rows, seeds)
+    by = {row["arm"]: row for row in summary}
+    calibration = {}
+    oracle = by.get("oracle", {}).get("score")
+    controls = [by[name]["score"] for name in ("weighted_plan", "replan") if name in by]
+    if oracle is not None and controls:
+        best = max(controls)
+        calibration.update({
+            "oracle": oracle, "best_control": best,
+            "oracle_minus_best_control": oracle - best,
+            "ceiling_separates_controls": oracle - best >= 0.2,
+            "ceiling_saturated": oracle - best < 0.2, "floor": oracle <= 0.2,
+            "oracle_below_one": oracle < 1.0})
+        for arm in arms:
+            if arm in by and arm != "oracle":
+                gap = by[arm]["score"] - oracle
+                calibration[f"{arm}_minus_oracle"] = gap
+                calibration[f"inconclusive_{arm}_vs_oracle"] = abs(gap) < 0.2
+    if "full_sf" in by and "local_sf" in by:
+        gap = by["full_sf"]["score"] - by["local_sf"]["score"]
+        calibration["full_minus_local"] = gap
+        calibration["inconclusive_full_vs_local"] = abs(gap) < 0.2
+        table = by["full_sf"].get("table_cells") or 0.0
+        local = by["local_sf"].get("local_cells") or 0.0
+        calibration["local_memory_ratio"] = local / table if table else None
+    mechanism = {key: all(bool(row[key]) for row in check_rows) for key in (
+        "decision_ok", "budget_ok", "equal_policy", "same_tables", "same_cache",
+        "task_ok", "weight_ok", "progress_terminated", "progress_budget_ok",
+        "progress_restarts_bounded")}
+    mechanism["revalue_consequence_recomputed_max"] = max(
+        (row["consequence_recomputed"] for row in check_rows), default=None)
+    mechanism["cache_task_evictions_min"] = min(
+        (row["task_evictions"] for row in check_rows), default=None)
+    mechanism["cache_weight_evictions_min"] = min(
+        (row["weight_evictions"] for row in check_rows), default=None)
+    mechanism["progress_forced_finishes_min"] = min(
+        (row["progress_forced_finishes"] for row in check_rows), default=None)
+    return {
+        "experiment": "lcsf", "split": split, "worlds": worlds, "seeds": list(seeds),
+        "practice": practice_pairs, "ticks": ticks, "max_level": max_level,
+        "budget": budget, "period": period, "switch_weights": {
+            "before": list(skill_sf_i0.W_BEFORE), "after": list(skill_sf_i0.W_AFTER)},
+        "cache_capacity": cache_capacity, "weight_capacity": weight_capacity,
+        "arms": list(arms), "privileged": ["oracle"], "replays": 0,
+        "manifest": {"commit": commit, "dirty": dirty, "image": image,
+                     "python": platform.python_version()},
+        "rows": rows, "summary": summary, "calibration": calibration,
+        "checks": check_rows, "mechanism": mechanism,
+    }
+
+
+def evaluate(split: str, worlds: int = 4, sf_worlds: int = 2, seeds=(0, 1, 2),
+             scenarios=SCENARIOS, agents=AGENTS, sf_arms=SF_ARMS, suite: str = "both",
+             commit: str = UNKNOWN, dirty: str = UNKNOWN, image: str = UNKNOWN,
+             period: int = LCSF_PERIOD, budget: int = LCSF_BUDGET,
+             checks: bool = True) -> dict:
+    if split not in SPLITS or split == "test":
+        raise ValueError("only train or val are allowed; the test split is refused")
+    if suite not in ("both", "life", "sf", "integrated", "lcsf"):
+        raise ValueError("suite must be both, life, sf, integrated or lcsf")
     started = time.process_time()
     report = {"split": split, "worlds": worlds, "sf_worlds": sf_worlds,
               "seeds": list(seeds), "scenarios": list(scenarios), "agents": list(agents),
@@ -877,6 +1694,10 @@ def evaluate(split: str, worlds: int = 4, sf_worlds: int = 2, seeds=(0, 1, 2),
     if suite == "integrated":
         report["integrated"] = evaluate_integrated(
             split, worlds, seeds, commit=commit, dirty=dirty, image=image)
+    if suite == "lcsf":
+        report["lcsf"] = evaluate_lcsf(
+            split, worlds, seeds, period=period, budget=budget, checks=checks,
+            commit=commit, dirty=dirty, image=image)
     report["cpu_s"] = time.process_time() - started
     return report
 
@@ -890,7 +1711,11 @@ def main(argv=None) -> int:
     parser.add_argument("--scenarios", default=",".join(SCENARIOS))
     parser.add_argument("--agents", default=",".join(AGENTS))
     parser.add_argument("--sf-agents", default=",".join(SF_ARMS))
-    parser.add_argument("--suite", choices=("both", "life", "sf", "integrated"), default="both")
+    parser.add_argument("--suite", choices=("both", "life", "sf", "integrated", "lcsf"),
+                        default="both")
+    parser.add_argument("--lcsf-period", type=int, default=LCSF_PERIOD)
+    parser.add_argument("--lcsf-budget", type=int, default=LCSF_BUDGET)
+    parser.add_argument("--no-lcsf-checks", action="store_true")
     for flag in ("--commit", "--dirty", "--image"):
         parser.add_argument(flag, default=UNKNOWN)
     parser.add_argument("--out", required=True, help="output JSON report")
@@ -902,7 +1727,9 @@ def main(argv=None) -> int:
         sf_arms = [part.strip() for part in args.sf_agents.split(",") if part.strip()]
         report = evaluate(args.split, args.worlds, args.sf_worlds, split_seeds,
                           scenarios, agents, sf_arms, args.suite,
-                          args.commit, args.dirty, args.image)
+                          args.commit, args.dirty, args.image,
+                          args.lcsf_period, args.lcsf_budget,
+                          not args.no_lcsf_checks)
     except ValueError as error:
         print(f"lab.skill_latent_life: {error}", file=sys.stderr)
         return 2

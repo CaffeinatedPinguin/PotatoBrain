@@ -549,6 +549,17 @@ Results: [screening-latent-cause.md](../docs/experiments/screening-latent-cause.
 (lc2 section) and
 [latent-cause3-val-manifest.txt](../docs/results/skill/latent-cause3-val-manifest.txt).
 
+The `lcsf` section of the same doc extends that cache with the genuinely resumable
+`BudgetSFJob` stepped per tick (`_SFManager.advance`/`bundle` with serializable job state,
+fallback decisions), separate consequence-table entries and bounded per-weight policy LRU
+(caps 4/4), weight-only GPI revaluation without consequence recomputation, capped restarts plus
+forced approximate completion and stable-refresh debounce for frequent knowledge changes, a
+non-saturated hidden 4-tick need-weight switch task family where weighted_plan and replan stay
+below the marked privileged true-rule oracle by >= 0.2, and a local-vs-full SF memory/quality
+check. Results in the lcsf section of
+[screening-latent-cause.md](../docs/experiments/screening-latent-cause.md) and
+[lcsf-val-manifest.txt](../docs/results/skill/lcsf-val-manifest.txt).
+
 ## Few-shot pilot (fs1)
 
 `fewshot.FewShotTask(mode, objects, repetitions=1, update=False, shuffled=False, distractors=2, gap=4)`
