@@ -362,3 +362,119 @@ sequence-level results) are in the manifest lines `ACQ-WS`.
 | 6-7 | Generalization/uncertainty: `val` only; graded suite excludes transfer task keys; transfer evaluates solved rates on `chain`, `open` and partially changed-rule `changed` families and all are floor/inconclusive; per-world/seed rows and per-arm min..max ranges in manifest/summary; paired descriptive normal intervals kept separate from the 0.2 practical threshold; no `test`/`train` evaluation. |
 | 8 | Lifelong/cost: one shared resident model per arm with no copied transition memory; experiences=32, updates equal unique pairs, replays=0, CPU totals and acquisition-only CPU, persistent/planning/state bytes and memories reported separately; parallel-container timings not citable; no 100k/1M run. |
 | 9 | Next smallest test: because no acquisition contrast reaches 0.2, do not add a new acquisition mechanism; if revisiting the diversity/coverage question, use a graded suite whose easy-task baseline is smaller and B large enough to cover all graded path pairs, or test the existing GapVoi in an integrated I1 resident only if a larger-budget pilot shows a >=0.2 advantage; transfer remains floor and needs a different calibration/experience protocol before a mechanism test. |
+
+# Review follow-up r2: seen/unseen rule accuracy and comparable acquisition CPU
+
+`val` measurement correction, not a new cognitive mechanism. All previous sections, tables,
+manifest rows and decisions above are kept unchanged as historical (r1). Owner feedback r2 asks
+for two fixes only: (1) split rule accuracy into SEEN states, UNSEEN states and OVERALL, with
+separate columns; (2) make acquisition CPU comparable: the same definition and scope of work for
+every arm, stating what is included. No new thresholds, no new mechanism, no new world/seed/budget
+tuning and no `test` split; the affected `val` pilot is rerun from JSON with the same registered
+`val` worlds 0..5, seeds 0,1, B=32 and suite `depth1x4_depth8x5` (train calibration deterministic
+and unchanged: B=32/suite selected; no calibration rule changed).
+
+## Research validity (before) r2
+
+| # | Answer |
+|---|---|
+| 0 | Value: makes the r1 rule-accuracy and acquisition-CPU columns interpretable and comparable without changing the resident, tasks, budgets or claims; worth one small measurement rerun of the affected `val` pilot, not a new experiment. |
+| 1 | Claim: only corrected measurements for the same toy `val` composition pilot (6 worlds x seeds 0,1, B=32, 8 arms); old r1 results remain historical and are not rewritten. |
+| 2 | Leakage: unchanged; all resident arms still see only their own observations; seen/unseen rule split and CPU timing are evaluator-side measurements, probes/ceilings remain marked privileged; `test` refused. |
+| 3 | Controls: same current `SelfAcquirer` strong control, delivered diverse/repeat/coverage diagnostic controls, marked TrueRules ceiling and marked probes; no new mechanism. |
+| 4 | Difficulty: unchanged calibrated B=32 suite; old r1 non-floor/non-ceiling train calibration retained; differences <0.2 remain inconclusive. |
+| 5 | Fair comparison: acquisition CPU now uses one definition/scope for all arms (see below); experiences, updates, replays, CPU and memory remain separate; timings under jobs=4 parallel container are not citable. |
+| 6 | Generalization: unchanged `val`-only worlds/seeds and transfer families; no `test`/`train` evaluation. |
+| 7 | Outcomes: new per-world/seed rows and summary for seen/unseen/overall rule accuracy and comparable CPU; old r1 rows remain in the historical manifest section; no old numbers edited. |
+| 8 | Lifelong/cost: comparable acquisition loop CPU excludes agent construction, half/final evaluation, probes, transfer and serialization; total CPU and memory definitions stated; no 100k/1M run. |
+| 9 | Next experiment: unchanged r1 decision (no acquisition mechanism reaches >=0.2; do not add one); r2 only makes diagnostics clearer. |
+
+### Registered measurement definitions (before rerun)
+
+- **Rule accuracy split:** the new columns `rule_seen_state_accuracy`,
+  `rule_unseen_state_accuracy` and `rule_overall_accuracy` are measured over the **full transition
+  table** of `composition_world` (all 2^8 states x 8 operations = 2048 `(state, op)` pairs) for the
+  frozen active model copy after the arm's observations. A state is **seen** (`rule_seen_states`)
+  iff it appears as an input state or result state in that arm's B observations (the same state
+  set used for `unique_states`; delivered controls use their delivered observations); all other
+  states are **unseen** (`rule_unseen_states = 256 - rule_seen_states`). The three accuracies are
+  consecutive fractions of correct predictions: seen-state pairs, unseen-state pairs, and all 2048
+  pairs (`overall` is the pair-count-weighted combination of seen and unseen). `rule_probe_accuracy`
+  (the r1 256-pair sample) is retained unchanged as a historical/compatibility column.
+- **Comparable acquisition CPU:** `cpu_observe_update_us` is the time in `env.apply` + lived/stats
+  bookkeeping + the shared resident model observation update (`_observe_source` for own arms,
+  `_observe` for delivered controls), summed over the B experience steps; this is identical work
+  scope for all arms. `cpu_policy_us` is the time in the acquisition policy's `choose(state)` call
+  only (0 for delivered controls, which have no action choice). `cpu_acquire_us` (aliased to
+  `cpu_us_acq`) is `cpu_policy_us + cpu_observe_update_us`: the B-step experience-acquisition loop.
+  Explicitly excluded from acquisition CPU: agent construction, half/final task evaluation,
+  diagnostic probes, transfer evaluation and memory serialization. Row `cpu_us_total` is agent
+  construction + acquisition loop + half/final graded evaluation, excluding diagnostic probes,
+  transfer and serialization; `cpu_us_mean` divides `cpu_us_total` by experiences. Own-arm
+  `acquirer.observe` hooks are no-ops and are excluded from the update timer; the same report
+  carries `cpu_definition` metadata. Timings measured in the parallel `jobs=4` gate container are
+  **not citable**.
+- **Decisions:** no threshold or claim changes; the r2 rerun is compared descriptively (per-world
+  and per-seed medians/ranges) only to check whether seen-state accuracy differs from unseen-state
+  accuracy and whether acquisition CPU is now on one common definition. Old r1 results are not
+  edited.
+
+## Results on `val` (r2 measurement rerun)
+
+Run 2026-12-16 in the gate container with base commit `d88a27e` and r2 worktree uncommitted
+(`dirty: yes`; worker no-commit instruction), image `python:3.13.18-slim` (Python 3.13.18), only
+`val`, worlds 0..5, seeds 0,1, jobs 4, B=32, suite `depth1x4_depth8x5`; train calibration reran
+deterministically with the same selected budget/suite (`calibrated: true`, selected train rates
+unchanged) and marked true-rules ceilings are 1.0 in every world/family. The raw JSON stayed in
+the read-only gate mount; compact summary/per-world-seed rows from that same report were copied to
+the r2 addendum of [acquisition-val-manifest.txt](../results/skill/acquisition-val-manifest.txt).
+The r1 final/half/transfer/no-plan/large-budget values are behavior-identical (deterministic); the
+new columns are the seen/unseen/overall rule split and the comparable CPU timing. Timings are from
+the parallel jobs=4 container and are **not citable**.
+
+| arm | final (r1-identical) | rule_seen (states) | rule_unseen | rule_overall (2048) | old rule probe (256) | cpu_acquire_us | cpu_policy_us | cpu_observe_update_us | cpu_total_us |
+|---|---|---|---|---|---|---|---|---|
+| random | .333 (.111..444) | .8795 (9.0) | .6808 | .6875 | .6602 | 609.5 | 78.8 | 531.5 | 44808.2 |
+| self (current) | .333 (.222..444) | .8824 (10.5) | .6802 | .6875 | .6875 | 841.7 | 316.8 | 527.4 | 54100.1 |
+| gap_voi | .444 (.222..667) | .8951 (11.5) | .7120 | .7188 | .7012 | 1480.8 | 934.1 | 543.7 | 57182.5 |
+| diversity | .333 (.222..444) | .8646 (12.5) | .6774 | .6875 | .6816 | 4774.9 | 4189.0 | 580.4 | 39590.4 |
+| disagreement | .389 (.111..444) | .8750 (11.0) | .7119 | .7188 | .7188 | 23462.3 | 22851.2 | 629.5 | 70625.1 |
+| delivered_diverse | .333 (.111..444) | .8750 (31.0) | .8045 | .8125 | .8223 | 482.4 | 0.0 | 482.4 | 44660.4 |
+| delivered_repeat | .167 (0..333) | .5000 (2.0) | .2483 | .2500 | .2520 | 478.7 | 0.0 | 478.7 | 10053.3 |
+| delivered_coverage | .333 (.222..444) | .5178 (39.0) | .4968 | .5000 | .4883 | 497.4 | 0.0 | 497.4 | 65084.0 |
+
+- **Seen/unseen rule split (full 2048-pair table).** Every arm has higher rule accuracy on seen
+  input states than on unseen states: e.g. self .882/.680 (seen states 10.5 median), diversity
+  .865/.677, delivered_diverse .875/.805 (31 seen states), delivered_repeat .500/.248 (2 seen
+  states), delivered_coverage .518/.497 (39 seen states). The high seen-minus-unseen gap for own
+  arms and repeat is partly the exact observed pairs and the small visited-state set; coverage has
+  39 seen states yet still only ~.50 rule accuracy and final .333 despite path prediction 1.000:
+  exact/covered listed paths do not imply seen/unseen rule generalization. Overall (2048 pairs) is
+  close to the old 256-pair `rule_probe_accuracy` column (r1 sample kept unchanged) and all arms
+  preserve their r1 order; delivered_diverse is the only arm with unseen rule accuracy above .8.
+- **Comparable acquisition CPU.** Under the one definition now applied to every arm,
+  `cpu_observe_update_us` (env.apply + lived/stats + shared model observation update, 32 steps) is
+  478.7-629.5 us median across all eight arms, including delivered controls: the update work is
+  now on the same scope for own and delivered arms. `cpu_policy_us` is separate and 0 for delivered
+  controls; it accounts for the acquisition overhead differences: random 78.8, self 316.8,
+  gap_voi 934.1, diversity 4189.0, disagreement 22851.2 us. `cpu_acquire_us = policy + update`
+  (609.5 / 841.7 / 1480.8 / 4774.9 / 23462.3 for own arms; 478.7-497.4 for delivered controls),
+  excluding agent construction, half/final evaluation, diagnostic probes, transfer evaluation and
+  serialization; `cpu_us_total` (same scope across own/delivered: construction + acquisition +
+  half/final graded evaluation) is median 10.1-70.6 ms. The r1 `cpu_us_acq` values remain
+  historical; r2 makes the definition/scope common and labels what is included. The actual
+  wall/CPU differences for update work are small relative to policy overhead and are not citable
+  under parallel container load.
+- **No decision changes:** acquisition-method contrasts, transfer floor and the r1 choice not to
+  add a mechanism are unchanged; old r1 tables/manifest rows are kept verbatim as historical.
+
+## Research validity (after) r2
+
+| # | Check against the recorded r2 rows |
+|---|---|
+| 0-1 | New knowledge: the separated full-table rule accuracies show seen > unseen in every arm, with delivered_diverse highest unseen (.805) and coverage around .50 seen/.50 unseen despite .727 path coverage; the comparable acquisition CPU shows update work 479-630 us across all arms and policy overhead 0.08-22.9 ms separating own policies from 0 for delivered controls. Scope is the same toy `val` pilot (6 worlds x seeds 0,1, B=32, 8 arms); no new mechanism or threshold claim. |
+| 2-3 | Leakage/controls: unchanged resident boundary, one shared model per arm, existing current `SelfAcquirer` control, delivered diverse/repeat/coverage controls, marked true-rules ceiling 1.0, marked probes; regression tests check seen/unseen/overall partition relation and CPU timing decomposition/delivered policy=0; `test` still refused. |
+| 4-5 | Difficulty/fairness: same calibrated B=32 train result and non-floor/non-ceiling train rates; differences <0.2 remain inconclusive; CPU definition/scope now identical for observe/update work across all arms, policy time reported separately, timings under jobs=4 parallel container not citable and what is included/excluded is documented. |
+| 6-7 | Generalization/uncertainty: unchanged `val`-only worlds/seeds and transfer families; raw r2 per-world/seed rows in the manifest addendum, old r1 rows untouched; medians/ranges reported and no significance claim. |
+| 8 | Lifelong/cost: comparable acquisition loop CPU excludes construction/evaluation/probes/transfer/serialization for all arms, memory/experiences/updates/replays remain separate; no 100k/1M run. |
+| 9 | Next experiment unchanged: r1 found no acquisition contrast >=0.2 and floor transfer; do not add a mechanism. The corrected diagnostics can be reused if a future above-floor calibration makes rule generalization vs coverage separable. |

@@ -231,26 +231,85 @@ def _rule_probes(split, index):
     return tuple(pool[:PROBE_PAIRS])
 
 
-def _acquire_own(agent, env, acquirer, start, budget):
+def _rule_accuracies(model, seen_states, env):
+    """Split full transition-table (2048 pairs) accuracy by seen/unseen input states."""
+    seen_ok = seen_total = unseen_ok = unseen_total = 0
+    for item in items():
+        is_seen = item in seen_states
+        for op in range(OPS):
+            correct = int(model.predict(item, op) == env.apply(item, op))
+            if is_seen:
+                seen_total += 1
+                seen_ok += correct
+            else:
+                unseen_total += 1
+                unseen_ok += correct
+    overall_total = seen_total + unseen_total
+    return {
+        "rule_seen_state_accuracy": seen_ok / seen_total if seen_total else None,
+        "rule_unseen_state_accuracy": unseen_ok / unseen_total if unseen_total else None,
+        "rule_overall_accuracy": ((seen_ok + unseen_ok) / overall_total
+                                  if overall_total else None),
+        "rule_seen_states": len(set(seen_states) & set(items())),
+        "rule_unseen_states": len(set(items()) - set(seen_states)),
+    }
+
+
+def _acquire_own(agent, env, acquirer, start, budget, timings=None):
     observations, half_agent = [], copy.deepcopy(agent) if budget // 2 == 0 else None
-    state, cpu_ns = start, 0
+    state, policy_ns, update_ns = start, 0, 0
     for step in range(budget):
         started = time.process_time_ns()
         op = acquirer.choose(state)
+        policy_ns += time.process_time_ns() - started
         if not isinstance(op, int) or not 0 <= op < OPS:
             raise ValueError(f"acquirer returned invalid operation {op!r}")
+        started = time.process_time_ns()
         result = env.apply(state, op)
         stats = getattr(agent, "stats", None)
         if stats is not None:
             stats["lived"] = stats.get("lived", 0) + 1
+        update_ns += time.process_time_ns() - started
         acquirer.observe(state, op, result)
+        started = time.process_time_ns()
         i1_life._observe_source(agent, state, op, result, "own")
+        update_ns += time.process_time_ns() - started
         observations.append((state, op, result))
         state = result
-        cpu_ns += time.process_time_ns() - started
         if half_agent is None and len(observations) == budget // 2:
             half_agent = copy.deepcopy(agent)
-    return observations, half_agent, cpu_ns
+    acquire_ns = policy_ns + update_ns
+    if timings is not None:
+        timings.update({"policy_ns": policy_ns, "update_ns": update_ns,
+                        "acquire_ns": acquire_ns})
+    return observations, half_agent, acquire_ns
+
+
+def _deliver_observations(agent, env, pairs, budget, timings=None):
+    """Deliver a fixed observation stream into the shared model with timed update work."""
+    sequence = long_life._fit_stream(pairs, budget)
+    observations = []
+    half_agent = copy.deepcopy(agent) if budget // 2 == 0 else None
+    update_ns = 0
+    for position, (item, op) in enumerate(sequence):
+        if position == budget // 2 and half_agent is None:
+            half_agent = copy.deepcopy(agent)
+        started = time.process_time_ns()
+        result = env.apply(item, op)
+        stats = getattr(agent, "stats", None)
+        if stats is not None:
+            stats["lived"] = stats.get("lived", 0) + 1
+        update_ns += time.process_time_ns() - started
+        started = time.process_time_ns()
+        long_life._observe(agent, item, op, result)
+        update_ns += time.process_time_ns() - started
+        observations.append((item, op, result))
+    if half_agent is None:
+        half_agent = copy.deepcopy(agent)
+    if timings is not None:
+        timings.update({"policy_ns": 0, "update_ns": update_ns,
+                        "acquire_ns": update_ns})
+    return observations, half_agent, update_ns
 
 
 def _ceilings(split, index, suite):
@@ -267,13 +326,16 @@ def _ceilings(split, index, suite):
 
 def _acq_row(index, seed, arm, agent, observations, actions, env, reverse, suite,
              path_pairs, path_keys, rule_probes, transfer, ceiling_suite,
-             half_rate, final_rate, total_ns, acq_ns):
+             half_rate, final_rate, total_ns, acq_ns, timing=None):
     model = agent.model
     long_life._prepare(model)
     memory = long_life._memory_info(agent)
     probes = copy.deepcopy(model)
     long_life._prepare(probes)
+    obs_pairs = {(item, op) for item, op, _ in observations}
+    states = {item for item, _, _ in observations} | {result for _, _, result in observations}
     rule_acc = long_life._accuracy(probes, rule_probes, env)
+    rule_split = _rule_accuracies(probes, states, env)
     path_acc = long_life._accuracy(probes, path_pairs, env) if path_pairs else None
     stored_cov, wrong_cov = (long_life._facts_in_state(probes, path_pairs, env)
                              if path_pairs else (None, None))
@@ -285,13 +347,15 @@ def _acq_row(index, seed, arm, agent, observations, actions, env, reverse, suite
     for name, (tenv, task_list, trev) in transfer.items():
         transfer_rates[name] = long_life._rate_model(
             copy.deepcopy(probes), "context", seed, tenv, task_list, trev)
-    obs_pairs = {(item, op) for item, op, _ in observations}
-    states = {item for item, _, _ in observations} | {result for _, _, result in observations}
     coverage = (len(path_keys & obs_pairs) / len(path_keys)) if path_keys else None
     owned = agent.stats.get("own", 0)
     delivered = agent.stats.get("delivered", 0)
     experiences = owned + delivered
     total_us = total_ns / 1000.0
+    timing = timing or {}
+    acquire_us = timing.get("acquire_ns", acq_ns) / 1000.0
+    policy_us = timing.get("policy_ns", 0) / 1000.0
+    update_us = timing.get("update_ns", acq_ns) / 1000.0
     return {
         "world": index, "seed": seed, "variant": "context", "arm": arm,
         "source": "own" if arm in OWN_ARMS else "delivered",
@@ -306,14 +370,16 @@ def _acq_row(index, seed, arm, agent, observations, actions, env, reverse, suite
         "half_rate": half_rate, "final_rate": final_rate,
         "experience_gain": (final_rate - half_rate
                             if final_rate is not None and half_rate is not None else None),
-        "rule_probe_accuracy": rule_acc, "path_prediction": path_acc,
+        "rule_probe_accuracy": rule_acc, **rule_split, "path_prediction": path_acc,
         "facts_in_state": stored_cov, "facts_wrong": wrong_cov,
         "path_pairs": len(path_pairs), "observed_path_coverage": coverage,
         "stored_path_coverage": stored_cov,
         "no_plan_rate": no_plan_rate, "large_budget_rate": large_rate,
         "full_model_rate": ceiling_suite,
         "transfer": transfer_rates,
-        "cpu_us_total": total_us, "cpu_us_acq": acq_ns / 1000.0,
+        "cpu_us_total": total_us, "cpu_us_acq": acquire_us,
+        "cpu_acquire_us": acquire_us, "cpu_policy_us": policy_us,
+        "cpu_observe_update_us": update_us,
         "cpu_us_mean": total_us / max(1, experiences),
         "persistent_bytes": long_life._model_bytes(model),
         "planning_bytes": long_life._planning_bytes(agent),
@@ -345,8 +411,9 @@ def _evaluate_world(payload):
             started = time.process_time_ns()
             agent = long_life._make_agent("context", env, seed)
             acquirer = _make_acquirer(arm, seed, agent)
+            timing = {}
             observations, half_agent, acq_ns = _acquire_own(
-                agent, env, acquirer, start, budget)
+                agent, env, acquirer, start, budget, timings=timing)
             final_rate = long_life._rate_model(
                 copy.deepcopy(agent.model), "context", seed, env, suite, reverse)
             half_rate = long_life._rate_model(
@@ -354,7 +421,8 @@ def _evaluate_world(payload):
             rows.append(_acq_row(
                 index, seed, arm, agent, observations, budget, env, reverse, suite,
                 path_pairs, path_keys, rule_probes, transfer, ceiling_rate,
-                half_rate, final_rate, time.process_time_ns() - started, acq_ns))
+                half_rate, final_rate, time.process_time_ns() - started, acq_ns,
+                timing=timing))
         for arm in DELIVERED_ARMS:
             started = time.process_time_ns()
             if arm == "delivered_diverse":
@@ -363,24 +431,32 @@ def _evaluate_world(payload):
                 stream = repeat_stream
             else:
                 stream = coverage_stream
-            result = long_life._delivered_arm(
-                "context", env, seed, stream, None, budget, suite, reverse)
-            elapsed = time.process_time_ns() - started
+            agent = long_life._make_agent("context", env, seed)
+            timing = {}
+            observations, half_agent, acq_ns = _deliver_observations(
+                agent, env, stream, budget, timings=timing)
+            final_rate = long_life._rate_model(
+                copy.deepcopy(agent.model), "context", seed, env, suite, reverse)
+            half_rate = long_life._rate_model(
+                copy.deepcopy(half_agent.model), "context", seed, env, suite, reverse)
             rows.append(_acq_row(
-                index, seed, arm, result["agent"], result["observations"], 0, env,
-                reverse, suite, path_pairs, path_keys, rule_probes, transfer,
-                ceiling_rate, result["half_rate"], result["final_rate"], elapsed,
-                elapsed))
+                index, seed, arm, agent, observations, 0, env, reverse, suite,
+                path_pairs, path_keys, rule_probes, transfer, ceiling_rate,
+                half_rate, final_rate, time.process_time_ns() - started, acq_ns,
+                timing=timing))
     return rows, ceiling_suite
 
 
 def _summary(rows):
     keys = ("half_rate", "final_rate", "experience_gain", "rule_probe_accuracy",
+            "rule_seen_state_accuracy", "rule_unseen_state_accuracy",
+            "rule_overall_accuracy", "rule_seen_states", "rule_unseen_states",
             "path_prediction", "facts_in_state", "facts_wrong", "observed_path_coverage",
             "no_plan_rate", "large_budget_rate", "full_model_rate", "actions",
             "experiences", "own", "delivered", "unique_pairs", "unique_states",
             "distinct_ops", "updates", "predictions", "replays", "persistent_bytes",
-            "planning_bytes", "state_bytes", "cpu_us_total", "cpu_us_acq", "cpu_us_mean")
+            "planning_bytes", "state_bytes", "cpu_us_total", "cpu_us_acq",
+            "cpu_acquire_us", "cpu_policy_us", "cpu_observe_update_us", "cpu_us_mean")
     out = []
     for arm in ARMS:
         data = [row for row in rows if row["arm"] == arm]
@@ -531,6 +607,21 @@ def evaluate_acquisition(split="val", worlds=6, seeds=(0, 1), budget=None,
         "transfer_families": list(TRANSFER_FAMILIES),
         "practical_threshold": PRACTICAL,
         "calibration": calibration,
+        "cpu_definition": {
+            "acquire_us": "per-arm B-experience loop: policy.choose (own only) + "
+                          "env.apply + lived/stats + shared model observation update; "
+                          "excludes agent construction, half/final evaluation, probes, "
+                          "transfer evaluation and serialization",
+            "policy_us": "policy.choose only (0 for delivered controls)",
+            "observe_update_us": "env.apply + lived/stats + shared model observation "
+                                 "update; identical work scope for own and delivered arms "
+                                 "(policy.observe hooks are no-ops and not timed)",
+            "cpu_us_total_definition": "agent construction + acquisition loop + "
+                                       "half/final graded evaluation",
+            "cpu_us_total_excludes": ["diagnostic probes", "transfer evaluation",
+                                      "memory serialization"],
+            "timing_note": "parallel jobs container; not citable",
+        },
         "privileged": ["ceiling_true_rules", "coverage_true_path_pairs",
                        "diagnostic_probes_and_rule_probes"],
         "manifest": {"commit": commit, "dirty": dirty, "image": image,
@@ -635,6 +726,35 @@ def render_report(report):
                 _fmt(med("half_rate")), _fmt(med("rule_probe_accuracy")),
                 _fmt(med("path_prediction")), _fmt(med("observed_path_coverage")),
                 *[_fmt(value) for value in transfer_medians]))
+    lines.append("")
+    lines.append("## Rule accuracy split (seen/unseen/overall states) and comparable "
+                 "acquisition CPU per arm")
+    lines.append("| arm | rule_seen | rule_unseen | rule_overall | seen_states | "
+                 "cpu_acquire_us | cpu_policy_us | cpu_observe_update_us |")
+    lines.append("|---|---|---|---|---|---|---|---|")
+    for entry in report.get("summary", []):
+        lines.append("| %s | %s | %s | %s | %s | %s | %s | %s |" % (
+            entry["arm"], _fmt(entry.get("rule_seen_state_accuracy")),
+            _fmt(entry.get("rule_unseen_state_accuracy")),
+            _fmt(entry.get("rule_overall_accuracy")),
+            _fmt(entry.get("rule_seen_states")),
+            _fmt(entry.get("cpu_acquire_us")), _fmt(entry.get("cpu_policy_us")),
+            _fmt(entry.get("cpu_observe_update_us"))))
+    lines.append("")
+    lines.append("## Per-world/seed rule split and acquisition CPU")
+    lines.append("| arm | w | s | rule_seen | rule_unseen | rule_overall | seen_states | "
+                 "cpu_acquire_us | cpu_policy_us | cpu_observe_update_us |")
+    lines.append("|---|---|---|---|---|---|---|---|---|---|")
+    for row in sorted(report.get("rows", []),
+                      key=lambda item: (item["arm"], item["world"], item["seed"])):
+        lines.append("| %s | %s | %s | %s | %s | %s | %s | %s | %s | %s |" % (
+            row["arm"], row["world"], row["seed"],
+            _fmt(row.get("rule_seen_state_accuracy")),
+            _fmt(row.get("rule_unseen_state_accuracy")),
+            _fmt(row.get("rule_overall_accuracy")),
+            _fmt(row.get("rule_seen_states")),
+            _fmt(row.get("cpu_acquire_us")), _fmt(row.get("cpu_policy_us")),
+            _fmt(row.get("cpu_observe_update_us"))))
     return "\n".join(lines) + "\n"
 
 

@@ -49,6 +49,41 @@ class AcquisitionMechanismTest(unittest.TestCase):
         with self.assertRaises(ValueError):
             acquire._make_acquirer("unknown", 0, agent)
 
+    def test_rule_split_seen_unseen_overall_and_comparable_cpu_timing(self):
+        env = composition_world("val", 0)
+        item0 = acquire._start_item("val", 0)
+
+        class _ExactSeen:
+            def predict(self, item, op):
+                return env.apply(item, op) if item == item0 else None
+
+        split = acquire._rule_accuracies(_ExactSeen(), {item0}, env)
+        total_states = len(acquire.items())
+        self.assertEqual(split["rule_seen_state_accuracy"], 1.0)
+        self.assertEqual(split["rule_unseen_state_accuracy"], 0.0)
+        self.assertEqual(split["rule_seen_states"], 1)
+        self.assertEqual(split["rule_unseen_states"], total_states - 1)
+        self.assertAlmostEqual(split["rule_overall_accuracy"],
+                               1.0 / total_states)
+        agent = long_life._make_agent("context", env, 0)
+        acquirer = acquire._make_acquirer("self", 0, agent)
+        timing = {}
+        acquire._acquire_own(agent, env, acquirer, item0, 4, timings=timing)
+        self.assertEqual(timing["acquire_ns"],
+                         timing["policy_ns"] + timing["update_ns"])
+        self.assertGreater(timing["policy_ns"], 0)
+        self.assertGreater(timing["update_ns"], 0)
+        delivered_agent = long_life._make_agent("context", env, 0)
+        delivered_timing = {}
+        stream = acquire.composition_practice("val", 0, 4)
+        observations, _, _ = acquire._deliver_observations(
+            delivered_agent, env, stream, 4, timings=delivered_timing)
+        self.assertEqual(len(observations), 4)
+        self.assertEqual(delivered_timing["policy_ns"], 0)
+        self.assertEqual(delivered_timing["acquire_ns"],
+                         delivered_timing["update_ns"])
+        self.assertGreater(delivered_timing["update_ns"], 0)
+
     def test_diversity_counts_and_disagreement_leaf_use_existing_model_data(self):
         env = composition_world("val", 0)
         item = acquire._start_item("val", 0)
@@ -170,6 +205,23 @@ class AcquisitionMechanismTest(unittest.TestCase):
             self.assertGreaterEqual(row["updates"], 0)
             self.assertGreater(row["cpu_us_total"], 0.0)
             self.assertTrue(0.0 <= row["full_model_rate"] <= 1.0)
+            self.assertEqual(row["rule_seen_states"] + row["rule_unseen_states"],
+                             len(acquire.items()))
+            self.assertTrue(0.0 <= row["rule_seen_state_accuracy"] <= 1.0)
+            self.assertTrue(0.0 <= row["rule_unseen_state_accuracy"] <= 1.0)
+            self.assertAlmostEqual(
+                row["rule_overall_accuracy"],
+                (row["rule_seen_states"] * row["rule_seen_state_accuracy"]
+                 + row["rule_unseen_states"] * row["rule_unseen_state_accuracy"])
+                / len(acquire.items()))
+            self.assertAlmostEqual(row["cpu_acquire_us"],
+                                   row["cpu_policy_us"] + row["cpu_observe_update_us"])
+            self.assertGreaterEqual(row["cpu_observe_update_us"], 0.0)
+            if arm in acquire.OWN_ARMS:
+                self.assertGreaterEqual(row["cpu_policy_us"], 0.0)
+            else:
+                self.assertEqual(row["cpu_policy_us"], 0.0)
+                self.assertEqual(row["cpu_acquire_us"], row["cpu_observe_update_us"])
         self.assertEqual(len(report["summary"]), len(acquire.ARMS))
         for ceiling in report["ceilings"]:
             self.assertTrue(ceiling["privileged"])
@@ -250,6 +302,9 @@ class AcquisitionPilotTest(unittest.TestCase):
             "experiences", "unique_pairs", "unique_states", "distinct_ops",
             "updates", "predictions", "replays", "cpu_us_total", "cpu_us_acq",
             "cpu_us_mean", "persistent_bytes", "planning_bytes", "state_bytes",
+            "rule_seen_state_accuracy", "rule_unseen_state_accuracy",
+            "rule_overall_accuracy", "rule_seen_states", "rule_unseen_states",
+            "cpu_acquire_us", "cpu_policy_us", "cpu_observe_update_us",
             "transfer_chain", "transfer_open", "transfer_changed",
             "transfer_chain_min", "transfer_chain_max", "transfer_open_min",
             "transfer_open_max", "transfer_changed_min", "transfer_changed_max")
@@ -266,7 +321,8 @@ class AcquisitionPilotTest(unittest.TestCase):
         lines.append("ACQ-ROW-HEADER arm,w,s,actions,exp,own,del,uniq,ustates,dops,"
                      "updates,pred,replays,half,final,gain,rule,path,fstored,fwrong,"
                      "cov,noplan,large,full,tchain,topen,tchanged,cpu_total,cpu_acq,"
-                     "cpu_mean,pers,plan,state,ctx,obs,log,priv,diag")
+                     "cpu_mean,pers,plan,state,ctx,obs,log,priv,diag,rseen,runseen,"
+                     "rall,rseenst,cpu_pol,cpu_upd")
         for world in range(report["worlds"]):
             for seed in report["seeds"]:
                 row_strings = []
@@ -291,7 +347,12 @@ class AcquisitionPilotTest(unittest.TestCase):
                         row["persistent_bytes"], row["planning_bytes"],
                         row["state_bytes"], memory.get("contexts"),
                         memory.get("observations"), memory.get("log"),
-                        int(row["privileged"]), int(row["diagnostic"])]
+                        int(row["privileged"]), int(row["diagnostic"]),
+                        row["rule_seen_state_accuracy"],
+                        row["rule_unseen_state_accuracy"],
+                        row["rule_overall_accuracy"], row["rule_seen_states"],
+                        round(row["cpu_policy_us"], 1),
+                        round(row["cpu_observe_update_us"], 1)]
                     row_strings.append(",".join(
                         f"{value:.4f}" if isinstance(value, float) else str(value)
                         for value in values))
