@@ -734,6 +734,25 @@ rows, bootstrap intervals, sensitivity/delay and a pre-registered PELT trigger),
 `test` is refused. The negative stable-baseline result, per-world rows and PELT decision are in
 [screening-obs-calibration.md](../docs/experiments/screening-obs-calibration.md) and
 [obs-calibration-manifest.txt](../docs/results/obs-calibration-manifest.txt).
+The ob3 follow-up keeps online and offline analysis as separate interfaces/reports:
+`online_detection_report` (CUSUM alerts, `mode: "online"`) and `offline_pelt_report` (existing
+`pelt_change_points` historical changepoints, `mode: "offline"`), each fresh per independent
+run with `test` refused and no state carried across runs; `pelt_report` / `--pelt` evaluates
+the current online CUSUM controls against offline PELT on real `train`/`val` traces with
+per-world rows, false alarms per 1000 ticks, sensitivity, delay, bootstrap intervals and
+separate experiences/updates/replays/CPU/memory. Results and the new manifest are in
+[screening-obs-calibration.md](../docs/experiments/screening-obs-calibration.md) and
+[obs-pelt-manifest.txt](../docs/results/obs-pelt-manifest.txt). The ob3 r2 follow-up adds
+`signal_alignment_report` / `--signals --workers N` (resident-only semantic signals
+`prediction_error`, `failed_plan`, `skill_success`, `unmet_predicted_consequence`; registered
+signal<->change mapping, per-world before/after diffs, changed vs disjoint change-free control
+worlds, parallel world workers, `val` only) and keeps PELT offline without further tuning;
+`lab.obs_package --suite i1-stage6 --sample` writes a small event-selected package with
+`selected_evidence.json` into `docs/results/obs-package-sample/`, and `--suite i1d` is a prepared
+generator/instruction that clearly reports when PR #161's I1d code/results are not present in
+this base. Results/tables are in [screening-obs-calibration.md](../docs/experiments/screening-obs-calibration.md)
+and [obs-package.md](../docs/experiments/obs-package.md), hashes in
+[obs-pelt-manifest.txt](../docs/results/obs-pelt-manifest.txt).
 ## Observation export (#89)
 
 `lab.obs_export` writes a deterministic read-only package for human or external-AI analysis:
@@ -760,9 +779,13 @@ A/B/A learning and task phases, 4431 ticks) through the read-only trace adapter 
 explicit truncation), an `index.md` and a per-seed summary. Command:
 `python -m lab.obs_package --split val --worlds 10 --seeds 0,1,2 --out lab/runs/obs-package --summary lab/runs/obs-package-val.json`.
 It refuses `test` before creating output, writes no raw trace to Git, adds zero resident
-experiences/replays/updates and builds twice to check byte-identical determinism. See
-[obs-package.md](../docs/experiments/obs-package.md) and
-[obs-package-manifest.txt](../docs/results/obs-package-manifest.txt).
+experiences/replays/updates and builds twice to check byte-identical determinism. The ob3
+`--suite i1-stage6` mode traces real `val` I1 resident stage-6 failures through existing
+`lab.i1_life` functions and `lab.obs_export` (resident only; one failed run selected via
+`selected_evidence.json`; unchanged package/report limits; `--split test` refused) for the
+owner/ChatGPT review. See [obs-package.md](../docs/experiments/obs-package.md),
+[obs-package-manifest.txt](../docs/results/obs-package-manifest.txt) and
+[obs-pelt-manifest.txt](../docs/results/obs-pelt-manifest.txt).
 
 ## Manifest
 

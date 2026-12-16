@@ -1,0 +1,117 @@
+{
+  "context_window_ticks": 0,
+  "evaluator": [],
+  "evaluator_note": "evaluator view only: evaluator-only truth, never resident evidence",
+  "export_version": 1,
+  "gaps": [],
+  "matched_records": 4284,
+  "max_selected_records": 2,
+  "record_count": 2,
+  "resident": [
+    {
+      "data": {
+        "item": [
+          0,
+          0,
+          1,
+          0,
+          1,
+          1,
+          1,
+          0
+        ],
+        "op": 7,
+        "prediction": [
+          0,
+          0,
+          1,
+          0,
+          1,
+          1,
+          1,
+          1
+        ]
+      },
+      "event_id": "i1-stage6-self-val-w00-s0:47",
+      "kind": "event",
+      "model": "i1-stage6",
+      "resident": "i1-stage6-self-s0",
+      "run": "i1-stage6-self-val-w00-s0",
+      "seq": 47,
+      "status": "available",
+      "tick": 16,
+      "type": "prediction",
+      "v": 1,
+      "view": "resident",
+      "world": "val:0"
+    },
+    {
+      "data": {
+        "action": 5,
+        "forced": false,
+        "goal": [
+          1,
+          0,
+          1,
+          0,
+          1,
+          1,
+          1,
+          0
+        ],
+        "item": [
+          0,
+          0,
+          1,
+          0,
+          0,
+          1,
+          1,
+          0
+        ],
+        "proposed": 5
+      },
+      "event_id": "i1-stage6-self-val-w00-s0:48",
+      "kind": "event",
+      "model": "i1-stage6",
+      "resident": "i1-stage6-self-s0",
+      "run": "i1-stage6-self-val-w00-s0",
+      "seq": 48,
+      "status": "available",
+      "tick": 16,
+      "type": "action",
+      "v": 1,
+      "view": "resident",
+      "world": "val:0"
+    }
+  ],
+  "resolved": {
+    "event_id": "i1-stage6-self-val-w00-s0:48",
+    "identifiers": [
+      {
+        "resident": "i1-stage6-self-s0",
+        "run": "i1-stage6-self-val-w00-s0",
+        "world": "val:0"
+      }
+    ],
+    "resident": "i1-stage6-self-s0",
+    "run": "i1-stage6-self-val-w00-s0",
+    "seq": 48,
+    "seq_range": [
+      47,
+      48
+    ],
+    "tick": 16,
+    "tick_range": [
+      16,
+      16
+    ],
+    "world": "val:0"
+  },
+  "schema_version": 1,
+  "selection": {
+    "event_id": "i1-stage6-self-val-w00-s0:48"
+  },
+  "truncated": true,
+  "unavailable_seqs": []
+}
