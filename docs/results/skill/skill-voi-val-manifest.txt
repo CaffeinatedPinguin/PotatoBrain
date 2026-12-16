@@ -1,0 +1,211 @@
+# SK3 v1 skill/VOI/abstraction val pilot manifest (not citable)
+status: run 2026-12-16 in python:3.13.18-slim gate container; screening on dirty worktree
+  HEAD 9195f8b, dirty: yes (final proof needs a clean commit; direct Docker shell was
+  permission-blocked in this worker so runs used a temporary in-process test harness
+  removed before final code; raw JSON stayed in container /tmp)
+commit: 9195f8b
+dirty: yes
+image: python:3.13.18-slim
+python: 3.13.18
+split: val (test refused by API and CLI)
+worlds: 5
+seeds: 0,1,2 (agent/model seeds; worlds separate)
+outputs: lab/runs/skill-multi-val.json, lab/runs/skill-ab4-val.json (git-ignored, not archived)
+
+commands:
+  python -m lab.skill_options --experiment multi --split val --worlds 5 --tasks 4 \
+    --seeds 0,1,2 --budget 3 --experience 384 --train-tasks 4 --min-support 2 \
+    --commit local --dirty yes --image python:3.13.18-slim \
+    --out lab/runs/skill-multi-val.json
+  python -m lab.skill_abstraction --protocol ab4 --split val --worlds 5 --seeds 0,1,2 \
+    --agents transfer,no_transfer,fresh,no_abstraction,ceiling --experience 24 \
+    --new-episodes 40 --noise 0.15 --dropout 0.15 --success-streak 3 \
+    --commit local --dirty yes --image python:3.13.18-slim \
+    --out lab/runs/skill-ab4-val.json
+
+multi config:
+  changes (op position in r.ops -> rule target): (7->spare2), (10->spare1),
+    (7->spare1), (9->spare2), (7->spare0); phase 0 is the SK3 baseline
+  tasks per phase/world: 2 changed B + 2 retained A (depth 4, starts canonical;
+    spares fixed 0, C bits varied in training/tasks); budget 3 nodes; frozen test
+  agents: selective, reset_all, stale, given (privileged ceiling, 0 experiences)
+  full_cost=True (VOI cost = travel steps + option test steps; unreachable skipped)
+  phase rows per agent: 5 worlds x 3 seeds x 6 phases = 90 rows; 4 tasks/phase
+  rows per (world,seed): phase, changed_solved, retained_solved, solved, nodes,
+    cpu_ms, invalidations/relearned/kept, total_invalidations/total_relearned,
+    phase_experiences/phase_updates, cumulative experiences/updates, memory_pairs,
+    memory_skills/ops/literals, replays 0, test_observations 0, privileged
+  per-seed final means (seeds 0/1/2):
+    selective: solved 1/1/1; exp 547.8 each; inv 3/3/3; pairs 502.6 each;
+      cpu_ms 12.165/12.151/12.137
+    reset_all: solved 1/1/1; exp 2775.4 each; inv 12/12/12; pairs 565.4 each;
+      cpu_ms 10.200/10.082/10.089
+    stale: solved 0.5 each; exp 477.0 each; inv 0; pairs 473.6 each;
+      cpu_ms 13.049/13.020/13.005
+    given: solved 1/1/1; exp 0; inv 0; pairs 0; cpu_ms 0.033 each
+  per-phase means (phase0..5; solved, changed, retained, inv, rel, kept,
+    phase_exp, cumulative_exp, cumulative_upd, memory_pairs):
+    selective: (1,1,1,0,0,2,477,477,477,473.6);
+      (1,1,1,1,1,1,14.4,491.4,491.4,487.8);
+      (1,1,1,0,0,2,14.4,505.8,505.8,487.8);
+      (1,1,1,1,1,1,14.4,520.2,520.2,496.6);
+      (1,1,1,0,0,2,14.4,534.6,534.6,496.6);
+      (1,1,1,1,1,1,13.2,547.8,547.8,502.6)
+    reset_all: (1,1,1,0,0,0,477,477,477,473.6);
+      (1,1,1,2,2,0,504.6,981.6,981.6,528.0);
+      (1,1,1,2,2,0,489.6,1471.2,1471.2,548.6);
+      (0.5,0,1,3,3,0,420,1891.2,1891.2,556.8);
+      (0.5,0,1,3,3,0,420,2311.2,2311.2,556.8);
+      (1,1,1,2,2,0,464.2,2775.4,2775.4,565.4)
+    stale: phase0 as selective, phases1-5 (0.5,0,1,0,0,2,0,477,477,473.6)
+    given: phase0-5 (1,1,1,0,0,0,0,0,0,0)
+  per-world final (worlds 0..4; solved, exp, pairs):
+    selective: all solved 1; exp 541,535,537,565,561; pairs 500,484,496,516,517
+    reset_all: all solved 1; exp 2761,2753,2767,2810,2786; pairs 554,566,556,572,579
+    stale: all solved 0.5; exp 469,475,465,490,486; pairs 466,473,462,483,484
+    given: all solved 1; exp 0; pairs 0
+  replays 0 and test_observations 0 for all rows; CPU process_time under shared
+    container load, not citable; node means 1.0 for selective/given, reset_all
+    1.0-12.5
+
+ab4 config:
+  episodes: 24 discovery (noise 0.15, dropout 0.15) + 40 fresh application;
+    APP3 two fresh objects, costs (1,4,10,20), availability 0.7, success streak 3
+  arms: transfer (starts from own discovery need->signature map, no handed
+    complement rule; reward failures correct it), no_transfer (same discovery,
+    empty initial map), fresh (no discovery, empty map), no_abstraction
+    (appearance lookup), ceiling (privileged)
+  rows per arm: 5 worlds x 3 seeds = 15; Replays 0 all; test refused
+  per-arm means:
+    transfer: disc_success .475, disc_exp 107.6, new_success .4217, new_exp 76.6,
+      threshold_steps 42.067, net 5.380, threshold_reach .7333, probes 36.6,
+      info_cost 122.133, probe_episodes 29.933, unnec 6.0, updates 33.2,
+      disc_updates 7.4, new_updates 25.8, need_updates 8.333,
+      reliability_updates 24.867, memory_entries 19.667, cpu_us 15.457,
+      new_cpu_us 22.807, update_cpu_us 1.183
+    no_transfer: disc_success .475, disc_exp 107.6, new_success .5917,
+      new_exp 96.2, threshold_steps 34.6, net 4.2533, threshold_reach 1.0,
+      probes 56.2, info_cost 303.2, probe_episodes 35.2, unnec 20.6,
+      updates 34.4, disc_updates 7.4, new_updates 27.0, need_updates 11.2,
+      reliability_updates 23.2, memory_entries 19.0, cpu_us 13.930,
+      new_cpu_us 18.117, update_cpu_us 1.193
+    fresh: disc_success null, disc_exp 0, new_success .5917, new_exp 96.2,
+      threshold_steps 34.6, net 4.2533, threshold_reach 1.0, probes 56.2,
+      info_cost 303.2, probe_episodes 35.2, unnec 20.6, updates 27.0,
+      disc_updates 0, new_updates 27.0, need_updates 3.8,
+      reliability_updates 23.2, memory_entries 19.0, cpu_us 18.092,
+      new_cpu_us 18.092, update_cpu_us 1.633
+    no_abstraction: disc_success .6361, disc_exp 24, new_success .455,
+      new_exp 40, threshold_steps 19.8, net 9.1, threshold_reach 1.0,
+      probes 0, info_cost 0, probe_episodes 0, unnec 0, updates 53.2,
+      disc_updates 13.2, new_updates 40, need_updates 0,
+      reliability_updates 0, memory_entries 53.2, cpu_us 4.450,
+      new_cpu_us 4.124, update_cpu_us 1.317
+    ceiling: disc_success null, disc_exp 0, new_success 1.0, new_exp 40,
+      threshold_steps 3, net 20, threshold_reach 1.0, probes 0, info_cost 0,
+      probe_episodes 0, unnec 0, updates 0, disc_updates 0, new_updates 0,
+      need_updates 0, reliability_updates 0, memory_entries 1.0,
+      cpu_us 1.637, new_cpu_us 1.637, update_cpu_us 0
+  per-seed transfer (0/1/2): new_success .405/.425/.435, net 5.135/4.990/6.015,
+    info_cost 118.6/140.4/107.4, probes 36.8/38.2/34.8,
+    threshold_reach .6/.8/.8, new_updates 26.4/24.6/26.4
+  per-seed no_transfer and fresh: new_success .595/.585/.595,
+    net 4.290/4.165/4.305, info_cost 304.4/301.4/303.8,
+    probes 56.4/55.8/56.4, threshold_reach 1/1/1, new_updates 27.2/26.6/27.2
+  per-world new_success (worlds 0..4):
+    transfer .383,.433,.467,.533,.292
+    no_transfer/fresh .575,.600,.533,.725,.525
+    no_abstraction .350,.475,.525,.500,.425
+    ceiling 1,1,1,1,1
+
+shared VOI/full-cost unit checks (run in same container, fast gate):
+  e5a_voi info choice cost/availability/tie and net_voi/accuracy_gain equality;
+  skill_options full_cost length-20 option costs 21 > gain 10 -> tests=0,
+  untested_literals=1; legacy travel-only cost 1 -> tests>0;
+  skill_causal VoiCausalAgent picks cheap x and returns None at cost 1000;
+  skill_abstraction ab4 monkeypatches _complement_map to raise and passes;
+  all four test files plus existing suite pass (except temporary harness removed).
+
+notes: 5 worlds is a small descriptive pilot with per-seed/per-world values, not
+  significance; differences <0.2 reported inconclusive; no oracle or handed
+  transfer rule in resident arms; no curiosity reward; val only, test refused.
+
+# SK3 r2 additions: shared selective_update API and ab5 rejectable prior
+status: run 2026-12-16 in python:3.13.18-slim gate container; HEAD b74bed8 plus
+  uncommitted round changes (dirty: yes; screening not final clean-commit proof;
+  direct Docker shell blocked, temporary in-process harness removed before gate)
+image: python:3.13.18-slim
+python: 3.13.18
+split: val (test refused by API and CLI)
+worlds: 5
+seeds: 0,1,2
+ab5 command:
+  python -m lab.skill_abstraction --protocol ab5 --split val --worlds 5 \
+    --seeds 0,1,2 --experience 24 --new-episodes 40 --noise 0.15 --dropout 0.15 \
+    --success-streak 3 --commit local --dirty yes --image python:3.13.18-slim \
+    --out lab/runs/skill-ab5-val.json
+ab5 config: 24 discovery episodes, 40 fresh application episodes; costs (1,4,10,20),
+  availability 0.7; noise/dropout 0.15; reject_after=1; arms rejectable_prior,
+  sticky_prior, no_prior, fresh, no_abstraction, ceiling; 90 rows (5x3x6).
+ab5 per-arm means:
+  rejectable_prior: disc_succ .475, disc_exp 107.6, prior_claims 3.0,
+    prior_rejection_events 3.0, prior_rejected_needs 3.0, prior_contradictions 3.0,
+    first_prior_rejection_episode 2.667, first_prior_rejection_experience 6.6,
+    success_before_prior_rejection .175, success_after_prior_rejection .536,
+    new_success .522, net -.338, probes 66.3, info_cost 430.9,
+    unnecessary_probes 32.0, threshold reached 1.0 at 41.8,
+    new_experiences 106.3, updates 33.3 (disc 7.4 + new 25.9),
+    memory_entries 41.7, property_signatures 3.6, property_updates 11.7,
+    usefulness_updates 6.7, cpu_us_per_step 28.3
+  sticky_prior: disc .475/107.6, prior_claims 3.0, prior_rej 0, contradictions 19.2,
+    new_success .423, net 5.525, probes 36.3, cost 117.7, unnecessary 5.7,
+    threshold .733 at 45.1, new_exp 76.3, updates 33.6, memory 25.1,
+    property_signatures 1.4, property_updates 2.1, usefulness_updates 1.5,
+    cpu 41.1
+  no_prior: disc .475/107.6, prior 0, new_success .545, net -3.775, probes 81.4,
+    cost 587.0, unnecessary 46.4, threshold 1.0/32.4, new_exp 121.4, updates 28.6
+    (disc 7.4 + new 21.2), memory 45.4, property_signatures 4.0,
+    property_updates 18.0, usefulness_updates 11.0, cpu 23.3
+  fresh: disc 0/n/a, prior 0, new_success .545, net -3.775, probes 81.4, cost
+    587.0, unnecessary 46.4, threshold 1.0/32.4, new_exp 121.4, updates 21.2,
+    memory 45.4, property_signatures 4.0, property_updates 18.0,
+    usefulness_updates 11.0, cpu 23.3
+  no_abstraction: disc .636/24, prior 0, new_success .455, net 9.100, probes/cost 0,
+    threshold 1.0/19.8, new_exp 40, updates 53.2, memory 53.2, cpu 6.1
+  ceiling (privileged): new_success 1.0, net 20.0, cost 0, experiences 40,
+    threshold 1.0/3.0, updates 0, memory 1.0, cpu 2.4
+ab5 per-seed (seeds 0/1/2):
+  rejectable: prior_rej 3.0/2.8/3.2, first_prior_ep 1.8/3.8/2.4 (exp 4/10/5.8),
+    succ_before .200/.144/.180, succ_after .508/.553/.547, new_success
+    .500/.530/.535, probes 67.8/68/63, cost 452.4/447.8/392.4, updates
+    33/32.8/34, memory 40/42.6/42.4
+  sticky: contradictions 20/17.4/20.2, new_success .410/.445/.415, probes
+    36.2/34.8/38.0, cost 114.4/102.2/136.4, updates 35/33.4/32.4, memory
+    24.2/24.6/26.6
+  fresh/no_prior: new_success .545 each seed, probes 81.4, cost 587.0,
+    updates fresh 21.2 / no_prior 28.6, memory 45.4
+  no_abstraction: new_success .455 each, cost 0, updates 53.2; ceiling 1.0 each
+ab5 per-world new_success (worlds 0..4):
+  rejectable .475,.608,.442,.508,.575
+  sticky .392,.458,.458,.517,.292
+  no_prior/fresh .550,.700,.450,.450,.575
+  no_abstraction .350,.475,.525,.500,.425
+  ceiling 1,1,1,1,1
+ab5 tests/checks: property store updated only by probes, usefulness only by
+  reward; direct failure test does not alter property signatures and does not
+  write complement target/values; sticky retains prior with contradictions;
+  `_complement_map` monkeypatched to raise during evaluate_ab5 and ab4; all
+  tests pass; replays 0 and test observations 0.
+shared selective-update API added in lab/skill_options.py:
+  selective_update(env, agent, options, start, *, limit=PLAN_LIMIT, ops=None)
+  -> (updated_options, stats, current): real contiguous actions, shared
+  prediction/observation, keep unchanged skills, invalidate/relearn changed
+  effect/initiation only, stats include tests/invalidations/relearned/
+  travel_steps/test_steps/experiences/updates/pairs/skipped_unreachable;
+  reachable_refinement(...) public wrapper for full-cost VOI counterexample
+  refinement; both support generic models without `.ops` (I1/i1d pass
+  ops=lab.skill.OPS per docs). Unit test covers chain-world invalidation and a
+  2-bit no-.ops model; evaluate_multi calls selective_update.
+notes: I1 harness itself not edited in this task (allowed files); API described
+  in screening-skill-discovery.md SK3 r2 as handoff for i1d; CPU under shared
+  container load non-citable; gaps <0.2 inconclusive; val only, test refused.

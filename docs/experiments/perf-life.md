@@ -193,3 +193,190 @@ Comparison table format from `lab.perf_life.render_comparison` (one row per mach
 - **Open risks:** only world 0, `val`, 2000 ticks (not the proposed 10 000-tick P5 run), one
   machine, dirty tree; reference timings are not transferable to Wyse. Next smallest test: owner
   runs the command above on a clean Wyse checkout, plus one 10 000-tick run for state size.
+
+## pf2: full updated SF, all I1 stages, whole-world cost and capacity (new section)
+
+New `val` cost pilot; all pf1 results above are unchanged. Its own command and JSON manifest are
+in [perf-life-ref2-manifest.txt](../results/perf-life-ref2-manifest.txt). No algorithm, earlier
+threshold or registered hypothesis was changed; `test` is refused.
+
+### Design (registered before the pf2 run)
+
+Question: what is the full cost of the current resident life and of a whole world clock — full
+updated SF model (`SFI0Agent` with `BudgetSFJob` over the `TrackedContext` context cache),
+all I1 stages 1-6, state save, updates, planning, memory — and how many residents fit into 40 %
+and 50 % of a hardware configuration read by the script, at a given world tick rate?
+
+Difference from existing experiments: pf1 above measured I0, the old pre-solved `attach_sf`
+SF arm and only I1 stages 1-3, without whole-world clock cost or resident-count capacity; it
+also lacked `/proc` uptime. `screening-sf-i0.md` is an ability screening of SF including
+`BudgetSFJob`; `i1-continuation.md` covers I1 stages 4-6 ability; `screening-latent-cause.md`
+(lc2) covers the per-context SF cache ability; `practical-limits.md` holds provisional hardware
+budgets. This pilot measures their current cost together, not capability. No external
+literature was read for this measurement protocol; the only sources are the repo files named
+here.
+
+Single mechanism: none added. Reused code only: `lab.long_life` I0 `ContextAgent` life (`i0`,
+strong control), `lab.skill_sf_i0.SFI0Agent` with `BudgetSFJob` over `lab.skill_belief.
+TrackedContext` (`i0_sf`; runs at least 6000 ticks so prep, solve, GPI and the SF policy are
+exercised, while `--ticks` is still 2000 for the other configs), and `lab.i1_life` stages 1-6
+through its existing stage functions on one `Resident` with the current components
+(`TrackedContext` + `LearnedVoiAgent`, `i1`; its life length is fixed by the stages, not by
+`--ticks`). World tick cost is measured separately as one `skill.World.apply` transition per
+tick; the lab has no separate shared world loop (explicit assumption). No oracle is used in a
+resident and there is no capability/ceiling arm (`privileged: []`).
+
+Controls and pre-registered decision criteria: `i0` is the strong current-solution control on
+the same world/seed; `i0_sf` and `i1` are the full updated configurations measured with the
+same clock, isolated worker process per row, and reported counters separated. The result will
+only decide (a) whether the recorded fit formula and measured per-tick CPU/state/RSS are ready
+for the owner's clean Wyse run and (b) whether the SF budget job completes within the tick
+budget and how much state it holds; it will not select an architecture or change P1-P6
+(those remain a proposal). Differences < 0.2 are not interpreted; timings measured under
+parallel/shared host load are non-citable and only reference values. The measurement is run
+sequentially, one worker at a time, with `/proc/loadavg` and `/proc/uptime` recorded before
+and after; dirty-tree results are not final proof until a clean-commit Wyse run.
+
+### Research validity (pf2 before)
+
+| # | Answer |
+|---|---|
+| 0 | Value: extends the cost protocol to the updated SF model, all I1 stages, state save, and whole-world resident capacity with explicit hardware-relative formula; one small `val` reference run, no sweep. |
+| 1 | Claim limited to these configurations, world 0, `val`, measured ticks, this container/host and image; not Wyse adequacy, not learning quality, not architecture ranking. |
+| 2 | No oracle/privileged field in a resident; no task labels; timing shortcut avoided by isolated worker per row and separated setup/save/tick; per-seed rows expose noise; `test` refused. |
+| 3 | Strong control is current I0 (`i0`); updated SF (`i0_sf`) and all-stage I1 (`i1`) are existing compositions, not new mechanisms; same world/seed/clock. |
+| 4 | No capability score/ceiling; cost only; loadavg recorded and shared-host timings marked non-citable; no threshold inferred from this host. |
+| 5 | Same world 0, tick/seed protocol, Docker image and one process at a time; experiences/replays/updates/predictions and setup/save/tick CPU and memory separate. |
+| 6 | Held out: target Wyse hardware and clean commit via owner run; no new task families. |
+| 7 | Per-seed rows, failures/refusals explicit, JSON hash and manifest; load/uptime before/after. |
+| 8 | Lifelong costs: no-reset I0/SF and one uninterrupted I1 stage 1-6 `Resident`; state bytes, memory, updates and whole-world clock cost reported; limits below. |
+| 9 | Next smallest test: owner runs the command below on a clean, quiet Wyse checkout; if 40/50 % fit is marginal, repeat at the chosen tick rate and 10 000 ticks for state size. |
+
+### Results on `val` (2026-12-16, reference; NOT citable under shared-host load)
+
+Command in the clean gate container (`python:3.13.18-slim`, `--network none`):
+`python -m lab.perf_life --split val --configs i0,i0_sf,i1 --ticks 2000 --seeds 0,1,2
+--populations 1,4,16 --machine dev-container --commit local --dirty yes --image
+python:3.13.18-slim --tick-rate 10 --out lab/runs/perf-life-ref2.json` (JSON produced and
+summarized from the recorded report in memory; no file archived). Hardware read from `/proc`:
+Intel(R) Xeon(R) CPU E5-1650 v2 @ 3.50GHz, 12 logical / 6 physical cores, MemTotal 32 824 900
+KiB (~31.3 GiB host view). Manifest: Python 3.13.18, platform
+`Linux-6.12.121+deb13-amd64-x86_64-with-glibc2.41`, loadavg before `7.08 6.58 4.46 7/947 938`
+and after `6.19 6.43 4.52 6/914 950` (1/5/15-min; the host was shared and loaded, so every
+timing below is **non-citable reference only**), uptime before `394599.39` s / after
+`394649.46` s, `measurement_sequential: true`, `privileged: []`,
+`resident_algorithm_changes: false`, JSON sha256 `5f6a39704ad33fe173c3ca9cc42bcc74aa69ea0c5bd1b37e8ffd28607f6ec1b6`.
+World tick: 0.718 us mean per `World.apply` transition (2000 ticks, scope one shared world
+update per tick; no separate world loop exists in the lab).
+
+Per-seed rows (`rows`; CPU in us per tick, `total` includes setup + save CPU, RSS is process
+KiB, state is saved bytes on disk):
+
+| config | seed | ticks | exp | replays | updates | predictions | CPU mean/p95/p99/max us | total CPU ms | RSS peak KiB | state bytes | ticks/s |
+|---|---|---|---|---|---|---|---|---|---|---|---|
+| i0 | 0 | 2000 | 1536 | 0 | 181 | 87095 | 627.3/2795.7/3136.4/3607.2 | 1555.7 | 31272 | 245396 | 1589.9 |
+| i0 | 1 | 2000 | 1570 | 0 | 195 | 87818 | 624.2/2754.0/3054.3/5036.3 | 1541.3 | 31412 | 251884 | 1597.7 |
+| i0 | 2 | 2000 | 1560 | 0 | 207 | 85356 | 643.5/2852.4/3466.5/3591.9 | 1583.0 | 31196 | 253604 | 1550.1 |
+| i0_sf | 0 | 6000 | 96 | 0 | 96 | 26438 | 73.4/149.2/810.7/1166.5 | 951.5 | 33992 | 3516418 | 12010.6 |
+| i0_sf | 1 | 6000 | 96 | 0 | 96 | 26438 | 82.0/286.3/816.5/1703.6 | 1027.2 | 33936 | 3516452 | 10826.0 |
+| i0_sf | 2 | 6000 | 96 | 0 | 96 | 26438 | 74.7/153.9/825.4/1444.7 | 974.7 | 34056 | 3516453 | 11852.6 |
+| i1 | 0 | 1167 | 331 | 0 | 190 | 30255 | 178.9/766.2/1047.2/2251.7 | 303.4 | 31180 | 111508 | 1648.2 |
+| i1 | 1 | 1159 | 313 | 0 | 169 | 28632 | 161.6/727.3/1069.1/1632.4 | 280.4 | 31412 | 100596 | 1827.5 |
+| i1 | 2 | 1146 | 332 | 0 | 167 | 24605 | 162.9/751.1/1237.4/2051.6 | 280.2 | 31084 | 93368 | 1824.8 |
+
+Separated details from the same JSON: `i0` setup CPU 262.6/255.6/258.8 ms and save 38.5/37.1/37.3
+ms, memory contexts 2, observations 181/195/207, log 1536/1570/1560. `i0_sf` has 96 frozen
+pre-life practice experiences and 0 life observations, setup 38.1/45.7/36.5 ms, save
+472.9/489.7/490.2 ms, memory contexts 1, observations 96, log 96; `BudgetSFJob` completed
+(`sf_ready=true`, fallback 5615 of 6000 ticks, node total 89826 max 16/tick = prep 11798 +
+solve 73932 + GPI 4096 + update 0, invalidations 0); job CPU per run: prep 192.3/196.3/197.6
+ms, solve 58.3/70.2/59.6 ms, GPI 31.0/43.6/31.8 ms (mean over seeds ~195.4/62.7/35.5 ms);
+state grew to ~3.52 MB (partial/solved tables + cache). `i1` has all stages 1-6
+(`stage1..stage6`), delivered 0 / own 239/226/232, transition updates 157/139/134, VOI updates
+33/30/33, memory contexts 2/2/1, observations 157/139/134, VOI memory 8/6/12, setup
+80.6/80.6/81.2 ms, save 14.1/12.5/12.4 ms; `--ticks 2000` does not apply to fixed I1 stage
+length (actual CPU samples 1167/1159/1146). All timings are non-citable under the recorded load.
+
+Population scaling (`scaling`, config `i0`, 2000 ticks per resident, one process per population):
+
+| population | total ticks | CPU mean us/tick/resident | total CPU ms | wall s | wall s/resident | ticks/s total | ticks/s/resident | RSS peak KiB | delta KiB/resident |
+|---|---|---|---|---|---|---|---|---|---|
+| 1 | 2000 | 637.1 | 1531.3 | 1.278 | 1.278 | 1565.5 | 1565.5 | 31120 | 64 |
+| 4 | 8000 | 657.0 | 6286.5 | 5.270 | 1.317 | 1518.1 | 379.5 | 33544 | 624 |
+| 16 | 32000 | 653.4 | 25156.1 | 20.964 | 1.310 | 1526.4 | 95.4 | 44728 | 843.5 |
+
+Whole-world cost and capacity formula (from `world_costs`; input tick rate 10 Hz, hardware
+12 logical cores; assumptions explicitly recorded in the JSON): resident tick cost is the
+measured mean CPU per tick for the config (`c_res` s), one shared world update per tick is
+`world_tick_cpu_s_per_tick = 0.000000718 s`, linear scaling, one thread per resident, one
+logical core = 1 CPU-s per clock second:
+
+`cpu_s_per_clock_s(N) = f * (N * c_res + c_world)`;
+`one_core_percent = 100 * cpu_s_per_clock_s`;
+`all_cores_percent = 100 * cpu_s_per_clock_s / logical_cores`;
+`fit(share) = floor((share * logical_cores / f - c_world) / c_res)` (and the same with 1 core
+for a one-core budget).
+
+| config | tick rate Hz | residents | CPU s/s clock | % one core | % all cores | 40% fit (all cores / one core) | 50% fit (all cores / one core) |
+|---|---|---|---|---|---|---|---|
+| i0 | 10 | 1 | 0.006280 | 0.63 | 0.052 | 765 / 63 | 956 / 79 |
+| i0 | 10 | 4 | 0.025100 | 2.51 | 0.209 | 765 / 63 | 956 / 79 |
+| i0 | 10 | 16 | 0.100380 | 10.04 | 0.837 | 765 / 63 | 956 / 79 |
+| i0_sf | 10 | 1 | 0.000754 | 0.08 | 0.006 | 6429 / 535 | 8036 / 669 |
+| i0_sf | 10 | 4 | 0.002993 | 0.30 | 0.025 | 6429 / 535 | 8036 / 669 |
+| i0_sf | 10 | 16 | 0.011952 | 1.20 | 0.100 | 6429 / 535 | 8036 / 669 |
+| i1 | 10 | 1 | 0.001636 | 0.16 | 0.014 | 2946 / 245 | 3683 / 306 |
+| i1 | 10 | 4 | 0.006524 | 0.65 | 0.054 | 2946 / 245 | 3683 / 306 |
+| i1 | 10 | 16 | 0.026073 | 2.61 | 0.217 | 2946 / 245 | 3683 / 306 |
+
+These fit numbers are host-relative reference arithmetic only (12 logical cores read here, not
+a Wyse configuration, and the i1 sample is its fixed stage life); they do not assert a Wyse
+resident capacity. The Wyse 5070 CPU/RAM configuration must be read by the script on the owner
+run and recorded in its manifest.
+
+### Place for Wyse data (owner command and table format)
+
+Run on the clean Wyse checkout with no other load; record loadavg/uptime before and after:
+
+```sh
+docker run --rm --network none -e PYTHONDONTWRITEBYTECODE=1 -v "$PWD:/w" -w /w \
+  python:3.13.18-slim python -m lab.perf_life --split val \
+  --configs i0,i0_sf,i1 --ticks 2000 --seeds 0,1,2 --populations 1,4,16 \
+  --tick-rate 10 --machine wyse-5070 --commit "$(git rev-parse HEAD)" --dirty no \
+  --image python:3.13.18-slim --out lab/runs/perf-life-ref2-wyse.json
+```
+
+Render the machine comparison and the whole-world table from the recorded JSON only:
+
+```sh
+python -c "import json,sys; from lab.perf_life import render_comparison, render_world_costs; \
+r=json.load(open(sys.argv[1])); print(render_comparison([r])); print(render_world_costs(r))" \
+  lab/runs/perf-life-ref2-wyse.json
+```
+
+Wyse table template to fill from that JSON (one row per config and tick rate; per-seed rows
+stay in JSON `rows`, scaling in `scaling`):
+
+| machine | hardware (model; cores; GiB) | commit/dirty | config | tick Hz | residents | CPU s/s clock | % one core | % all cores | 40% fit | 50% fit | ticks/s | peak RSS MiB | state MiB |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| wyse-5070 | _from JSON manifest/hardware_ | _from JSON_ | i0 / i0_sf / i1 | 10 | 1,4,16 | _from world_costs_ | _from cases_ | _from cases_ | _from fit_ | _from fit_ | _from summary_ | _from rows_ | _from rows_ |
+
+### Research validity (pf2 after)
+
+- **What it shows:** the protocol now runs the full updated SF resident (`SFI0Agent` +
+  `BudgetSFJob` over `TrackedContext`), including prep/solve/GPI completion within the tick
+  budget (6000 ticks, max 16 nodes/tick), all I1 stages 1-6 on one resident, disk state save,
+  separated experiences/replays/updates/predictions, RSS, throughput and 1/4/16 scaling, plus a
+  measured world-tick cost and hardware-relative 40/50 % resident-capacity formula. Per-seed
+  rows and load/uptime before/after are in the JSON; SF state is ~3.52 MB and takes ~473-490 ms
+  to save (partial+solved tables), much larger than frozen I0/I1 state.
+- **What it does not show:** the recorded host was loaded (loadavg 7.08/6.19 on 12 cores) and
+  the tree was dirty (`commit local`), so all timings are **non-citable reference** and are
+  **not** Wyse 5070 measurements; no P1-P6 adequacy, architecture choice or capability score
+  is shown; the world has no separate shared simulator beyond `World.apply`, so the world tick
+  is one measured transition per tick under that explicit assumption; `i1` per-tick cost uses
+  its fixed stage life; no 10 000-tick P5 state run was made; differences < 0.2 are not
+  interpreted.
+- **Open risks / next test:** host load made this run a reference only; the next smallest test
+  is the owner's clean **quiet** Wyse run with the command above (and a 10 000-tick state-size
+  run if P5 is near a limit). Re-run with `dirty=no` before treating any number as final proof.

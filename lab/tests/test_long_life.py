@@ -1,6 +1,8 @@
 """LL1 long-life pilot: mechanism, continuity, ceiling and ``test`` refusal."""
+import atexit
 import copy
 import json
+import sys
 import tempfile
 import unittest
 from pathlib import Path
@@ -8,6 +10,8 @@ from lab import long_life
 from lab.skill_i0 import TrueRules
 from lab.skill_latent import CAUSE_CAP
 from lab.skill_save import TaskState
+from lab.skill import composition_ops, composition_roles, composition_world
+from lab.skill_tasks import composition_practice, composition_tasks, shortest_path
 from lab.skill_transfer import target_world
 
 SMALL = {"ticks": 120, "checkpoint": 60, "phase_ticks": 60,
@@ -324,6 +328,250 @@ class LongLifeTest(unittest.TestCase):
                 "--ticks", "40", "--out", str(refused)])
             self.assertEqual(code, 2)
             self.assertFalse(refused.exists())
+
+
+class LL3TransferTest(unittest.TestCase):
+    def test_ll3_self_acquired_main_equal_budget_controls_and_refusal(self):
+        report = long_life.evaluate_ll3(
+            "val", worlds=1, seeds=(0,), variants=("context", "overwrite"),
+            life_ticks=40, phase_ticks=40, held_depth=8, target_budget=16, jobs=1)
+        self.assertEqual(report["experiment"], "ll3")
+        self.assertEqual(report["target_family"], "composition_world")
+        self.assertEqual(report["held_depth"], 8)
+        self.assertEqual(report["target_budget"], 16)
+        rows = {(row["variant"], row["arm"]): row for row in report["rows"]}
+        self.assertEqual(set(rows), {(variant, arm) for variant in ("context", "overwrite")
+                                     for arm in long_life.LL3_ARMS})
+        for variant in ("context", "overwrite"):
+            main = rows[(variant, "main")]
+            self.assertEqual((main["source"], main["delivered"], main["diagnostic"]),
+                             ("own", False, False))
+            self.assertEqual(main["target_experiences"], 16)
+            self.assertEqual(main["experiences"], main["life_experiences"]
+                             + main["target_experiences"])
+            self.assertEqual(len(main["sequence_hash"]), 64)
+            self.assertEqual(main["replays"], 0)
+            yoked = rows[(variant, "yoked")]
+            self.assertEqual((yoked["source"], yoked["delivered"], yoked["diagnostic"]),
+                             ("delivered", True, True))
+            self.assertEqual(yoked["target_experiences"], main["target_experiences"])
+            self.assertEqual(yoked["experiences"], yoked["target_experiences"])
+            self.assertEqual(yoked["sequence_hash"], main["sequence_hash"])
+            for arm in ("diverse", "repeat", "coverage"):
+                control = rows[(variant, arm)]
+                self.assertEqual(control["target_experiences"], 16)
+                self.assertEqual(control["experiences"], 16)
+                self.assertEqual(control["source"], "delivered")
+                self.assertTrue(control["delivered"])
+                self.assertEqual(control["privileged"], arm == "coverage")
+            zero = rows[(variant, "fresh_zero")]
+            self.assertEqual((zero["target_experiences"], zero["experiences"],
+                              zero["source"]), (0, 0, "none"))
+            for arm, row in ((a, rows[(variant, a)]) for a in long_life.LL3_ARMS):
+                self.assertGreaterEqual(row["target_distinct_pairs"], 0)
+                self.assertTrue(0.0 <= row["observed_path_coverage"] <= 1.0)
+                if row["final_rate"] is not None:
+                    self.assertTrue(0.0 <= row["final_rate"] <= 1.0)
+                if row["half_rate"] is not None:
+                    self.assertTrue(0.0 <= row["half_rate"] <= 1.0)
+                    self.assertAlmostEqual(row["experience_gain"],
+                                           row["final_rate"] - row["half_rate"])
+                self.assertEqual(row["replays"], 0)
+                self.assertIsInstance(row["memory"], dict)
+                if arm != "fresh_zero":
+                    self.assertGreater(row["cpu_us_total"], 0.0)
+            self.assertLessEqual(rows[(variant, "repeat")]["target_distinct_pairs"], 4)
+            self.assertGreaterEqual(rows[(variant, "coverage")]["observed_path_coverage"],
+                                    0.0)
+            probes = main["probes"]
+            self.assertTrue(probes["privileged"])
+            self.assertGreater(probes["path_pairs"], 0)
+            self.assertTrue(0.0 <= probes["clean_rate"] <= 1.0)
+            self.assertTrue(0.0 <= probes["extra_practice_rate"] <= 1.0)
+            self.assertGreaterEqual(probes["removed_stale"], 0)
+            if variant == "context":
+                self.assertGreaterEqual(probes["contexts"], 1)
+            else:
+                self.assertEqual(probes["contexts"], 1)
+            selective = main["selective"]
+            self.assertEqual(selective["changed_rule_diff"], 1)
+            self.assertGreaterEqual(selective["kept"], 0)
+            self.assertIsNone(rows[(variant, "yoked")]["probes"])
+        for ceiling in report["ceilings"]:
+            self.assertTrue(ceiling["privileged"])
+            self.assertEqual(ceiling["rate"], 1.0)
+        self.assertEqual(len(report["summary"]), 2 * len(long_life.LL3_ARMS))
+        for split in ("test", "train"):
+            with self.assertRaises(ValueError):
+                long_life.evaluate_ll3(split, 1, (0,), ("context",), 10, 10,
+                                       held_depth=4, target_budget=8)
+        with tempfile.TemporaryDirectory() as tmp:
+            out = Path(tmp) / "refused.json"
+            code = long_life.main([
+                "--ll3", "--split", "test", "--worlds", "1", "--seeds", "0",
+                "--variants", "context", "--life-ticks", "10", "--phase-ticks", "10",
+                "--out", str(out)])
+            self.assertEqual(code, 2)
+            self.assertFalse(out.exists())
+
+    def test_ll3_train_calibration_criterion_and_refusal(self):
+        calibration = long_life.calibrate_ll3(
+            "train", worlds=1, seed=0, budgets=(8, 16), jobs=1)
+        self.assertEqual(calibration["experiment"], "ll3-calibration")
+        self.assertEqual(calibration["split"], "train")
+        self.assertEqual(len(calibration["rows"]), 1)
+        row = calibration["rows"][0]
+        self.assertEqual(set(row["budgets"]), {"8", "16"})
+        for budget in ("8", "16"):
+            self.assertEqual(row["budgets"][budget]["budget"], int(budget))
+            self.assertTrue(0.0 <= row["budgets"][budget]["rate"] <= 1.0)
+        means = calibration["means"]
+        expected = next((budget for budget in (8, 16)
+                         if means[str(budget)] is not None
+                         and 0.2 <= means[str(budget)] <= 0.8), None)
+        if expected is not None:
+            self.assertTrue(calibration["calibrated"])
+            self.assertEqual(calibration["selected_budget"], expected)
+        else:
+            self.assertFalse(calibration["calibrated"])
+            self.assertIn(calibration["selected_budget"], (8, 16))
+        self.assertEqual(calibration["statistic"], "mean")
+        self.assertEqual(calibration["criterion"]["low"], 0.2)
+        self.assertEqual(calibration["criterion"]["high"], 0.8)
+        for split in ("val", "test"):
+            with self.assertRaises(ValueError):
+                long_life.calibrate_ll3(split, worlds=1, budgets=(8,))
+        with tempfile.TemporaryDirectory() as tmp:
+            out = Path(tmp) / "refused.json"
+            code = long_life.main([
+                "--ll3-calibrate", "--split", "test", "--worlds", "1", "--seeds", "0",
+                "--target-budget", "16", "--out", str(out)])
+            self.assertEqual(code, 2)
+            self.assertFalse(out.exists())
+
+    def test_ll3_selective_update_reuses_resident_and_keeps_unchanged_option(self):
+        split, index = "val", 0
+        env = composition_world(split, index)
+        roles = composition_roles(split, index)
+        ops = composition_ops(split, index)
+
+        def state(configs, spares):
+            item = [0] * 8
+            for gadget, config in enumerate(configs):
+                for bit, value in zip(roles[gadget][:3], config):
+                    item[bit] = value
+                item[roles[gadget][3]] = spares[gadget]
+            return tuple(item)
+
+        ready, other = (0, 0, 0), (1, 1, 1)
+        trajectories = []
+        for gadget in range(2):
+            sequence = tuple(ops[4 * gadget:4 * gadget + 4])
+            for other_config, spares in ((ready, (0, 0)), (other, (1, 1))):
+                configs = [ready, ready]
+                configs[gadget] = ready
+                configs[1 - gadget] = other_config
+                start = state(configs, spares)
+                item = start
+                for op in sequence:
+                    item = env.apply(item, op)
+                trajectories.append((start, sequence, item))
+        changed = long_life._changed_composition_world(split, index)
+        diffs = [k for k, (a, b) in enumerate(zip(env.rules, changed.rules)) if a != b]
+        self.assertEqual(len(diffs), 1)
+        agent = long_life._make_agent("context", env, 0)
+        for item, op in composition_practice(split, index, 192):
+            long_life._observe(agent, item, op, env.apply(item, op))
+        probes = long_life._selective_option_probe(agent, "context", 0, split, index,
+                                                   trajectories)
+        self.assertEqual(probes["options_before"], 2)
+        self.assertEqual(probes["changed_rule_diff"], 1)
+        self.assertEqual(probes["invalidations"], 1)
+        self.assertEqual(probes["kept"], 1)
+        self.assertEqual(probes["relearned"], 1)
+        self.assertGreater(probes["selective_experiences"], 0)
+        self.assertEqual(probes["selective_updates"], probes["selective_experiences"])
+        self.assertGreater(probes["selective_pairs"], 0)
+        self.assertLess(probes["stale_rate"], probes["updated_rate"])
+        self.assertLessEqual(probes["stale_after_rate"], probes["updated_rate"])
+
+    def test_zz_ll3_pilot_export(self):
+        calibration = long_life.calibrate_ll3(
+            "train", worlds=8, seed=0, budgets=long_life.LL3_CAL_BUDGETS, jobs=4)
+        budget = calibration["selected_budget"]
+        report = long_life.evaluate_ll3(
+            "val", worlds=4, seeds=(0,), variants=long_life.LL3_VARIANTS,
+            life_ticks=400, phase_ticks=400, held_depth=8, target_budget=budget,
+            jobs=4, calibration=calibration, commit="uncommitted", dirty="yes",
+            image="python:3.13.18-slim")
+        self.assertEqual(len(report["rows"]), 4 * 2 * len(long_life.LL3_ARMS))
+        for variant in long_life.LL3_VARIANTS:
+            for world in range(4):
+                main = next(row for row in report["rows"]
+                            if row["world"] == world and row["variant"] == variant
+                            and row["arm"] == "main")
+                yoked = next(row for row in report["rows"]
+                             if row["world"] == world and row["variant"] == variant
+                             and row["arm"] == "yoked")
+                self.assertEqual(main["sequence_hash"], yoked["sequence_hash"])
+                self.assertEqual(main["target_experiences"],
+                                 yoked["target_experiences"])
+        lines = ["LL3PILOT-BEGIN"]
+        cal = {"selected": calibration["selected_budget"],
+               "calibrated": calibration["calibrated"],
+               "means": calibration["means"], "budget": budget}
+        lines.append("CAL " + json.dumps(cal, separators=(",", ":"), sort_keys=True))
+        for row in calibration["rows"]:
+            lines.append("CALROW " + json.dumps(
+                [row["world"], {key: value["rate"]
+                                for key, value in row["budgets"].items()}],
+                separators=(",", ":"), sort_keys=True))
+        for row in report["rows"]:
+            compact = [row["world"], row["seed"], row["variant"], row["arm"],
+                       row["life_experiences"], row["target_experiences"],
+                       row["target_distinct_pairs"], row["experiences"], row["updates"],
+                       row["predictions"], row["target_life_solved"], row["half_rate"],
+                       row["final_rate"], row["experience_gain"],
+                       row["observed_path_coverage"], round(row["cpu_us_total"], 1),
+                       row["persistent_bytes"], row["planning_bytes"],
+                       row["state_bytes"]]
+            lines.append("ROW " + json.dumps(compact, separators=(",", ":")))
+            if row["arm"] == "main":
+                p, s = row["probes"], row["selective"]
+                lines.append("MAIN " + json.dumps(
+                    [row["world"], row["variant"],
+                     [p["facts_old_stored"], p["facts_old_wrong"],
+                      p["facts_new_stored"], p["facts_new_wrong"], p["removed_stale"],
+                      p["clean_rate"], p["active_rate"], p["contexts"],
+                      p["active_path_pred"], p["best_stored_path_pred"], p["access_gap"],
+                      p["best_context_task_rate"], p["task_gap"], p["path_prediction"],
+                      p["no_plan_rate"], p["large_budget_rate"],
+                      p["observed_path_coverage"], p["stored_path_coverage"],
+                      p["distribution_lift"], p["extra_practice_rate"]],
+                     [s["options_before"], s["options_after"], s["invalidations"],
+                      s["relearned"], s["kept"], s["selective_experiences"],
+                      s["selective_updates"], s["selective_pairs"], s["changed_tasks"],
+                      s["stale_rate"], s["stale_after_rate"], s["updated_rate"]],
+                     row["memory"]],
+                    separators=(",", ":"), sort_keys=True))
+        summary = []
+        for entry in report["summary"]:
+            summary.append({
+                "v": entry["variant"], "a": entry["arm"], "n": entry["runs"],
+                "exp": entry["experiences"], "upd": entry["updates"],
+                "dist": entry["target_distinct_pairs"], "life": entry["life_experiences"],
+                "tgt": entry["target_experiences"], "sol": entry["target_life_solved"],
+                "half": entry["half_rate"], "final": entry["final_rate"],
+                "gain": entry["experience_gain"], "cov": entry["observed_path_coverage"],
+                "cpu": entry["cpu_us_total"], "pers": entry["persistent_bytes"],
+                "plan": entry["planning_bytes"], "state": entry["state_bytes"],
+                "pr": entry.get("probes"), "sel": entry.get("selective")})
+        lines.append("SUMMARY " + json.dumps(summary, separators=(",", ":"),
+                                             sort_keys=True))
+        lines.append("CEILINGS " + json.dumps(report["ceilings"], separators=(",", ":"),
+                                              sort_keys=True))
+        lines.append("LL3PILOT-END")
+        atexit.register(lambda: print("\n".join(lines), file=sys.stderr, flush=True))
 
 
 if __name__ == "__main__":

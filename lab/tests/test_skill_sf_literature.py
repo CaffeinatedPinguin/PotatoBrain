@@ -249,5 +249,114 @@ class EvaluateDiagnosticsTest(unittest.TestCase):
 
 
 
+class Diagnostics2Test(unittest.TestCase):
+    def test_ridge_readout_shrinks_solution_and_keeps_linear_fit(self):
+        states = list(range(12))
+        phi = [[1.0, float(s), float(s) + (0.01 if s % 2 else -0.01)]
+               for s in states]
+        targets = [2.0 * row[0] - 0.5 * row[1] + 1.0 for row in phi]
+        w0 = diag.ridge_readout(phi, targets, states, 0.0)
+        self.assertEqual(w0, base.limited_readout(phi, targets, states))
+        w1 = diag.ridge_readout(phi, targets, states, 0.1)
+        self.assertLess(sum(x * x for x in w1), sum(x * x for x in w0))
+        self.assertGreater(base._r2(phi, targets, w1)[1], 0.9)
+
+    def test_stream_coverage_counts_unique_states_and_state_actions(self):
+        transitions = [(5, 0, 6), (5, 0, 7), (5, 1, 8), (6, 0, 9), (5, 0, 10)]
+        self.assertEqual(diag.stream_coverage(transitions, 3), (1, 2))
+        self.assertEqual(diag.stream_coverage(transitions, 4), (2, 3))
+        self.assertEqual(diag.stream_coverage(transitions, 5), (2, 3))
+
+    def test_additive_encoding_fails_known_interaction_and_bilinear_learns(self):
+        train, eval_pairs = [], []
+        for _ in range(2):
+            for state in (0.0, 1.0):
+                for action in (0, 1):
+                    target = state if action == 0 else 1.0 - state
+                    train.append(([state], action, [target]))
+        for state, action, target in (
+                (0.0, 0, 0.0), (1.0, 0, 1.0), (0.0, 1, 1.0), (1.0, 1, 0.0)):
+            eval_pairs.append(([state], action, [target]))
+        result = diag.action_encoding_r2(train, eval_pairs)
+        self.assertLess(result["state_only"]["eval_next_r2"], 0.5)
+        self.assertLess(result["action_conditioned"]["eval_next_r2"], 0.5)
+        self.assertGreater(result["bilinear_action"]["eval_next_r2"], 0.9)
+        self.assertGreater(result["bilinear_action"]["eval_next_r2"],
+                           result["action_conditioned"]["eval_next_r2"] + 0.5)
+        self.assertGreater(result["bilinear_action"]["feature_params_cells"], 0)
+
+    def test_diagnostics2_reports_ridges_coverage_interaction_and_refuses_test(self):
+        total = diag.total_states(2)
+        options = dict(
+            worlds=1, model_seeds=(0,), rollout_seeds=(0,), practice_pairs=8,
+            ticks=4, max_level=2, feature_budget=8, readout_samples=(4, total),
+            readout_ridges=(0.0, 0.1),
+            readout_arms=("random_features", "linear_features",
+                          "supervised_features"),
+            readout_widths=(3,), coverage_budgets=(4, 8), interaction_eval=8,
+            control_arms=("provided", "needs_plan", "oracle"))
+        report = diag.evaluate_diagnostics2("val", **options)
+        self.assertEqual(report["experiment"], "diagnostics2")
+        self.assertEqual({row["readout_ridge"] for row in report["readout_rows"]},
+                         {0.0, 0.1})
+        self.assertEqual({entry["readout_ridge"]
+                          for entry in report["readout_summary"]}, {0.0, 0.1})
+        for row in report["readout_rows"]:
+            self.assertEqual(row["replays"], 0)
+            if row["readout_states"] == total:
+                self.assertTrue(row["readout_privileged"])
+                self.assertEqual(row["readout_source"], "all_states")
+        self.assertTrue(any(entry["arm"] == "provided"
+                            for entry in report["control_summary"]))
+        self.assertTrue(any(entry["arm"] == "oracle" and entry["privileged"]
+                            for entry in report["control_summary"]))
+        coverage = report["coverage"]
+        self.assertTrue(all("unique_state_actions" in row for row in coverage))
+        for row in coverage:
+            self.assertGreaterEqual(row["unique_state_actions"],
+                                    row["unique_states"])
+            self.assertLessEqual(row["unique_state_actions"],
+                                 row["states_seen"] * 8)
+            if row["kind"] != "readout_all_states":
+                self.assertLessEqual(row["unique_state_actions"],
+                                     row["states_seen"])
+            self.assertLessEqual(row["unique_state_actions"],
+                                 row["total_state_actions"])
+        all_states = [row for row in coverage if row["kind"] == "readout_all_states"]
+        self.assertTrue(all(row["unique_state_actions"] == total * 8
+                            and row["privileged"] for row in all_states))
+        self.assertEqual({row["kind"] for row in report["interaction"]},
+                         set(diag.INTERACTION_KINDS))
+        self.assertTrue(all(row["train_experiences"] == 8 and row["replays"] == 0
+                            and row["feature_params_cells"] > 0
+                            for row in report["interaction"]))
+        self.assertEqual(len(report["interaction_summary"]),
+                         len(diag.INTERACTION_KINDS))
+        with self.assertRaises(ValueError):
+            diag.evaluate_diagnostics2("test", **options)
+        bad = dict(options, readout_ridges=(-0.1,))
+        with self.assertRaises(ValueError):
+            diag.evaluate_diagnostics2("val", **bad)
+
+    def test_diagnostics2_cli_writes_report_and_refuses_test(self):
+        with tempfile.TemporaryDirectory() as directory:
+            output = Path(directory) / "run2.json"
+            refused = Path(directory) / "no2.json"
+            total = diag.total_states(2)
+            args = ["--experiment", "diagnostics2", "--worlds", "1",
+                    "--model-seeds", "0", "--rollout-seeds", "0", "--practice", "8",
+                    "--ticks", "4", "--max-level", "2", "--feature-budget", "8",
+                    "--widths", "3", "--readout-states", f"4,{total}",
+                    "--readout-ridges", "0,0.1", "--coverage-budgets", "4,8",
+                    "--arms", "linear_features,supervised_features"]
+            self.assertEqual(diag.main(args + ["--out", str(output)]), 0)
+            report = json.loads(output.read_text(encoding="utf-8"))
+            self.assertEqual(report["experiment"], "diagnostics2")
+            self.assertEqual(report["readout_ridges"], [0.0, 0.1])
+            self.assertEqual(diag.main(["--experiment", "diagnostics2",
+                                        "--split", "test", "--out", str(refused)]), 2)
+            self.assertFalse(refused.exists())
+
+
 if __name__ == "__main__":
     unittest.main()

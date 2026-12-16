@@ -267,6 +267,271 @@ class LatentLifeMechanismTest(unittest.TestCase):
                          built["stale_sf"][2]["source_index"])
 
 
+class LCSFMechanismTest(unittest.TestCase):
+    def _manager(self, **kwargs):
+        manager = skill_latent_life._SFManager("latent_sf", 0, **kwargs)
+        env = world("val", 0)
+        for item, op in practice("val", 0, 24):
+            manager.observe(item, op, env.apply(item, op))
+        return manager, env, needs_task("val", 0)
+
+    def test_weight_change_reuses_consequences_and_recomputes_policy_only(self):
+        manager, _, task = self._manager()
+        before = manager.bundle(task, max_level=1, weights=skill_latent_life.skill_sf_i0.W_BEFORE)
+        self.assertEqual(manager.consequence_builds, 1)
+        self.assertEqual(manager.policy_builds, 1)
+        after = manager.bundle(task, max_level=1, weights=skill_latent_life.skill_sf_i0.W_AFTER)
+        self.assertEqual(manager.consequence_builds, 1)
+        self.assertEqual(manager.policy_builds, 2)
+        self.assertIs(before["tables"], after["tables"])
+        self.assertIs(before["cache"], after["cache"])
+        self.assertIsNot(before["policy"], after["policy"])
+
+    def test_cache_bounded_across_tasks_and_weights_with_lru_eviction(self):
+        manager, _, task = self._manager(cache_capacity=2, weight_capacity=2)
+        other = needs_task("val", 1)
+        third = needs_task("val", 2)
+        manager.bundle(task, max_level=1)
+        manager.bundle(other, max_level=1)
+        manager.bundle(third, max_level=1)
+        self.assertLessEqual(len(manager._cache), 2)
+        self.assertGreaterEqual(manager.cache_evictions, 1)
+        weights = ((0.0, 1.0, 0.0), (0.0, 0.0, 1.0), (1.0, 0.0, 0.0))
+        for weight in weights:
+            manager.bundle(third, max_level=1, weights=weight)
+        key = next(key for key in manager._cache
+                   if key[1][0] == third.start and key[1][1] == tuple(third.bits))
+        entry = manager._cache[key]
+        self.assertLessEqual(len(entry["policies"]), 2)
+        self.assertGreaterEqual(manager.policy_evictions, 1)
+        self.assertEqual(manager.consequence_builds, 3)
+
+    def test_stepwise_budget_never_blocks_and_matches_unlimited(self):
+        manager, _, task = self._manager(tick_budget=64)
+        budget = 64
+        first = manager.bundle(task, max_level=1, budget=0)
+        self.assertFalse(first["ready"])
+        self.assertIn(first["policy"][0], (0, 1))
+        ticks = 0
+        while ticks < 5000:
+            nodes = manager.advance(budget)
+            self.assertLessEqual(nodes, budget)
+            bundle = manager.bundle(task, max_level=1, budget=0)
+            self.assertIn(bundle["policy"][0], (0, 1))
+            ticks += 1
+            if bundle["ready"]:
+                break
+        self.assertTrue(bundle["ready"])
+        self.assertGreater(manager.fallback_requests, 0)
+        self.assertEqual(manager.advance_max <= budget, True)
+        full_bundle = skill_latent_life.skill_sf_i0._model_bundle(
+            manager._active_model().predict, task, 1)
+        full_solve = skill_latent_life.skill_sf_i0._solve_full(full_bundle)
+        expected = skill_latent_life.skill_sf.gpi_policy(
+            full_bundle["nexts"], full_solve["tables"], skill_latent_life.skill_sf.BASES,
+            skill_latent_life.SF_WEIGHTS[0][1])
+        self.assertEqual(list(bundle["policy"]), list(expected))
+
+    def test_partial_stepwise_job_saves_and_resumes_exactly(self):
+        from lab import skill_save
+        manager, env, task = self._manager(tick_budget=16)
+        manager.bundle(task, max_level=1, budget=0)
+        manager.advance(16)
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "lcsf.json"
+            saved = skill_save.state_hash(skill_save.Resident(manager, env))
+            skill_save.save(path, skill_save.Resident(manager, env))
+            loaded = skill_save.load_exact(path)
+            self.assertEqual(skill_save.state_hash(loaded), saved)
+            original, restored = manager, loaded.agent
+            for _ in range(4000):
+                n1, n2 = original.advance(64), restored.advance(64)
+                self.assertEqual(n1, n2)
+                b1 = original.bundle(task, max_level=1, budget=0)
+                b2 = restored.bundle(task, max_level=1, budget=0)
+                if b1["ready"] or b2["ready"]:
+                    break
+            self.assertTrue(b1["ready"] and b2["ready"])
+            self.assertEqual(list(b1["policy"]), list(b2["policy"]))
+
+    def test_frequent_knowledge_changes_terminate_with_approximation(self):
+        env, task = world("val", 0), needs_task("val", 0)
+        manager = skill_latent_life._SFManager(
+            "latent_sf", 0, tick_budget=32, restart_limit=2, settle_ticks=4)
+        pairs = practice("val", 0, 24)
+        item0, op0 = pairs[0]
+        for _ in range(12):
+            manager.observe(item0, op0, env.apply(item0, op0))
+        manager.bundle(task, max_level=1, budget=0)
+        fresh = [(it, op) for it, op in pairs if (it, op) != (item0, op0)]
+        ticks = position = 0
+        ready = approximate = False
+        while ticks < 6000:
+            if ticks % 3 == 0 and position < len(fresh):
+                item, op = fresh[position]
+                position += 1
+                manager.observe(item, op, env.apply(item, op))
+            nodes = manager.advance(32)
+            self.assertLessEqual(nodes, 32)
+            bundle = manager.bundle(task, max_level=1, budget=0)
+            ticks += 1
+            if bundle["ready"]:
+                ready, approximate = True, bool(bundle["approximate"])
+                break
+        self.assertTrue(ready)
+        self.assertLessEqual(manager.job_restarts, 2)
+        self.assertGreaterEqual(manager.forced_finishes, 1)
+        self.assertGreaterEqual(manager.approximate_completions, 1)
+        self.assertIn(approximate, (True, False))
+
+    def test_advance_suspends_inactive_context_job_and_uses_only_active_model(self):
+        env, task = world("val", 0), needs_task("val", 0)
+        manager = skill_latent_life._SFManager("latent_sf", 0, tick_budget=32)
+        item, op = (0,) * 8, 0
+        old, new = (1,) + (0,) * 7, (0, 1) + (0,) * 6
+        for _ in range(12):
+            manager.observe(item, op, old)
+        manager.bundle(task, max_level=1, budget=0)
+        key_old = manager._context_key()
+        ckey_old = next(key for key in manager._cache if key[0] == key_old)
+        entry_old = manager._cache[ckey_old]
+        nodes_before = sum(entry_old["job_state"]["nodes"].values())
+        code_before = entry_old["job_state"]["transitions"]["code"]
+        for _ in range(3):
+            manager.observe(item, op, new)
+        self.assertNotEqual(manager._context_key(), key_old)
+        self.assertEqual(manager.advance(32), 0)
+        self.assertEqual(sum(entry_old["job_state"]["nodes"].values()), nodes_before)
+        self.assertEqual(entry_old["job_state"]["transitions"]["code"], code_before)
+        for _ in range(2):
+            manager.observe(item, op, old)
+        self.assertEqual(manager._context_key(), key_old)
+        nodes = manager.advance(32)
+        self.assertGreater(nodes, 0)
+        self.assertLessEqual(nodes, 32)
+        self.assertGreater(sum(entry_old["job_state"]["nodes"].values()), nodes_before)
+
+    def test_bundle_combined_budget_passes_remaining_to_gpi(self):
+        env, task = world("val", 0), needs_task("val", 0)
+        manager = skill_latent_life._SFManager("latent_sf", 0, tick_budget=32)
+        for item, op in practice("val", 0, 24):
+            manager.observe(item, op, env.apply(item, op))
+        manager.bundle(task, max_level=1, budget=0)
+        entry = next(iter(manager._cache.values()))
+        job = skill_latent_life.skill_sf_i0.BudgetSFJob(
+            manager._active_model().predict, task, 1,
+            skill_latent_life.skill_sf.BASES,
+            skill_latent_life.SF_WEIGHTS[0][1])
+        while not job.done:
+            job.step(1 << 20)
+        total = sum(job.nodes.values())
+        original = manager._finish_job
+
+        def finish_without_policy(target, finished, model, version):
+            original(target, finished, model, version)
+            target["policies"].clear()
+
+        manager._finish_job = finish_without_policy
+        budget = total + 7
+        manager.bundle(task, max_level=1, budget=budget)
+        self.assertLessEqual(manager.last_nodes, budget)
+        self.assertGreater(manager.last_nodes, total)
+        self.assertIsNotNone(entry["policy_job"])
+        self.assertEqual(entry["policy_job"]["index"], 7)
+
+    def test_reselected_weight_keeps_cached_policy(self):
+        manager, _, task = self._manager()
+        weights_a = skill_latent_life.skill_sf_i0.W_BEFORE
+        weights_b = skill_latent_life.skill_sf_i0.W_AFTER
+        first = manager.bundle(task, max_level=1, weights=weights_a)
+        manager.bundle(task, max_level=1, weights=weights_b)
+        builds, reuses = manager.policy_builds, manager.reuses
+        again = manager.bundle(task, max_level=1, weights=weights_a)
+        self.assertIs(again, first)
+        self.assertEqual(manager.policy_builds, builds)
+        self.assertEqual(manager.reuses, reuses + 1)
+        self.assertEqual(len(manager._cache[next(iter(manager._cache))]["policies"]), 2)
+
+    def test_sync_paths_are_explicit_diagnostic_only(self):
+        sync_manager, _, task = self._manager()
+        sync_bundle = sync_manager.bundle(task, max_level=1)
+        self.assertTrue(sync_bundle["diagnostic_sync"])
+        self.assertGreater(sync_manager.diagnostic_sync_calls, 0)
+        async_manager, _, task = self._manager(tick_budget=64)
+        async_manager.bundle(task, max_level=1, budget=0)
+        async_manager.advance(64)
+        async_manager.bundle(task, max_level=1, budget=0)
+        self.assertEqual(async_manager.diagnostic_sync_calls, 0)
+
+    def test_approximate_completion_is_not_current_or_exact(self):
+        env, task = world("val", 0), needs_task("val", 0)
+        manager = skill_latent_life._SFManager(
+            "latent_sf", 0, tick_budget=512, restart_limit=1, settle_ticks=100000)
+        pairs = practice("val", 0, 20)
+        item0, op0 = pairs[0]
+        result0 = env.apply(item0, op0)
+        for _ in range(12):
+            manager.observe(item0, op0, result0)
+        manager.bundle(task, max_level=1, budget=0)
+        for index in (1, 2):
+            item, op = pairs[index]
+            manager.observe(item, op, env.apply(item, op))
+            manager.advance(512)
+        bundle = None
+        for _ in range(1000):
+            manager.advance(512)
+            bundle = manager.bundle(task, max_level=1, budget=0)
+            if bundle.get("ready"):
+                break
+        self.assertTrue(bundle["ready"])
+        self.assertTrue(bundle["approximate"])
+        self.assertFalse(bundle["exact"])
+        self.assertFalse(bundle["current"])
+        self.assertGreaterEqual(manager.forced_finishes, 1)
+        self.assertGreaterEqual(manager.approximate_completions, 1)
+
+    def test_lcsf_metrics_report_sf_usage_and_whole_structure_bytes(self):
+        report = skill_latent_life.evaluate_lcsf(
+            "val", worlds=1, seeds=(0,), ticks=16, max_level=1, budget=64, period=8,
+            checks=False, arms=("weighted_plan", "full_sf", "local_sf", "lcsf", "oracle"))
+        rows = {row["arm"]: row for row in report["rows"]}
+        self.assertEqual(rows["weighted_plan"]["sf_used_ticks"], 0)
+        self.assertEqual(rows["full_sf"]["sf_used_ticks"], 16)
+        self.assertEqual(rows["local_sf"]["sf_used_ticks"], 16)
+        self.assertEqual(rows["lcsf"]["sf_used_ticks"] + rows["lcsf"]["fallback_ticks"], 16)
+        self.assertGreater(rows["full_sf"]["memory_bytes"], 0)
+        self.assertGreater(rows["local_sf"]["memory_bytes"], 0)
+        self.assertGreater(rows["full_sf"]["memory_bytes"],
+                           rows["local_sf"]["memory_bytes"])
+        self.assertGreater(rows["lcsf"]["memory_bytes"], 0)
+        self.assertIn("local_memory_bytes_ratio", report["calibration"])
+        self.assertIn("memory_bytes", report["summary"][0])
+        parallel = skill_latent_life.evaluate_lcsf(
+            "val", worlds=2, seeds=(0,), ticks=4, max_level=1, budget=64, period=8,
+            checks=False, arms=("weighted_plan",), workers=2)
+        self.assertEqual({row["world"] for row in parallel["rows"]}, {0, 1})
+
+    def test_lcsf_suite_reports_mechanisms_and_refuses_test(self):
+        report = skill_latent_life.evaluate_lcsf(
+            "val", worlds=1, seeds=(0,), ticks=16, max_level=1, budget=64, period=8,
+            checks=True)
+        self.assertEqual(report["split"], "val")
+        self.assertTrue(report["rows"])
+        self.assertTrue(all(report["mechanism"][key] for key in (
+            "decision_ok", "budget_ok", "same_tables", "task_ok", "weight_ok",
+            "progress_terminated", "progress_budget_ok", "progress_restarts_bounded")))
+        self.assertEqual(report["mechanism"]["revalue_consequence_recomputed_max"], 0)
+        self.assertIn("ceiling_separates_controls", report["calibration"])
+        with self.assertRaises(ValueError):
+            skill_latent_life.evaluate_lcsf("test", worlds=1, seeds=(0,), checks=False)
+        with tempfile.TemporaryDirectory() as tmp:
+            refused = Path(tmp) / "refused.json"
+            code = skill_latent_life.main([
+                "--split", "test", "--suite", "lcsf", "--out", str(refused)])
+            self.assertEqual(code, 2)
+            self.assertFalse(refused.exists())
+
+
 class LatentLifeEvaluateTest(unittest.TestCase):
     def test_sf_evaluate_rows_per_seed_and_refusal(self):
         report = skill_latent_life.evaluate_sf(

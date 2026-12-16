@@ -411,6 +411,132 @@ class ReachableCounterexamplesTest(unittest.TestCase):
         for literal in true[0].initiation:
             self.assertIn(literal, refined[0].initiation)
 
+    def test_multi_change_sequence_changes_distinct_rules_and_true_options(self):
+        r = options.roles("val", 0)
+        envs = [options.multi_change_world("val", 0, p) for p in range(6)]
+        positions = [r.ops[7], r.ops[10], r.ops[7], r.ops[9], r.ops[7]]
+        changed = set()
+        for p in range(1, 6):
+            diffs = [i for i, (old, new) in enumerate(zip(envs[p - 1].rules, envs[p].rules))
+                     if old != new]
+            self.assertEqual(diffs, [positions[p - 1]])
+            changed.add(diffs[0])
+        self.assertEqual(len(changed), 3)
+        effects = [options.multi_change_options("val", 0, p)[1].effect for p in range(6)]
+        self.assertNotEqual(effects[0], effects[1])
+        self.assertEqual(effects[1], effects[2])
+        self.assertNotEqual(effects[2], effects[3])
+        self.assertNotEqual(effects[3], effects[5])
+        with self.assertRaises(ValueError):
+            options.multi_change_world("val", 0, 6)
+
+    def test_selective_update_public_api_generic_ops_and_i1_compatible(self):
+        env, r = options.sk3_world("val", 0), options.roles("val", 0)
+        start = options.sk3_start_state("val", 0)
+        agent = _RecordingOptionAgent(options.OPS, seed=0, mode="options",
+                                      limit=options.DISCOVERY_LIMIT)
+        for item, op in options.practice_pairs("val", 0, 256):
+            agent.observe(item, op, env.apply(item, op))
+        agent.prepare()
+        changed = options.changed_world("val", 0)
+        updated, stats, current = options.selective_update(
+            changed, agent, options.true_options("val", 0), start)
+        self.assertEqual((stats["invalidations"], stats["relearned"]), (1, 1))
+        self.assertEqual(stats["experiences"],
+                         stats["travel_steps"] + stats["test_steps"])
+        self.assertEqual(stats["updates"], stats["experiences"])
+        self.assertEqual(len(updated), 2)
+        self.assertNotEqual(current, start)
+
+        class _Env:
+            def apply(self, item, op):
+                return (1 - item[op],) + item[op + 1:] if op == 0 else item
+
+        class _NoOpsModel:
+            def __init__(self):
+                self.observed = []
+
+            def predict(self, item, op):
+                return _Env().apply(item, op)
+
+            def observe(self, item, op, result):
+                self.observed.append((item, op, result))
+
+        option = options.Option((0,), ((0, 1),), ((0, 0),), 1)
+        generic, generic_stats, _ = options.selective_update(
+            _Env(), _NoOpsModel(), (option,), (1, 0), ops=1)
+        self.assertEqual(generic, (option,))
+        self.assertEqual((generic_stats["tests"], generic_stats["invalidations"]),
+                         (1, 0))
+
+    def test_voi_full_cost_counts_travel_and_option_test_steps(self):
+        env = options.sk3_world("val", 0)
+        r = options.roles("val", 0)
+        start = options.sk3_start_state("val", 0)
+        option = options.Option((r.ops[9],) * 20, ((r.trigger, 1),),
+                                ((r.trigger, 0),), 1)
+
+        def model():
+            agent = _RecordingOptionAgent(options.OPS, seed=0, mode="options",
+                                          limit=options.DISCOVERY_LIMIT)
+            for item, op in options.practice_pairs("val", 0, 256):
+                agent.observe(item, op, env.apply(item, op))
+            agent.prepare()
+            return agent
+
+        refined, full, _ = options._reachable_refine(
+            env, model(), (option,), start, use_voi=True, full_cost=True)
+        self.assertEqual((full["tests"], full["untested_literals"]), (0, 1))
+        self.assertEqual(refined[0], option)
+        _, legacy, _ = options._reachable_refine(
+            env, model(), (option,), start, use_voi=True, full_cost=False)
+        self.assertGreater(legacy["tests"], 0)
+
+    def test_evaluate_multi_life_selective_vs_reset_and_test_refusal(self):
+        report = options.evaluate_multi("val", 1, 2, (0,), 3, 256, 2, 2)
+        self.assertEqual(report["experiment"], "skill-life-multi")
+        self.assertTrue(report["full_cost"])
+        rows = {(row["agent"], row["phase"]): row for row in report["rows"]}
+        for phase in range(6):
+            for name in options.MULTI_AGENTS:
+                row = rows[(name, phase)]
+                self.assertEqual((row["replays"], row["test_observations"]), (0, 0))
+                self.assertGreaterEqual(row["cpu_ms"], 0)
+                if name != "given":
+                    self.assertGreater(row["memory_pairs"], 0)
+                self.assertEqual(len(row["rule_change"] or []), 2 if phase else 0)
+        sel1, sel2 = rows[("selective", 1)], rows[("selective", 2)]
+        self.assertEqual((sel1["invalidations"], sel1["relearned"], sel1["kept"]),
+                         (1, 1, 1))
+        self.assertEqual((sel2["invalidations"], sel2["relearned"], sel2["kept"]),
+                         (0, 0, 2))
+        self.assertEqual(rows[("selective", 5)]["total_invalidations"], 3)
+        self.assertGreater(rows[("reset_all", 5)]["total_invalidations"],
+                           rows[("selective", 5)]["total_invalidations"])
+        self.assertGreaterEqual(rows[("reset_all", 5)]["total_invalidations"], 5)
+        self.assertEqual(rows[("stale", 5)]["total_invalidations"], 0)
+        self.assertLess(rows[("selective", 5)]["experiences"],
+                        rows[("reset_all", 5)]["experiences"])
+        self.assertLess(rows[("selective", 5)]["updates"],
+                        rows[("reset_all", 5)]["updates"])
+        self.assertEqual(rows[("stale", 5)]["total_invalidations"], 0)
+        self.assertGreater(sel1["changed_solved"], rows[("stale", 1)]["changed_solved"])
+        self.assertEqual(sel1["changed_solved"], 1.0)
+        self.assertEqual(sel1["retained_solved"], 1.0)
+        self.assertEqual(rows[("given", 1)]["changed_solved"], 1.0)
+        self.assertTrue(rows[("given", 1)]["privileged"])
+        self.assertFalse(sel1["privileged"])
+        with self.assertRaises(ValueError):
+            options.evaluate_multi("test", 1, 1, (0,), 3, 256, 2, 2)
+        with tempfile.TemporaryDirectory() as directory:
+            output = Path(directory) / "out.json"
+            code = options.main(["--experiment", "multi", "--split", "test",
+                                 "--worlds", "1", "--tasks", "1", "--seeds", "0",
+                                 "--experience", "256", "--train-tasks", "2",
+                                 "--out", str(output)])
+            self.assertEqual(code, 2)
+            self.assertFalse(output.exists())
+
     def test_evaluate3_voi_reachable_misuse_and_selective_invalidation_refuse_test(self):
         report = options.evaluate3("val", 1, 2, (0,), 3, 256, 2, 2)
         discovery = report["condition_discovery"][0]

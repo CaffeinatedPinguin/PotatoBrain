@@ -253,8 +253,23 @@ below-ceiling hard further learning (`target_world(changed=8)`, fixed fresh/ceil
 separately while keeping legacy `state_bytes`/`model_bytes`; `--jobs N` parallelises independent
 worlds with standard-library ProcessPoolExecutor (timings in parallel gates not citable).
 See [screening-long-life.md](../docs/experiments/screening-long-life.md),
-[long-life-val-manifest.txt](../docs/results/skill/long-life-val-manifest.txt) and
-[long-life2-val-manifest.txt](../docs/results/skill/long-life2-val-manifest.txt).
+[long-life-val-manifest.txt](../docs/results/skill/long-life-val-manifest.txt),
+[long-life2-val-manifest.txt](../docs/results/skill/long-life2-val-manifest.txt) and
+[long-life3-val-manifest.txt](../docs/results/skill/long-life3-val-manifest.txt).
+LL3 (`--ll3`/`--ll3-calibrate`, `lab.long_life.evaluate_ll3`/`calibrate_ll3`) adds: source life in
+the plain skill family; `train`-only difficulty calibration of target experience budget
+(registered mean fresh held-rate criterion in [0.2,0.8], 8 worlds; selected B=48); on `val` the
+structurally different `composition_world` target family (depth-6 two-gadget open target life
+tasks, depth-8 both-gadget held tasks); self-acquired main target experiences (exactly B=48) and
+delivered diagnostic controls all with identical B=48 (yoked exact sequence, diverse random
+practice, repeat 4 pairs, privileged coverage of true held-path pairs, fresh-zero); privileged
+four-cause probes (old-fact interference with `_clean_stale`, best/active context retrieval,
+path-prediction vs planner/no-plan/large-budget planning, coverage and extra balanced practice);
+and reuse of `skill_options.learn_options`/`_verify_reachable`/`plan_with_options` on the resident
+model for selective update after one evaluator-only gadget rule change (8-bit items padded to the
+existing 16-bit API). World-parallel `--jobs`. `test` and `train` are refused by the val evaluator
+(calibration refuses val/test); LL3 results are in the LL3 sections of
+[screening-long-life.md](../docs/experiments/screening-long-life.md).
 ## I1 integrated life protocol (stages 1-3)
 ## I1 integrated life protocol (stages 1-3 and I1b)
 `lab.i1_env` defines the controlled I1 family: an unknown hidden-rule transition world plus a
@@ -304,6 +319,20 @@ timings from a shared host are not citable; the quiet-host dev-container referen
 experiment doc (still not representative of Wyse). See
 [perf-life.md](../docs/experiments/perf-life.md) and
 [perf-life-ref-manifest.txt](../docs/results/perf-life-ref-manifest.txt).
+
+pf2 extends the same `val` cost protocol without changing earlier results: `i0_sf` now runs the
+full updated SF resident (`SFI0Agent` with `BudgetSFJob` over the `TrackedContext` context cache,
+at least 6000 ticks so prep/solve/GPI complete and the SF policy is used), `i1` runs all stages
+1-6 through the existing `i1_life` stage functions on one `Resident` (fixed stage life length),
+`perf_life.evaluate` records `/proc/loadavg` and `/proc/uptime` before/after plus hardware in the
+manifest, measures a world-only tick (`skill.World.apply`), and adds `world_cost`/`world_costs`
+and `render_world_costs(report)`: `cpu_s_per_clock_s(N) = tick_rate * (N * c_res + c_world)`,
+one-core/all-core percentages from the measured logical cores, and explicit 40 %/50 % resident
+fit formulas and assumptions. `--tick-rate` sets the world clock rate (default 10 Hz); state
+save covers the partial/full SF budget job. See the pf2 section of
+[perf-life.md](../docs/experiments/perf-life.md) and
+[perf-life-ref2-manifest.txt](../docs/results/perf-life-ref2-manifest.txt).
+
 The I1c continuation suite (`--suite i1c`, `lab.i1_life.evaluate_i1c`/`render_report_i1c`) runs one
 self-acquired `Resident` through stages 1-6: unchanged frozen stage 4, stage 5 partial `CHANGED=2`
 adaptation (`target_tasks`, unchanged/changed held-out probes, recovery experiences, fresh control
@@ -336,6 +365,22 @@ CLI: `python -m lab.i1_life --suite i1r --split val --worlds 3 --seeds 0,1,2 --o
 `test` is refused. Results and before/after validity are in the R2 section of
 [i1-continuation.md](../docs/experiments/i1-continuation.md).
 
+The I1d integration suite (`--suite i1d`, `evaluate_i1d`/`render_report_i1d`) runs the existing
+`Resident` through stages 1-6 with one shared latent-cause model (`LatentModel`), per-cause
+versioned known-feature SF tables (`_SFManager("latent_sf")`), gap-directed VOI acquisition and
+selective option learning from the same model's successful trajectories (`SkillI0Agent` reusing
+`lab/skill_options.learn_options`/`plan_with_options`, `reverify_options` for selective
+invalidation). Variants are `integrated`, `current` (strong control), ablations `no_sf`,
+`no_skills`, `no_gap_voi`, marked `diagnostic_model` (correct model with limited planner, not an
+agent) and marked `ceiling`. SF tables drive need-choice decisions inside the shared life with
+counted SF vs fallback decisions; `SkillI0Agent` shares one node budget per tick between option
+and I0 planning. Per-attempt JSON diagnostic failure labels cover stages 2, 4 interaction, 5 and 6
+(after and fresh, with alternative-path check) and a correct-hypothesis -> plan -> execution ->
+result table; strong fresh-learning controls are retained in stage 4. `--jobs N` runs independent
+worlds in parallel (timings under parallel/shared load are not citable); `test` is refused. See
+[i1-integration.md](../docs/experiments/i1-integration.md) and manifest
+[i1d-val-manifest.txt](../docs/results/i1d-val-manifest.txt).
+
 ## Save/resume and sensor schema (SAVE-1)
 `lab.skill_save` wraps an `I0Agent` from outside (`Resident(agent, env, needs, task)`): `save`
 writes a checksummed, versioned JSON state (models, exact memory, contexts, suspended
@@ -363,7 +408,7 @@ oracle ceiling; results are in
 `lab.skill_sf_dynamic` extends that SF pilot with a hidden mid-episode change of need priorities (`need0` to `need1`) at a seeded random tick near the middle (`--change-jitter`, default 20 ticks) and records the hidden `change_tick` per row. Resident arms see only the observable need features and scalar per-tick reward, never a change tick or flag: `PriorityTracker` keeps the provided initial weight and infers a new weight only from reward on single-need-alive ticks. Arms: `sf_dynamic` (one frozen successor solve, GPI revaluation on detected change, 0 new experiences/learning updates), `replan` (from-scratch scalar DP on change), `ignore` (constant old GPI policy), `plan` (current weight-independent N1 strategy from `skill_needs`), `value_scratch` (Q-learning from scratch per weight, initial and post-change transitions counted) and marked privileged `oracle` (true-rule constrained DP with the known schedule). It reports `reaction_steps`/`reacted`, `preferred_share_after`, `success_after`/`score`, separate practice/initial/new experiences, `replays`, learning updates (including `post_change_learning_updates`), successor/revalue/replan cells, memory cells, CPU fields, per-arm process peak RSS (separate worker process per arm by default; `--no-isolate-rss` for in-process tests), sensitivity by change phase and calibration gaps (`test` is refused). Results: [screening-sf-dynamic.md](../docs/experiments/screening-sf-dynamic.md).
 `lab.skill_sf_features` is the learned-feature SF pilot on the same N1 needs world (`val` only, `test` refused): the same SF/GPI base policies and weights as `lab.skill_sf` but the 3 features are `provided` (hand-made alive indicators, marked feature ceiling), `random_features` (seeded Gaussian projection of raw observation), or `learned_features` (centered linear predictive autoencoder of one-step reward-free observed consequences at feature budgets 32/128/512), with controls `table_value` (tabular Q-learning from scratch per weight), current `needs_plan`/`needs_fixed` strategies and marked privileged true-rule `oracle`. Raw observation is 8 item bits plus one-hot joint need levels; non-provided arms fit task readout weights by least squares with intercept over all 4096 states, marked as provided-knowledge supervision (`provided_knowledge`, `supervision_states`, separate CPU, no environment interactions); `reward_r2`/`feature_r2` are centered/intercept R^2; the report separates practice/feature/TD experiences, replays, updates/shared updates, memory cells/encoder params, feature learn/prepare/readout/SF/act CPU, per-arm peak RSS (`arm_peak_rss_kib` from fork child processes) and per-seed rows. The 2026-12-15 `val` pilot is negative/weak for the centered linear learner and recorded in [screening-sf-features.md](../docs/experiments/screening-sf-features.md). A NEW protocol (`--experiment representations`, same `val`/budgets, `test` refused) keeps the first pilot's results untouched and tests reward-free 3-dim `linear_features`, small tanh `nonlinear_features`, and discounted 8-step `sr_features` with a **limited** 64-observation goal-reward readout (`readout_states`/`reward_readout_experiences`/`supervision_states=64`, never full-state fitting), plus `provided` (ceiling), `no_features`, `random_features`, Q/current/oracle controls; its own manifest is [sf-features2-val-manifest.txt](../docs/results/skill/sf-features2-val-manifest.txt) and the negative/weak limited-readout results are in the pilot-2 section of the same experiment doc.
 
-`lab.skill_sf_literature` is the bounded diagnostics follow-up to that negative learned-feature result (`val` only, `test` refused; reuses `lab.skill_sf`/`lab.skill_sf_features` and `observe_transitions`): it sweeps width only (3/8/16) of the centered linear one-step predictive autoencoder at 512 reward-free transitions, reports unique-state coverage (32/128/512 streams and 64/512/full readout), compares `f(s)` with an additive action-conditioned `f(s,a)` next-state predictor (one diagnostic mechanism), probes the existing nonlinear learner's training R2/MSE across pre-registered epochs/lr, trains a marked supervised known-feature probe with the same linear architecture, and separates `feature_r2` decodability from reward readout fit on 64 vs 512 vs marked privileged 4096 states; controls are `provided` (ceiling), `random_features`, current `needs_plan`/`needs_fixed`, `table_value` Q and marked `oracle`. Rows report practice/feature/readout experiences, replays=0, updates/shared updates/memory/params, supervision/probe states, CPU buckets, peak RSS and per-world/model-seed/rollout-seed values; `--render-json` renders tables from the JSON. Results: [screening-sf-diagnostics.md](../docs/experiments/screening-sf-diagnostics.md), manifest [sf-diagnostics-val-manifest.txt](../docs/results/skill/sf-diagnostics-val-manifest.txt).
+`lab.skill_sf_literature` is the bounded diagnostics follow-up to that negative learned-feature result (`val` only, `test` refused; reuses `lab.skill_sf`/`lab.skill_sf_features` and `observe_transitions`): it sweeps width only (3/8/16) of the centered linear one-step predictive autoencoder at 512 reward-free transitions, reports unique-state coverage (32/128/512 streams and 64/512/full readout), compares `f(s)` with an additive action-conditioned `f(s,a)` next-state predictor (one diagnostic mechanism), probes the existing nonlinear learner's training R2/MSE across pre-registered epochs/lr, trains a marked supervised known-feature probe with the same linear architecture, and separates `feature_r2` decodability from reward readout fit on 64 vs 512 vs marked privileged 4096 states; controls are `provided` (ceiling), `random_features`, current `needs_plan`/`needs_fixed`, `table_value` Q and marked `oracle`. Rows report practice/feature/readout experiences, replays=0, updates/shared updates/memory/params, supervision/probe states, CPU buckets, peak RSS and per-world/model-seed/rollout-seed values; `--render-json` renders tables from the JSON. Results: [screening-sf-diagnostics.md](../docs/experiments/screening-sf-diagnostics.md), manifest [sf-diagnostics-val-manifest.txt](../docs/results/skill/sf-diagnostics-val-manifest.txt). A second NEW diagnostic section (`--experiment diagnostics2`, same module, val only, `test` refused) adds small L2 ridge readout grid on 64/512 observed states, unique state and state-action pair coverage, and state-action interaction test plus one minimal bilinear per-action linear next-state diagnostic against state-only/additive encodings, reusing controls and marked ceiling; results in the diagnostics2 section of the same doc and manifest [sf-diagnostics2-val-manifest.txt](../docs/results/skill/sf-diagnostics2-val-manifest.txt).
 
 `lab.skill_analogy` screens transfer to a renamed B. U2a adds `--sources`, `--replaced`, `certain`
 and `find_partial_renaming`/`PartialTransferAgent` (the rest is learned from B): results in
@@ -424,6 +469,33 @@ invalidation per-world/seed rows, experiences, zero replays, actual updates, mem
 CPU phases and supports `--workers N` for independent worlds. Results are recorded in the SK3 section
 of `docs/experiments/screening-skill-discovery.md` with manifest
 `docs/results/skill/skill-discovery3-val-manifest.txt`.
+
+`--experiment multi` runs the SK3 v1 multi-rule-change life on `val` (`test` refused): the SK3 world
+undergoes 5 cumulative changes of 3 rules (B last target spare2/spare1/spare0 and C toggle rules) in
+one resident life; `selective` verifies and invalidates/relearns only changed skills, `stale` keeps
+the old library, `reset_all` discards model+skills and redoes practice/training/refinement each phase,
+`given` is the marked privileged ceiling; reports changed/retained tasks, invalidation/relearning,
+phase/cumulative experiences, updates, memory, replays and CPU with `full_cost=True` VOI (travel +
+option test steps; unreachable skipped). Shared VOI selection (`e5a_voi.InfoChoice/choose_voi/
+accuracy_gain/net_voi`) is used by counterexample tests, causal interventions and property probes.
+`lab.skill_abstraction --protocol ab4` adds cross-goal transfer arms on the ab3 world: `transfer`
+starts from its own discovery need->signature map (no handed `_complement_map`) and corrects from
+reward, controls `no_transfer` (same discovery, empty map), `fresh`, `no_abstraction` and marked
+`ceiling`. Results are in the SK3 v1 section of `docs/experiments/screening-skill-discovery.md`
+and [screening-voi-causal.md](../docs/experiments/screening-voi-causal.md), manifest
+[skill-voi-val-manifest.txt](../docs/results/skill/skill-voi-val-manifest.txt).
+
+SK3 r2 exposes `skill_options.selective_update(env, agent, options, start, *, limit=PLAN_LIMIT,
+ops=None)` (plus `reachable_refinement`) as the shared selective-invalidation API for I1/i1d: real
+contiguous actions, observation-only model (`ops=lab.skill.OPS` when the model has no `ops`),
+keep unchanged skills, invalidate/relearn only changed effect/initiation, stats include full
+travel/test experiences/updates and unavailable skips; `evaluate_multi` calls it. `lab.skill_abstraction
+--protocol ab5` adds `rejectable_prior`, `sticky_prior`, `no_prior`, `fresh`, `no_abstraction` and
+marked `ceiling`: object property signatures (probe-only) are stored separately from goal usefulness
+(reward-only), the prior discovery map is a rejectable hypothesis after contradictions and no
+complement rule is used on failure; reports prior rejection events/episodes/experiences, before/after
+success, property/usefulness memory, probes/info cost, updates and CPU per seed/world. See the SK3
+r2 section of `docs/experiments/screening-skill-discovery.md` and the same manifest.
 
 ## Context and evidence screening (W1/W2/W12)
 
@@ -548,6 +620,21 @@ A 512) plus 6-context > capacity runs against overwrite, context, fresh and mark
 Results: [screening-latent-cause.md](../docs/experiments/screening-latent-cause.md)
 (lc2 section) and
 [latent-cause3-val-manifest.txt](../docs/results/skill/latent-cause3-val-manifest.txt).
+
+The `lcsf` section of the same doc extends that cache with the genuinely resumable
+`BudgetSFJob` stepped per tick (`_SFManager.advance`/`bundle` with serializable job state,
+fallback decisions), separate consequence-table entries and bounded per-weight policy LRU
+(caps 4/4), weight-only GPI revaluation without consequence recomputation, capped restarts plus
+forced approximate completion and stable-refresh debounce for frequent knowledge changes, a
+non-saturated hidden 4-tick need-weight switch task family where weighted_plan and replan stay
+below the marked privileged true-rule oracle by >= 0.2, and a local-vs-full SF memory/quality
+check using whole-structure bytes and measured SF-vs-fallback tick counts (lcsf exact SF 31/240,
+fallback 209/240, fallback score not attributed to SF); inactive-context jobs are suspended,
+synchronous paths are diagnostic-only markers, approximate completions are marked
+exact/current=false, and the val run can execute worlds in parallel (`--lcsf-workers`). Results
+in the lcsf section of
+[screening-latent-cause.md](../docs/experiments/screening-latent-cause.md) and
+[lcsf-val-manifest.txt](../docs/results/skill/lcsf-val-manifest.txt).
 
 ## Few-shot pilot (fs1)
 
@@ -676,6 +763,25 @@ rows, bootstrap intervals, sensitivity/delay and a pre-registered PELT trigger),
 `test` is refused. The negative stable-baseline result, per-world rows and PELT decision are in
 [screening-obs-calibration.md](../docs/experiments/screening-obs-calibration.md) and
 [obs-calibration-manifest.txt](../docs/results/obs-calibration-manifest.txt).
+The ob3 follow-up keeps online and offline analysis as separate interfaces/reports:
+`online_detection_report` (CUSUM alerts, `mode: "online"`) and `offline_pelt_report` (existing
+`pelt_change_points` historical changepoints, `mode: "offline"`), each fresh per independent
+run with `test` refused and no state carried across runs; `pelt_report` / `--pelt` evaluates
+the current online CUSUM controls against offline PELT on real `train`/`val` traces with
+per-world rows, false alarms per 1000 ticks, sensitivity, delay, bootstrap intervals and
+separate experiences/updates/replays/CPU/memory. Results and the new manifest are in
+[screening-obs-calibration.md](../docs/experiments/screening-obs-calibration.md) and
+[obs-pelt-manifest.txt](../docs/results/obs-pelt-manifest.txt). The ob3 r2 follow-up adds
+`signal_alignment_report` / `--signals --workers N` (resident-only semantic signals
+`prediction_error`, `failed_plan`, `skill_success`, `unmet_predicted_consequence`; registered
+signal<->change mapping, per-world before/after diffs, changed vs disjoint change-free control
+worlds, parallel world workers, `val` only) and keeps PELT offline without further tuning;
+`lab.obs_package --suite i1-stage6 --sample` writes a small event-selected package with
+`selected_evidence.json` into `docs/results/obs-package-sample/`, and `--suite i1d` is a prepared
+generator/instruction that clearly reports when PR #161's I1d code/results are not present in
+this base. Results/tables are in [screening-obs-calibration.md](../docs/experiments/screening-obs-calibration.md)
+and [obs-package.md](../docs/experiments/obs-package.md), hashes in
+[obs-pelt-manifest.txt](../docs/results/obs-pelt-manifest.txt).
 ## Observation export (#89)
 
 `lab.obs_export` writes a deterministic read-only package for human or external-AI analysis:
@@ -702,9 +808,13 @@ A/B/A learning and task phases, 4431 ticks) through the read-only trace adapter 
 explicit truncation), an `index.md` and a per-seed summary. Command:
 `python -m lab.obs_package --split val --worlds 10 --seeds 0,1,2 --out lab/runs/obs-package --summary lab/runs/obs-package-val.json`.
 It refuses `test` before creating output, writes no raw trace to Git, adds zero resident
-experiences/replays/updates and builds twice to check byte-identical determinism. See
-[obs-package.md](../docs/experiments/obs-package.md) and
-[obs-package-manifest.txt](../docs/results/obs-package-manifest.txt).
+experiences/replays/updates and builds twice to check byte-identical determinism. The ob3
+`--suite i1-stage6` mode traces real `val` I1 resident stage-6 failures through existing
+`lab.i1_life` functions and `lab.obs_export` (resident only; one failed run selected via
+`selected_evidence.json`; unchanged package/report limits; `--split test` refused) for the
+owner/ChatGPT review. See [obs-package.md](../docs/experiments/obs-package.md),
+[obs-package-manifest.txt](../docs/results/obs-package-manifest.txt) and
+[obs-pelt-manifest.txt](../docs/results/obs-pelt-manifest.txt).
 
 ## Manifest
 

@@ -167,15 +167,58 @@ def _update_belief(b, obj, q, result):
     return b if denom <= 0 else b * good / denom
 
 
-def _voi_gain(b, obj, q, cost):
-    """Expected net payoff gain of one probe under Bayesian buyer at belief b."""
+def accuracy_gain(b, obj, q):
+    """Expected increase in probability of the majority decision from one probe."""
     good = b if obj == 0 else 1.0 - b
     p1 = good * q + (1.0 - good) * (1.0 - q)
     b1 = _update_belief(b, obj, q, 1)
     b0 = _update_belief(b, obj, q, 0)
     current = max(b, 1.0 - b)
     after = p1 * max(b1, 1.0 - b1) + (1.0 - p1) * max(b0, 1.0 - b0)
-    return PAYOFF * (after - current) - cost
+    return after - current
+
+
+def net_voi(gain, cost, payoff=PAYOFF):
+    """Shared net value of an information action: payoff * expected gain - cost."""
+    return payoff * gain - cost
+
+
+@dataclass(frozen=True)
+class InfoChoice:
+    """One candidate information action with expected gain, full cost and availability."""
+    action: object
+    gain: float
+    cost: float = 0.0
+    available: bool = True
+
+
+def voi_shortlist(candidates, payoff=PAYOFF, threshold=1e-9):
+    """Return (best net value, tied available actions) for the shared VOI rule."""
+    best, actions = None, []
+    for item in candidates:
+        if not item.available:
+            continue
+        value = net_voi(item.gain, item.cost, payoff)
+        if value <= threshold:
+            continue
+        if best is None or value > best + 1e-9:
+            best, actions = value, [item.action]
+        elif abs(value - best) <= 1e-9:
+            actions.append(item.action)
+    return best, actions
+
+
+def choose_voi(candidates, payoff=PAYOFF, threshold=1e-9, rng=None):
+    """Choose one available information action by shared net VOI; ties by rng or order."""
+    best, actions = voi_shortlist(candidates, payoff, threshold)
+    if best is None:
+        return None, None
+    return (rng.choice(actions) if rng is not None else actions[0]), best
+
+
+def _voi_gain(b, obj, q, cost):
+    """Expected net payoff gain of one probe under Bayesian buyer at belief b."""
+    return net_voi(accuracy_gain(b, obj, q), cost)
 
 
 class _Agent:

@@ -1,0 +1,273 @@
+{
+  "analyst": {
+    "alerts": [
+      {
+        "alert_id": "alert-001",
+        "alternative_explanations": [
+          "action selection changed which observations were produced",
+          "stochastic observation noise or a rare event",
+          "missing or selectively recorded observations"
+        ],
+        "baseline_seqs": [
+          0
+        ],
+        "baseline_seqs_truncated": true,
+        "confidence": "high",
+        "effect": 1.0,
+        "evidence_seqs": [
+          2792
+        ],
+        "evidence_seqs_truncated": true,
+        "kind": "behavior_change",
+        "limitations": [
+          "window statistic only; correlation is not intention or cause",
+          "no evaluator ground truth is used by the detector",
+          "score and confidence label are uncalibrated, not a probability"
+        ],
+        "method": "effect",
+        "resident": "i1-stage6-self-s0",
+        "run": "i1-stage6-self-val-w00-s0",
+        "score": 1.0,
+        "score_is_probability": false,
+        "seq_range": [
+          2792,
+          2811
+        ],
+        "signal": "environment",
+        "statistic": 1.0,
+        "status": "alert",
+        "threshold": 0.2,
+        "tick_range": [
+          98,
+          117
+        ],
+        "uncertainty": {
+          "baseline_samples": 10,
+          "effect": 1.0,
+          "samples": 20
+        },
+        "world": "val:0"
+      }
+    ],
+    "alerts_total": 2,
+    "alerts_truncated": true,
+    "evaluator_ignored": 0,
+    "method": "effect",
+    "review": {
+      "evaluator_ignored": 0,
+      "evidence": {
+        "action_distribution": {
+          "samples": 96,
+          "seqs": [
+            48
+          ],
+          "seqs_total": 96,
+          "seqs_truncated": true,
+          "tick_range": [
+            16,
+            157
+          ]
+        },
+        "environment": {
+          "samples": 64,
+          "seqs": [
+            0
+          ],
+          "seqs_total": 64,
+          "seqs_truncated": true,
+          "tick_range": [
+            0,
+            129
+          ]
+        },
+        "prediction_quality": {
+          "samples": 0,
+          "seqs": [],
+          "tick_range": null
+        },
+        "skill_success": {
+          "samples": 0,
+          "seqs": [],
+          "tick_range": null
+        }
+      },
+      "gaps": [],
+      "missing": [],
+      "pairing": {
+        "gap_cleared": 0,
+        "matched": 0,
+        "predictions": 4124,
+        "superseded": 3459,
+        "unconsumed": 665,
+        "unmatched_outcomes": 0
+      },
+      "records": 4284,
+      "resident_events": 4284,
+      "runs": [
+        {
+          "evaluator_ignored": 0,
+          "gaps": 0,
+          "missing": 0,
+          "records": 4284,
+          "resident": "i1-stage6-self-s0",
+          "resident_events": 4284,
+          "run": "i1-stage6-self-val-w00-s0",
+          "samples": {
+            "action_distribution": 96,
+            "environment": 64,
+            "prediction_quality": 0,
+            "skill_success": 0
+          },
+          "world": "val:0"
+        }
+      ]
+    },
+    "runs": [
+      {
+        "alerts": 2,
+        "records": 4284,
+        "resident": "i1-stage6-self-s0",
+        "run": "i1-stage6-self-val-w00-s0",
+        "signals": {
+          "action_distribution": {
+            "alerts": 1,
+            "samples": 96,
+            "status": "ok",
+            "windows": 8
+          },
+          "environment": {
+            "alerts": 1,
+            "samples": 64,
+            "status": "ok",
+            "windows": 5
+          },
+          "prediction_quality": {
+            "alerts": 0,
+            "samples": 0,
+            "status": "unavailable",
+            "windows": 0
+          },
+          "skill_success": {
+            "alerts": 0,
+            "samples": 0,
+            "status": "unavailable",
+            "windows": 0
+          }
+        },
+        "unavailable": 2,
+        "world": "val:0"
+      }
+    ],
+    "runs_summary": {
+      "alerts": 2,
+      "alerts_by_signal": {
+        "action_distribution": 1,
+        "environment": 1
+      },
+      "records": 4284,
+      "runs": 1,
+      "unavailable": 2
+    },
+    "signal_summary": {
+      "action_distribution": {
+        "alerts": 1,
+        "samples": 96,
+        "status": "ok",
+        "windows": 8
+      },
+      "environment": {
+        "alerts": 1,
+        "samples": 64,
+        "status": "ok",
+        "windows": 5
+      },
+      "prediction_quality": {
+        "alerts": 0,
+        "samples": 0,
+        "status": "unavailable",
+        "windows": 0
+      },
+      "skill_success": {
+        "alerts": 0,
+        "samples": 0,
+        "status": "unavailable",
+        "windows": 0
+      }
+    },
+    "source": "obs_analyst.detect_changes",
+    "unavailable": [
+      {
+        "evidence_seqs": [],
+        "reason": "no prediction_quality samples",
+        "resident": "i1-stage6-self-s0",
+        "run": "i1-stage6-self-val-w00-s0",
+        "seq_range": null,
+        "signal": "prediction_quality",
+        "status": "unavailable",
+        "tick_range": null,
+        "world": "val:0"
+      }
+    ],
+    "unavailable_total": 2,
+    "unavailable_truncated": true
+  },
+  "aux_inputs": {},
+  "counts": {
+    "by_view_type": {
+      "evaluator": {},
+      "resident": {
+        "action": 68,
+        "observed": 64,
+        "prediction": 4124,
+        "unavailable": 28
+      }
+    },
+    "evaluator_records": 0,
+    "events": 4284,
+    "gaps": [],
+    "records": 4284,
+    "resident_records": 4284,
+    "resident_snapshots_omitted": 0,
+    "snapshots": 0
+  },
+  "evidence": {
+    "bytes": 904,
+    "evaluator_truth_records": 0,
+    "fragment_records": 0,
+    "fragments": 0,
+    "limits": {
+      "max_alerts": 1,
+      "max_evaluator_records": 1,
+      "max_evidence_bytes": 1024,
+      "max_fragments": 1,
+      "max_metric_entries": 1,
+      "max_records_per_fragment": 2,
+      "max_report_alerts": 1,
+      "max_results_bytes": 64,
+      "padding_ticks": 0
+    },
+    "truncated": true
+  },
+  "experiment_results": [],
+  "experiment_results_truncated": {
+    "items": 1,
+    "limit": 64,
+    "original_bytes": 976,
+    "truncated": true
+  },
+  "export_version": 1,
+  "schema_version": 1,
+  "seed": null,
+  "selected_evidence": {
+    "bytes": 2221,
+    "file": "selected_evidence.json",
+    "limits_unchanged": true,
+    "matched_records": 4284,
+    "max_selected_bytes": 65536,
+    "record_count": 2,
+    "selection": {
+      "event_id": "i1-stage6-self-val-w00-s0:48"
+    },
+    "truncated": true
+  }
+}

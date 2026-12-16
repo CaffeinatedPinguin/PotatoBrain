@@ -15,23 +15,36 @@ phase/world label reaches the agent; true-rules ceilings and diagnostics are eva
 privileges.  ``test`` is refused.
 """
 from __future__ import annotations
-import argparse, copy, json, math, os, pickle, platform, random, sys, tempfile, time
+import argparse, copy, hashlib, json, math, os, pickle, platform, random, sys, tempfile, time
 from pathlib import Path
+from lab import skill_options
 from lab.env import SPLITS, derive_seed
-from lab.skill import OPS, detour_world, items, world
+from lab.skill import (OPS, Rule, World, composition_ops, composition_roles, composition_world,
+                       detour_world, items, world)
 from lab.skill_agents import _one_step
 from lab.skill_eval import _median as _raw_median
-from lab.skill_i0 import (CHANGED, DEPTH, I0Agent, NEW_LEARN, NEW_TASKS, TASK_TICKS, UNKNOWN,
-                          _checkpoint, _memory_stats, _new_model, _observe, _play_tasks,
+from lab.skill_i0 import (CHANGED, DEPTH, I0Agent, NEW_LEARN, NEW_TASKS, TASK_ACTIONS, TASK_TICKS,
+                          UNKNOWN, _checkpoint, _memory_stats, _new_model, _observe, _play_tasks,
                           _reverse, _set_env)
 from lab.skill_i0r import _clean_stale
 from lab.skill_latent import LatentCauseAgent
 from lab.skill_save import (Resident, SaveError, TaskState, _canonical, _encode_state,
                             load_exact, save, state_hash)
-from lab.skill_tasks import detour_tasks, practice, tasks
+from lab.skill_tasks import (Task, composition_open_tasks, composition_practice,
+                             composition_tasks, detour_tasks, practice, shortest_path,
+                             tasks)
 from lab.skill_transfer import target_world
 
 LEARN = 32
+LL3_VARIANTS = ("context", "overwrite")
+LL3_TICKS, LL3_PHASE_TICKS = 400, 400
+LL3_LIFE_TASKS, LL3_HELD_TASKS = 4, 4
+LL3_LIFE_DEPTH, LL3_COMPOSITION_DEPTH = 6, 8
+LL3_TARGET_BUDGET = 64
+LL3_CAL_BUDGETS = (8, 16, 24, 32, 48, 64)
+LL3_CAL_LOW, LL3_CAL_HIGH = 0.2, 0.8
+LL3_EXTRA_PRACTICE, LL3_OPTION_BUDGET, LL3_LARGE_BUDGET = 64, 16, 256
+LL3_ARMS = ("main", "yoked", "fresh_zero", "diverse", "repeat", "coverage")
 TICKS = 10000
 CHECKPOINT = 1000
 PHASE_TICKS = 1000
@@ -795,18 +808,591 @@ def continuity(split="val", index=0, seed=0, variant="context", ticks=TICKS,
             "state_hash_mismatches": hash_mismatches, "state_hash_mid": mid_hash}
 
 
+def _changed_composition_world(split, index):
+    """Partial target change: one gadget's restore op targets its spare bit, not its detour."""
+    env = composition_world(split, index)
+    roles, ops = composition_roles(split, index), composition_ops(split, index)
+    rules = list(env.rules)
+    old = rules[ops[3]]
+    rules[ops[3]] = Rule(old.condition, old.value, roles[0][3])
+    return World(tuple(rules))
+
+
+def _ll3_target_tasks(split, index, env, count):
+    """Target life tasks: composition-world two-gadget open tasks (disjoint from held depth-8)."""
+    return composition_open_tasks(split, index, 6, count)
+
+
+def _ll3_held_tasks(split, index, env, life_tasks, depth, count=LL3_HELD_TASKS):
+    if depth == 8:
+        pools = composition_tasks(split, index, 8, count)
+    elif depth == 6:
+        pools = composition_open_tasks(split, index, 6, count)
+    else:
+        pools = tasks(split, index, depth, count * 4 + len(life_tasks), env=env)
+    life = {(task.start, task.goal) for task in life_tasks}
+    found, seen = [], set()
+    for task in pools:
+        key = (task.start, task.goal)
+        if key not in life and key not in seen:
+            found.append(task)
+            seen.add(key)
+        if len(found) >= count:
+            break
+    return found[:count]
+
+
+def _agent_rate(agent, env, task_list, reverse):
+    if not task_list:
+        return None
+    return _play_tasks(copy.deepcopy(agent), env, task_list, reverse, False, None)["solved_rate"]
+
+
+def _acquire_target_budget(agent, env, task_pool, budget):
+    """Autonomous main arm: resident acts on target life tasks until budget observations."""
+    observations, trajectories = [], []
+    prefix_snapshot = None
+    half = budget // 2
+    if budget <= 0 or half == 0:
+        prefix_snapshot = copy.deepcopy(agent)
+    solved = ticks = actions = plays = 0
+    max_plays = max(len(task_pool) * 64, budget * 4)
+    while len(observations) < budget and task_pool and plays < max_plays:
+        task = task_pool[plays % len(task_pool)]
+        plays += 1
+        agent.start_task()
+        item, ops, used_actions, used_ticks = task.start, [], 0, 0
+        task_solved = item == task.goal
+        while (not task_solved and len(observations) < budget
+               and used_actions < TASK_ACTIONS and used_ticks < TASK_TICKS):
+            op = agent.decide(item, task.goal)
+            if op is not None:
+                result = env.apply(item, op)
+                if hasattr(agent, "stats"):
+                    agent.stats["lived"] += 1
+                _observe(agent, item, op, result)
+                observations.append((item, op, result))
+                ops.append(op)
+                item, used_actions = result, used_actions + 1
+                if prefix_snapshot is None and len(observations) == half:
+                    prefix_snapshot = copy.deepcopy(agent)
+            used_ticks += 1
+            task_solved = item == task.goal
+        agent.end_task()
+        if task_solved:
+            trajectories.append((task.start, tuple(ops), item))
+            solved += 1
+        ticks += used_ticks
+        actions += used_actions
+        if prefix_snapshot is None and len(observations) >= half:
+            prefix_snapshot = copy.deepcopy(agent)
+    if prefix_snapshot is None:
+        prefix_snapshot = copy.deepcopy(agent)
+    return {"observations": observations, "trajectories": trajectories,
+            "prefix": prefix_snapshot, "solved": solved, "ticks": ticks,
+            "actions": actions}
+
+
+def _fit_stream(pairs, budget):
+    pairs = list(pairs)
+    if not pairs or budget <= 0:
+        return []
+    if len(pairs) >= budget:
+        return pairs[:budget]
+    return [pairs[index % len(pairs)] for index in range(budget)]
+
+
+def _delivered_arm(variant, env, seed, pairs, observations, budget, held, reverse):
+    """Diagnostic delivered-observation control; identical budget for every arm."""
+    agent = _make_agent(variant, env, seed)
+    half = budget // 2
+    prefix_snapshot = copy.deepcopy(agent) if half == 0 else None
+    triples = []
+    if observations is not None:
+        sequence = observations[:budget]
+        for position, triple in enumerate(sequence):
+            item, op, result = triple
+            if position == half and prefix_snapshot is None:
+                prefix_snapshot = copy.deepcopy(agent)
+            if hasattr(agent, "stats"):
+                agent.stats["lived"] += 1
+            _observe(agent, item, op, result)
+            triples.append((item, op, result))
+    else:
+        sequence = _fit_stream(pairs, budget)
+        for position, (item, op) in enumerate(sequence):
+            if position == half and prefix_snapshot is None:
+                prefix_snapshot = copy.deepcopy(agent)
+            result = env.apply(item, op)
+            if hasattr(agent, "stats"):
+                agent.stats["lived"] += 1
+            _observe(agent, item, op, result)
+            triples.append((item, op, result))
+    if prefix_snapshot is None:
+        prefix_snapshot = copy.deepcopy(agent)
+    return {"agent": agent, "final_rate": _agent_rate(agent, env, held, reverse),
+            "half_rate": _agent_rate(prefix_snapshot, env, held, reverse),
+            "pairs": [(item, op) for item, op, _ in triples],
+            "observations": triples}
+
+
+def _path_pairs(env, task_list):
+    pairs, seen = [], set()
+    for task in task_list:
+        path = shortest_path(env, task.start, task.goal)
+        item = task.start
+        for op in path or []:
+            pair = (item, op)
+            if pair not in seen:
+                seen.add(pair)
+                pairs.append(pair)
+            item = env.apply(item, op)
+    return pairs
+
+
+class _OptionPredict:
+    """Thin predictor adapter for existing plan_with_options (uses resident model)."""
+    def __init__(self, model, ops=OPS):
+        self.model, self.ops = model, ops
+
+    def predict(self, item, op):
+        return self.model.predict(item, op)
+
+
+class _SharedOptionModel:
+    """Thin resident adapter for skill_options._verify_reachable (shared model/experiences)."""
+    def __init__(self, agent, ops=OPS):
+        self.agent, self.ops = agent, ops
+
+    def predict(self, item, op):
+        return self.agent.model.predict(item, op)
+
+    def observe(self, item, op, result):
+        if hasattr(self.agent, "stats"):
+            self.agent.stats["lived"] += 1
+        _observe(self.agent, item, op, result)
+
+
+def _option_rate(model, env, task_list, options, budget=LL3_OPTION_BUDGET):
+    if not task_list:
+        return None
+    snap = copy.deepcopy(model)
+    _prepare(snap)
+    predictor = _OptionPredict(snap)
+    solved = 0
+    for task in task_list:
+        path, _ = skill_options.plan_with_options(predictor, task.start, task.goal, options, budget)
+        if path is None:
+            continue
+        item = task.start
+        for op in path:
+            item = env.apply(item, op)
+        solved += int(item == task.goal)
+    return solved / len(task_list)
+
+
+def _changed_composition_tasks(split, index, count):
+    changed = _changed_composition_world(split, index)
+    ops = composition_ops(split, index)
+    full = tuple(ops[:4]) + tuple(ops[4:8])
+    found, seen = [], set()
+    for base in composition_tasks(split, index, LL3_COMPOSITION_DEPTH, max(count, 4)):
+        item = base.start
+        for op in full:
+            item = changed.apply(item, op)
+        path = shortest_path(changed, base.start, item)
+        if ((base.start, item) not in seen and path
+                and len(path) == LL3_COMPOSITION_DEPTH):
+            found.append(Task(base.start, item, LL3_COMPOSITION_DEPTH))
+            seen.add((base.start, item))
+        if len(found) >= count:
+            break
+    if len(found) < count:
+        for task in tasks(split, index, LL3_COMPOSITION_DEPTH, count, env=changed):
+            if (task.start, task.goal) not in seen:
+                found.append(task)
+                seen.add((task.start, task.goal))
+            if len(found) >= count:
+                break
+    return changed, found[:count]
+
+
+def _selective_option_probe(agent, variant, seed, split, index, trajectories):
+    padded = []
+    for start, ops, end in trajectories:
+        for tail in (0, 1):
+            padded.append((tuple(start) + (tail,) * (16 - len(start)), ops,
+                           tuple(end) + (tail,) * (16 - len(end))))
+    options, _ = skill_options.learn_options(tuple(padded), 2, 2)
+    changed_env, changed_tasks = _changed_composition_tasks(split, index, LL3_HELD_TASKS)
+    out = {"options_before": len(options), "options_after": 0,
+           "invalidations": 0, "relearned": 0, "kept": 0,
+           "selective_experiences": 0, "selective_updates": 0,
+           "selective_pairs": 0, "changed_tasks": len(changed_tasks),
+           "stale_rate": None, "stale_after_rate": None, "updated_rate": None,
+           "changed_rule_diff": 1, "privileged": False}
+    if not options or not changed_tasks or not padded:
+        return out
+    start = padded[0][0]
+    out["stale_rate"] = _option_rate(agent.model, changed_env, changed_tasks, options)
+    working = copy.deepcopy(agent)
+    updated, stats, _ = skill_options._verify_reachable(
+        changed_env, _SharedOptionModel(working), options, start)
+    pairs = stats.pop("pairs", set())
+    out.update({
+        "options_after": len(updated),
+        "invalidations": stats["invalidations"], "relearned": stats["relearned"],
+        "kept": len(options) - stats["invalidations"],
+        "selective_experiences": stats["experiences"],
+        "selective_updates": stats["updates"], "selective_pairs": len(pairs),
+        "stale_after_rate": _option_rate(working.model, changed_env, changed_tasks, options),
+        "updated_rate": _option_rate(working.model, changed_env, changed_tasks, updated)})
+    return out
+
+
+def _ll3_probes(agent, variant, seed, split, index, env, held, reverse, observations,
+                life_pairs):
+    model = agent.model
+    active = copy.deepcopy(model)
+    _prepare(active)
+    active_rate = _rate_model(copy.deepcopy(active), variant, seed, env, held, reverse)
+    path_pairs = _path_pairs(env, held)
+    old_stored, old_wrong = _facts_in_state(active, life_pairs, env)
+    observed = list({(item, op): (item, op) for item, op, _ in observations}.values())
+    new_stored, new_wrong = _facts_in_state(active, observed, env)
+    path_pred = _accuracy(active, path_pairs, env) if path_pairs else None
+    stored_path, wrong_path = _facts_in_state(active, path_pairs, env)
+    cleaned, removed = _clean_stale(copy.deepcopy(agent), env)
+    clean_rate = _rate_model(cleaned.model, variant, seed, env, held, reverse)
+    noplan = _NoPlanAgent(copy.deepcopy(active), seed)
+    no_plan_rate = _agent_rate(noplan, env, held, reverse)
+    large = I0Agent(copy.deepcopy(active), seed, budget=LL3_LARGE_BUDGET)
+    large_rate = _agent_rate(large, env, held, reverse)
+    contexts = getattr(model, "models", None)
+    active_pred = _accuracy(active, path_pairs, env) if path_pairs else None
+    best_pred = best_task = best_idx = best_task_idx = None
+    if contexts is not None:
+        for position in range(len(contexts)):
+            snap = copy.deepcopy(model)
+            snap.current = position
+            _prepare(snap)
+            value = _accuracy(snap, path_pairs, env) if path_pairs else None
+            if value is not None and (best_pred is None or value > best_pred):
+                best_pred, best_idx = value, position
+            rate = _rate_model(snap, variant, seed, env, held, reverse)
+            if rate is not None and (best_task is None or rate > best_task):
+                best_task, best_task_idx = rate, position
+        context_count = len(contexts)
+    else:
+        context_count, best_pred, best_task, best_idx, best_task_idx = (
+            1, active_pred, active_rate, 0, 0)
+    observed_pairs = {(item, op) for item, op, _ in observations}
+    coverage = (len(set(path_pairs) & observed_pairs) / len(path_pairs) if path_pairs else None)
+    extra = copy.deepcopy(agent)
+    practice_pairs = composition_practice(split, index, LL3_EXTRA_PRACTICE)
+    for item, op in practice_pairs:
+        result = env.apply(item, op)
+        if hasattr(extra, "stats"):
+            extra.stats["lived"] += 1
+        _observe(extra, item, op, result)
+    extra_rate = _rate_model(extra.model, variant, seed, env, held, reverse)
+    gap = (lambda a, b: None if a is None or b is None else b - a)
+    return {
+        "privileged": True,
+        "facts_old_stored": old_stored, "facts_old_wrong": old_wrong,
+        "facts_new_stored": new_stored, "facts_new_wrong": new_wrong,
+        "removed_stale": removed, "clean_rate": clean_rate,
+        "active_rate": active_rate, "contexts": context_count,
+        "active_path_pred": active_pred, "best_stored_path_pred": best_pred,
+        "best_context_index": best_idx, "access_gap": gap(active_pred, best_pred),
+        "best_context_task_rate": best_task, "best_context_index_task": best_task_idx,
+        "task_gap": gap(active_rate, best_task),
+        "path_prediction": path_pred, "no_plan_rate": no_plan_rate,
+        "large_budget_rate": large_rate,
+        "target_experiences": len(observations), "observed_target_pairs": len(observed_pairs),
+        "path_pairs": len(path_pairs), "observed_path_coverage": coverage,
+        "stored_path_coverage": stored_path, "stored_path_wrong": wrong_path,
+        "extra_practice_pairs": len(practice_pairs), "extra_practice_rate": extra_rate,
+        "distribution_lift": gap(active_rate, extra_rate)}
+
+
+def _ll3_median(values):
+    values = [value for value in values if isinstance(value, (int, float))
+              and not isinstance(value, bool) and value is not None]
+    return _raw_median(values) if values else None
+
+
+def _ll3_cal_stat(values):
+    values = [value for value in values if isinstance(value, (int, float))
+              and not isinstance(value, bool) and value is not None]
+    return sum(values) / len(values) if values else None
+
+
+def _ll3_hash(observations):
+    return hashlib.sha256(json.dumps(
+        [[list(item), op, list(result)] for item, op, result in observations]
+    ).encode("utf-8")).hexdigest()
+
+
+def _ll3_row(index, seed, variant, arm, agent, pairs, life_exp, target_exp, held,
+             path_keys, final_rate, half_rate, cpu_ns, work_ticks, held_depth,
+             target_solved=0, target_ticks=0, probes=None, selective=None,
+             privileged=False, state_bytes=None, observations=None):
+    pair_set = set(pairs)
+    coverage = (len(path_keys & pair_set) / len(path_keys) if path_keys else None)
+    gain = (final_rate - half_rate if final_rate is not None and half_rate is not None
+            else None)
+    cpu_total = cpu_ns / 1000.0
+    return {
+        "world": index, "seed": seed, "variant": variant, "arm": arm,
+        "source": "own" if arm == "main" else ("none" if arm == "fresh_zero"
+                                                else "delivered"),
+        "delivered": arm in ("yoked", "diverse", "repeat", "coverage"),
+        "diagnostic": arm != "main",
+        "privileged": bool(privileged),
+        "held_depth": held_depth, "held_tasks": len(held),
+        "life_experiences": life_exp, "target_experiences": target_exp,
+        "target_distinct_pairs": len(pair_set),
+        "experiences": agent.stats.get("delivered", 0),
+        "updates": agent.stats.get("updates", 0),
+        "lived": agent.stats.get("lived", 0),
+        "predictions": agent.stats.get("predictions", 0), "replays": 0,
+        "half_rate": half_rate, "final_rate": final_rate, "experience_gain": gain,
+        "path_pairs": len(path_keys), "observed_path_coverage": coverage,
+        "target_life_solved": target_solved, "target_ticks": target_ticks,
+        "sequence_hash": _ll3_hash(observations) if observations is not None else None,
+        "probes": probes, "selective": selective,
+        "cpu_us_total": cpu_total,
+        "cpu_us_mean": cpu_total / max(1, work_ticks),
+        "persistent_bytes": _model_bytes(agent.model),
+        "planning_bytes": _planning_bytes(agent),
+        "state_bytes": (state_bytes if state_bytes is not None
+                        else _model_bytes(agent.model)),
+        "memory": _memory_info(agent),
+    }
+
+
+def _evaluate_ll3_world(payload):
+    split, index, seeds, variants, life_ticks, phase_ticks, held_depth, target_budget = payload
+    env = composition_world(split, index)
+    life_tasks = _ll3_target_tasks(split, index, env, LL3_LIFE_TASKS)
+    held = _ll3_held_tasks(split, index, env, life_tasks, held_depth, LL3_HELD_TASKS)
+    reverse = _reverse(env)
+    path_pairs = _path_pairs(env, held)
+    path_keys = set(path_pairs)
+    ceiling = _new_model("ceiling", env, 0)
+    ceiling_out = {"world": index, "tasks": len(held),
+                   "rate": _agent_rate(ceiling, env, held, reverse), "privileged": True}
+    plan = _make_plan(split, index, 1, 8, 1)
+    life_pairs = list(plan["pairs_a"])
+    diverse_stream = composition_practice(split, index, target_budget)
+    repeat_base = composition_practice(split, index, 4)
+    coverage_stream = path_pairs or diverse_stream
+    rows = []
+    for seed in seeds:
+        for name in variants:
+            started = time.process_time_ns()
+            runner = _new_runner(split, index, seed, name)
+            for _ in range(life_ticks):
+                _tick(runner, plan, True, phase_ticks)
+            _finish_task(runner)
+            agent = runner.agent
+            acquired = _acquire_target_budget(agent, env, life_tasks, target_budget)
+            observations = acquired["observations"]
+            main_final = _agent_rate(agent, env, held, reverse)
+            main_half = _agent_rate(acquired["prefix"], env, held, reverse)
+            probes = _ll3_probes(agent, name, seed, split, index, env, held, reverse,
+                                 observations, life_pairs)
+            selective = _selective_option_probe(agent, name, seed, split, index,
+                                                acquired["trajectories"])
+            elapsed_ns = time.process_time_ns() - started
+            try:
+                state_bytes = _state_bytes(runner)
+            except SaveError:
+                state_bytes = _model_bytes(agent.model)
+            main_pairs = [(item, op) for item, op, _ in observations]
+            rows.append(_ll3_row(
+                index, seed, name, "main", agent, main_pairs,
+                agent.stats["delivered"] - len(observations), len(observations), held,
+                path_keys, main_final, main_half, elapsed_ns,
+                life_ticks + acquired["ticks"], held_depth,
+                target_solved=acquired["solved"], target_ticks=acquired["ticks"],
+                probes=probes, selective=selective, state_bytes=state_bytes,
+                observations=observations))
+            yoked_started = time.process_time_ns()
+            yoked = _delivered_arm(name, env, seed, None, observations, len(observations),
+                                   held, reverse)
+            yoked_ns = time.process_time_ns() - yoked_started
+            yoked_row = _ll3_row(
+                index, seed, name, "yoked", yoked["agent"], yoked["pairs"], 0,
+                len(observations), held, path_keys, yoked["final_rate"],
+                yoked["half_rate"], yoked_ns, max(1, len(observations)), held_depth,
+                observations=yoked["observations"])
+            rows.append(yoked_row)
+            zero_agent = _make_agent(name, env, seed)
+            zero_rate = _agent_rate(zero_agent, env, held, reverse)
+            rows.append(_ll3_row(
+                index, seed, name, "fresh_zero", zero_agent, [], 0, 0, held, path_keys,
+                zero_rate, None, 0.0, 1, held_depth))
+            for arm, stream in (("diverse", diverse_stream),
+                                ("repeat", repeat_base),
+                                ("coverage", coverage_stream)):
+                arm_started = time.process_time_ns()
+                result = _delivered_arm(name, env, seed, stream, None, target_budget,
+                                        held, reverse)
+                arm_ns = time.process_time_ns() - arm_started
+                rows.append(_ll3_row(
+                    index, seed, name, arm, result["agent"], result["pairs"], 0,
+                    target_budget, held, path_keys, result["final_rate"],
+                    result["half_rate"], arm_ns, target_budget, held_depth,
+                    privileged=(arm == "coverage"),
+                    observations=result["observations"]))
+    return rows, ceiling_out
+
+
+def _calibrate_world(payload):
+    split, index, seed, budgets = payload
+    env = composition_world(split, index)
+    held = composition_tasks(split, index, LL3_COMPOSITION_DEPTH, LL3_HELD_TASKS)
+    reverse = _reverse(env)
+    out = {}
+    for budget in budgets:
+        agent = _make_agent("context", env, seed)
+        stream = composition_practice(split, index, budget)
+        for item, op in _fit_stream(stream, budget):
+            if hasattr(agent, "stats"):
+                agent.stats["lived"] += 1
+            _observe(agent, item, op, env.apply(item, op))
+        out[str(budget)] = {"budget": budget,
+                            "rate": _agent_rate(agent, env, held, reverse)}
+    return {"world": index, "budgets": out}
+
+
+def calibrate_ll3(split="train", worlds=8, seed=0, budgets=LL3_CAL_BUDGETS, jobs=1):
+    """Registered train calibration: choose first target experience budget with fresh median in [0.2, 0.8]."""
+    if split != "train":
+        raise ValueError("calibration runs only on train; val and test are refused")
+    budgets = tuple(budgets)
+    if (worlds < 1 or not isinstance(seed, int) or not budgets
+            or any(not isinstance(budget, int) or budget < 1 for budget in budgets)
+            or not isinstance(jobs, int) or jobs < 1):
+        raise ValueError("invalid calibration settings")
+    payloads = [(split, index, seed, budgets) for index in range(worlds)]
+    if jobs > 1 and len(payloads) > 1:
+        from concurrent.futures import ProcessPoolExecutor
+        with ProcessPoolExecutor(max_workers=min(jobs, len(payloads))) as pool:
+            rows = list(pool.map(_calibrate_world, payloads))
+    else:
+        rows = [_calibrate_world(payload) for payload in payloads]
+    means = {}
+    for budget in budgets:
+        means[str(budget)] = _ll3_cal_stat(
+            [row["budgets"][str(budget)]["rate"] for row in rows])
+    selected, calibrated = None, False
+    for budget in budgets:
+        value = means[str(budget)]
+        if value is not None and LL3_CAL_LOW <= value <= LL3_CAL_HIGH:
+            selected, calibrated = budget, True
+            break
+    if selected is None:
+        selected = min(budgets, key=lambda budget: abs(
+            (means[str(budget)] if means[str(budget)] is not None else 0.0) - 0.5))
+    return {
+        "experiment": "ll3-calibration", "split": split, "worlds": worlds, "seed": seed,
+        "budgets": list(budgets), "statistic": "mean",
+        "criterion": {
+            "low": LL3_CAL_LOW, "high": LL3_CAL_HIGH,
+            "rule": "first target budget in registered order whose mean fresh-context held-depth-8 rate over train worlds is in [0.2, 0.8]; else closest to 0.5 and calibrated=false"},
+        "means": means, "selected_budget": selected, "calibrated": calibrated,
+        "rows": rows,
+    }
+
+
+def _ll3_summary(rows, variants):
+    summary = []
+    keys = ("life_experiences", "target_experiences", "target_distinct_pairs",
+            "experiences", "updates", "lived", "replays", "predictions",
+            "target_life_solved", "half_rate", "final_rate", "experience_gain",
+            "path_pairs", "observed_path_coverage", "cpu_us_total", "cpu_us_mean",
+            "persistent_bytes", "planning_bytes", "state_bytes")
+    for name in variants:
+        for arm in LL3_ARMS:
+            data = [row for row in rows if row["variant"] == name and row["arm"] == arm]
+            if not data:
+                continue
+            entry = {"variant": name, "arm": arm, "runs": len(data),
+                     "source": data[0]["source"], "delivered": data[0]["delivered"],
+                     "privileged": any(row["privileged"] for row in data)}
+            for key in keys:
+                entry[key] = _ll3_median([row.get(key) for row in data])
+            if arm == "main":
+                for section in ("probes", "selective"):
+                    section_keys = sorted({key for row in data for key in row[section]})
+                    entry[section] = {
+                        key: _ll3_median([row[section].get(key) for row in data])
+                        for key in section_keys}
+            summary.append(entry)
+    return summary
+
+
+def evaluate_ll3(split="val", worlds=4, seeds=(0,), variants=LL3_VARIANTS,
+                 life_ticks=LL3_TICKS, phase_ticks=LL3_PHASE_TICKS,
+                 held_depth=LL3_COMPOSITION_DEPTH, target_budget=LL3_TARGET_BUDGET,
+                 jobs=1, calibration=None, commit=UNKNOWN, dirty=UNKNOWN, image=UNKNOWN):
+    """LL3 r2: calibrated target family, self-acquired main and equal-budget controls."""
+    if split != "val":
+        raise ValueError("only val is allowed; train and test are refused")
+    seeds, variants = tuple(seeds), tuple(variants)
+    if (worlds < 1 or not seeds or any(not isinstance(seed, int) for seed in seeds)
+            or not variants or any(name not in LL3_VARIANTS for name in variants)
+            or life_ticks < 1 or phase_ticks < 1 or held_depth < 1 or target_budget < 1
+            or not isinstance(jobs, int) or jobs < 1):
+        raise ValueError("invalid worlds, seeds, variants, depths, budget or ticks")
+    payloads = [(split, index, seeds, variants, life_ticks, phase_ticks,
+                 held_depth, target_budget) for index in range(worlds)]
+    if jobs > 1 and len(payloads) > 1:
+        from concurrent.futures import ProcessPoolExecutor
+        with ProcessPoolExecutor(max_workers=min(jobs, len(payloads))) as pool:
+            parts = list(pool.map(_evaluate_ll3_world, payloads))
+    else:
+        parts = [_evaluate_ll3_world(payload) for payload in payloads]
+    rows = [row for part in parts for row in part[0]]
+    ceilings = [part[1] for part in parts]
+    return {
+        "experiment": "ll3", "split": split, "worlds": worlds, "seeds": list(seeds),
+        "variants": list(variants), "arms": list(LL3_ARMS),
+        "life_ticks": life_ticks, "phase_ticks": phase_ticks,
+        "target_life_tasks": LL3_LIFE_TASKS, "held_tasks": LL3_HELD_TASKS,
+        "life_depth": LL3_LIFE_DEPTH, "held_depth": held_depth,
+        "target_budget": target_budget, "extra_practice": LL3_EXTRA_PRACTICE,
+        "option_budget": LL3_OPTION_BUDGET, "large_budget": LL3_LARGE_BUDGET,
+        "jobs": jobs, "target_family": "composition_world",
+        "calibration": calibration,
+        "privileged": ["ceiling_true_rules",
+                       "probes_cleanup_extra_practice_best_context",
+                       "coverage_control_true_path_pairs"],
+        "manifest": {"commit": commit, "dirty": dirty, "image": image,
+                     "python": platform.python_version()},
+        "ceilings": ceilings, "rows": rows, "summary": _ll3_summary(rows, variants)}
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(prog="python -m lab.long_life")
     parser.add_argument("--split", choices=SPLITS, default="val")
     parser.add_argument("--worlds", type=int, default=1)
     parser.add_argument("--seeds", default="0,1,2")
-    parser.add_argument("--variants", default=",".join(VARIANTS))
+    parser.add_argument("--variants", default=None)
     parser.add_argument("--ticks", type=int, default=TICKS)
+    parser.add_argument("--life-ticks", type=int, default=None)
     parser.add_argument("--checkpoint", type=int, default=CHECKPOINT)
-    parser.add_argument("--phase-ticks", type=int, default=PHASE_TICKS)
+    parser.add_argument("--phase-ticks", type=int, default=None)
     parser.add_argument("--new-learn", type=int, default=NEW_LEARN)
     parser.add_argument("--new-tasks", type=int, default=NEW_TASKS)
     parser.add_argument("--check-tasks", type=int, default=CHECK_TASKS)
+    parser.add_argument("--ll3", action="store_true")
+    parser.add_argument("--ll3-calibrate", action="store_true")
+    parser.add_argument("--held-depth", type=int, default=None)
+    parser.add_argument("--target-budget", type=int, default=None)
     parser.add_argument("--continuity", action="store_true")
     parser.add_argument("--diagnostics", action="store_true")
     parser.add_argument("--jobs", type=int, default=1)
@@ -816,17 +1402,33 @@ def main(argv=None):
     args = parser.parse_args(argv)
     try:
         seeds = [int(part) for part in args.seeds.split(",") if part.strip()]
-        variants = [part.strip() for part in args.variants.split(",") if part.strip()]
-        report = evaluate(args.split, args.worlds, seeds, variants, args.ticks,
-                          args.checkpoint, args.phase_ticks, args.new_learn,
-                          args.new_tasks, args.check_tasks, args.commit, args.dirty,
-                          args.image, diagnostics=args.diagnostics, jobs=args.jobs)
-        if args.continuity:
-            variant = "context" if "context" in variants else variants[0]
-            report["continuity"] = continuity(
-                args.split, 0, seeds[0] if seeds else 0, variant, args.ticks,
-                args.checkpoint, args.phase_ticks, args.new_learn, args.new_tasks,
-                args.check_tasks)
+        default_variants = LL3_VARIANTS if args.ll3 else VARIANTS
+        variants = [part.strip() for part in (args.variants or ",".join(default_variants)).split(",")
+                    if part.strip()]
+        if args.ll3_calibrate:
+            report = calibrate_ll3(args.split, args.worlds, seeds[0] if seeds else 0,
+                                   jobs=args.jobs)
+        elif args.ll3:
+            life_ticks = args.life_ticks if args.life_ticks is not None else LL3_TICKS
+            phase_ticks = args.phase_ticks if args.phase_ticks is not None else LL3_PHASE_TICKS
+            held_depth = args.held_depth if args.held_depth is not None else LL3_COMPOSITION_DEPTH
+            budget = args.target_budget if args.target_budget is not None else LL3_TARGET_BUDGET
+            report = evaluate_ll3(args.split, args.worlds, seeds, variants, life_ticks,
+                                  phase_ticks, held_depth=held_depth, target_budget=budget,
+                                  jobs=args.jobs, commit=args.commit, dirty=args.dirty,
+                                  image=args.image)
+        else:
+            phase_ticks = args.phase_ticks if args.phase_ticks is not None else PHASE_TICKS
+            report = evaluate(args.split, args.worlds, seeds, variants, args.ticks,
+                              args.checkpoint, phase_ticks, args.new_learn,
+                              args.new_tasks, args.check_tasks, args.commit, args.dirty,
+                              args.image, diagnostics=args.diagnostics, jobs=args.jobs)
+            if args.continuity:
+                variant = "context" if "context" in variants else variants[0]
+                report["continuity"] = continuity(
+                    args.split, 0, seeds[0] if seeds else 0, variant, args.ticks,
+                    args.checkpoint, phase_ticks, args.new_learn, args.new_tasks,
+                    args.check_tasks)
     except ValueError as error:
         print(f"lab.long_life: {error}", file=sys.stderr)
         return 2

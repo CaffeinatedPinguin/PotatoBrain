@@ -3,6 +3,7 @@ from __future__ import annotations
 import contextlib
 import io
 import json
+import random
 import tempfile
 import unittest
 from pathlib import Path
@@ -393,6 +394,25 @@ class VoiEnvironmentTest(unittest.TestCase):
                                      "--out", str(refused)])
             self.assertNotEqual(code, 0)
             self.assertFalse(refused.exists())
+
+    def test_shared_voi_interface_costs_availability_and_net_value(self):
+        gain = e5a_voi.accuracy_gain(0.5, 0, 0.9)
+        self.assertAlmostEqual(e5a_voi.net_voi(0.5, 1.0),
+                               e5a_voi.PAYOFF * 0.5 - 1.0)
+        self.assertAlmostEqual(e5a_voi._voi_gain(0.5, 0, 0.9, 1.0),
+                               e5a_voi.net_voi(gain, 1.0))
+        choices = [e5a_voi.InfoChoice("a", 0.5, 5.0),
+                   e5a_voi.InfoChoice("b", 0.5, 10.0),
+                   e5a_voi.InfoChoice("c", 0.5, 0.0, available=False)]
+        best, tied = e5a_voi.voi_shortlist(choices)
+        self.assertEqual((tied, best), (["a"], 5.0))
+        self.assertEqual(e5a_voi.choose_voi([e5a_voi.InfoChoice("x", 0.1, 10.0)]),
+                         (None, None))
+        tied_choices = [e5a_voi.InfoChoice("a", 0.5, 5.0),
+                        e5a_voi.InfoChoice("b", 0.5, 5.0)]
+        self.assertEqual(e5a_voi.voi_shortlist(tied_choices)[0], 5.0)
+        picked, _ = e5a_voi.choose_voi(tied_choices, rng=random.Random(0))
+        self.assertIn(picked, ("a", "b"))
 
     def test_stale_agent_reopens_old_noise_belief_for_verification(self):
         agent = e5a_voi.StaleVoiAgent(0)
