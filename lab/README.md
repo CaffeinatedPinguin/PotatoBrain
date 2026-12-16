@@ -497,6 +497,27 @@ complement rule is used on failure; reports prior rejection events/episodes/expe
 success, property/usefulness memory, probes/info cost, updates and CPU per seed/world. See the SK3
 r2 section of `docs/experiments/screening-skill-discovery.md` and the same manifest.
 
+## Acquisition screening (EXP1)
+`lab.acquire` runs the `val`-only acquisition experiment on a train-calibrated graded task suite
+in `composition_world`: fresh diverse-experience calibration chooses a suite (depth-1 easy plus
+depth-8 hard tasks, disjoint from transfer keys) and experience budget such that every train world
+is strictly between 0 and 1; `evaluate_acquisition` compares self-directed acquisition policies
+`random`, existing `SelfAcquirer`, existing `GapVoiAcquirer` (`e5a_voi._voi_gain`),
+count-based state/transition `DiversityAcquirer` and leaf-committee `DisagreementAcquirer`, all
+sharing one `I0Agent`/`ContextAgent` model and one sequential action/experience budget, against
+marked delivered diagnostics (`delivered_diverse`, `delivered_repeat`, privileged
+`delivered_coverage` true path pairs). Rows report actions, experiences, own/delivered, unique
+pairs/states/ops, updates, predictions, replays, half/final graded rates, equal-budget probe
+accuracies (rule probes, path prediction, no-plan, large planner budget, true-rules limited-planner
+ceiling), transfer solved rates (`chain`, `open`, changed-rule `changed`), CPU and
+persistent/planning/state memory; `render_report` renders tables from JSON. Calibration runs on
+`train` only and refuses `val`/`test`; the evaluator refuses `train`/`test`; `test` is never used.
+CLI: `python -m lab.acquire --calibrate --split train --worlds 8 --seeds 0 --jobs 4 --out
+lab/runs/acq-cal.json` and `python -m lab.acquire --split val --worlds 6 --seeds 0,1
+--suite-name <selected> --jobs 4 --out lab/runs/acq-val.json`. See
+[screening-acquisition.md](../docs/experiments/screening-acquisition.md) and
+[acquisition-val-manifest.txt](../docs/results/skill/acquisition-val-manifest.txt).
+
 ## Context and evidence screening (W1/W2/W12)
 
 ## E5a material information (step 1)
