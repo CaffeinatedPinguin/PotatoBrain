@@ -412,6 +412,19 @@ ceiling and `test` is refused. Results are recorded in the SK2 section of
 `docs/experiments/screening-skill-discovery.md` with manifest
 `docs/results/skill/skill-discovery2-val-manifest.txt`.
 
+`--experiment discovery3` runs the SK3 screening in the same module (val only, `test` refused):
+reachable real-action counterexample tests (bounded model BFS to a literal pattern, contiguous
+travel + option executions observed into the model, no state reset/`harness_reset`), causal
+hypothesis update via `skill_causal` and VOI test choice via `e5a_voi` against a fixed-order reachable
+control; hazard tasks where applying an option without its necessary condition (`blind` control)
+exhausts a real resource budget; and selective invalidation after one rule change (keep unchanged A,
+relearn changed B) versus `stale`, `ungated`, `scratch`, `reset_all` (wipes model+skills and redoes
+practice/training/refinement) and privileged `given`, with A-retention tasks. Reports condition and
+invalidation per-world/seed rows, experiences, zero replays, actual updates, memory pairs/literals,
+CPU phases and supports `--workers N` for independent worlds. Results are recorded in the SK3 section
+of `docs/experiments/screening-skill-discovery.md` with manifest
+`docs/results/skill/skill-discovery3-val-manifest.txt`.
+
 ## Context and evidence screening (W1/W2/W12)
 
 ## E5a material information (step 1)
