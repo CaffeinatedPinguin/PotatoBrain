@@ -33,7 +33,7 @@ from lab.skill_i0 import (I0Agent, TrueRules, _PathMeter, _checkpoint, _needs_ph
 from lab.skill_latent import (LatentCauseAgent, ReplayUniformAgent,
                               _accuracy, _hits, _lag, _memory)
 from lab.skill_model import FeatureModelAgent
-from lab.skill_needs import NeedsTask, TICKS as NEEDS_TICKS, needs_task
+from lab.skill_needs import NeedsTask, PlanCache, TICKS as NEEDS_TICKS, needs_task
 from lab.skill_noise import WindowAgent
 from lab.skill_sf_dynamic import PriorityTracker
 from lab.skill_tasks import practice
@@ -75,7 +75,39 @@ LCSF_METRICS = (
 SFC_METRICS = LCSF_METRICS + (
     "success_ticks", "success_rate", "simple_planner_ticks", "oracle_ticks",
     "unaccounted_ticks", "cpu_us_mean", "cpu_us_p95", "budget", "budget_nodes_max",
-    "prep_cpu_us", "initial_policy_cpu_us", "oracle_build_cpu_us")
+    "prep_cpu_us", "initial_policy_cpu_us", "oracle_build_cpu_us",
+    "budget_nodes_total", "budget_over_ticks",
+    "planner_path_cpu_us", "planner_dp_cpu_us", "planner_cpu_us",
+    "planner_path_nodes_total", "planner_path_nodes_max_per_tick",
+    "planner_dp_nodes_total", "planner_dp_nodes_max_per_tick",
+    "planner_nodes_total", "planner_nodes_max_per_tick", "planner_path_calls",
+    "planner_dp_resolves", "sf_update_cpu_us", "sf_update_nodes_total",
+    "sf_update_nodes_max_per_tick", "sf_update_count",
+    "policy_rebuild_cpu_us", "policy_rebuild_nodes_total",
+    "policy_rebuild_nodes_max_per_tick", "policy_rebuild_count",
+    "local_policy_eval_cpu_us", "local_policy_work_max_per_tick",
+    "manager_feed_cpu_us", "manager_advance_cpu_us", "manager_other_cpu_us",
+    "other_tick_cpu_us", "off_tick_unbounded_cpu_us", "off_tick_unbounded_nodes")
+SFC_UNBOUNDED_WORK = {
+    "weighted_plan": ("shared_model_fit_off_tick",),
+    "replan": ("shared_model_fit_off_tick", "bundle_prep_off_tick",
+               "initial_planner_dp_off_tick"),
+    "full_sf": ("shared_model_fit_off_tick", "bundle_prep_off_tick",
+                "sf_table_solve_off_tick", "initial_policy_build_off_tick"),
+    "local_sf": ("shared_model_fit_off_tick", "bundle_prep_off_tick",
+                 "initial_policy_build_off_tick"),
+    "lcsf": ("shared_model_fit_off_tick", "manager_feed_observations_off_tick"),
+    "oracle": ("privileged_true_rule_build_off_tick",),
+}
+SFC_UNMEASURED_WORK = {
+    "weighted_plan": ("shared_model_fit_nodes",),
+    "replan": ("shared_model_fit_nodes", "bundle_prep_nodes"),
+    "full_sf": ("shared_model_fit_nodes", "bundle_prep_nodes"),
+    "local_sf": ("shared_model_fit_nodes", "bundle_prep_nodes"),
+    "lcsf": ("shared_model_fit_nodes",),
+    "oracle": ("privileged_true_rule_build_nodes",),
+}
+SFC_BUDGET_SCOPE = "per_tick_decision_work"
 SFC_PRACTICE, SFC_TICKS, SFC_MAX_LEVEL, SFC_BUDGET, SFC_PERIOD = 96, 240, 2, 512, 4
 SFC_DEFAULT_WORLDS = 10
 SFC_DEFAULT_SEEDS = (0, 1)
@@ -601,6 +633,12 @@ class _SFManager:
                       "diagnostic_sync": False}
             self._store_policy(entry, weights, bundle)
 
+    def _record_job_stats(self, job):
+        pass
+
+    def _record_policy_stats(self, nodes, elapsed):
+        pass
+
     def _step_job(self, entry, model, task, max_level, version, budget):
         started = time.process_time()
         job = skill_sf_i0.job_from_state(entry["job_state"], model.predict)
@@ -608,6 +646,7 @@ class _SFManager:
         nodes = job.last_nodes
         elapsed = time.process_time() - started
         self.solve_cpu_us += elapsed
+        self._record_job_stats(job)
         entry["job_state"] = skill_sf_i0.job_state(job)
         if job.done:
             self._finish_job(entry, job, model, version)
@@ -630,6 +669,7 @@ class _SFManager:
         pj["done"], pj["last_nodes"] = job.done, job.last_nodes
         elapsed = time.process_time() - started
         self.policy_cpu_us += elapsed
+        self._record_policy_stats(job.last_nodes, elapsed)
         if job.done:
             weights = tuple(pj["weights"])
             bundle = {"cache": entry["cache"], "policy": job.policy,
@@ -841,6 +881,58 @@ class _SFManager:
                 return bundle
         self.last_nodes = used
         return self._fallback(entry, weights, max_level)
+
+
+class _SFCompareManager(_SFManager):
+    """Instrumented ``_SFManager``: separates SF-update and policy-rebuild work.
+
+    The extra counters are transient and excluded from serialization, so they do not
+    change the measured state size; existing ``evaluate_lcsf`` uses the plain manager.
+    """
+
+    @staticmethod
+    def _empty_stats():
+        return {
+            "sf_update_cpu_us": 0.0, "sf_update_nodes": 0,
+            "sf_update_nodes_max_step": 0, "policy_rebuild_cpu_us": 0.0,
+            "policy_rebuild_nodes": 0, "policy_rebuild_nodes_max_step": 0,
+        }
+
+    def __init__(self, *args, **kwargs):
+        self.compare_stats = self._empty_stats()
+        super().__init__(*args, **kwargs)
+
+    def __getstate__(self):
+        return {key: value for key, value in self.__dict__.items()
+                if key != "compare_stats"}
+
+    def __setstate__(self, state):
+        self.__dict__.update(state)
+        self.compare_stats = self._empty_stats()
+
+    def _record_job_stats(self, job):
+        breakdown = job.last_breakdown or {}
+        cpu = job.last_cpu_ns or {}
+        update_nodes = sum(breakdown.get(key, 0) for key in ("prep", "solve", "update"))
+        gpi_nodes = breakdown.get("gpi", 0)
+        update_cpu_us = sum(cpu.get(key, 0) for key in ("prep", "solve", "update")) / 1000.0
+        gpi_cpu_us = cpu.get("gpi", 0) / 1000.0
+        stats = self.compare_stats
+        stats["sf_update_cpu_us"] += update_cpu_us
+        stats["sf_update_nodes"] += update_nodes
+        stats["sf_update_nodes_max_step"] = max(
+            stats["sf_update_nodes_max_step"], update_nodes)
+        stats["policy_rebuild_cpu_us"] += gpi_cpu_us
+        stats["policy_rebuild_nodes"] += gpi_nodes
+        stats["policy_rebuild_nodes_max_step"] = max(
+            stats["policy_rebuild_nodes_max_step"], gpi_nodes)
+
+    def _record_policy_stats(self, nodes, elapsed):
+        stats = self.compare_stats
+        stats["policy_rebuild_cpu_us"] += elapsed * 1e6
+        stats["policy_rebuild_nodes"] += nodes
+        stats["policy_rebuild_nodes_max_step"] = max(
+            stats["policy_rebuild_nodes_max_step"], nodes)
 
 
 def evaluate_sf(split: str, worlds: int = 2, seeds=(0, 1, 2), arms=SF_ARMS) -> dict:
@@ -1295,11 +1387,30 @@ def _feed_manager(manager, env, split, index, practice_pairs):
         manager.observe(item, op, env.apply(item, op))
 
 
+class _TimedPlanCache(PlanCache):
+    """PlanCache wrapper timing the common path planner work for cost separation."""
+
+    def __init__(self, predict, bits):
+        super().__init__(predict, bits)
+        self.cpu_ns = 0
+        self.nodes_timed = 0
+        self.calls = 0
+
+    def path(self, item, position, limit=None):
+        started = time.process_time_ns()
+        before = self.nodes
+        result = super().path(item, position, limit=limit)
+        self.cpu_ns += time.process_time_ns() - started
+        self.nodes_timed += self.nodes - before
+        self.calls += 1
+        return result
+
+
 class _LCSFSource:
     """Weight-changing needs source for one lcsf arm (one changing-weight task family)."""
 
     def __init__(self, arm, manager, task, bundle, tables, oracle_layers, ticks, max_level,
-                 period):
+                 period, instrumented=False):
         self.arm, self.manager, self.task = arm, manager, task
         self.nexts, self.features, self.actions = (
             bundle["nexts"], bundle["features"], bundle["actions"])
@@ -1315,6 +1426,29 @@ class _LCSFSource:
         self.fallback_ticks = self.sf_used_ticks = self.memory_bytes = 0
         self.success_ticks = 0
         self.initial_policy_cpu_us = 0.0
+        self.instrumented = instrumented
+        self.last_revalue_ns = 0
+        self.planner_path_nodes_total = self.planner_path_nodes_max = 0
+        self.planner_dp_cpu_us = 0.0
+        self.planner_dp_nodes_total = self.planner_dp_nodes_max = 0
+        self.planner_dp_resolves = 0
+        self.planner_nodes_max_per_tick = 0
+        self.policy_rebuild_cpu_us = 0.0
+        self.policy_rebuild_count = 0
+        self.policy_rebuild_nodes_total = 0
+        self.policy_rebuild_nodes_max = 0
+        self.sf_update_cpu_us = 0.0
+        self.sf_update_nodes_total = 0
+        self.sf_update_nodes_max = 0
+        self.sf_update_count = 0
+        self.local_policy_eval_cpu_us = 0.0
+        self.local_policy_work_max = 0
+        self.manager_advance_cpu_us = 0.0
+        self.budget_nodes_total = 0
+        self.budget_nodes_max = 0
+        self.budget_over_ticks = 0
+        self.initial_off_tick_cpu_us = 0.0
+        self.initial_off_tick_nodes = 0
         self.policy = self.layers = self.local = None
         if arm == "full_sf":
             started = time.process_time_ns()
@@ -1323,10 +1457,27 @@ class _LCSFSource:
             self.initial_policy_cpu_us = (
                 time.process_time_ns() - started) / 1000.0
             self.table_cells = _table_cells(tables, self.states)
+            if instrumented:
+                self.policy_rebuild_cpu_us = self.initial_policy_cpu_us
+                self.policy_rebuild_count = 1
+                self.policy_rebuild_nodes_total = self.states
+                self.initial_off_tick_cpu_us = self.initial_policy_cpu_us
+                self.initial_off_tick_nodes = self.states
         elif arm == "local_sf":
-            self.local = skill_sf.TruncatedLocalPolicy(
-                self.nexts, self.actions, self.features, skill_sf.BASES, self.weights,
-                skill_sf_i0.LOCAL_HORIZON)
+            if instrumented:
+                started = time.process_time_ns()
+                self.local = skill_sf.TruncatedLocalPolicy(
+                    self.nexts, self.actions, self.features, skill_sf.BASES,
+                    self.weights, skill_sf_i0.LOCAL_HORIZON)
+                self.initial_policy_cpu_us = (
+                    time.process_time_ns() - started) / 1000.0
+                self.policy_rebuild_cpu_us = self.initial_policy_cpu_us
+                self.policy_rebuild_count = 1
+                self.initial_off_tick_cpu_us = self.initial_policy_cpu_us
+            else:
+                self.local = skill_sf.TruncatedLocalPolicy(
+                    self.nexts, self.actions, self.features, skill_sf.BASES,
+                    self.weights, skill_sf_i0.LOCAL_HORIZON)
         elif arm == "replan":
             started = time.process_time_ns()
             self.layers = skill_sf.value_layers(
@@ -1336,11 +1487,25 @@ class _LCSFSource:
             self.revalue_cpu_us += elapsed / 1000.0
             self.revalue_cells += self.states * self.ticks
             self.replan_cells += self.states * self.ticks
+            if instrumented:
+                self.planner_dp_cpu_us = elapsed / 1000.0
+                self.planner_dp_nodes_total = self.states * self.ticks
+                self.planner_dp_resolves = 1
+                self.initial_off_tick_cpu_us = elapsed / 1000.0
+                self.initial_off_tick_nodes = self.states * self.ticks
         elif arm == "oracle":
             self.layers = oracle_layers
 
     def choose(self, agent, task, item, levels, pre_levels, lengths, paths, rng, turn,
                tick, path_nodes=0):
+        if self.instrumented:
+            budget = getattr(agent, "budget", LCSF_BUDGET)
+            self.last_revalue_ns = 0
+            tick_work_nodes = path_nodes
+            planner_tick_nodes = path_nodes
+            self.planner_path_nodes_total += path_nodes
+            self.planner_path_nodes_max = max(
+                self.planner_path_nodes_max, path_nodes)
         phi = (int(levels[0] > 0 and levels[1] > 0), int(levels[0] > 0),
                int(levels[1] > 0))
         reward = _weighted_score(phi, _lcsf_weight(tick, self.period))
@@ -1353,20 +1518,51 @@ class _LCSFSource:
                 remaining = self.ticks - tick
                 self.layers = skill_sf.value_layers(
                     self.nexts, self.features, self.weights, ticks=remaining)
-                self.revalue_cpu_us += (time.process_time_ns() - started) / 1000.0
+                elapsed_ns = time.process_time_ns() - started
+                self.revalue_cpu_us += elapsed_ns / 1000.0
                 self.revalue_cells += self.states * remaining
                 self.replan_cells += self.states * remaining
+                if self.instrumented:
+                    dp_nodes = self.states * remaining
+                    self.planner_dp_cpu_us += elapsed_ns / 1000.0
+                    self.planner_dp_nodes_total += dp_nodes
+                    self.planner_dp_nodes_max = max(
+                        self.planner_dp_nodes_max, dp_nodes)
+                    self.planner_dp_resolves += 1
+                    self.last_revalue_ns += elapsed_ns
+                    tick_work_nodes += dp_nodes
+                    planner_tick_nodes += dp_nodes
             elif self.arm == "full_sf":
                 self.policy = skill_sf.gpi_policy(
                     self.nexts, self.tables, skill_sf.BASES, self.weights)
-                self.revalue_cpu_us += (time.process_time_ns() - started) / 1000.0
+                elapsed_ns = time.process_time_ns() - started
+                self.revalue_cpu_us += elapsed_ns / 1000.0
                 self.revalue_cells += self.states
+                if self.instrumented:
+                    policy_nodes = self.states
+                    self.policy_rebuild_cpu_us += elapsed_ns / 1000.0
+                    self.policy_rebuild_count += 1
+                    self.policy_rebuild_nodes_total += policy_nodes
+                    self.policy_rebuild_nodes_max = max(
+                        self.policy_rebuild_nodes_max, policy_nodes)
+                    self.last_revalue_ns += elapsed_ns
+                    tick_work_nodes += policy_nodes
             elif self.arm == "local_sf":
                 self.old_local_calls += self.local.calls
                 self.old_local_work += self.local.work
-                self.local = skill_sf.TruncatedLocalPolicy(
-                    self.nexts, self.actions, self.features, skill_sf.BASES,
-                    self.weights, skill_sf_i0.LOCAL_HORIZON)
+                if self.instrumented:
+                    local_started = time.process_time_ns()
+                    self.local = skill_sf.TruncatedLocalPolicy(
+                        self.nexts, self.actions, self.features, skill_sf.BASES,
+                        self.weights, skill_sf_i0.LOCAL_HORIZON)
+                    local_elapsed_ns = time.process_time_ns() - local_started
+                    self.policy_rebuild_cpu_us += local_elapsed_ns / 1000.0
+                    self.policy_rebuild_count += 1
+                    self.last_revalue_ns += local_elapsed_ns
+                else:
+                    self.local = skill_sf.TruncatedLocalPolicy(
+                        self.nexts, self.actions, self.features, skill_sf.BASES,
+                        self.weights, skill_sf_i0.LOCAL_HORIZON)
         count = self.max_level + 1
         state = skill_sf._code(item) * count * count + pre_levels[0] * count + pre_levels[1]
         if self.arm == "weighted_plan":
@@ -1379,12 +1575,26 @@ class _LCSFSource:
             target = self.policy[state]
             self.sf_used_ticks += 1
         elif self.arm == "local_sf":
-            target = self.local[state]
+            if self.instrumented:
+                work_before = self.local.work
+                eval_started = time.process_time_ns()
+                target = self.local[state]
+                eval_elapsed_ns = time.process_time_ns() - eval_started
+                tick_local_work = self.local.work - work_before
+                self.local_policy_eval_cpu_us += eval_elapsed_ns / 1000.0
+                self.local_policy_work_max = max(
+                    self.local_policy_work_max, tick_local_work)
+                self.last_revalue_ns += eval_elapsed_ns
+                tick_work_nodes += tick_local_work
+            else:
+                target = self.local[state]
             self.sf_used_ticks += 1
             self.local_calls = self.old_local_calls + self.local.calls
             self.local_work = self.old_local_work + self.local.work
             self.local_cells = max(self.local_cells, self.local.memory_cells())
         else:
+            if self.instrumented:
+                manager_started = time.process_time_ns()
             remaining = max(0, getattr(agent, "budget", LCSF_BUDGET) - path_nodes)
             nodes = self.manager.advance(remaining)
             self.sf_nodes_total += nodes
@@ -1398,6 +1608,17 @@ class _LCSFSource:
             else:
                 self.fallback_ticks += 1
                 target = _FallbackPolicy(self.weights, self.max_level)[state]
+            if self.instrumented:
+                manager_elapsed_ns = time.process_time_ns() - manager_started
+                self.manager_advance_cpu_us += manager_elapsed_ns / 1000.0
+                self.last_revalue_ns += manager_elapsed_ns
+                tick_work_nodes += nodes
+        if self.instrumented:
+            self.planner_nodes_max_per_tick = max(
+                self.planner_nodes_max_per_tick, planner_tick_nodes)
+            self.budget_nodes_total += tick_work_nodes
+            self.budget_nodes_max = max(self.budget_nodes_max, tick_work_nodes)
+            self.budget_over_ticks += int(tick_work_nodes > budget)
         return int(target)
 
     def metrics(self):
@@ -1478,8 +1699,100 @@ def _p95(values):
     return ordered[index]
 
 
-def _compare_extras(source, arm, ticks, meter, budget, prep_cpu_us=0.0):
+def _compare_extras(source, arm, ticks, meter, budget, prep_cpu_us=0.0,
+                    cache=None, feed_cpu_us=0.0, full_solve=None,
+                    oracle_build_cpu_us=0.0, model_cpu_us=0.0):
     cpu_us = [value / 1000.0 for value in meter]
+    act_cpu_us = sum(cpu_us)
+    manager = source.manager
+    stats = getattr(manager, "compare_stats", None) or {}
+    full_solve = full_solve or {}
+    path_cpu = cache.cpu_ns / 1000.0 if cache is not None else 0.0
+    path_calls = cache.calls if cache is not None else 0
+    planner_path_nodes_total = source.planner_path_nodes_total
+    planner_dp_cpu = source.planner_dp_cpu_us
+    planner_cpu = path_cpu + planner_dp_cpu
+    planner_nodes_total = planner_path_nodes_total + source.planner_dp_nodes_total
+    if arm == "full_sf":
+        sf_update_cpu = full_solve.get("solve_cpu_us", 0.0)
+        sf_update_nodes_total = full_solve.get("solve_nodes", 0.0)
+        sf_update_nodes_max = 0.0
+        sf_update_count = 1
+        policy_rebuild_cpu = source.policy_rebuild_cpu_us
+        policy_rebuild_nodes_total = source.policy_rebuild_nodes_total
+        policy_rebuild_nodes_max = source.policy_rebuild_nodes_max
+        policy_rebuild_count = source.policy_rebuild_count
+        off_tick_cpu = (model_cpu_us + prep_cpu_us
+                        + full_solve.get("solve_cpu_us", 0.0)
+                        + source.initial_off_tick_cpu_us)
+        off_tick_nodes = (full_solve.get("solve_nodes", 0.0)
+                          + source.initial_off_tick_nodes)
+        initial_policy_cpu = source.initial_policy_cpu_us
+    elif arm == "local_sf":
+        sf_update_cpu = 0.0
+        sf_update_nodes_total = 0.0
+        sf_update_nodes_max = 0.0
+        sf_update_count = 0.0
+        policy_rebuild_cpu = source.policy_rebuild_cpu_us
+        policy_rebuild_nodes_total = source.policy_rebuild_nodes_total
+        policy_rebuild_nodes_max = source.policy_rebuild_nodes_max
+        policy_rebuild_count = source.policy_rebuild_count
+        off_tick_cpu = model_cpu_us + prep_cpu_us + source.initial_off_tick_cpu_us
+        off_tick_nodes = source.initial_off_tick_nodes
+        initial_policy_cpu = source.initial_policy_cpu_us
+    elif arm == "replan":
+        sf_update_cpu = 0.0
+        sf_update_nodes_total = 0.0
+        sf_update_nodes_max = 0.0
+        sf_update_count = 0.0
+        policy_rebuild_cpu = 0.0
+        policy_rebuild_nodes_total = 0.0
+        policy_rebuild_nodes_max = 0.0
+        policy_rebuild_count = 0.0
+        off_tick_cpu = model_cpu_us + prep_cpu_us + source.initial_off_tick_cpu_us
+        off_tick_nodes = source.initial_off_tick_nodes
+        initial_policy_cpu = source.initial_policy_cpu_us
+    elif arm == "lcsf":
+        sf_update_cpu = stats.get("sf_update_cpu_us", 0.0)
+        sf_update_nodes_total = stats.get("sf_update_nodes", 0.0)
+        sf_update_nodes_max = stats.get("sf_update_nodes_max_step", 0.0)
+        sf_update_count = manager.consequence_builds if manager is not None else 0
+        policy_rebuild_cpu = stats.get("policy_rebuild_cpu_us", 0.0)
+        policy_rebuild_nodes_total = stats.get("policy_rebuild_nodes", 0.0)
+        policy_rebuild_nodes_max = stats.get("policy_rebuild_nodes_max_step", 0.0)
+        policy_rebuild_count = manager.policy_builds if manager is not None else 0
+        off_tick_cpu = model_cpu_us + feed_cpu_us
+        off_tick_nodes = 0.0
+        initial_policy_cpu = 0.0
+    elif arm == "weighted_plan":
+        sf_update_cpu = 0.0
+        sf_update_nodes_total = 0.0
+        sf_update_nodes_max = 0.0
+        sf_update_count = 0.0
+        policy_rebuild_cpu = 0.0
+        policy_rebuild_nodes_total = 0.0
+        policy_rebuild_nodes_max = 0.0
+        policy_rebuild_count = 0.0
+        off_tick_cpu = model_cpu_us
+        off_tick_nodes = 0.0
+        initial_policy_cpu = 0.0
+    else:  # oracle (marked privileged ceiling)
+        sf_update_cpu = 0.0
+        sf_update_nodes_total = 0.0
+        sf_update_nodes_max = 0.0
+        sf_update_count = 0.0
+        policy_rebuild_cpu = 0.0
+        policy_rebuild_nodes_total = 0.0
+        policy_rebuild_nodes_max = 0.0
+        policy_rebuild_count = 0.0
+        off_tick_cpu = oracle_build_cpu_us
+        off_tick_nodes = 0.0
+        initial_policy_cpu = 0.0
+    if arm == "lcsf":
+        manager_advance = source.manager_advance_cpu_us
+        manager_other = max(0.0, manager_advance - sf_update_cpu - policy_rebuild_cpu)
+    else:
+        manager_advance = manager_other = 0.0
     simple = ticks if arm in ("weighted_plan", "replan") else 0
     oracle = ticks if arm == "oracle" else 0
     sf_used, fallback = source.sf_used_ticks, source.fallback_ticks
@@ -1494,28 +1807,71 @@ def _compare_extras(source, arm, ticks, meter, budget, prep_cpu_us=0.0):
         "cpu_us_mean": sum(cpu_us) / len(cpu_us) if cpu_us else 0.0,
         "cpu_us_p95": _p95(cpu_us),
         "cpu_us_max": max(cpu_us) if cpu_us else 0.0,
-        "budget": budget, "budget_nodes_max": source.combined_nodes_max,
-        "budget_ok": source.combined_nodes_max <= budget,
+        "budget": budget, "budget_nodes_max": source.budget_nodes_max,
+        "budget_nodes_total": source.budget_nodes_total,
+        "budget_over_ticks": source.budget_over_ticks,
+        "budget_ok": source.budget_nodes_max <= budget,
+        "budget_scope": SFC_BUDGET_SCOPE,
+        "per_tick_work_measured": True,
+        "off_tick_work_bounded": False,
+        "unbounded_work": list(SFC_UNBOUNDED_WORK.get(arm, ())),
+        "unmeasured_work": list(SFC_UNMEASURED_WORK.get(arm, ())),
         "prep_cpu_us": prep_cpu_us,
-        "initial_policy_cpu_us": source.initial_policy_cpu_us,
-        "oracle_build_cpu_us": 0.0,
+        "initial_policy_cpu_us": initial_policy_cpu,
+        "oracle_build_cpu_us": oracle_build_cpu_us,
+        "planner_path_cpu_us": path_cpu,
+        "planner_dp_cpu_us": planner_dp_cpu,
+        "planner_cpu_us": planner_cpu,
+        "planner_path_nodes_total": planner_path_nodes_total,
+        "planner_path_nodes_max_per_tick": source.planner_path_nodes_max,
+        "planner_dp_nodes_total": source.planner_dp_nodes_total,
+        "planner_dp_nodes_max_per_tick": source.planner_dp_nodes_max,
+        "planner_nodes_total": planner_nodes_total,
+        "planner_nodes_max_per_tick": source.planner_nodes_max_per_tick,
+        "planner_path_calls": path_calls,
+        "planner_dp_resolves": source.planner_dp_resolves,
+        "sf_update_cpu_us": sf_update_cpu,
+        "sf_update_nodes_total": sf_update_nodes_total,
+        "sf_update_nodes_max_per_tick": sf_update_nodes_max,
+        "sf_update_count": sf_update_count,
+        "policy_rebuild_cpu_us": policy_rebuild_cpu,
+        "policy_rebuild_nodes_total": policy_rebuild_nodes_total,
+        "policy_rebuild_nodes_max_per_tick": policy_rebuild_nodes_max,
+        "policy_rebuild_count": policy_rebuild_count,
+        "local_policy_eval_cpu_us": source.local_policy_eval_cpu_us,
+        "local_policy_work_max_per_tick": source.local_policy_work_max,
+        "manager_feed_cpu_us": feed_cpu_us,
+        "manager_advance_cpu_us": manager_advance,
+        "manager_other_cpu_us": manager_other,
+        "other_tick_cpu_us": max(0.0, act_cpu_us - path_cpu),
+        "off_tick_unbounded_cpu_us": off_tick_cpu,
+        "off_tick_unbounded_nodes": off_tick_nodes,
     }
 
 
 def _lcsf_run_row(arm, env, task, split, index, seed, model, model_updates, model_cpu_us,
                   bundle, tables, oracle_layers, ticks, max_level, period, practice_pairs,
-                  budget, cache_capacity, weight_capacity, extra=False, prep_cpu_us=0.0):
+                  budget, cache_capacity, weight_capacity, extra=False, prep_cpu_us=0.0,
+                  full_solve=None, oracle_build_cpu_us=0.0):
     manager = None
+    feed_cpu_us = 0.0
     if arm == "lcsf":
-        manager = _SFManager("latent_sf", seed, cache_capacity=cache_capacity,
-                             weight_capacity=weight_capacity, tick_budget=budget)
-        _feed_manager(manager, env, split, index, practice_pairs)
+        manager_cls = _SFCompareManager if extra else _SFManager
+        manager = manager_cls("latent_sf", seed, cache_capacity=cache_capacity,
+                              weight_capacity=weight_capacity, tick_budget=budget)
+        if extra:
+            feed_started = time.process_time_ns()
+            _feed_manager(manager, env, split, index, practice_pairs)
+            feed_cpu_us = (time.process_time_ns() - feed_started) / 1000.0
+        else:
+            _feed_manager(manager, env, split, index, practice_pairs)
     source = _LCSFSource(arm, manager, task, bundle, tables, oracle_layers, ticks,
-                         max_level, period)
+                         max_level, period, instrumented=extra)
     agent = I0Agent(model, seed=seed, budget=budget)
     meter, path_meter = [], _PathMeter()
+    cache = _TimedPlanCache(agent.predict, task.bits) if extra else None
     result = _needs_phase(agent, env, split, index, seed, meter, path_meter,
-                          source=source, ticks=ticks, max_level=max_level)
+                          source=source, ticks=ticks, max_level=max_level, cache=cache)
     row = source.metrics()
     row.update({
         "arm": arm, "world": index, "seed": seed, "privileged": arm == "oracle",
@@ -1529,7 +1885,10 @@ def _lcsf_run_row(arm, env, task, split, index, seed, model, model_updates, mode
         "cpu_us_max": max(meter) / 1000.0 if meter else 0.0,
     })
     if extra:
-        row.update(_compare_extras(source, arm, ticks, meter, budget, prep_cpu_us))
+        row.update(_compare_extras(
+            source, arm, ticks, meter, budget, prep_cpu_us, cache=cache,
+            feed_cpu_us=feed_cpu_us, full_solve=full_solve,
+            oracle_build_cpu_us=oracle_build_cpu_us, model_cpu_us=model_cpu_us))
     return row
 
 
@@ -1892,7 +2251,14 @@ def _sfc_summarize(rows, seeds, arms):
                     key: sum(float(row[key]) for row in runs) / len(runs)
                     for key in SFC_METRICS}
         entry = {"arm": arm, "runs": len(data), "privileged": arm == "oracle",
-                 "ceiling": arm == "oracle", "per_seed": per_seed}
+                 "ceiling": arm == "oracle", "per_seed": per_seed,
+                 "budget_scope": SFC_BUDGET_SCOPE,
+                 "per_tick_budget_ok": all(row["budget_ok"] for row in data),
+                 "off_tick_work_bounded": False,
+                 "unbounded_work": sorted({
+                     item for row in data for item in row["unbounded_work"]}),
+                 "unmeasured_work": sorted({
+                     item for row in data for item in row["unmeasured_work"]})}
         entry.update({key: _median([p[key] for p in per_seed.values()])
                       for key in SFC_METRICS})
         summary.append(entry)
@@ -1952,16 +2318,94 @@ def _sfc_calibration(summary, arms):
     return out
 
 
+def _sfc_budget_accounting(rows, arms, budget):
+    out = {}
+    for arm in arms:
+        data = [row for row in rows if row["arm"] == arm]
+        if not data:
+            continue
+        out[arm] = {
+            "budget": budget,
+            "budget_scope": SFC_BUDGET_SCOPE,
+            "per_tick_work_includes": [
+                "planner_path_nodes", "replan_dp_nodes_on_change",
+                "local_sf_work", "full_sf_policy_rebuild_nodes",
+                "lcsf_sf_job_nodes"],
+            "rows_over_budget": sum(1 for row in data if not row["budget_ok"]),
+            "per_tick_work_max": max(row["budget_nodes_max"] for row in data),
+            "per_tick_budget_ok": all(row["budget_ok"] for row in data),
+            "off_tick_work_bounded": False,
+            "off_tick_unbounded_work": sorted({
+                item for row in data for item in row["unbounded_work"]}),
+            "off_tick_cpu_us_median": _median([
+                row["off_tick_unbounded_cpu_us"] for row in data]),
+            "off_tick_nodes_median": _median([
+                row["off_tick_unbounded_nodes"] for row in data]),
+            "unmeasured_work": sorted({
+                item for row in data for item in row["unmeasured_work"]}),
+            "separated_cost_counters": {
+                "planner_cpu_us_median": _median([
+                    row["planner_cpu_us"] for row in data]),
+                "sf_update_cpu_us_median": _median([
+                    row["sf_update_cpu_us"] for row in data]),
+                "policy_rebuild_cpu_us_median": _median([
+                    row["policy_rebuild_cpu_us"] for row in data]),
+                "planner_nodes_total_median": _median([
+                    row["planner_nodes_total"] for row in data]),
+                "sf_update_nodes_total_median": _median([
+                    row["sf_update_nodes_total"] for row in data]),
+                "policy_rebuild_nodes_total_median": _median([
+                    row["policy_rebuild_nodes_total"] for row in data]),
+            },
+        }
+    return out
+
+
 def _sfc_mechanism(rows, arms, ticks, practice_pairs):
     def arm_rows(name):
         return [row for row in rows if row["arm"] == name]
     full, local, lcsf = arm_rows("full_sf"), arm_rows("local_sf"), arm_rows("lcsf")
+    budget_fields = (
+        "budget_scope", "per_tick_work_measured", "off_tick_work_bounded",
+        "unbounded_work", "unmeasured_work", "budget_nodes_max",
+        "budget_nodes_total", "budget_over_ticks", "budget_ok",
+        "planner_cpu_us", "planner_nodes_total", "planner_nodes_max_per_tick",
+        "sf_update_cpu_us", "sf_update_nodes_total",
+        "sf_update_nodes_max_per_tick", "policy_rebuild_cpu_us",
+        "policy_rebuild_nodes_total", "policy_rebuild_nodes_max_per_tick",
+        "other_tick_cpu_us", "off_tick_unbounded_cpu_us",
+        "off_tick_unbounded_nodes")
     mech = {
         "rows": len(rows),
         "policy_ticks_accounted": all(row["unaccounted_ticks"] == 0 for row in rows),
+        "budget_accounting_present": all(
+            all(key in row for key in budget_fields) for row in rows),
+        "budget_columns_consistent": all(
+            row["budget_ok"] == (row["budget_nodes_max"] <= row["budget"])
+            for row in rows),
         "budget_ok": all(row["budget_ok"] for row in rows),
         "budget_nodes_max_le_budget": all(
             row["budget_nodes_max"] <= row["budget"] for row in rows),
+        "budget_over_budget_arms": sorted({
+            row["arm"] for row in rows if not row["budget_ok"]}),
+        "budget_components_le_total": all(
+            row["budget_nodes_max"] + 1e-9 >= max(
+                row["planner_nodes_max_per_tick"],
+                row["sf_update_nodes_max_per_tick"],
+                row["policy_rebuild_nodes_max_per_tick"],
+                row["local_policy_work_max_per_tick"]) for row in rows),
+        "work_labels_present": all(
+            row["budget_scope"] == SFC_BUDGET_SCOPE
+            and row["per_tick_work_measured"] is True
+            and row["off_tick_work_bounded"] is False
+            and isinstance(row["unbounded_work"], list)
+            and isinstance(row["unmeasured_work"], list) for row in rows),
+        "unbounded_work_declared": all(bool(row["unbounded_work"]) for row in rows),
+        "separated_cost_counters_present": all(all(
+            key in row for key in (
+                "planner_cpu_us", "sf_update_cpu_us", "policy_rebuild_cpu_us",
+                "planner_nodes_total", "sf_update_nodes_total",
+                "policy_rebuild_nodes_total")) for row in rows),
         "replays_zero": all(row["replays"] == 0 for row in rows),
         "privileged_only_oracle": all(
             row["privileged"] == (row["arm"] == "oracle") for row in rows),
@@ -2016,12 +2460,12 @@ def _sf_compare_world(args):
                 bundle, tables, oracle_layers, ticks, max_level, period,
                 practice_pairs, budget, SF_CACHE_CAP, SF_WEIGHT_CAP, extra=True,
                 prep_cpu_us=(0.0 if arm in ("weighted_plan", "lcsf", "oracle")
-                             else bundle_prep_cpu_us))
+                             else bundle_prep_cpu_us),
+                full_solve=full_solve,
+                oracle_build_cpu_us=oracle_build_cpu_us if arm == "oracle" else 0.0)
             if arm == "full_sf":
                 row["solve_cpu_us"] = full_solve["solve_cpu_us"]
                 row["solve_nodes"] = full_solve["solve_nodes"]
-            elif arm == "oracle":
-                row["oracle_build_cpu_us"] = oracle_build_cpu_us
             rows.append(row)
     return rows
 
@@ -2055,7 +2499,7 @@ def evaluate_sf_compare(split: str, worlds: int = SFC_DEFAULT_WORLDS,
     rows = [row for world_rows in results for row in world_rows]
     summary = _sfc_summarize(rows, seeds, arms)
     return {
-        "experiment": "sf_compare", "split": split, "worlds": worlds,
+        "experiment": "sf_compare", "revision": 2, "split": split, "worlds": worlds,
         "seeds": list(seeds), "practice": practice_pairs, "ticks": ticks,
         "max_level": max_level, "budget": budget, "period": period,
         "switch_weights": {"before": list(skill_sf_i0.W_BEFORE),
@@ -2068,6 +2512,7 @@ def evaluate_sf_compare(split: str, worlds: int = SFC_DEFAULT_WORLDS,
         "rows": rows, "summary": summary,
         "uncertainty": _sf_compare_uncertainty(rows, arms),
         "calibration": _sfc_calibration(summary, arms),
+        "budget_accounting": _sfc_budget_accounting(rows, arms, budget),
         "mechanism": _sfc_mechanism(rows, arms, ticks, practice_pairs),
     }
 

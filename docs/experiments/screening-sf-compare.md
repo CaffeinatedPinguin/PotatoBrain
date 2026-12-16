@@ -295,3 +295,110 @@ rows are in the manifest.
 | 4-5 | Family non-saturated before and after (`oracle 0.5` vs best simple 0.2545833, gap 0.2454167 >= 0.2; `floor=false`, `ceiling_saturated=false`); learned-arm ties (<0.2) inconclusive, not ranked; practical threshold failure separated from statistical uncertainty via per-world spread and bootstrap 95% CI. Fair same 96 observations, frozen model seed 0, task, action set, ticks, hidden schedule, budget=512; experiences/replays/model updates/weight changes, exact SF/fallback/planner/oracle ticks, cells/bytes, model/prep/solve/policy/revalue/initial/oracle-build CPU, per-tick CPU mean/p95/max and budget reported separately; all 120 rows within budget; oracle pays 0 experiences. |
 | 6-7 | Held out `val` worlds 0-9, seeds 0-1 (20 rows/arm; deterministic policies repeat; seeds are not model seeds, one frozen model seed per world), hidden weight schedule changes within runs; no `test`, no new task family or feature discovery. Per-seed rows and per-world score/usage rows are above and in the manifest; per-world spread and 1000-draw paired bootstrap CIs reported; all runs completed, no timeouts; timings from parallel workers on a shared container are not citable; base commit 2ceae59 + dirty worktree recorded. |
 | 8-9 | One continuous needs-phase stream per run without resets; whole-structure memory bytes and cells, per-tick CPU mean/p95/max, total act CPU, one-time prep/solve/policy/revalue/initial/oracle-build CPU, exact SF vs fallback tick usage and per-tick node budget reported; limits: toy needs phase, no full I0 task stream, single deterministic model seed/world, 10 `val` worlds, fixed hidden weight schedule. Next smallest test (only if a new question is registered): local SF under one shared uninterrupted resident life with explicit memory/CPU budgets; otherwise stop adding full-SF variants; feature discovery stays deferred; never tune on `test`. |
+
+# r2 follow-up: per-arm budget accounting, explicit unbounded/unmeasured labels, separated cost counters (`val`, not citable)
+
+The results above are kept as historical (`r1`); the r2 re-run of the touching `val`
+experiment only replaces the instrumentation and fixes the three review findings, without
+changing the registered task family, controls, thresholds or `test` refusal. New run
+2026-12-16 in the read-only fast-gate container, `python:3.13.18-slim` (Python 3.13.18),
+base commit `16ec155` with the uncommitted r2 changes (`dirty: yes`), same settings (`val`
+worlds 0-9, seeds 0-1, practice 96, ticks 240, `max_level=2`, budget 512, period 4), 120
+rows, `workers=2`; CPU timings remain shared/parallel-container values and **not citable**.
+The new JSON-derived values are appended to the manifest. Quality, usage and fallback are
+unchanged from the historical section: all five learned arms score/success_rate `0.2545833`
+(61.1/240 ticks, alive `0.0041667`, 96 experiences, 0 replays, 96 model updates, 59 weight
+changes), `oracle` `0.5` (120 ticks; gap `-0.2454167`, CI `[-0.24583,-0.24458]`, optimality
+ratio `0.5092`), and the calibration flags/decision are identical: **full SF remains an
+experimental mechanism, not required from the basic resident**; local SF remains only a
+lighter optional/experimental candidate (`memory_bytes` 55,081.3 vs full 343,015.1, ratio
+`0.1606`; replan 63,938.2; lcsf 367,320.7; weighted_plan 0; oracle 611,535.1 marked).
+
+## 1. Per-arm budget accounting (corrected)
+
+Per-tick budget 512 now counts, for **every** arm: the common path-planner nodes
+(`planner_path_nodes`, 480 path calls per run), `replan`'s finite-horizon DP re-solve nodes on
+weight changes, `local_sf`'s local policy work (simulated steps) on the tick, `full_sf`'s GPI
+policy-rebuild nodes on weight changes, and the budgeted `lcsf` SF job nodes. The earlier
+historical table's `budget_max=0 / budget_ok=all` for pre-solved arms was an accounting bug
+(it only recorded the iterative `lcsf` branch); it is not used in the r2 conclusion.
+
+| arm | rows over budget | per-tick work max | per_tick_budget_ok | budget_scope | off_tick_work_bounded | off_tick_unbounded_work | off_tick CPU us / nodes (median) | unmeasured_work |
+|---|---|---|---|---|---|---|---|---|
+| weighted_plan | 0/20 | 17.9 | true | per_tick_decision_work | false | shared_model_fit_off_tick | 8,347.0 / 0 | shared_model_fit_nodes |
+| replan | 20/20 | 542,822.4 | false | per_tick_decision_work | false | shared_model_fit_off_tick, bundle_prep_off_tick, initial_planner_dp_off_tick | 312,304.0 / 552,960 | shared_model_fit_nodes, bundle_prep_nodes |
+| full_sf | 20/20 | 2,304.0 | false | per_tick_decision_work | false | shared_model_fit_off_tick, bundle_prep_off_tick, sf_table_solve_off_tick, initial_policy_build_off_tick | 234,601.1 / 44,097.6 | shared_model_fit_nodes, bundle_prep_nodes |
+| local_sf | 0/20 | 81.9 | true | per_tick_decision_work | false | shared_model_fit_off_tick, bundle_prep_off_tick, initial_policy_build_off_tick | 190,507.0 / 0 | shared_model_fit_nodes, bundle_prep_nodes |
+| lcsf | 0/20 | 512.0 | true | per_tick_decision_work | false | shared_model_fit_off_tick, manager_feed_observations_off_tick | 10,143.2 / 0 | shared_model_fit_nodes |
+| oracle (marked ceiling) | 0/20 | 17.9 | true | per_tick_decision_work | false | privileged_true_rule_build_off_tick | 770,017.4 / 0 | privileged_true_rule_build_nodes |
+
+Per-row and summary results now carry explicit labels `budget_scope`,
+`per_tick_work_measured=true`, `off_tick_work_bounded=false`, `unbounded_work`,
+`unmeasured_work`, `off_tick_unbounded_cpu_us` and `off_tick_unbounded_nodes`; the report
+also has a per-arm `budget_accounting` block with the same lists, median off-tick CPU/nodes,
+rows over budget and separated-cost medians. `mechanism` records
+`budget_accounting_present=true`, `budget_columns_consistent=true`,
+`budget_components_le_total=true`, `work_labels_present=true`,
+`unbounded_work_declared=true`, `separated_cost_counters_present=true`,
+`budget_over_budget_arms=["full_sf","replan"]`, and `budget_ok=false` (not all arms fit).
+Thus full SF (2,304 nodes on each of 59 weight-change ticks) and the strong DP planner
+(replan: up to 542,822.4 nodes on a change tick, 59/240 ticks over budget) both violate the
+512-node per-tick budget under honest accounting; `weighted_plan`, `local_sf`, `lcsf` and the
+marked `oracle` stay within 512. Off-tick work (shared model fit, bundle prep, SF table
+solve, initial policy/DP build, lcsf feed, oracle build) is measured where possible and
+explicitly labelled unbounded by the per-tick budget; node counts that are not individually
+measured (model-fit nodes, bundle-prep nodes, oracle-build nodes) are named in
+`unmeasured_work`. Residual tick CPU is reported as `other_tick_cpu_us = act_cpu_us -
+planner_path_cpu_us` (environment apply/tracker/loop overhead not split further).
+
+## 2. Separated cost counters (planner, SF update, policy rebuild)
+
+All values are medians over seeds 0-1 of per-seed means over worlds 0-9 (CPU microseconds,
+not citable). Categories are disjoint: **planner** = timed `PlanCache` path planning for all
+arms plus `replan`'s scalar DP initial/on-change re-solves (`planner_dp_cpu_us`,
+`planner_dp_nodes_total`, `planner_dp_resolves=60`, 1 initial + 59 weight changes);
+**SF update** = SF table/consequence preparation/solve/update (`full_sf` off-tick table
+solve; `lcsf` prep/solve/update stages); **policy rebuild** = GPI/local policy construction
+(`full_sf` initial+on-change GPI, `local_sf` local policy object creation, `lcsf` GPI job
+stage + resumable `GPISolve` steps; `replan`'s DP is kept under planner, not double-counted).
+`local_policy_eval_cpu_us` separates `local_sf`'s per-tick on-demand local policy work;
+`lcsf` additionally reports `manager_feed_cpu_us` 1,796.2,
+`manager_advance_cpu_us` 671,329.8 and `manager_other_cpu_us` 13,767.8.
+
+| arm | planner_cpu_us | planner_nodes_total | planner_path_cpu_us | planner_dp_cpu_us | sf_update_cpu_us | sf_update_nodes_total | sf_update_count | policy_rebuild_cpu_us | policy_rebuild_nodes_total | policy_rebuild_count |
+|---|---|---|---|---|---|---|---|---|---|
+| weighted_plan | 3,067.95 | 48.4 | 3,067.95 | 0.0 | 0.0 | 0.0 | 0 | 0.0 | 0.0 | 0.0 |
+| replan | 3,727,538.50 | 16,797,591.3 | 3,251.77 | 3,724,286.73 | 0.0 | 0.0 | 0 | 0.0 | 0.0 | 0.0 |
+| full_sf | 3,178.56 | 48.4 | 3,178.56 | 0.0 | 27,019.93 | 41,793.6 | 1 | 1,019,627.04 | 138,240.0 | 60.0 |
+| local_sf | 3,033.31 | 48.4 | 3,033.31 | 0.0 | 0.0 | 0.0 | 0 | 221.46 | 0.0 | 60.0 |
+| lcsf | 3,255.67 | 48.4 | 3,255.67 | 0.0 | 221,352.19 | 50,333.9 | 1 | 436,209.75 | 59,099.6 | 0.4 |
+| oracle (marked) | 3,045.09 | 49.3 | 3,045.09 | 0.0 | 0.0 | 0.0 | 0 | 0.0 | 0.0 | 0.0 |
+
+`local_sf` adds `local_policy_eval_cpu_us=10,830.75` and per-tick local work max 64
+(81.9 combined tick work). `full_sf`'s one-time table solve is off-tick (41,793.6 nodes) and
+its 60 GPI policy builds cost 1,019,627.04 us; `lcsf`'s separated SF update and policy
+rebuild are both inside its budgeted advance (max 512 nodes/tick), while `replan`'s three
+costs are dominated by its planner DP (3,727,538.50 us, 16,797,591.3 nodes). Per-tick CPU
+mean/p95/max (new instrumented `act_cpu_us` residual after excluding separated heavy phases,
+so it now sums to `planner_path_cpu_us + other_tick_cpu_us`, not comparable to the historical
+`r1` `act_cpu_us` numbers): `weighted_plan` 37.59/30.81/899.17 us and total 9,020.91 us;
+`replan` 41.76/49.01/881.43 and 10,021.61; `full_sf` 39.63/44.27/854.03 and 9,511.24;
+`local_sf` 36.97/32.38/854.16 and 8,872.22; `lcsf` 42.20/43.04/862.23 and 10,128.53;
+`oracle` 33.21/26.26/849.38 and 7,970.68. Per-seed new counter rows are in the manifest
+appendix; old per-seed rows remain historical.
+
+## Research validity (after r2)
+
+- **What it shows:** the corrected budget now covers every comparison arm: `full_sf` and
+  `replan` exceed the 512-node per-tick budget on all 20 rows (up to 2,304 and 542,822.4
+  nodes/tick, 59/240 weight-change ticks), while `weighted_plan`, `local_sf`, `lcsf` and the
+  marked `oracle` stay within; unbounded off-tick work and unmeasured work quantities are
+  explicitly labelled per row/summary/report; planner, SF-update and policy-rebuild costs
+  have separate CPU/node/count counters. Quality and the registered decision are unchanged
+  (learned arms tie at 0.2545833 vs best simple control 0.2545833, gap 0.0 < 0.2; oracle 0.5,
+  gap 0.2454 > 0.2; full SF remains experimental, not required from the basic resident).
+- **What it does not show:** no new capability, `test`, feature discovery, or a wider
+  world/model family; seeds are deterministic rollout seeds (one frozen model seed per
+  world), only 10 `val` worlds; timings are parallel/shared-container and non-citable;
+  one-time/unmeasured quantities are labelled rather than folded into a claimed exact total;
+  old historical numbers in the earlier section are not rewritten.

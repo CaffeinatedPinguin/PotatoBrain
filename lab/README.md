@@ -646,7 +646,12 @@ budgeted `lcsf`, marked privileged `oracle`) and adds explicit success/optimum
 mean/p95/max, per-tick node budget, whole-structure bytes and cells, per-seed rows, per-world
 spread and deterministic bootstrap 95% CIs with paired differences, and a mechanism summary;
 it also reports calibration flags for the pre-registered full-SF/default and local-SF lighter
-decision. Results and the keep-experimental decision are in
+decision. Its r2 review follow-up corrects the per-tick budget accounting for every arm
+(common path planner, replan DP on weight change, local SF work, full-SF policy rebuild, lcsf
+SF job), labels off-tick/unmeasured work explicitly (`budget_scope`,
+`per_tick_work_measured`, `off_tick_work_bounded`, `unbounded_work`, `unmeasured_work`,
+`budget_accounting`), and separates planner, SF-update and policy-rebuild CPU/nodes/counts.
+Results and the keep-experimental decision are in
 [screening-sf-compare.md](../docs/experiments/screening-sf-compare.md) and
 [sf-compare-val-manifest.txt](../docs/results/skill/sf-compare-val-manifest.txt).
 
