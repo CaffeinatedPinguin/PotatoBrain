@@ -413,6 +413,108 @@ class PerfLifeTest(unittest.TestCase):
         self.assertEqual(state["state_scope"], "full_i1d_resident_pickle")
         self.assertGreater(state["state_save_cpu_ms"], 0.0)
         self.assertGreaterEqual(state["state_save_wall_s"], 0.0)
+        self.assertGreater(state["state_restore_cpu_ms"], 0.0)
+        self.assertGreater(state["state_restore_wall_s"], 0.0)
+        self.assertTrue(state["state_restore_ok"])
+
+    def test_shared_tick_coordinator_interleaves_residents_by_round(self):
+        coordinator = perf_life._SharedTicks()
+        events = []
+
+        def worker(name):
+            def run():
+                for step in range(3):
+                    coordinator.clock()
+                    events.append((name, step))
+                    coordinator.clock()
+            return run
+
+        samples, wall_s = coordinator.execute([worker("A"), worker("B")])
+        self.assertGreater(wall_s, 0.0)
+        self.assertGreaterEqual(len(samples), 3)
+        for step in range(3):
+            current = [index for index, (_, value) in enumerate(events) if value == step]
+            self.assertEqual(len(current), 2)
+            if step:
+                previous = [index for index, (_, value) in enumerate(events)
+                            if value == step - 1]
+                self.assertLess(max(previous), min(current))
+
+    def test_i1d_shared_population_separates_cpu_save_restore_and_load(self):
+        row = perf_life._measure_scaling("i1d", "val", 0, 4, 2)
+        self.assertEqual(row["config"], "i1d")
+        self.assertEqual((row["population"], row["residents"]), (2, 2))
+        self.assertTrue(row["shared_loop"])
+        self.assertTrue(row["shared_tick_loop"])
+        self.assertTrue(row["shared_world"])
+        self.assertEqual(row["measurement_samples"], row["samples"])
+        self.assertEqual(row["measurement_samples"], row["shared_ticks"])
+        self.assertGreater(row["shared_ticks"], 0)
+        self.assertEqual(row["total_ticks"], sum(row["real_ticks_per_resident"]))
+        self.assertGreater(row["ticks_per_resident"], 0)
+        self.assertGreater(row["organism_cpu_ms_total"], 0.0)
+        self.assertGreater(row["world_cpu_ms_total"], 0.0)
+        self.assertGreaterEqual(row["diagnostics_cpu_ms_total"], 0.0)
+        self.assertAlmostEqual(
+            row["organism_cpu_ms_total"] + row["world_cpu_ms_total"]
+            + row["diagnostics_cpu_ms_total"],
+            row["loop_process_cpu_ms_total"], places=3)
+        self.assertGreater(row["state_save_cpu_ms_total"], 0.0)
+        self.assertGreater(row["state_restore_cpu_ms_total"], 0.0)
+        self.assertGreater(row["state_save_wall_s"], 0.0)
+        self.assertGreater(row["state_restore_wall_s"], 0.0)
+        self.assertTrue(row["state_restore_ok"])
+        self.assertGreater(row["state_size_bytes_per_resident"], 0)
+        self.assertLessEqual(row["state_size_bytes_per_resident"],
+                             row["state_size_bytes_total"])
+        for key in ("experiences", "updates", "internal_ops"):
+            self.assertGreater(row[key], 0)
+        self.assertGreaterEqual(row["replays"], 0)
+        self.assertGreater(row["cpu_us_p99"], 0.0)
+        self.assertGreaterEqual(row["rss_peak_kib"], row["rss_current_kib"])
+        self.assertGreater(row["rss_delta_kib"], 0)
+        self.assertGreater(row["rss_delta_per_resident_kib"], 0)
+        load = perf_life.population_cost_load([row], {"logical_cores": 4}, 10.0)
+        self.assertEqual(load["rows"][0]["population"], 2)
+        process = load["rows"][0]["categories"]["process"]
+        expected = 10.0 * 2 * (row["loop_process_cpu_ms_total"] / 1000.0
+                               / row["total_ticks"])
+        self.assertAlmostEqual(process["cpu_s_per_clock_s"], expected)
+        self.assertAlmostEqual(process["all_cores_percent"], 100 * expected / 4)
+        self.assertAlmostEqual(process["fraction_of_hard_limit"],
+                               (expected / 4) / 0.5)
+        self.assertIn("within_mean_target_30_40", process)
+        self.assertIn("meets_hard_limit_50", process)
+        with self.assertRaises(ValueError):
+            perf_life.population_cost_load([row], {"logical_cores": 4}, 0.0)
+
+    def test_life_growth_checkpoints_reuse_one_uninterrupted_resident(self):
+        rows = perf_life._measure_life_growth("i0", "val", 0, 4, lengths=(1, 2))
+        self.assertEqual([row["length_x"] for row in rows], [1, 2])
+        first, second = rows
+        self.assertGreater(first["ticks"], 0)
+        self.assertGreater(second["ticks"], first["ticks"])
+        self.assertGreater(second["state_size_bytes"], first["state_size_bytes"])
+        self.assertGreaterEqual(second["experiences"], first["experiences"])
+        self.assertGreater(second["cumulative_organism_cpu_ms"], 0.0)
+        self.assertGreater(second["cumulative_world_cpu_ms"], 0.0)
+        self.assertGreater(first["state_save_cpu_ms"], 0.0)
+        self.assertGreater(first["state_restore_cpu_ms"], 0.0)
+        self.assertTrue(first["state_restore_ok"])
+        self.assertTrue(second["state_restore_ok"])
+        self.assertGreater(first["rss_peak_kib"], 0)
+
+    def test_i1d_test_split_refused_by_evaluate_and_cli(self):
+        with self.assertRaises(ValueError):
+            perf_life.evaluate("test", configs=("i1d",), ticks=4, seeds=(0,),
+                               populations=(1,), life_growth=False)
+        with tempfile.TemporaryDirectory() as tmp:
+            out = Path(tmp) / "refused-i1d.json"
+            code = perf_life.main([
+                "--split", "test", "--configs", "i1d", "--ticks", "1", "--seeds", "0",
+                "--populations", "1", "--scale-config", "i1d", "--out", str(out)])
+            self.assertEqual(code, 2)
+            self.assertFalse(out.exists())
 
 
 if __name__ == "__main__":
