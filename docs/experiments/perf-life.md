@@ -171,9 +171,9 @@ Comparison table format from `lab.perf_life.render_comparison` (one row per mach
 
 | machine | hardware | commit | config | ticks | CPU mean/p95/p99/max us | peak RSS MiB | state MiB | ticks/s |
 |---|---|---|---|---|---|---|---|---|
-| dev-container | Intel(R) Xeon(R) CPU E5-1650 v2 @ 3.50GHz; 12 cores; 31.3 GiB | local (dirty=yes) | i0 | 2000 | 629.72/2800.31/3150.21/4075.82 | 27.6 | 246.0 | 1584.0 |
-| dev-container | Intel(R) Xeon(R) CPU E5-1650 v2 @ 3.50GHz; 12 cores; 31.3 GiB | local (dirty=yes) | i0_sf | 2000 | 16.18/16.00/19.46/402.64 | 30.2 | 913.5 | 26622.5 |
-| dev-container | Intel(R) Xeon(R) CPU E5-1650 v2 @ 3.50GHz; 12 cores; 31.3 GiB | local (dirty=yes) | i1 | 122 | 150.84/765.36/2157.34/2548.23 | 27.0 | 52.6 | 5954.8 |
+| dev-container | Intel(R) Xeon(R) CPU E5-1650 v2 @ 3.50GHz; 12 cores; 31.3 GiB | local (dirty=yes) | i0 | 2000 | 629.72/2800.31/3150.21/4075.82 | 27.6 | 0.24 | 1584.0 |
+| dev-container | Intel(R) Xeon(R) CPU E5-1650 v2 @ 3.50GHz; 12 cores; 31.3 GiB | local (dirty=yes) | i0_sf | 2000 | 16.18/16.00/19.46/402.64 | 30.2 | 0.89 | 26622.5 |
+| dev-container | Intel(R) Xeon(R) CPU E5-1650 v2 @ 3.50GHz; 12 cores; 31.3 GiB | local (dirty=yes) | i1 | 122 | 150.84/765.36/2157.34/2548.23 | 27.0 | 0.05 | 5954.8 |
 
 ## Research validity (after)
 

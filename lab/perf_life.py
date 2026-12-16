@@ -539,7 +539,7 @@ def render_comparison(reports):
                 f"| {machine} | {hw} | {version} | {row.get('config')} | "
                 f"{ticks_text} | {cpu} | "
                 f"{'n/a' if rss is None else f'{rss / 1024:.1f}'} | "
-                f"{'n/a' if state is None else f'{state / 1024:.1f}'} | "
+                f"{'n/a' if state is None else f'{state / 1048576:.2f}'} | "
                 f"{num('throughput_ticks_s', 1)} |")
     return "\n".join(lines)
 
