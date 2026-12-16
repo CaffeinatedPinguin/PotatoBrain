@@ -218,8 +218,81 @@ class CausalEnvironmentTest(unittest.TestCase):
         self.assertNotEqual(seeded["rows"][0]["trace_sha256"],
                             seeded["rows"][1]["trace_sha256"])
 
+    def test_partial_variant_memory_mixing_and_test_refusal(self):
+        world = CausalWorld("partial", 0.1)
+        first, second = world.episode("val", 0), world.episode("val", skill_causal.PARTIAL_BLOCK)
+        self.assertEqual((first.hypothesis.name, first.hypothesis_index),
+                         ("forward", 0))
+        self.assertEqual((second.hypothesis.name, second.hypothesis_index),
+                         ("fork", 2))
+        edges_first = {(child, parent) for child, parent, _ in first.hypothesis.edges}
+        edges_second = {(child, parent) for child, parent, _ in second.hypothesis.edges}
+        self.assertEqual(edges_first & edges_second, {("y", "m")})
+        self.assertNotEqual(edges_first, edges_second)
+        memory = skill_causal.MemoryCausalAgent(0, "partial", 0.1)
+        self.assertTrue(memory.persistent)
+        memory.posterior = [0.98, 0.01, 0.01]
+        memory.reset()
+        # The stale model is carried but mixed with the uniform prior, so it is checked.
+        self.assertAlmostEqual(
+            memory.posterior[0],
+            skill_causal.CARRY * 0.98 + (1.0 - skill_causal.CARRY) / 3.0)
+        self.assertLess(max(memory.posterior), skill_causal.STOP_THRESHOLD)
+        fresh = CausalAgent(0, "partial", 0.1)
+        fresh.posterior = [0.98, 0.01, 0.01]
+        fresh.reset()
+        self.assertEqual(fresh.posterior, [1.0 / 3.0] * 3)
+        for cls in (skill_causal.MemoryCausalAgent, skill_causal.MemoryVoiCausalAgent):
+            instance = cls(0, "pair", 0.1)
+            self.assertFalse(hasattr(instance, "set_episode"))
+            self.assertFalse(getattr(instance, "privileged", False))
+            self.assertTrue(instance.persistent)
+        with self.assertRaises(ValueError):
+            skill_causal.evaluate("test", episodes=1, seeds=(0,),
+                                  variants=("partial",), noises=(0.1,))
+        with self.assertRaises(ValueError):
+            skill_causal.run(world, ("memory_voi",), "test", 1, (0,))
+        with self.assertRaises(ValueError):
+            skill_causal.evaluate_agent(
+                world, skill_causal.MemoryVoiCausalAgent(0, "partial", 0.1), "test", 1)
+        with tempfile.TemporaryDirectory() as tmp:
+            refused = Path(tmp) / "refused.json"
+            with contextlib.redirect_stderr(io.StringIO()):
+                code = skill_causal.main([
+                    "--split", "test", "--episodes", "1", "--seeds", "0",
+                    "--agents", "memory_voi", "--variants", "partial",
+                    "--noises", "0.1", "--out", str(refused)])
+            self.assertNotEqual(code, 0)
+            self.assertFalse(refused.exists())
 
-
+    def test_memory_voi_choice_uses_cost_and_carried_posterior(self):
+        agent = skill_causal.MemoryVoiCausalAgent(0, "partial", 0.1)
+        agent.posterior = [0.5, 0.5, 0.0]
+        agent.costs = {"x": 1, "m": 1000, "y": 1000}
+        action = agent._choose_action()
+        self.assertIsNotNone(action)
+        kind, var, _ = skill_causal._decode_action(action, "partial")
+        self.assertEqual((kind, var), ("intervene", "x"))
+        agent.costs = {"x": 1000, "m": 1000, "y": 1000}
+        self.assertIsNone(agent._choose_action())
+        report = skill_causal.evaluate(
+            "val", episodes=24, seeds=(0,),
+            agents=("causal", "voi", "memory", "memory_voi", "ceiling"),
+            variants=("partial",), noises=(0.1,))
+        rows = {row["agent"]: row for row in report["rows"]}
+        self.assertTrue(rows["memory"]["persistent"])
+        self.assertTrue(rows["memory_voi"]["persistent"])
+        self.assertFalse(rows["causal"]["persistent"])
+        self.assertEqual(rows["ceiling"]["explanation_accuracy"], 1.0)
+        for row in rows.values():
+            self.assertEqual(row["timeouts"], 0)
+            self.assertEqual(row["replays"], 0.0)
+            self.assertGreater(row["experiences"], 0.0)
+            self.assertIn("partial", row)
+            base = sum(1 for index in range(24)
+                       if (index // skill_causal.PARTIAL_BLOCK) % 2 == 0)
+            self.assertEqual(row["partial"]["base_episodes"], base)
+            self.assertEqual(row["partial"]["changed_episodes"], 24 - base)
 
 if __name__ == "__main__":
     unittest.main()

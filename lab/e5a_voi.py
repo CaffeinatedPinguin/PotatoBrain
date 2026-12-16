@@ -39,8 +39,28 @@ WORLD_KEYS = ("success", "info_cost", "unnecessary_probes", "probes", "net")
 CHANGE_AT = 50
 CHANGE_NEW = (2, 3)
 CHANGE_PHASES = ("standard", "transfer")
-ALL_VARIANTS = tuple(VARIANTS) + ("change",)
+# `change` changes both costs and reliabilities; the two ablations change only
+# one of them from the same standard phase A to a phase B at CHANGE_AT.
+CHANGE_SPECS = {
+    "change": (VARIANTS["standard"], VARIANTS["transfer"]),
+    "cost_change": (VARIANTS["standard"],
+                    (VARIANTS["transfer"][0], VARIANTS["standard"][1])),
+    "reliability_change": (VARIANTS["standard"],
+                           (VARIANTS["standard"][0], VARIANTS["transfer"][1])),
+}
+CHANGE_NAMES = {
+    "change": ("standard", "transfer"),
+    "cost_change": ("standard", "cost_changed"),
+    "reliability_change": ("standard", "reliability_changed"),
+}
+CHANGE_NEW_BY_VARIANT = {
+    "change": CHANGE_NEW,
+    "cost_change": (2,),
+    "reliability_change": CHANGE_NEW,
+}
+ALL_VARIANTS = tuple(VARIANTS) + tuple(CHANGE_SPECS)
 SIMPLE_WINDOW = 8
+STALE_HALF_LIFE = 8
 CONFIDENCE = 0.85
 NEED_WEIGHTS = (float(PAYOFF), 1.0)
 BASE_POLICIES = ("choose0", "choose1")
@@ -70,9 +90,10 @@ class E5aVoi:
     def __init__(self, variant="standard", costs=None, reliabilities=None):
         if variant not in ALL_VARIANTS:
             raise ValueError(f"unknown variant: {variant!r}")
-        if variant == "change" and (costs is not None or reliabilities is not None):
-            raise ValueError("change variant cannot override costs or reliabilities")
-        vc, vq = VARIANTS[CHANGE_PHASES[0] if variant == "change" else variant]
+        if variant in CHANGE_SPECS and (costs is not None or reliabilities is not None):
+            raise ValueError("change variants cannot override costs or reliabilities")
+        vc, vq = (CHANGE_SPECS[variant][0] if variant in CHANGE_SPECS
+                  else VARIANTS[variant])
         self.variant = variant
         self.costs = tuple(costs) if costs is not None else vc
         self.reliabilities = tuple(reliabilities) if reliabilities is not None else vq
@@ -90,9 +111,9 @@ class E5aVoi:
             raise ValueError("episode index must be a non-negative integer")
         seed = derive_seed("e5a_voi", self.variant, split, index)
         phase, costs, reliabilities = 0, self.costs, self.reliabilities
-        if self.variant == "change":
+        if self.variant in CHANGE_SPECS:
             phase = int(index >= CHANGE_AT)
-            vc, vq = VARIANTS[CHANGE_PHASES[phase]]
+            vc, vq = CHANGE_SPECS[self.variant][phase]
             costs, reliabilities = tuple(vc), tuple(vq)
         rng = random.Random(seed)
         hidden = 0 if rng.random() < PRIOR else 1
@@ -323,6 +344,45 @@ class LearnedResetVoiAgent(LearnedVoiAgent):
         super().reset()
 
 
+class StaleVoiAgent(LearnedVoiAgent):
+    """Learned VOI whose reliability evidence decays with age in episodes.
+
+    A belief that has not been re-observed for a while becomes uncertain again
+    (scaled counts, Beta prior and UCB bonus), so its expected net VOI can turn
+    positive and the agent chooses a verifying probe itself.  No oracle or
+    change flag: only its own observation ages and task outcomes.
+    """
+    stale = True
+    def __init__(self, seed=0, half_life=STALE_HALF_LIFE):
+        self.half_life = float(half_life)
+        self._episode = -1
+        self._last_seen = [0] * P
+        super().__init__(seed)
+    def reset(self):
+        self._episode += 1
+        super().reset()
+    def _decay(self, prop):
+        age = max(0, self._episode - self._last_seen[prop])
+        return 0.5 ** (age / self.half_life)
+    def _q(self, prop):
+        correct, total = self.counts[prop]
+        decay = self._decay(prop)
+        n = total * decay
+        if n < 2:
+            return 0.85
+        mean = max(0.5, (correct * decay + 1.0) / (n + 2.0))
+        return min(0.99, mean + BONUS / math.sqrt(n))
+    def observe(self, reward, done):
+        if not (done and not self._updated and self._chosen is not None):
+            return
+        props = {action % P for action, _ in self._records}
+        super().observe(reward, done)
+        for prop in props:
+            self._last_seen[prop] = self._episode
+    def memory_size(self):
+        return super().memory_size() + len(self._last_seen) + 1
+
+
 class SimpleRuleAgent(_GreedyBase):
     """Strong simple control: recency-window averages, fixed cost/benefit rule, stop at 0.85."""
     simple = True
@@ -525,6 +585,7 @@ AGENT_FACTORIES = {
     "cheapest_once": lambda seed: CheapestOnceAgent(),
     "learned": lambda seed: LearnedVoiAgent(seed),
     "learned_reset": lambda seed: LearnedResetVoiAgent(seed),
+    "stale": lambda seed: StaleVoiAgent(seed),
     "simple_rule": lambda seed: SimpleRuleAgent(seed),
     "model_voi": lambda seed: ModelVoiAgent(seed),
     "sf_voi": lambda seed: SfVoiAgent(seed),
@@ -536,7 +597,8 @@ PAIRS = (("learned", "never"), ("learned", "always"),
          ("learned", "threshold"), ("learned", "scripted"),
          ("learned", "learned_reset"), ("learned", "simple_rule"),
          ("simple_rule", "learned_reset"), ("model_voi", "learned"),
-         ("sf_voi", "learned"))
+         ("sf_voi", "learned"), ("stale", "learned"),
+         ("stale", "simple_rule"), ("stale", "learned_reset"))
 PAIR_KEYS = ("success", "info_cost", "unnecessary_probes", "net")
 
 
@@ -655,7 +717,8 @@ def learning_curve(result, block=20):
     return tuple(out)
 
 
-def change_summary(worlds, first_props, probed_masks, change_at=CHANGE_AT):
+def change_summary(worlds, first_props, probed_masks, change_at=CHANGE_AT,
+                   new_informative=CHANGE_NEW):
     """Pre/post-change means and adaptation episode in one uninterrupted run."""
     pre, post = worlds[:change_at], worlds[change_at:]
     post_props = first_props[change_at:]
@@ -664,14 +727,15 @@ def change_summary(worlds, first_props, probed_masks, change_at=CHANGE_AT):
         return {key: (sum(w[offset] for w in chunk) / len(chunk) if chunk else 0.0)
                 for offset, key in enumerate(WORLD_KEYS)}
     adapted = next((i for i, mask in enumerate(post_masks)
-                    if any(mask & (1 << prop) for prop in CHANGE_NEW)), None)
+                    if any(mask & (1 << prop) for prop in new_informative)), None)
     return {
         "change_at": change_at,
         "pre": means(pre),
         "post": means(post),
         "adaptation_episodes": None if adapted is None else adapted + 1,
         "post_new_informative_first_share":
-            sum(prop in CHANGE_NEW for prop in post_props) / len(post_props) if post_props else 0.0,
+            sum(prop in new_informative for prop in post_props) / len(post_props)
+            if post_props else 0.0,
         "post_p1_first_share":
             sum(prop == 1 for prop in post_props) / len(post_props) if post_props else 0.0,
     }
@@ -705,9 +769,11 @@ def run(environment, agents, split, episodes, seeds, block=None, lives=1):
                 "worlds": result.worlds,
                 "first_props": list(result.first_props),
                 "probed_masks": list(result.probed_masks),
-                "change": (change_summary(result.worlds[:episodes], result.first_props[:episodes],
-                                          result.probed_masks[:episodes])
-                           if getattr(environment, "variant", None) == "change" else None),
+                "change": (change_summary(
+                    result.worlds[:episodes], result.first_props[:episodes],
+                    result.probed_masks[:episodes],
+                    new_informative=CHANGE_NEW_BY_VARIANT[environment.variant])
+                    if getattr(environment, "variant", None) in CHANGE_SPECS else None),
                 "curve": learning_curve(result, episodes if block is None else block),
             })
     return rows
@@ -808,14 +874,16 @@ def evaluate(split, episodes=100, seeds=(0, 1, 2), agents=AGENT_NAMES, lives=1,
         "medians": medians(rows), "spread": spread(rows),
         "curves": curve_medians(rows), "paired": paired(rows), "rows": rows,
     }
-    if variant == "change":
+    if variant in CHANGE_SPECS:
+        names = CHANGE_NAMES[variant]
+        phases = CHANGE_SPECS[variant]
         report["change_phases"] = {
             "change_at": CHANGE_AT,
             "phases": [
                 {"name": name, "from": start, "to": end,
-                 "costs": list(VARIANTS[name][0]), "reliabilities": list(VARIANTS[name][1])}
-                for name, start, end in ((CHANGE_PHASES[0], 0, CHANGE_AT - 1),
-                                         (CHANGE_PHASES[1], CHANGE_AT, None))
+                 "costs": list(config[0]), "reliabilities": list(config[1])}
+                for name, start, end, config in zip(
+                    names, (0, CHANGE_AT), (CHANGE_AT - 1, None), phases)
             ],
         }
     return report

@@ -129,6 +129,8 @@
 | [results/e5a3-val-manifest.txt](results/e5a3-val-manifest.txt) | E5a3 `val` run: commit, image, commands, seeds, variants, results status (no archive) |
 | [experiments/screening-e5a4.md](experiments/screening-e5a4.md) | E5a4 screening: value-of-information choice, differing utility/cost, learned vs controls and new properties; `val` results and before/after review (not citable) |
 | [results/e5a4-val-manifest.txt](results/e5a4-val-manifest.txt) | E5a4 `val` run: commit, image, commands, seeds, variants, measures (no archive) |
+| [experiments/screening-voi-causal.md](experiments/screening-voi-causal.md) | VOI + causality follow-up: cost/reliability change split, stale-belief verification, causal partial-structure memory and combined VOI+cost+memory rule; `val` results and before/after validity (not citable) |
+| [results/skill/voi-causal-val-manifest.txt](results/skill/voi-causal-val-manifest.txt) | VOI + causality follow-up `val` run: commit/base, image, commands, seeds, variants, measures, extraction note (no archive) |
 | [research/observatory-methods.md](research/observatory-methods.md) | OBS-004: behavior discovery methods, synthetic/real trace protocol and OBS-005 decision |
 | [research/ai-scientist-methods.md](research/ai-scientist-methods.md) | AI-scientist methods review, analyst baseline, offline benchmark and read-only OBS-007 protocol (#85) |
 | [architecture/observation-contract.md](architecture/observation-contract.md) | versioned read-only observation trace contract (OBS-001) |
