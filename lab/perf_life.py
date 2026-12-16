@@ -71,7 +71,7 @@ def _parse_meminfo(text):
             continue
         parts = value.split()
         if parts and parts[0].isdigit():
-            fields[key.strip()] = int(parts[0]) * (1024 if len(parts) > 1 and parts[1] == "kB" else 1)
+            fields[key.strip()] = int(parts[0])  # /proc/meminfo values are already KiB
     return fields
 
 
@@ -523,11 +523,14 @@ def render_comparison(reports):
                 return "n/a" if value is None else f"{value:.{digits}f}"
             rss = row.get("rss_peak_kib")
             state = row.get("state_size_bytes")
+            ticks = row.get("ticks")
+            ticks_text = "n/a" if ticks is None else (
+                f"{ticks:g}" if isinstance(ticks, float) else str(ticks))
             cpu = (f"{num('cpu_us_mean')}/{num('cpu_us_p95')}/"
                    f"{num('cpu_us_p99')}/{num('cpu_us_max')}")
             lines.append(
                 f"| {machine} | {hw} | {version} | {row.get('config')} | "
-                f"{row.get('ticks') or report.get('ticks')} | {cpu} | "
+                f"{ticks_text} | {cpu} | "
                 f"{'n/a' if rss is None else f'{rss / 1024:.1f}'} | "
                 f"{'n/a' if state is None else f'{state / 1024:.1f}'} | "
                 f"{num('throughput_ticks_s', 1)} |")

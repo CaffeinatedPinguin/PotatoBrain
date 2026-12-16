@@ -123,8 +123,8 @@ Run 2026-12-15, commit `local` (not published), `dirty: yes`, image `python:3.13
 (Python 3.13.18), machine label `dev-container`, inside the read-only fast-gate Docker container
 with `--network none`; the JSON was produced and summarized from the recorded report in memory
 (no file archived). Hardware read from `/proc`: Intel(R) Xeon(R) CPU E5-1650 v2 @ 3.50GHz,
-12 logical / 6 physical cores, `/proc/meminfo` MemTotal 33 612 697 600 KiB (the container shows
-host `/proc` values). **Not representative of the Dell Wyse 5070; timings are not citable and no
+12 logical / 6 physical cores, `/proc/meminfo` MemTotal 32 824 900 KiB (~31.3 GiB; the container
+shows host `/proc` values). **Not representative of the Dell Wyse 5070; timings are not citable and no
 budget-adequacy conclusion is drawn from this host.** Configuration `i0` ran 2000 ticks per seed,
 `i0_sf` ran 2000 needs ticks after its existing 96-pair practice setup, and `i1` ran its existing
 fixed stages-1-3 life (122/121/124 ticks for seeds 0/1/2; the `--ticks` value applies to
@@ -162,13 +162,14 @@ Population scaling (`scaling`, config `i0`, 2000 ticks per resident, one process
 | 4 | 8000 | 659.3 | 6325.7 | 5.289 | 1.322 | 1512.5 | 378.1 | 31124 | 845.0 |
 | 16 | 32000 | 648.6 | 24972.0 | 20.812 | 1.301 | 1537.6 | 96.1 | 42192 | 910.5 |
 
-Comparison table format from `lab.perf_life.render_comparison` (one row per machine x config):
+Comparison table format from `lab.perf_life.render_comparison` (one row per machine x config;
+`ticks` is the per-config median over seeds, so `i1` is 122 from 122/121/124):
 
 | machine | hardware | commit | config | ticks | CPU mean/p95/p99/max us | peak RSS MiB | state MiB | ticks/s |
 |---|---|---|---|---|---|---|---|---|
-| dev-container | Intel(R) Xeon(R) CPU E5-1650 v2 @ 3.50GHz; 12 cores; 32055.6 GiB | local (dirty=yes) | i0 | 2000 | 647.97/2802.67/3254.45/4553.34 | 27.5 | 246.0 | 1539.3 |
-| dev-container | Intel(R) Xeon(R) CPU E5-1650 v2 @ 3.50GHz; 12 cores; 32055.6 GiB | local (dirty=yes) | i0_sf | 2000 | 16.62/19.58/27.94/428.21 | 30.2 | 913.5 | 25579.5 |
-| dev-container | Intel(R) Xeon(R) CPU E5-1650 v2 @ 3.50GHz; 12 cores; 32055.6 GiB | local (dirty=yes) | i1 | 2000 | 153.93/795.13/2176.60/2549.90 | 27.0 | 52.6 | 5784.5 |
+| dev-container | Intel(R) Xeon(R) CPU E5-1650 v2 @ 3.50GHz; 12 cores; 31.3 GiB | local (dirty=yes) | i0 | 2000 | 647.97/2802.67/3254.45/4553.34 | 27.5 | 246.0 | 1539.3 |
+| dev-container | Intel(R) Xeon(R) CPU E5-1650 v2 @ 3.50GHz; 12 cores; 31.3 GiB | local (dirty=yes) | i0_sf | 2000 | 16.62/19.58/27.94/428.21 | 30.2 | 913.5 | 25579.5 |
+| dev-container | Intel(R) Xeon(R) CPU E5-1650 v2 @ 3.50GHz; 12 cores; 31.3 GiB | local (dirty=yes) | i1 | 122 | 153.93/795.13/2176.60/2549.90 | 27.0 | 52.6 | 5784.5 |
 
 ## Research validity (after)
 

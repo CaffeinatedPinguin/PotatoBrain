@@ -106,8 +106,23 @@ class PerfLifeTest(unittest.TestCase):
         self.assertEqual(cpu["logical_cores"], 2)
         self.assertEqual(cpu["physical_cores"], 2)
         mem = perf_life._parse_meminfo("MemTotal: 4096 kB\nMemAvailable: 2048 kB\n")
-        self.assertEqual(mem["MemTotal"], 4096 * 1024)
-        self.assertEqual(mem["MemAvailable"], 2048 * 1024)
+        self.assertEqual(mem["MemTotal"], 4096)
+        self.assertEqual(mem["MemAvailable"], 2048)
+        fake = json.loads(json.dumps(self.report))
+        fake["hardware"]["memory_total_kib"] = 8 * 1024 * 1024
+        self.assertIn("8.0 GiB", perf_life.render_comparison([fake]).splitlines()[2])
+
+    def test_comparison_uses_per_config_ticks_and_never_requested_ticks(self):
+        report = json.loads(json.dumps(self.report))
+        report["ticks"] = 2000
+        report["summary"][0]["ticks"] = 122
+        row = perf_life.render_comparison([report]).splitlines()[2]
+        self.assertIn("| 122 |", row)
+        self.assertNotIn("| 2000 |", row)
+        report["summary"][0]["ticks"] = None
+        row = perf_life.render_comparison([report]).splitlines()[2]
+        self.assertIn("| n/a |", row)
+        self.assertNotIn("| 2000 |", row)
 
     def test_comparison_table_is_machine_by_configuration(self):
         other = json.loads(json.dumps(self.report))

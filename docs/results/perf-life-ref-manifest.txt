@@ -1,12 +1,12 @@
 # pf1 performance reference measurement (val, not citable, NOT representative of Wyse 5070)
 status: run 2026-12-15; commit: local (not published); dirty: yes; image: python:3.13.18-slim; python: 3.13.18
-scope: reference protocol smoke run only; dev container (Intel Xeon E5-1650 v2, 12 logical/6 physical cores, /proc/meminfo 33612697600 KiB host view); not citable timings; do not conclude Wyse budget adequacy
+scope: reference protocol smoke run only; dev container (Intel Xeon E5-1650 v2, 12 logical/6 physical cores, /proc/meminfo 32824900 KiB (~31.3 GiB) host view); not citable timings; do not conclude Wyse budget adequacy
 split: val; world: 0; configs: i0, i0_sf, i1; ticks: 2000 (i0/i0_sf; i1 fixed stages 1-3 life ticks 122/121/124); seeds: 0,1,2; populations: 1,4,16; scale_config: i0; privileged: none; no resident algorithm changes
 command (owner run on Wyse 5070, clean tree):
   docker run --rm --network none -e PYTHONDONTWRITEBYTECODE=1 -v "$PWD:/w" -w /w python:3.13.18-slim python -m lab.perf_life --split val --configs i0,i0_sf,i1 --ticks 2000 --seeds 0,1,2 --populations 1,4,16 --machine wyse-5070 --commit "$(git rev-parse HEAD)" --dirty no --image python:3.13.18-slim --out lab/runs/perf-life-wyse.json
 execution: reference report produced and summarized in memory inside the read-only fast-gate Docker container (python:3.13.18-slim, --network none); raw JSON not archived (git-ignored lab/runs/ normally)
-json_sha256: 995bf248c76d09027aafe7b04dead66916aa43cce380f93761d0624b749633d4 (recorded report before adding summary.ticks metadata; measurement rows/scaling unchanged)
-hardware: cpu_model Intel(R) Xeon(R) CPU E5-1650 v2 @ 3.50GHz; logical_cores 12; physical_cores 6; memory_total_kib 33612697600; memory_available_kib 27077586944
+json_sha256: 995bf248c76d09027aafe7b04dead66916aa43cce380f93761d0624b749633d4 (recorded report before summary.ticks metadata and meminfo KiB unit fixes; measurement rows/scaling unchanged; hardware memory values corrected from bytes to KiB by dividing by 1024)
+hardware: cpu_model Intel(R) Xeon(R) CPU E5-1650 v2 @ 3.50GHz; logical_cores 12; physical_cores 6; memory_total_kib 32824900; memory_available_kib 26442956
 results summary (medians over seeds 0,1,2; full per-seed rows/tables in docs/experiments/perf-life.md):
   i0: exp 1560, replays 0, updates 195, predictions 87095, CPU mean/p95/p99/max 648.0/2802.7/3254.5/4553.3 us, total CPU 1591.3 ms, RSS peak 28208 KiB, state 251884 B, 1539.3 ticks/s
   i0_sf: exp 96 (practice; 0 new life observations), replays 0, updates 96, predictions 128, CPU mean/p95/p99/max 16.6/19.6/27.9/428.2 us, total CPU 430.8 ms (setup 261.3 + save 130.8), RSS peak 30976 KiB, state 935397 B, 25579.5 ticks/s
