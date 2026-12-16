@@ -237,9 +237,11 @@ Calibration result from the JSON: `calibrated=true`, `passing=["detour6", "detou
   a wide descriptive interval and per-world 0..1 spread; this is statistical/sample uncertainty
   of a small 8/5-world pilot, distinct from the practical 0.2 threshold. Passing near boundaries
   is flagged, not over-interpreted.
-- **Costs and counters.** Every val row has 64 own experiences, 0 delivered, updates 38..64,
-  replays 0, one context, and `pred` 0 (frozen evaluation runs on a snapshot and does not add
-  to the acquisition agent's prediction counter). Model state bytes are 14.2-15.9 KB,
+- **Costs and counters.** Every val row has 64 own experiences, 0 delivered, 0 replays, one
+  context, and `pred` 0 (frozen evaluation runs on a snapshot and does not add to the
+  acquisition agent's prediction counter). Updates span 34..64 over all val rows (control4
+  34..60; detour6 39..64; exact per-world/seed values are in the table above). Model state
+  bytes are 14.2-15.9 KB,
   CPU is ~14-15 ms per control4 row vs ~18-67 ms per detour6 row on the shared host; these
   timings are not citable. `detour8` is not usable as a 4-task level (only 2 pattern states per
   world), and `two_block8` is complete but below the 0.30 floor concentration.
