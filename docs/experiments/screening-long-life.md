@@ -988,3 +988,240 @@ ten-thousand-tick uninterrupted runs, persistent vs planning state separated; pa
 not citable. 9: next smallest test is a deeper/new hard task family where fresh stays below
 ceiling at 96 pairs (depth 6 or composition), or a controlled equal-experience shared-stream
 ablation; 1M only after a justified 100k plateau.
+
+# LL3: negative transfer to a structurally different family, yoked equal experiences and selective skill update
+
+`val` screening, not citable. This is a new section; LL1/LL2 sections above are kept unchanged.
+Own command and settings go to [long-life3-val-manifest.txt](../results/skill/long-life3-val-manifest.txt);
+raw JSON stays in git-ignored `lab/runs/`. Only `val` is allowed; `test` and `train` are refused and
+write no output.
+
+## Design (registered before running)
+
+**Question.** When one uninterrupted I0 resident has lived in the plain skill task family (A), does
+moving it to a genuinely structurally different target family (two independent forced detour gadgets
+on disjoint bits, `composition_world`) show negative transfer compared with a fresh resident that
+receives the identical number and order of new experiences? For a deficit, which of four causes does
+the privileged probes support: (a) knowledge interference from old exact facts, (b) improper context
+retrieval despite stored knowledge, (c) planning failure despite accurate predictions, or
+(d) insufficient target experience distribution? Separately, can the existing selective skill
+update from #158 (`skill_options._verify_reachable`) adapt options learned from the resident's own
+target trajectories after one target rule change, while keeping the unchanged skill?
+
+**Difference from existing work.** LL1/LL2 in this file used `world`, `target_world` (`changed=2/4/8`)
+and a single detour world, all single-chain/depth-4 families or parameter changes of the same
+rules; its fresh further twin was given a fixed 96-pair easy stream and reached ceiling. I1c stage 6
+(`docs/experiments/i1-continuation.md`) used the same single detour `new_problem_world` after VOI
+tasks. `skill_options.evaluate3` (#158) learned options in an isolated 16-bit option world and
+tested selective invalidation there, without a long-lived I0 resident, context memory, four-cause
+probes or a yoked fresh twin. LL3 combines the existing LL1 resident loop and existing
+`composition_world`/option functions: source life A is the plain skill world; the new target family
+is `composition_world` (bits targeted twice, two disjoint gadgets, depth-6 open and depth-8 full
+two-chain tasks), a different task structure, not another `changed` value.
+
+**Literature actually read in this round.** G. I. Parisi, R. Kemker, J. L. Part, C. Kanan,
+S. Wermter, *Continual Lifelong Learning with Neural Networks: A Review*, arXiv:1802.07569v4
+(https://arxiv.org/abs/1802.07569): its abstract states that continual acquisition from
+non-stationary distributions "generally leads to catastrophic forgetting or interference" and
+compares mechanisms including memory replay, curriculum and transfer learning. M. De Lange et al.,
+*A continual learning survey: Defying forgetting in classification tasks*, arXiv:1909.08383v3
+(https://arxiv.org/abs/1909.08383): its abstract defines continual learning as accumulating
+knowledge over sequential tasks without retraining from scratch, frames the stability-plasticity
+trade-off, and compares methods by required memory, computation time and storage. These motivate
+the equal-experience control and separate cost counters; no neural method is implemented.
+
+**Single simplest mechanism / reuse.** No new learner, memory or planner: the main resident is our
+current solution `I0Agent` + `ContextAgent` (strong control) and the strong failure control is
+existing `I0Agent` + `ModelAgent` (`overwrite`), both through existing `long_life._new_runner`/`_tick`
+on the existing LL1 life plan. Target tasks use existing `composition_world`,
+`composition_open_tasks`, `composition_tasks`, `composition_practice`; selective update reuses
+existing `skill_options.learn_options`, `_verify_reachable` and `plan_with_options` unchanged
+through a thin adapter exposing the resident agent's own `ops`/`predict`/`observe` (no algorithm
+copy). Probes reuse existing `_facts_in_state`, `_clean_stale`, `_accuracy`, `_play_tasks`,
+`_NoPlanAgent`, `_wrap_agent`. Marked ceiling is existing `_new_model("ceiling", ...)` (`TrueRules`),
+evaluator-only and privileged.
+
+**Resident and equal-experience control.** Life: 400 ticks (32 A practice + 368 A task ticks;
+`phase_ticks=400`, so only family A) from `long_life._tick`. Target family: 8 life tasks from
+`composition_tasks(depth=4)` in `composition_world` (single-gadget tasks, with deterministic
+`tasks(depth=4, env=composition_world)` fill if practice filtering leaves fewer than 8) and 4
+held-out tasks from `composition_tasks(depth=8)` (both gadgets). The experienced resident attempts
+the target life tasks with its own actions/observations (same `TASK_ACTIONS=16`, `TASK_TICKS=32`),
+frozen held-out rate is recorded after each target task and at the end. Independent diagnostic
+control: for every experienced run a fresh `I0Agent` of the same model class (no life, no target
+observations before the replay) receives the **identical sequence, count and order** of target
+observations recorded from that run; both are evaluated frozen on the same 4 held-out tasks. Also
+record a zero-experience fresh resident. Experiences, updates, replays (0), CPU and memory/state
+bytes are reported per `(world, seed, variant)` row.
+
+**Four-cause probes (evaluator copies only, marked privileged, never resident input unless a
+control is explicitly run on a copy).**
+- (a) Interference: `facts_in_state`/`facts_wrong` on old A pairs against the target rules and on
+  target observed pairs against target rules; privileged `_clean_stale` removes exact entries
+  contradicting the target env and re-evaluates the same held tasks. Supports (a) when
+  `removed>0` and cleanup lifts held rate by `>=0.2` while new target facts are stored.
+- (b) Retrieval: evaluate every stored context individually; report active vs best stored context
+  path-pair prediction accuracy and held-task rate (`access_gap`, `task_gap`). Supports (b) when
+  stored facts exist (`facts_in_state>=0.8`) and best-stored task rate or path accuracy exceeds the
+  active context by `>=0.2`.
+- (c) Planning: active model prediction accuracy on every true shortest-path transition of the
+  held tasks (`path_prediction`), frozen active planner rate, existing `_NoPlanAgent` one-step rate
+  and large-budget (`budget=256`) rate. Supports (c) when `path_prediction>=0.8`, active rate `<0.8`
+  and the large-budget or planning-mode gap is `>=0.2` (knowledge is present but planning limits
+  solving).
+- (d) Distribution: target experience count, distinct pairs, observed and stored path coverage of
+  held task path pairs, yoked-fresh rate; on a privileged copy feed 64 additional balanced
+  `composition_practice` observations from the target env and re-evaluate (`extra_practice_rate`,
+  lift). Supports insufficient distribution when path coverage is low (`<0.8`), the yoked fresh
+  resident is not worse than experienced by `>=0.2`, and the extra balanced practice lifts held
+  rate by `>=0.2`.
+
+**Selective skill update (#158 reused).** From the experienced resident's own solved target
+trajectories `(start, ops, end)` during the target phase, learn options with existing
+`learn_options(min_support=2, min_length=2)`; construct one evaluator-only partial target change:
+the first gadget's restore operation targets its spare bit instead of its detour bit (one rule
+differs; `_changed_composition_world` in `lab/long_life.py`), and 4 held changed tasks from existing
+`tasks(depth=8, env=changed)` (filled from existing depth-8 task starts in the changed env if
+needed). Reuse `_verify_reachable` on the same resident agent copy through the thin adapter,
+reporting options before/after, kept/invalidated/relearned, selective experiences/updates/pairs
+and stale-vs-updated option planning rates on the changed held tasks with existing
+`plan_with_options(budget=16)` evaluated on the same post-update model. Marked ceiling for the
+unchanged target family is reported.
+
+**Registered decisions (before results).** Differences `<0.2` are inconclusive; per-world/per-seed
+rows and ranges are reported, not only medians. (1) Negative transfer is claimed only if the
+experienced resident's held rate is below the yoked fresh control by `>=0.2` on the median (and
+per-world spread reported). (2) Each cause is claimed only if its probe condition above holds at
+`>=0.2`; the four probes are read together to separate them (e.g. retrieval needs stored facts;
+planning needs accurate path predictions; interference needs privileged cleanup lift; distribution
+needs low coverage and lift from extra balanced experience). (3) Selective update is supported only
+if updated options beat stale options on the same post-update model by `>=0.2` while at least one
+option is kept (`invalidations < len(options)`); otherwise it is a negative/inconclusive result.
+(4) Decision after the pilot: a supported cause selects the single component to integrate/test
+next in I1 (context retrieval, stale-entry handling, planning budget or balanced target stream);
+if no cause reaches `0.2` or no negative transfer is found, stop this transfer direction without
+adding a mechanism; if selective update is supported, keep it as a candidate skill-adaptation
+component for I1, otherwise do not add it. (5) **No 100k/1M-tick run** in this round: there is no
+question a longer life would resolve yet (the transfer deficit and its cause must first exist and be
+located by these probes; a longer run of the same source family would not change that decision).
+Settings: `--split val --worlds 4 --seeds 0,1 --variants context,overwrite --life-ticks 400
+--phase-ticks 400 --target-tasks 8 --held-tasks 4 --extra-practice 64 --option-budget 16`.
+
+## Research validity (before)
+
+| # | Answer |
+|---|---|
+| 0 | Value: first equal-experience fresh-vs-long-lived test on a structurally different composition family, with four separate cause probes and selective option update reuse; small `val` pilot 4 worlds x 2 seeds x 2 variants, worth minutes of CPU, not a sweep. |
+| 1 | Claim: only this toy 8-bit skill/composition family, 400-tick source life, 8+4 target tasks and `val`; not general intelligence, architecture ranking, `test` or a new mechanism. |
+| 2 | Shortcuts/leakage: resident sees items, goals, ops/results and task reward only; no source/target label, changed rule list, hidden composition role or oracle; probes/cleanup/extra practice/ceiling are evaluator copies marked privileged; composition roles/ops are solver-internal and never visible. |
+| 3 | Strong controls: our current solution `context` (strong control); `overwrite` shares planner/model; yoked fresh resident receives the identical experience sequence/count/order as each experienced run; zero-experience fresh; marked true-rules ceiling; extra balanced `composition_practice` and `_NoPlanAgent`/large-budget planning controls; existing `_verify_reachable` unchanged. |
+| 4 | Discriminating difficulty: target family structurally differs (two disjoint forced detour gadgets, depth-4 single-gadget life tasks and depth-8 both-gadget held tasks); ceiling is expected 1.0 and fresh-zero low; if yoked fresh is also at ceiling or floor, cells are reported as saturated/inconclusive; differences <0.2 not claimed. |
+| 5 | Fair comparison: same worlds/seeds/source-life ticks/tasks/action-tick limits and target experience stream for yoked fresh; experiences, updates, replays(0), CPU, state bytes and memory split reported apart; timings from the gate/shared container not citable. |
+| 6 | Generalization: `val` only; held-out depth-8 composition tasks outside target life tasks; worlds/indices 0..3; selective changed tasks disjoint; no `test`/`train`. |
+| 7 | Outcomes/uncertainty: per `(world, seed, variant)` JSON rows and summary medians/ranges, curves after each target task, failures/timeouts explicit; differences <0.2 inconclusive. |
+| 8 | Lifelong/cost: one uninterrupted `Resident`/`I0Agent` model through source life and target phase (no reset); fresh yoked is a diagnostic copy; options learned from the resident's own trajectories and updated through its shared model/observations; state/memory/CPU reported; no new dependency. |
+| 9 | Next smallest test: only if a cause probe reaches `>=0.2`, test that single component fix in the same yoked design; if selective update beats stale by `>=0.2`, integrate it into I1; otherwise record negative and stop; no 100k/1M run (no decision depends on it now). |
+
+## Results on `val` (LL3)
+
+Run 2026-12-16 in the full gate container (`timeout 900 bash .task/test.sh`), base commit
+`9195f8b` with the LL3 worktree uncommitted (`dirty: yes`; do-not-commit instruction), image
+`python:3.13.18-slim` (Python 3.13.18), `val` only; 4 worlds (0..3) x seeds 0,1 x variants
+context,overwrite = 16 rows. Settings: 400 life ticks (phase_ticks 400: 32 A practice + 368 A
+tasks), 8 target life tasks (composition depth 4, single gadget), 4 held target tasks
+(composition depth 8, both gadgets), 64 extra balanced composition practice pairs, option budget 16,
+large planning budget 256. The pilot was executed by `evaluate_ll3` in
+`LL3TransferTest.test_zz_ll3_pilot_export` inside the read-only gate mount (raw JSON stayed in
+process memory and per-row JSON lines were emitted from the same report; the CLI equivalent is
+`python -m lab.long_life --ll3 --split val --worlds 4 --seeds 0,1 --variants context,overwrite
+--life-ticks 400 --phase-ticks 400 --out lab/runs/long-life3-val.json`). Manifest:
+[long-life3-val-manifest.txt](../results/skill/long-life3-val-manifest.txt). Full gate: 647 lab
+tests 643.6 s OK (skipped 1), 21 runtime, 206 training, 55 bench tests OK. Timings are from the
+shared host, sequential in this container, and **not citable**.
+
+### Per-world/seed rows (from JSON; life/tgt/distinct/exp/upd/pred/life_sol; rates = experienced /
+yoked / fresh-zero / delta; CPU us total/mean; persistent/planning/state bytes)
+
+| variant | w | s | life | tgt | dist | exp | upd | pred | life_sol | exp/yoke/zero/delta | cpu total/mean | pers/plan/state |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| context | 0 | 0 | 322 | 42 | 42 | 364 | 127 | 24457 | 0 | 0/0/0/0 | 1137560.9/2266.06 | 33769/175/115281 |
+| context | 0 | 1 | 315 | 53 | 53 | 368 | 136 | 22375 | 0 | 0/0/0/0 | 891979.7/1854.43 | 34304/175/116907 |
+| context | 1 | 0 | 317 | 62 | 62 | 379 | 168 | 22074 | 0 | 0/0/0/0 | 1035943.6/2097.05 | 36935/175/129097 |
+| context | 1 | 1 | 296 | 60 | 60 | 356 | 161 | 21852 | 0 | 0/0/0/0 | 927142.2/1956.0 | 34994/175/123529 |
+| context | 2 | 0 | 313 | 55 | 55 | 368 | 151 | 19825 | 3 | 1/1/0/0 | 869360.4/1834.09 | 34121/175/119397 |
+| context | 2 | 1 | 316 | 53 | 51 | 369 | 155 | 20488 | 3 | 1/1/0/0 | 892563.6/1871.2 | 34613/175/120847 |
+| context | 3 | 0 | 281 | 56 | 56 | 337 | 198 | 23559 | 2 | 0/0/0/0 | 1101426.5/2363.58 | 35645/175/129949 |
+| context | 3 | 1 | 309 | 60 | 59 | 369 | 165 | 20483 | 3 | .5/.5/0/0 | 1004507.4/2160.23 | 35389/175/123853 |
+| overwrite | 0 | 0 | 322 | 35 | 34 | 357 | 119 | 26791 | 0 | 0/0/0/0 | 1247578.0/2422.48 | 16224/175/54149 |
+| overwrite | 0 | 1 | 315 | 35 | 34 | 350 | 116 | 28103 | 1 | 0/0/0/0 | 1168233.1/2268.41 | 16162/175/52953 |
+| overwrite | 1 | 0 | 317 | 48 | 44 | 365 | 150 | 26678 | 0 | 0/0/0/0 | 1251793.0/2430.67 | 17635/175/59991 |
+| overwrite | 1 | 1 | 296 | 37 | 37 | 333 | 138 | 29079 | 0 | 0/0/0/0 | 1096603.3/2145.99 | 17060/175/57334 |
+| overwrite | 2 | 0 | 313 | 28 | 27 | 341 | 123 | 29163 | 0 | 0/0/0/0 | 1186940.7/2252.26 | 16418/175/55251 |
+| overwrite | 2 | 1 | 316 | 36 | 34 | 352 | 136 | 28385 | 0 | 0/0/0/0 | 1214202.6/2317.18 | 16941/175/57487 |
+| overwrite | 3 | 0 | 281 | 24 | 24 | 305 | 166 | 33764 | 0 | 0/0/0/0 | 1312928.0/2486.61 | 17973/175/62972 |
+| overwrite | 3 | 1 | 309 | 29 | 29 | 338 | 135 | 31363 | 0 | 0/0/0/0 | 1389114.7/2630.9 | 16994/175/58148 |
+
+Replays are 0 in every row; context memory log equals total experiences (contexts 2, observations
+116-198), overwrite log 0 (contexts 1, observations 113-155). Context/overwrite target curve
+experienced vs yoked fresh: both equal in every row; context reaches 1.0 in w2-s0/s1 (last
+experience 55/53) and .5 in w3-s1 (60), otherwise 0; overwrite stays 0 throughout. Ceiling
+(`privileged: true`, TrueRules) is 1.0 on all 4 worlds. Sequence hashes are recorded in the JSON
+rows (16-row compact dump in the manifest/output).
+
+### Probes per cause and selective update (medians over 8 rows/variant; per-row values in JSON)
+
+| variant | old stored/wrong | new stored/wrong | removed / clean rate | active/ctx | path pred / active task | best path/task gap | no-plan / large budget | observed path cov / extra rate / lift |
+|---|---|---|---|---|---|---|---|---|
+| context | .3125/.6875 | 1.0/.027 | 85.5 / 0.0 | 0 / 2 | .90625 / 0 | 0 / 0 | 0 / 0 | .015625 / 1.0 / 1.0 |
+| overwrite | .3125/.6875 | 1.0 / 0 | 76.5 / 0.0 | 0 / 1 | .265625 / 0 | 0 / 0 | 0 / 0 | 0 / 0 / 0 |
+
+| variant | options before/after | invalid / relearn / kept | sel exp/upd/pairs | changed tasks | stale / stale-after / updated rate |
+|---|---|---|---|---|---|
+| context | 1 / 1 | 0 / 0 / 1 | 2 / 2 / 2 | 4 | 0 / 0 / 0 |
+| overwrite | 0 / 0 | 0 / 0 / 0 | 0 / 0 / 0 | 4 | 0 / 0 / 0 |
+
+Per-row probe ranges: context path prediction .5-1.0, observed coverage 0-.09375, extra practice
+rate 1.0 in all 8 rows, distribution lift 1.0 (5 rows) or 0 / .5 where already at ceiling/partial;
+clean rate 0 in 5 rows, 1.0 in w2-s0/s1, .5 in w3-s1, matching active task rates (no lift);
+access/task gaps 0 in every row. Overwrite path prediction .0625-.4375, extra practice 0 and lift
+0 in every row; stale removal 60-107 entries, no clean-rate lift. Context selective rows: options
+0 in 3 rows, 2 in 1 row, 3 in 3 rows, 1 in 1 row; invalidations 1 only in w3-s1; stale/updated
+option planning rate 0 in every row. Overwrite selective options 0 except one row with 1 option
+(invalidations 0, stale/updated 0).
+
+**What the pilot shows and does not show.** There is **no demonstrated negative transfer**: in all
+16 rows `experienced_rate == yoked_fresh_rate == fresh_zero_rate == 0`, so `transfer_delta = 0`
+(<0.2); this is a **floor effect** on the 4 depth-8 held tasks (ceiling 1.0, yoked fresh also 0),
+so it is inconclusive rather than evidence that prior life does not hurt. The negative-transfer
+criterion is not met. For context, the **distribution** probe meets the registered `>=0.2`
+dose/criterion: target path coverage is ~0-.094 (<0.8) and 64 extra balanced target practice
+observations lift held rate from 0 to 1.0 in 5/8 rows (lift 1.0; .5 in w3-s1; 0 where already 1.0),
+while yoked fresh with the identical sequence matches experienced. **Interference** is not
+supported: old A facts are mostly wrong against target rules (.56-.81) and 60-118 stale entries
+are removed, but privileged cleanup never raises held rate by `>=0.2` (it matches active).
+**Retrieval** is not supported: context keeps 2 contexts but active vs best-stored path/task gaps
+are 0 in every row; overwrite has one context. **Planning** is not supported by the registered
+criterion: context active path prediction is .5-1.0 (median .906) yet no-plan and large-budget
+(256) rates equal active (gap 0; both 0 except worlds already solved). Overwrite shows lower path
+prediction (.06-.44), no cleanup lift, no extra-practice lift, and no retrieval gap: its failure
+on this pilot is unexplained by any single registered cause (recorded negative/inconclusive).
+**Selective update** from #158 is executed on the resident's model/experience and produces
+invalidations/relearned only in one context row; stale vs updated option planning rate is 0 in
+every row, so the `>=0.2` support criterion is **not met** (negative/inconclusive); overwrite has
+no learned options (no solved target trajectories). Costs are reported separately per row
+(experiences, updates, replays 0, CPU, persistent/planning/state bytes); full gate timings are not
+citable. A caveat: existing `skill_options._verify_reachable` uses module `BITS=16`; to reuse it
+unchanged for this 8-bit family the selective probe pads item tuples to 16 bits (both constant
+tails), a coupling limitation, not a general 8-bit API.
+
+## Research validity (after) (LL3)
+
+| # | Check against recorded Rows |
+|---|---|
+| 0-1 | New knowledge: one equal-experience yoked test on a structurally different composition target plus four cause probes shows a floor (0 vs 0 vs 0, ceiling 1.0), supports only insufficient target-experience distribution for context (`extra_practice` lift 1.0, path coverage .016), and records selective update negative; limited to 4 `val` worlds x 2 seeds x 2 variants, 400-tick life, depth-4/8 composition tasks, no `test`/`train`. |
+| 2-3 | Leakage/controls: residents saw items/goals/ops/results only; probes/cleanup/extra practice/ceiling/provenance were evaluator copies marked privileged; yoked fresh received identical observation sequence/count/order (`yoked_fresh_experiences==target_experiences`, delta 0 all rows); overwrite/context controls and true-rules ceiling 1.0 ran; no oracle in resident. |
+| 4-5 | Difficulty/fairness: depth-8 held tasks are at floor for both fresh and experienced (yoked fresh and zero fresh 0), so negative-transfer comparison is inconclusive; ceiling saturated; same source life, task slices, action/tick limits and yoked stream; experiences/updates/replays/CPU/memory reported; gate timings not citable. |
+| 6-7 | Held out: `val` only, 4 worlds, 2 seeds, held depth-8 composition tasks outside target life tasks, changed rule/tasks evaluator-only; per-world/seed rows and curves in JSON/output; differences <0.2 inconclusive; floor effect explicit. |
+| 8 | Lifelong/cost: one uninterrupted resident/model through source life and target phase; options learned from own trajectories and updated through shared model/experience (with 16-bit padding caveat); experiences/updates/replays0/CPU/persistent/planning/state bytes reported separately. |
+| 9 | Next smallest test: omit depth-8 floor or raise target experience budget equally for both arms so yoked fresh >0 and a <0.2/greater-than-0.2 transfer estimate is informative; test one balanced target-stream component (distribution) against yoked fresh and cleanup/retrieval controls; keep selective update negative unless the option-budget/learned-option prerequisite is met first; no 100k/1M run. |
+

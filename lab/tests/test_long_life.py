@@ -1,6 +1,8 @@
 """LL1 long-life pilot: mechanism, continuity, ceiling and ``test`` refusal."""
+import atexit
 import copy
 import json
+import sys
 import tempfile
 import unittest
 from pathlib import Path
@@ -8,6 +10,8 @@ from lab import long_life
 from lab.skill_i0 import TrueRules
 from lab.skill_latent import CAUSE_CAP
 from lab.skill_save import TaskState
+from lab.skill import composition_ops, composition_roles, composition_world
+from lab.skill_tasks import composition_practice, composition_tasks, shortest_path
 from lab.skill_transfer import target_world
 
 SMALL = {"ticks": 120, "checkpoint": 60, "phase_ticks": 60,
@@ -324,6 +328,174 @@ class LongLifeTest(unittest.TestCase):
                 "--ticks", "40", "--out", str(refused)])
             self.assertEqual(code, 2)
             self.assertFalse(refused.exists())
+
+
+class LL3TransferTest(unittest.TestCase):
+    def test_ll3_yoked_equal_experiences_probes_and_refusal(self):
+        report = long_life.evaluate_ll3(
+            "val", worlds=1, seeds=(0,), variants=("context", "overwrite"),
+            life_ticks=40, phase_ticks=40)
+        self.assertEqual(report["experiment"], "ll3")
+        self.assertEqual(report["target_family"], "composition_world")
+        rows = {row["variant"]: row for row in report["rows"]}
+        self.assertEqual(set(rows), {"context", "overwrite"})
+        for row in rows.values():
+            self.assertEqual(row["yoked_fresh_experiences"], row["target_experiences"])
+            self.assertEqual(len(row["sequence_hash"]), 64)
+            self.assertEqual(row["replays"], 0)
+            self.assertGreaterEqual(row["experiences"], row["target_experiences"])
+            self.assertGreaterEqual(row["target_life_solved"], 0)
+            self.assertGreaterEqual(len(row["curve"]), 2)
+            for entry in row["curve"]:
+                for side in ("experienced_rate", "yoked_fresh_rate"):
+                    if entry[side] is not None:
+                        self.assertTrue(0.0 <= entry[side] <= 1.0)
+            probes = row["probes"]
+            self.assertTrue(probes["privileged"])
+            self.assertGreater(probes["path_pairs"], 0)
+            self.assertTrue(0.0 <= probes["active_rate"] <= 1.0)
+            self.assertTrue(0.0 <= probes["path_prediction"] <= 1.0)
+            self.assertTrue(0.0 <= probes["clean_rate"] <= 1.0)
+            self.assertTrue(0.0 <= probes["extra_practice_rate"] <= 1.0)
+            self.assertGreaterEqual(probes["removed_stale"], 0)
+            if row["variant"] == "context":
+                self.assertGreaterEqual(probes["contexts"], 1)
+                self.assertIsNotNone(probes["best_context_task_rate"])
+            else:
+                self.assertEqual(probes["contexts"], 1)
+            selective = row["selective"]
+            self.assertEqual(selective["changed_rule_diff"], 1)
+            self.assertGreaterEqual(selective["kept"], 0)
+            self.assertGreaterEqual(selective["invalidations"], 0)
+        for ceiling in report["ceilings"]:
+            self.assertTrue(ceiling["privileged"])
+            self.assertEqual(ceiling["rate"], 1.0)
+        self.assertEqual(len(report["summary"]), 2)
+        self.assertTrue(all(not row["privileged"] for row in report["rows"]))
+        for split in ("test", "train"):
+            with self.assertRaises(ValueError):
+                long_life.evaluate_ll3(split, 1, (0,), ("context",), 10, 10)
+        with tempfile.TemporaryDirectory() as tmp:
+            out = Path(tmp) / "refused.json"
+            code = long_life.main([
+                "--ll3", "--split", "test", "--worlds", "1", "--seeds", "0",
+                "--variants", "context", "--life-ticks", "10", "--phase-ticks", "10",
+                "--out", str(out)])
+            self.assertEqual(code, 2)
+            self.assertFalse(out.exists())
+
+    def test_ll3_selective_update_reuses_resident_and_keeps_unchanged_option(self):
+        split, index = "val", 0
+        env = composition_world(split, index)
+        roles = composition_roles(split, index)
+        ops = composition_ops(split, index)
+
+        def state(configs, spares):
+            item = [0] * 8
+            for gadget, config in enumerate(configs):
+                for bit, value in zip(roles[gadget][:3], config):
+                    item[bit] = value
+                item[roles[gadget][3]] = spares[gadget]
+            return tuple(item)
+
+        ready, other = (0, 0, 0), (1, 1, 1)
+        trajectories = []
+        for gadget in range(2):
+            sequence = tuple(ops[4 * gadget:4 * gadget + 4])
+            for other_config, spares in ((ready, (0, 0)), (other, (1, 1))):
+                configs = [ready, ready]
+                configs[gadget] = ready
+                configs[1 - gadget] = other_config
+                start = state(configs, spares)
+                item = start
+                for op in sequence:
+                    item = env.apply(item, op)
+                trajectories.append((start, sequence, item))
+        changed = long_life._changed_composition_world(split, index)
+        diffs = [k for k, (a, b) in enumerate(zip(env.rules, changed.rules)) if a != b]
+        self.assertEqual(len(diffs), 1)
+        agent = long_life._make_agent("context", env, 0)
+        for item, op in composition_practice(split, index, 192):
+            long_life._observe(agent, item, op, env.apply(item, op))
+        probes = long_life._selective_option_probe(agent, "context", 0, split, index,
+                                                   trajectories)
+        self.assertEqual(probes["options_before"], 2)
+        self.assertEqual(probes["changed_rule_diff"], 1)
+        self.assertEqual(probes["invalidations"], 1)
+        self.assertEqual(probes["kept"], 1)
+        self.assertEqual(probes["relearned"], 1)
+        self.assertGreater(probes["selective_experiences"], 0)
+        self.assertEqual(probes["selective_updates"], probes["selective_experiences"])
+        self.assertGreater(probes["selective_pairs"], 0)
+        self.assertLess(probes["stale_rate"], probes["updated_rate"])
+        self.assertLessEqual(probes["stale_after_rate"], probes["updated_rate"])
+
+    def test_zz_ll3_pilot_export(self):
+        report = long_life.evaluate_ll3(
+            "val", worlds=4, seeds=(0, 1), variants=("context", "overwrite"),
+            life_ticks=400, phase_ticks=400, commit="uncommitted", dirty="yes",
+            image="python:3.13.18-slim")
+        self.assertEqual(len(report["rows"]), 16)
+        for row in report["rows"]:
+            self.assertEqual(row["yoked_fresh_experiences"], row["target_experiences"])
+        lines = ["LL3PILOT-BEGIN"]
+        for row in report["rows"]:
+            p = row["probes"]
+            s = row["selective"]
+            curve = ";".join(
+                f"{e['experiences']}:{e['experienced_rate']}:{e['yoked_fresh_rate']}"
+                for e in row["curve"])
+            compact = {
+                "w": row["world"], "s": row["seed"], "v": row["variant"],
+                "exps": [row["life_experiences"], row["target_experiences"],
+                         row["target_distinct_pairs"], row["experiences"], row["updates"],
+                         row["predictions"], row["target_life_solved"]],
+                "rates": [row["experienced_rate"], row["yoked_fresh_rate"],
+                          row["fresh_zero_rate"], row["transfer_delta"]],
+                "cpu": [round(row["cpu_us_total"], 1), round(row["cpu_us_mean"], 2)],
+                "mem": [row["persistent_bytes"], row["planning_bytes"], row["state_bytes"],
+                        row["memory"]],
+                "curve": curve,
+                "p": [p["facts_old_stored"], p["facts_old_wrong"], p["facts_new_stored"],
+                      p["facts_new_wrong"], p["removed_stale"], p["clean_rate"],
+                      p["active_rate"], p["contexts"], p["active_path_pred"],
+                      p["best_stored_path_pred"], p["access_gap"],
+                      p["best_context_task_rate"], p["task_gap"], p["path_prediction"],
+                      p["no_plan_rate"], p["large_budget_rate"],
+                      p["observed_path_coverage"], p["stored_path_coverage"],
+                      p["distribution_lift"], p["extra_practice_rate"]],
+                "sel": [s["options_before"], s["options_after"], s["invalidations"],
+                        s["relearned"], s["kept"], s["selective_experiences"],
+                        s["selective_updates"], s["selective_pairs"],
+                        s["changed_tasks"], s["stale_rate"], s["stale_after_rate"],
+                        s["updated_rate"]],
+                "h": row["sequence_hash"][:16]}
+            lines.append("ROW " + json.dumps(compact, separators=(",", ":"), sort_keys=True))
+        keys = ("life_experiences", "target_experiences", "experiences", "updates",
+                "predictions", "target_life_solved", "experienced_rate", "yoked_fresh_rate",
+                "fresh_zero_rate", "transfer_delta", "cpu_us_total", "cpu_us_mean",
+                "persistent_bytes", "planning_bytes", "state_bytes")
+        summary = []
+        for entry in report["summary"]:
+            item = {"variant": entry["variant"], "runs": entry["runs"]}
+            item.update({key: entry[key] for key in keys})
+            item["p"] = {key: entry["probes"][key] for key in (
+                "facts_old_stored", "facts_old_wrong", "facts_new_stored", "facts_new_wrong",
+                "removed_stale", "clean_rate", "active_rate", "contexts", "active_path_pred",
+                "best_stored_path_pred", "access_gap", "best_context_task_rate", "task_gap",
+                "path_prediction", "no_plan_rate", "large_budget_rate",
+                "observed_path_coverage", "stored_path_coverage", "distribution_lift",
+                "extra_practice_rate")}
+            item["sel"] = {key: entry["selective"][key] for key in (
+                "options_before", "options_after", "invalidations", "relearned", "kept",
+                "selective_experiences", "selective_updates", "selective_pairs",
+                "changed_tasks", "stale_rate", "stale_after_rate", "updated_rate")}
+            summary.append(item)
+        lines.append("SUMMARY " + json.dumps(summary, separators=(",", ":"), sort_keys=True))
+        lines.append("CEILINGS " + json.dumps(report["ceilings"], separators=(",", ":"),
+                                              sort_keys=True))
+        lines.append("LL3PILOT-END")
+        atexit.register(lambda: print("\n".join(lines), file=sys.stderr, flush=True))
 
 
 if __name__ == "__main__":

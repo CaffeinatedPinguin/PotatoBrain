@@ -15,23 +15,31 @@ phase/world label reaches the agent; true-rules ceilings and diagnostics are eva
 privileges.  ``test`` is refused.
 """
 from __future__ import annotations
-import argparse, copy, json, math, os, pickle, platform, random, sys, tempfile, time
+import argparse, copy, hashlib, json, math, os, pickle, platform, random, sys, tempfile, time
 from pathlib import Path
+from lab import skill_options
 from lab.env import SPLITS, derive_seed
-from lab.skill import OPS, detour_world, items, world
+from lab.skill import (OPS, Rule, World, composition_ops, composition_roles, composition_world,
+                       detour_world, items, world)
 from lab.skill_agents import _one_step
 from lab.skill_eval import _median as _raw_median
-from lab.skill_i0 import (CHANGED, DEPTH, I0Agent, NEW_LEARN, NEW_TASKS, TASK_TICKS, UNKNOWN,
-                          _checkpoint, _memory_stats, _new_model, _observe, _play_tasks,
+from lab.skill_i0 import (CHANGED, DEPTH, I0Agent, NEW_LEARN, NEW_TASKS, TASK_ACTIONS, TASK_TICKS,
+                          UNKNOWN, _checkpoint, _memory_stats, _new_model, _observe, _play_tasks,
                           _reverse, _set_env)
 from lab.skill_i0r import _clean_stale
 from lab.skill_latent import LatentCauseAgent
 from lab.skill_save import (Resident, SaveError, TaskState, _canonical, _encode_state,
                             load_exact, save, state_hash)
-from lab.skill_tasks import detour_tasks, practice, tasks
+from lab.skill_tasks import (Task, composition_practice, composition_tasks, detour_tasks,
+                             practice, shortest_path, tasks)
 from lab.skill_transfer import target_world
 
 LEARN = 32
+LL3_VARIANTS = ("context", "overwrite")
+LL3_TICKS, LL3_PHASE_TICKS = 400, 400
+LL3_LIFE_TASKS, LL3_HELD_TASKS = 8, 4
+LL3_LIFE_DEPTH, LL3_COMPOSITION_DEPTH = 4, 8
+LL3_EXTRA_PRACTICE, LL3_OPTION_BUDGET, LL3_LARGE_BUDGET = 64, 16, 256
 TICKS = 10000
 CHECKPOINT = 1000
 PHASE_TICKS = 1000
@@ -795,18 +803,388 @@ def continuity(split="val", index=0, seed=0, variant="context", ticks=TICKS,
             "state_hash_mismatches": hash_mismatches, "state_hash_mid": mid_hash}
 
 
+def _changed_composition_world(split, index):
+    """Partial target change: one gadget's restore op targets its spare bit, not its detour."""
+    env = composition_world(split, index)
+    roles, ops = composition_roles(split, index), composition_ops(split, index)
+    rules = list(env.rules)
+    old = rules[ops[3]]
+    rules[ops[3]] = Rule(old.condition, old.value, roles[0][3])
+    return World(tuple(rules))
+
+
+def _ll3_target_tasks(split, index, env, count):
+    found = list(composition_tasks(split, index, LL3_LIFE_DEPTH, count))
+    seen = {(task.start, task.goal) for task in found}
+    if len(found) < count:
+        for task in tasks(split, index, LL3_LIFE_DEPTH, count * 4 + 4, env=env):
+            if (task.start, task.goal) not in seen:
+                found.append(task)
+                seen.add((task.start, task.goal))
+            if len(found) >= count:
+                break
+    return found[:count]
+
+
+def _agent_rate(agent, env, task_list, reverse):
+    if not task_list:
+        return None
+    return _play_tasks(copy.deepcopy(agent), env, task_list, reverse, False, None)["solved_rate"]
+
+
+def _play_ll3_task(agent, env, task, learn=True):
+    agent.start_task()
+    item, ops, observations = task.start, [], []
+    actions = ticks = 0
+    solved = item == task.goal
+    while not solved and actions < TASK_ACTIONS and ticks < TASK_TICKS:
+        op = agent.decide(item, task.goal)
+        if op is not None:
+            result = env.apply(item, op)
+            if hasattr(agent, "stats"):
+                agent.stats["lived"] += 1
+            if learn:
+                _observe(agent, item, op, result)
+                observations.append((item, op, result))
+            ops.append(op)
+            item, actions = result, actions + 1
+        ticks += 1
+        solved = item == task.goal
+    agent.end_task()
+    return {"solved": int(solved), "ticks": ticks, "actions": actions,
+            "observations": observations,
+            "trajectory": (task.start, tuple(ops), item) if solved else None}
+
+
+def _yoked_fresh(variant, env, seed, observations):
+    fresh = _make_agent(variant, env, seed)
+    for item, op, result in observations:
+        if hasattr(fresh, "stats"):
+            fresh.stats["lived"] += 1
+        _observe(fresh, item, op, result)
+    return fresh
+
+
+def _path_pairs(env, task_list):
+    pairs, seen = [], set()
+    for task in task_list:
+        path = shortest_path(env, task.start, task.goal)
+        item = task.start
+        for op in path or []:
+            pair = (item, op)
+            if pair not in seen:
+                seen.add(pair)
+                pairs.append(pair)
+            item = env.apply(item, op)
+    return pairs
+
+
+class _OptionPredict:
+    """Thin predictor adapter for existing plan_with_options (uses resident model)."""
+    def __init__(self, model, ops=OPS):
+        self.model, self.ops = model, ops
+
+    def predict(self, item, op):
+        return self.model.predict(item, op)
+
+
+class _SharedOptionModel:
+    """Thin resident adapter for skill_options._verify_reachable (shared model/experiences)."""
+    def __init__(self, agent, ops=OPS):
+        self.agent, self.ops = agent, ops
+
+    def predict(self, item, op):
+        return self.agent.model.predict(item, op)
+
+    def observe(self, item, op, result):
+        if hasattr(self.agent, "stats"):
+            self.agent.stats["lived"] += 1
+        _observe(self.agent, item, op, result)
+
+
+def _option_rate(model, env, task_list, options, budget=LL3_OPTION_BUDGET):
+    if not task_list:
+        return None
+    snap = copy.deepcopy(model)
+    _prepare(snap)
+    predictor = _OptionPredict(snap)
+    solved = 0
+    for task in task_list:
+        path, _ = skill_options.plan_with_options(predictor, task.start, task.goal, options, budget)
+        if path is None:
+            continue
+        item = task.start
+        for op in path:
+            item = env.apply(item, op)
+        solved += int(item == task.goal)
+    return solved / len(task_list)
+
+
+def _changed_composition_tasks(split, index, count):
+    changed = _changed_composition_world(split, index)
+    ops = composition_ops(split, index)
+    full = tuple(ops[:4]) + tuple(ops[4:8])
+    found, seen = [], set()
+    for base in composition_tasks(split, index, LL3_COMPOSITION_DEPTH, max(count, 4)):
+        item = base.start
+        for op in full:
+            item = changed.apply(item, op)
+        path = shortest_path(changed, base.start, item)
+        if ((base.start, item) not in seen and path
+                and len(path) == LL3_COMPOSITION_DEPTH):
+            found.append(Task(base.start, item, LL3_COMPOSITION_DEPTH))
+            seen.add((base.start, item))
+        if len(found) >= count:
+            break
+    if len(found) < count:
+        for task in tasks(split, index, LL3_COMPOSITION_DEPTH, count, env=changed):
+            if (task.start, task.goal) not in seen:
+                found.append(task)
+                seen.add((task.start, task.goal))
+            if len(found) >= count:
+                break
+    return changed, found[:count]
+
+
+def _selective_option_probe(agent, variant, seed, split, index, trajectories):
+    padded = []
+    for start, ops, end in trajectories:
+        for tail in (0, 1):
+            padded.append((tuple(start) + (tail,) * (16 - len(start)), ops,
+                           tuple(end) + (tail,) * (16 - len(end))))
+    options, _ = skill_options.learn_options(tuple(padded), 2, 2)
+    changed_env, changed_tasks = _changed_composition_tasks(split, index, LL3_HELD_TASKS)
+    out = {"options_before": len(options), "options_after": 0,
+           "invalidations": 0, "relearned": 0, "kept": 0,
+           "selective_experiences": 0, "selective_updates": 0,
+           "selective_pairs": 0, "changed_tasks": len(changed_tasks),
+           "stale_rate": None, "stale_after_rate": None, "updated_rate": None,
+           "changed_rule_diff": 1, "privileged": False}
+    if not options or not changed_tasks or not padded:
+        return out
+    start = padded[0][0]
+    out["stale_rate"] = _option_rate(agent.model, changed_env, changed_tasks, options)
+    working = copy.deepcopy(agent)
+    updated, stats, _ = skill_options._verify_reachable(
+        changed_env, _SharedOptionModel(working), options, start)
+    pairs = stats.pop("pairs", set())
+    out.update({
+        "options_after": len(updated),
+        "invalidations": stats["invalidations"], "relearned": stats["relearned"],
+        "kept": len(options) - stats["invalidations"],
+        "selective_experiences": stats["experiences"],
+        "selective_updates": stats["updates"], "selective_pairs": len(pairs),
+        "stale_after_rate": _option_rate(working.model, changed_env, changed_tasks, options),
+        "updated_rate": _option_rate(working.model, changed_env, changed_tasks, updated)})
+    return out
+
+
+def _ll3_probes(agent, variant, seed, split, index, env, held, reverse, observations,
+                life_pairs):
+    model = agent.model
+    active = copy.deepcopy(model)
+    _prepare(active)
+    active_rate = _rate_model(copy.deepcopy(active), variant, seed, env, held, reverse)
+    path_pairs = _path_pairs(env, held)
+    old_stored, old_wrong = _facts_in_state(active, life_pairs, env)
+    observed = list({(item, op): (item, op) for item, op, _ in observations}.values())
+    new_stored, new_wrong = _facts_in_state(active, observed, env)
+    path_pred = _accuracy(active, path_pairs, env) if path_pairs else None
+    stored_path, wrong_path = _facts_in_state(active, path_pairs, env)
+    cleaned, removed = _clean_stale(copy.deepcopy(agent), env)
+    clean_rate = _rate_model(cleaned.model, variant, seed, env, held, reverse)
+    noplan = _NoPlanAgent(copy.deepcopy(active), seed)
+    no_plan_rate = _agent_rate(noplan, env, held, reverse)
+    large = I0Agent(copy.deepcopy(active), seed, budget=LL3_LARGE_BUDGET)
+    large_rate = _agent_rate(large, env, held, reverse)
+    contexts = getattr(model, "models", None)
+    active_pred = _accuracy(active, path_pairs, env) if path_pairs else None
+    best_pred = best_task = best_idx = best_task_idx = None
+    if contexts is not None:
+        for position in range(len(contexts)):
+            snap = copy.deepcopy(model)
+            snap.current = position
+            _prepare(snap)
+            value = _accuracy(snap, path_pairs, env) if path_pairs else None
+            if value is not None and (best_pred is None or value > best_pred):
+                best_pred, best_idx = value, position
+            rate = _rate_model(snap, variant, seed, env, held, reverse)
+            if rate is not None and (best_task is None or rate > best_task):
+                best_task, best_task_idx = rate, position
+        context_count = len(contexts)
+    else:
+        context_count, best_pred, best_task, best_idx, best_task_idx = (
+            1, active_pred, active_rate, 0, 0)
+    observed_pairs = {(item, op) for item, op, _ in observations}
+    coverage = (len(set(path_pairs) & observed_pairs) / len(path_pairs) if path_pairs else None)
+    extra = copy.deepcopy(agent)
+    practice_pairs = composition_practice(split, index, LL3_EXTRA_PRACTICE)
+    for item, op in practice_pairs:
+        result = env.apply(item, op)
+        if hasattr(extra, "stats"):
+            extra.stats["lived"] += 1
+        _observe(extra, item, op, result)
+    extra_rate = _rate_model(extra.model, variant, seed, env, held, reverse)
+    gap = (lambda a, b: None if a is None or b is None else b - a)
+    return {
+        "privileged": True,
+        "facts_old_stored": old_stored, "facts_old_wrong": old_wrong,
+        "facts_new_stored": new_stored, "facts_new_wrong": new_wrong,
+        "removed_stale": removed, "clean_rate": clean_rate,
+        "active_rate": active_rate, "contexts": context_count,
+        "active_path_pred": active_pred, "best_stored_path_pred": best_pred,
+        "best_context_index": best_idx, "access_gap": gap(active_pred, best_pred),
+        "best_context_task_rate": best_task, "best_context_index_task": best_task_idx,
+        "task_gap": gap(active_rate, best_task),
+        "path_prediction": path_pred, "no_plan_rate": no_plan_rate,
+        "large_budget_rate": large_rate,
+        "target_experiences": len(observations), "observed_target_pairs": len(observed_pairs),
+        "path_pairs": len(path_pairs), "observed_path_coverage": coverage,
+        "stored_path_coverage": stored_path, "stored_path_wrong": wrong_path,
+        "extra_practice_pairs": len(practice_pairs), "extra_practice_rate": extra_rate,
+        "distribution_lift": gap(active_rate, extra_rate)}
+
+
+def _ll3_median(values):
+    values = [value for value in values if isinstance(value, (int, float))
+              and not isinstance(value, bool) and value is not None]
+    return _raw_median(values) if values else None
+
+
+def evaluate_ll3(split="val", worlds=4, seeds=(0, 1), variants=LL3_VARIANTS,
+                 life_ticks=LL3_TICKS, phase_ticks=LL3_PHASE_TICKS,
+                 commit=UNKNOWN, dirty=UNKNOWN, image=UNKNOWN):
+    """LL3: negative transfer to composition family, yoked fresh and four-cause probes."""
+    if split != "val":
+        raise ValueError("only val is allowed; train and test are refused")
+    seeds, variants = tuple(seeds), tuple(variants)
+    if (worlds < 1 or not seeds or any(not isinstance(seed, int) for seed in seeds)
+            or not variants or any(name not in LL3_VARIANTS for name in variants)
+            or life_ticks < 1 or phase_ticks < 1):
+        raise ValueError("invalid worlds, seeds, variants or ticks")
+    rows, ceilings = [], []
+    for index in range(worlds):
+        env = composition_world(split, index)
+        life_tasks = _ll3_target_tasks(split, index, env, LL3_LIFE_TASKS)
+        held = composition_tasks(split, index, LL3_COMPOSITION_DEPTH, LL3_HELD_TASKS)
+        reverse = _reverse(env)
+        ceiling = _new_model("ceiling", env, 0)
+        ceilings.append({"world": index, "tasks": len(held),
+                         "rate": _agent_rate(ceiling, env, held, reverse),
+                         "privileged": True})
+        plan = _make_plan(split, index, 1, 8, 1)
+        life_pairs = list(plan["pairs_a"])
+        for seed in seeds:
+            for name in variants:
+                started = time.process_time_ns()
+                runner = _new_runner(split, index, seed, name)
+                for _ in range(life_ticks):
+                    _tick(runner, plan, True, phase_ticks)
+                _finish_task(runner)
+                agent = runner.agent
+                observations, trajectories, curve = [], [], []
+                fresh_zero = _yoked_fresh(name, env, seed, [])
+                curve.append({"experiences": 0,
+                              "experienced_rate": _agent_rate(agent, env, held, reverse),
+                              "yoked_fresh_rate": _agent_rate(fresh_zero, env, held, reverse)})
+                target_solved = target_ticks = 0
+                for task in life_tasks:
+                    one = _play_ll3_task(agent, env, task, learn=True)
+                    target_solved += one["solved"]
+                    target_ticks += one["ticks"]
+                    observations.extend(one["observations"])
+                    if one["trajectory"] is not None:
+                        trajectories.append(one["trajectory"])
+                    yoked = _yoked_fresh(name, env, seed, observations)
+                    curve.append({"experiences": len(observations),
+                                  "target_solved": one["solved"],
+                                  "experienced_rate": _agent_rate(agent, env, held, reverse),
+                                  "yoked_fresh_rate": _agent_rate(yoked, env, held, reverse)})
+                experienced_rate = _agent_rate(agent, env, held, reverse)
+                yoked_fresh = _yoked_fresh(name, env, seed, observations)
+                fresh_rate = _agent_rate(yoked_fresh, env, held, reverse)
+                probes = _ll3_probes(agent, name, seed, split, index, env, held, reverse,
+                                     observations, life_pairs)
+                selective = _selective_option_probe(agent, name, seed, split, index, trajectories)
+                elapsed_ns = time.process_time_ns() - started
+                sequence = hashlib.sha256(json.dumps(
+                    [[list(item), op, list(result)] for item, op, result in observations]
+                ).encode("utf-8")).hexdigest()
+                row = {
+                    "world": index, "seed": seed, "variant": name, "privileged": False,
+                    "life_ticks": life_ticks, "phase_ticks": phase_ticks,
+                    "life_experiences": agent.stats["delivered"] - len(observations),
+                    "target_experiences": len(observations),
+                    "target_distinct_pairs": len({(item, op) for item, op, _ in observations}),
+                    "experiences": agent.stats["delivered"],
+                    "updates": agent.stats["updates"], "replays": 0,
+                    "predictions": agent.stats["predictions"],
+                    "target_tasks": len(life_tasks), "held_tasks": len(held),
+                    "target_life_solved": target_solved,
+                    "target_ticks": target_ticks,
+                    "experienced_rate": experienced_rate,
+                    "yoked_fresh_rate": fresh_rate,
+                    "fresh_zero_rate": _agent_rate(fresh_zero, env, held, reverse),
+                    "transfer_delta": (experienced_rate - fresh_rate
+                                       if experienced_rate is not None and fresh_rate is not None
+                                       else None),
+                    "yoked_fresh_experiences": yoked_fresh.stats["delivered"],
+                    "sequence_hash": sequence,
+                    "curve": curve, "probes": probes, "selective": selective,
+                    "cpu_us_total": elapsed_ns / 1000.0,
+                    "cpu_us_mean": elapsed_ns / 1000.0 / max(1, life_ticks + target_ticks),
+                    "persistent_bytes": _model_bytes(agent.model),
+                    "planning_bytes": _planning_bytes(agent),
+                    "memory": _memory_info(agent),
+                }
+                try:
+                    row["state_bytes"] = _state_bytes(runner)
+                except SaveError:
+                    row["state_bytes"] = _model_bytes(agent.model)
+                rows.append(row)
+    summary = []
+    for name in variants:
+        data = [row for row in rows if row["variant"] == name]
+        entry = {"variant": name, "runs": len(data)}
+        for key in ("life_experiences", "target_experiences", "experiences", "updates",
+                    "replays", "predictions", "target_life_solved", "experienced_rate",
+                    "yoked_fresh_rate", "fresh_zero_rate", "transfer_delta",
+                    "yoked_fresh_experiences", "cpu_us_total", "cpu_us_mean",
+                    "persistent_bytes", "planning_bytes", "state_bytes"):
+            entry[key] = _ll3_median([row.get(key) for row in data])
+        for section in ("probes", "selective"):
+            keys = sorted({key for row in data for key in row[section]})
+            entry[section] = {key: _ll3_median([row[section].get(key) for row in data])
+                              for key in keys}
+        summary.append(entry)
+    return {"experiment": "ll3", "split": split, "worlds": worlds, "seeds": list(seeds),
+            "variants": list(variants), "life_ticks": life_ticks,
+            "phase_ticks": phase_ticks, "target_life_tasks": LL3_LIFE_TASKS,
+            "held_tasks": LL3_HELD_TASKS, "life_depth": LL3_LIFE_DEPTH,
+            "composition_depth": LL3_COMPOSITION_DEPTH,
+            "extra_practice": LL3_EXTRA_PRACTICE, "option_budget": LL3_OPTION_BUDGET,
+            "large_budget": LL3_LARGE_BUDGET, "target_family": "composition_world",
+            "privileged": ["ceiling_true_rules",
+                           "probes_cleanup_extra_practice_best_context"],
+            "manifest": {"commit": commit, "dirty": dirty, "image": image,
+                         "python": platform.python_version()},
+            "ceilings": ceilings, "rows": rows, "summary": summary}
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(prog="python -m lab.long_life")
     parser.add_argument("--split", choices=SPLITS, default="val")
     parser.add_argument("--worlds", type=int, default=1)
     parser.add_argument("--seeds", default="0,1,2")
-    parser.add_argument("--variants", default=",".join(VARIANTS))
+    parser.add_argument("--variants", default=None)
     parser.add_argument("--ticks", type=int, default=TICKS)
+    parser.add_argument("--life-ticks", type=int, default=None)
     parser.add_argument("--checkpoint", type=int, default=CHECKPOINT)
-    parser.add_argument("--phase-ticks", type=int, default=PHASE_TICKS)
+    parser.add_argument("--phase-ticks", type=int, default=None)
     parser.add_argument("--new-learn", type=int, default=NEW_LEARN)
     parser.add_argument("--new-tasks", type=int, default=NEW_TASKS)
     parser.add_argument("--check-tasks", type=int, default=CHECK_TASKS)
+    parser.add_argument("--ll3", action="store_true")
     parser.add_argument("--continuity", action="store_true")
     parser.add_argument("--diagnostics", action="store_true")
     parser.add_argument("--jobs", type=int, default=1)
@@ -816,17 +1194,26 @@ def main(argv=None):
     args = parser.parse_args(argv)
     try:
         seeds = [int(part) for part in args.seeds.split(",") if part.strip()]
-        variants = [part.strip() for part in args.variants.split(",") if part.strip()]
-        report = evaluate(args.split, args.worlds, seeds, variants, args.ticks,
-                          args.checkpoint, args.phase_ticks, args.new_learn,
-                          args.new_tasks, args.check_tasks, args.commit, args.dirty,
-                          args.image, diagnostics=args.diagnostics, jobs=args.jobs)
-        if args.continuity:
-            variant = "context" if "context" in variants else variants[0]
-            report["continuity"] = continuity(
-                args.split, 0, seeds[0] if seeds else 0, variant, args.ticks,
-                args.checkpoint, args.phase_ticks, args.new_learn, args.new_tasks,
-                args.check_tasks)
+        default_variants = LL3_VARIANTS if args.ll3 else VARIANTS
+        variants = [part.strip() for part in (args.variants or ",".join(default_variants)).split(",")
+                    if part.strip()]
+        if args.ll3:
+            life_ticks = args.life_ticks if args.life_ticks is not None else LL3_TICKS
+            phase_ticks = args.phase_ticks if args.phase_ticks is not None else LL3_PHASE_TICKS
+            report = evaluate_ll3(args.split, args.worlds, seeds, variants, life_ticks,
+                                  phase_ticks, args.commit, args.dirty, args.image)
+        else:
+            phase_ticks = args.phase_ticks if args.phase_ticks is not None else PHASE_TICKS
+            report = evaluate(args.split, args.worlds, seeds, variants, args.ticks,
+                              args.checkpoint, phase_ticks, args.new_learn,
+                              args.new_tasks, args.check_tasks, args.commit, args.dirty,
+                              args.image, diagnostics=args.diagnostics, jobs=args.jobs)
+            if args.continuity:
+                variant = "context" if "context" in variants else variants[0]
+                report["continuity"] = continuity(
+                    args.split, 0, seeds[0] if seeds else 0, variant, args.ticks,
+                    args.checkpoint, phase_ticks, args.new_learn, args.new_tasks,
+                    args.check_tasks)
     except ValueError as error:
         print(f"lab.long_life: {error}", file=sys.stderr)
         return 2

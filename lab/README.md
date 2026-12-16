@@ -253,8 +253,19 @@ below-ceiling hard further learning (`target_world(changed=8)`, fixed fresh/ceil
 separately while keeping legacy `state_bytes`/`model_bytes`; `--jobs N` parallelises independent
 worlds with standard-library ProcessPoolExecutor (timings in parallel gates not citable).
 See [screening-long-life.md](../docs/experiments/screening-long-life.md),
-[long-life-val-manifest.txt](../docs/results/skill/long-life-val-manifest.txt) and
-[long-life2-val-manifest.txt](../docs/results/skill/long-life2-val-manifest.txt).
+[long-life-val-manifest.txt](../docs/results/skill/long-life-val-manifest.txt),
+[long-life2-val-manifest.txt](../docs/results/skill/long-life2-val-manifest.txt) and
+[long-life3-val-manifest.txt](../docs/results/skill/long-life3-val-manifest.txt).
+LL3 (`--ll3`, `lab.long_life.evaluate_ll3`) adds: source life in the plain skill family, then the
+structurally different `composition_world` target family (depth-4 single-gadget life tasks,
+depth-8 both-gadget held tasks); a yoked fresh resident receiving the identical target observation
+sequence/count/order as each experienced run; privileged four-cause probes (old-fact interference
+with `_clean_stale`, best/active context retrieval, path-prediction vs planner/no-plan/large-budget
+planning, path coverage and 64 extra balanced `composition_practice` distribution control); and
+reuse of `skill_options.learn_options`/`_verify_reachable`/`plan_with_options` on the resident
+model for selective update after one evaluator-only gadget rule change (8-bit items padded to the
+existing 16-bit API). `test` and `train` are refused; LL3 results are in the LL3 section of
+[screening-long-life.md](../docs/experiments/screening-long-life.md).
 ## I1 integrated life protocol (stages 1-3)
 ## I1 integrated life protocol (stages 1-3 and I1b)
 `lab.i1_env` defines the controlled I1 family: an unknown hidden-rule transition world plus a
