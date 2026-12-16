@@ -122,6 +122,126 @@ class ResumableTest(unittest.TestCase):
                     "needs_match", "state_hash_after_match"):
             self.assertTrue(check[key], key)
 
+    def test_budget_job_matches_full_solve_and_shares_one_budget(self):
+        env, task, model = _model(pairs=24, max_level=2)
+        bundle = sf_i0._model_bundle(model.predict, task, 2)
+        solve = sf_i0._solve_full(bundle)
+        check = sf_i0._budget_job_check(
+            task, model, 2, sf_i0.HARD_WEIGHTS, bundle, solve, budget=7)
+        self.assertTrue(check["budget_ok"])
+        self.assertTrue(check["equal_tables"])
+        self.assertTrue(check["equal_policy"])
+        self.assertGreater(check["job_ticks"], 1)
+        self.assertGreater(check["prep_nodes"], 0)
+        self.assertGreater(check["solve_nodes"], 0)
+        self.assertGreater(check["gpi_nodes"], 0)
+        self.assertEqual(check["total_nodes"], check["prep_nodes"] + check["solve_nodes"]
+                         + check["gpi_nodes"] + check["update_nodes"])
+        self.assertLessEqual(check["max_tick_nodes"], 7)
+
+    def test_partial_budget_sf_invalidated_on_knowledge_change(self):
+        env, task, model = _model(pairs=24, max_level=2)
+        stream = practice("val", 0, 24)
+        env_b = skill_sf.changed_world(env, task)
+        model_b = copy.deepcopy(model)
+        for item, op in stream:
+            model_b.observe(item, op, env_b.apply(item, op))
+        model_b.prepare()
+        bundle_b = sf_i0._model_bundle(model_b.predict, task, 2)
+        solve_b = sf_i0._solve_full(bundle_b)
+        check = sf_i0._invalidation_check(
+            task, model, env_b, stream, 2, sf_i0.HARD_WEIGHTS, bundle_b, solve_b, budget=5)
+        for key in ("partial_before", "invalidated", "budget_ok", "equal_tables",
+                    "equal_policy", "multi_tick"):
+            self.assertTrue(check[key], key)
+        self.assertGreater(check["invalidations"], 0)
+        self.assertGreater(check["generation_after"], check["generation_before"])
+        self.assertEqual(check["update_nodes"], check["invalidations"])
+        self.assertLessEqual(check["max_tick_nodes"], 5)
+
+    def test_budget_update_charges_all_pending_restarts_within_budget(self):
+        env, task, model = _model(pairs=24, max_level=2)
+        job = sf_i0.BudgetSFJob(
+            model.predict, task, max_level=2, weights=sf_i0.HARD_WEIGHTS)
+        for _ in range(4):
+            job.restart()
+        job.step(2)
+        self.assertEqual(job.last_breakdown["update"], 2)
+        self.assertEqual(job.last_nodes, 2)
+        self.assertEqual(sum(job.last_breakdown.values()), 2)
+        job.step(5)
+        self.assertEqual(job.nodes["update"], 4)
+        self.assertGreaterEqual(job.cpu_ns["update"], 0)
+        while not job.done:
+            job.step(13)
+            self.assertLessEqual(job.last_nodes, 13)
+
+    def test_budgeted_needs_source_answers_every_tick_within_budget(self):
+        env, task, model = _model(pairs=24, max_level=2)
+        bundle = sf_i0._model_bundle(model.predict, task, 2)
+        solve = sf_i0._solve_full(bundle)
+        agent = sf_i0.SFI0Agent(model, seed=0, budget=8)
+        agent.prepare_sf_budget(task, weights=sf_i0.HARD_WEIGHTS, max_level=2)
+        source = sf_i0.NeedsArmSource(
+            "sf_budget", 8, 8, 2, sf_i0.HARD_WEIGHTS, sf_i0.HARD_WEIGHTS)
+        source.bind(agent)
+        meter, path_meter = [], skill_i0._PathMeter()
+        skill_i0._needs_phase(agent, env, "val", 0, 0, meter, path_meter,
+                              source=source, ticks=8, max_level=2)
+        fields = path_meter.fields()
+        self.assertLessEqual(source.combined_nodes_max_per_tick, agent.budget)
+        self.assertLessEqual(fields["nodes_max_per_tick"], agent.budget)
+        self.assertLessEqual(agent.sf_budget_max_per_tick, agent.budget)
+        self.assertGreater(agent.sf_budget_nodes, 0)
+        self.assertEqual(source.fallback_ticks, 8)
+        self.assertGreater(sum(meter), 0)
+
+    def test_truncated_local_policy_is_table_free_and_chooses_better_future(self):
+        nexts = [(1, 2), (1, 1), (2, 2)]
+        features = [(0, 0, 0), (0, 1, 0), (0, 0, 0)]
+        actions = {name: bytearray([0, 0, 0]) for name in skill_sf.BASES}
+        policy = skill_sf.TruncatedLocalPolicy(
+            nexts, actions, features, skill_sf.BASES, (0.0, 1.0, 0.0), horizon=4)
+        self.assertNotIn("tables", policy.__dict__)
+        self.assertEqual(policy[0], 0)
+        self.assertEqual(policy.calls, 1)
+        self.assertGreater(policy.work, 0)
+        self.assertEqual(policy.memory_cells(), 1)
+        full = skill_sf.gpi_policy(
+            nexts, {name: [[0.0, 0.0, 0.0] for _ in nexts] for name in skill_sf.BASES},
+            skill_sf.BASES, (0.0, 1.0, 0.0))
+        self.assertEqual(len(full), len(nexts))
+
+    def test_followup_reports_all_questions_and_refuses_test(self):
+        report = sf_i0.evaluate_sf2(
+            "val", 1, seeds=(0,), practice_pairs=8, ticks=6, max_level=1,
+            scaling_levels=(1,))
+        self.assertEqual(report["experiment"], "sf2_followup")
+        self.assertEqual(report["split"], "val")
+        self.assertTrue(report["rows"])
+        self.assertTrue(report["budget_rows"])
+        self.assertTrue(report["consistency_rows"])
+        self.assertTrue(report["scaling_rows"])
+        self.assertIn("sf_i0_minus_weighted_plan", report["calibration"])
+        self.assertIn("ceiling_saturated", report["calibration"])
+        self.assertIn("ceiling_separates_controls", report["calibration"])
+        for entry in report["scaling_summary"]:
+            self.assertIn("ceiling_saturated", entry)
+            self.assertIn("floor", entry)
+        self.assertTrue(report["consistency_summary"]["all_true"])
+        self.assertTrue(any(row.get("kind") == "budget_job" for row in report["budget_rows"]))
+        job = next(row for row in report["budget_rows"] if row.get("kind") == "budget_job")
+        self.assertTrue(job["budget_ok"] and job["equal_tables"] and job["equal_policy"])
+        with tempfile.TemporaryDirectory() as directory:
+            refused = Path(directory) / "refused.json"
+            code = sf_i0.main(["--experiment", "sf2", "--split", "test",
+                               "--out", str(refused)])
+            self.assertEqual(code, 2)
+            self.assertFalse(refused.exists())
+            with self.assertRaises(ValueError):
+                sf_i0.evaluate_sf2("test", 1, seeds=(0,), practice_pairs=4, ticks=4,
+                                   max_level=1, scaling_levels=(1,))
+
 
 class IntegrationTest(unittest.TestCase):
     def test_report_mechanism_controls_costs_features_and_refusal(self):

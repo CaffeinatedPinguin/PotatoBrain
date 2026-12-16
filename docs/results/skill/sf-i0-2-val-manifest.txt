@@ -1,0 +1,81 @@
+# SF-I0 follow-up (sf2) val screening (not citable)
+status: run 2026-12-15; r2 rerun 2026-12-16 after update-accounting/saturation-calibration fix (recorded from JSON-derived printout in the fast-gate container)
+commit: local (not published)
+dirty: yes
+image: python:3.13.18-slim
+python: 3.13.18
+split: val
+worlds: 10
+seeds: 0,1,2
+practice: 96
+ticks: 120
+max_level: 3
+scaling_levels: 1,2,3,4
+budget: 16 (one shared node budget for model-table prep, SF solve, GPI and update work)
+gamma: 0.95
+hard_weights: (0,1,1)
+local_horizon: 8
+arms: sf_i0,weighted_plan,fixed,replan,oracle (hard/fallback task); sf_budget (non-blocking needs)
+oracle: marked privileged true-rule finite-horizon DP ceiling (evaluation only)
+checks: coupled-task selection (0/10 found, fallback needs_task); BudgetSFJob equality/budget; multi-tick invalidation on changed_world observations; TruncatedLocalPolicy scaling
+test_split: refused in evaluate_sf2 and CLI
+command: |
+  docker run --rm --network none -e PYTHONDONTWRITEBYTECODE=1 -v "$PWD:/w" -w /w python:3.13.18-slim \
+    python -m lab.skill_sf_i0 --experiment sf2 --split val --worlds 10 --seeds 0,1,2 \
+    --practice 96 --ticks 120 --max-level 3 --scaling-levels 1,2,3,4 \
+    --commit local --dirty yes --image python:3.13.18-slim \
+    --out lab/runs/sf-i0-2-val.json
+extract_script: |
+  python - <<'PY'
+  import hashlib, json
+  from lab import skill_sf_i0 as m
+  report = m.evaluate_sf2("val", 10, (0, 1, 2), 96, 120, 3, (1, 2, 3, 4),
+                          "local", "yes", "python:3.13.18-slim")
+  export = m.deterministic_export_sf2(report)
+  print("deterministic_sha256", hashlib.sha256(
+      json.dumps(export, sort_keys=True, separators=(",", ":")).encode()).hexdigest())
+  for key in ("hard_tasks", "summary", "calibration", "budget_summary",
+              "budget_job_summary", "consistency_summary", "scaling_summary"):
+      print(key, json.dumps(report[key], sort_keys=True))
+  print("raw_rows", json.dumps({k: report[k] for k in
+      ("rows", "budget_rows", "consistency_rows", "scaling_rows")}, sort_keys=True))
+  PY
+json_source: no raw JSON artifact was persisted (read-only gate container); the run printed the JSON-derived summaries and raw row collections from evaluate_sf2
+execution: run inside the fast-gate container (read-only mount) via the extraction script above; numbers in docs/experiments/screening-sf-i0.md are from that recorded printout
+results_summary: |
+  hard/fallback task (all 10 worlds fell back because coupled selection found 0/10):
+    sf_i0=0.5083, replan=0.5083, oracle=0.5083 (<1), weighted_plan=0.5058, fixed=0.5058;
+    calibration: best_control 0.5083, ceiling_saturated=true, ceiling_separates_controls=false,
+    floor=false -> ceiling-saturated/inconclusive, no negative/capacity claim;
+    table memory 53248 cells / 607871 bytes for SF, 0 for weighted_plan/fixed.
+  one-budget job (30 world-seed rows, seeds deterministic): job_ticks 5593, total nodes 89479.4
+    = prep 12296.2 + solve 73087.2 + GPI 4096 + update 0; max nodes/tick 16/16;
+    budget_ok 30/30, equal_tables 30/30, equal_policy 30/30; r2 prep/solve/GPI/update CPU us
+    214248.8 / 59425.4 / 34080.9 / 0.0 (not citable); memory 53248 cells / 607871 bytes.
+  non-blocking sf_budget needs (30 rows): score 0.5058, alive 0.0633, failures 59.4,
+    refills 59.7, experiences 96, replays 0, updates 0, fallback_ticks 120,
+    prep_nodes 1879.8, solve/gpi/update 0, max path nodes 12, combined max 16,
+    act CPU 151658.8 us, per-seed rows identical.
+  consistency (30 rows, multi-tick changed_world observations): partial_before 30/30,
+    invalidated 30/30, multi_tick 30/30, budget_ok 30/30, equal_tables 30/30,
+    equal_policy 30/30, invalidations median 47.5, update_nodes median 47.5 (all pending
+    restarts charged min(pending,budget) per step), update_cpu_us median 210.663 (not citable),
+    ticks_to_done median 5486.
+  scaling (seeds 0-2, medians over seeds/worlds; calibration: ceiling_saturated=true and
+    ceiling_separates_controls=false at every level, floor=true at L=1, so no quality claim):
+    L=1 states 1024 cells 13312 bytes 57385 solve_nodes 19586 prep_us 316572.6 solve_us 17533.0
+        full/local/wplan/oracle 0.0000/0.0000/0.0000/0.0000 local_work 211.2 cache 3.3
+        full_cpu_us 829.3 local_cpu_us 1126.3
+    L=2 states 2304 cells 29952 bytes 292568.4 solve_nodes 41793.6 prep_us 311823.3 solve_us 37564.7
+        full/local/wplan/oracle 0.2558/0.2558/0.2538/0.2558 local_work 275.2 cache 4.3
+        full_cpu_us 836.9 local_cpu_us 1214.2
+    L=3 states 4096 cells 53248 bytes 607871 solve_nodes 73087.2 prep_us 325296.3 solve_us 66082.2
+        full/local/wplan/oracle 0.5088/0.5088/0.5067/0.5088 local_work 390.4 cache 6.1
+        full_cpu_us 849.4 local_cpu_us 1359.9
+    L=4 states 6400 cells 83200 bytes 1031172 solve_nodes 113480.4 prep_us 341958.6 solve_us 103383.0
+        full/local/wplan/oracle 0.7558/0.7558/0.7554/0.7563 local_work 633.6 cache 9.9
+        full_cpu_us 857.7 local_cpu_us 1646.7
+hash_note: deterministic_export_sf2 is provided so a hash can be recomputed from the same command; the r2 printout recorded 85069416dd06209c09529795144d5153994334890a89be5b79452561554562a6, but some non-duration CPU-budget fields remain in the export, so cross-load hash stability is not claimed.
+timings: measured in a shared container; not citable
+rss_note: shared-process RSS (389592 KiB median), not isolated per arm
+limits: coupled-task generator found 0/10 worlds (fallback needs_task); scaling axis max_level only (BITS fixed 8); non-blocking needs run stays in preparation for 120 ticks so solve/GPI/update stages are verified by the standalone budgeted job, not yet inside the 120-tick needs run.
