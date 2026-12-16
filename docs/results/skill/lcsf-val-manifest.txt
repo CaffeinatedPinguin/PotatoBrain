@@ -1,0 +1,36 @@
+# lcsf latent-cause context SF cache + resumable budget job val screening manifest (not citable; no experiment registered)
+date: 2026-12-16 (r2 rerun after feedback); split: val; commit: local (worktree not committed); dirty: yes
+image: python:3.13.18-slim (Python 3.13.18); cpu: shared loaded test container with parallel worlds, timings not citable
+command: docker run --rm --network none -e PYTHONDONTWRITEBYTECODE=1 -v "$PWD:/w" -w /w python:3.13.18-slim python -m lab.skill_latent_life --split val --worlds 4 --seeds 0,1 --suite lcsf --lcsf-period 4 --lcsf-budget 512 --lcsf-workers 2 --commit local --dirty yes --image python:3.13.18-slim --out lab/runs/lcsf-val.json
+run: same evaluate_lcsf parameters (worlds=4, seeds=(0,1), practice=96, ticks=240, max_level=2, budget=512, period=4, cache_capacity=4, weight_capacity=4, checks=True, workers=2) executed inside the fast-gate container in this round as two parallel world processes; values in docs/experiments/screening-latent-cause.md are from the JSON summary/calibration/mechanism/checks printed by the extraction script (raw JSON not archived; lab/runs is git-ignored)
+settings: val worlds 0..3, seeds 0,1 (8 rows/arm); practice 96 clean pairs; needs task hidden need weights alternate (0,1,0)/(0,0,1) every 4 ticks over 240 ticks, max_level 2, per-tick budget 512 (combined prep+table+GPI); arms weighted_plan, replan, full_sf (pre-solved GPI), local_sf (TruncatedLocalPolicy horizon 8), lcsf (latent_sf cache manager with BudgetSFJob), oracle (marked privileged true-rule scheduled DP); replays=0; test refused
+mechanism-checks: four check worlds; decision_ok/budget_ok/equal_policy/same_tables/same_cache/task_ok/weight_ok/progress_terminated/progress_budget_ok/progress_restarts_bounded all true; revalue_consequence_recomputed_max 0; cache task/weight evictions 2; frequent changes forced approximation 1 with restarts 2; standalone budget check budget 32, ~1535-1698 ticks, max nodes 32, equals unlimited policy; inactive context jobs suspended, cached weight policy reused, approximate completion exact=false/current=false, diagnostic sync marker/counter not used in decision path; test split refused by API and CLI
+results-summary-medians-over-seeds-0-1 (per-seed means over worlds 0..3; values from JSON summary; CPU not citable):
+  weighted_plan score .2541667 alive .0041667 failures 120.25 refills 119.5 exp 96 repl 0 updates 96 weight_ch 59 mem_cells 0 memory_bytes 0 table_cells 0 local_cells 0 cons_b 0 pol_b 0 solve_nodes 0 sf_used_ticks 0 fallback_ticks 0 revalue_cells 0
+  replan score .2541667 alive .0041667 failures 120.0 refills 119.75 exp 96 repl 0 updates 96 weight_ch 59 mem_cells 552960 memory_bytes 63684.75 table_cells 0 local_cells 0 cons_b 0 pol_b 0 solve_nodes 0 sf_used_ticks 0 fallback_ticks 0 revalue_cells 16797312
+  full_sf score .2541667 alive .0041667 failures 120.25 refills 119.5 exp 96 repl 0 updates 96 weight_ch 59 mem_cells 29952 memory_bytes 343109.5 table_cells 29952 local_cells 0 cons_b 1 pol_b 60 solve_nodes 0 sf_used_ticks 240 fallback_ticks 0 revalue_cells 135936
+  local_sf score .2541667 alive .0041667 failures 120.25 refills 119.5 exp 96 repl 0 updates 96 weight_ch 59 mem_cells 4.5 memory_bytes 55175.0 local_cells 4.5 local_calls 240 local_work 15344 cons_b 0 pol_b 0 solve_nodes 0 sf_used_ticks 240 fallback_ticks 0 revalue_cells 0
+  lcsf score .2541667 alive .0041667 failures 120.25 refills 119.5 exp 96 repl 0 updates 96 weight_ch 59 mem_cells 8640.0 memory_bytes 367183.25 table_cells 7488 cache_entries 1 cache_weights 0.5 cons_b 1 pol_b 0.5 solve_nodes 106730.25 sf_nodes_mean 444.7 sf_nodes_max 512 combined_nodes_max 512 sf_used_ticks 31 fallback_ticks 209 fallback_requests 209 stale_hits 0 restarts 0 forced 0 approx 0 revalue_cells 1152 solve_cpu_us 809035.4 policy_cpu_us 4387.5 (not citable)
+  oracle score .5 alive .0041667 failures 120.0 refills 119.75 exp 0 repl 0 updates 0 weight_ch 59 mem_cells 552960 memory_bytes 611629.5 sf_used_ticks 0 fallback_ticks 0 (privileged=true; marked ceiling)
+calibration: oracle .5; best_control (weighted_plan/replan) .2541667; oracle_minus_best_control .2458333; ceiling_separates_controls true; ceiling_saturated false; floor false; oracle_below_one true; all learned arms -0.2458333 vs oracle (outside <0.2 inconclusive), full_minus_local 0.0 (inconclusive full vs local), local_memory_ratio cells .00015024, local_memory_bytes_ratio .16080872 (55175/343109.5, 83.9% fewer bytes)
+per-seed rows (medians of per-seed means over worlds 0..3; both seeds identical in deterministic metrics here):
+  seed 0: weighted_plan/replan/full_sf/local_sf/lcsf score .2541667 alive .0041667; oracle .5; memory_bytes 0 / 63684.75 / 343109.5 / 55175.0 / 367162.25 / 611629.5; sf_used/fallback ticks full 240/0, local 240/0, lcsf 31/209; memory_cells full 29952, local 4.5, lcsf 8640.0
+  seed 1: same scores/bytes/cells/sf counts except lcsf memory_bytes 367204.25; timing fields differ slightly and are not citable
+per-world rows: JSON rows (4 worlds x 2 seeds x 6 arms = 48) have score .2541667 for every non-oracle arm and .5 for oracle on every world 0..3 and both seeds; raw per-row CPU fields are in the extraction output (not archived)
+memory-bytes-definition: whole serialized structure (pickle protocol 4): full_sf shared nexts/features/actions+tables+policy; local_sf whole TruncatedLocalPolicy object; replan/oracle shared+all layers; lcsf whole manager state incl latent model+cache; weighted_plan 0
+sf-usage: lcsf used exact SF on 31/240 ticks (12.9%) and fallback on 209/240 (87.1%); its .2542 score is fallback-dominated and not attributed to SF; full_sf/local_sf use their policy 240/240 ticks; oracle is not SF
+extract_script: |
+  python - <<'PY'
+  import json
+  from lab import skill_latent_life as m
+  report = m.evaluate_lcsf("val", 4, (0, 1), 96, 240, 2, 512, 4,
+                           checks=True, commit="local", dirty="yes",
+                           image="python:3.13.18-slim", workers=2)
+  print("calibration", json.dumps(report["calibration"], sort_keys=True))
+  print("mechanism", json.dumps(report["mechanism"], sort_keys=True))
+  print("checks", json.dumps(report["checks"], sort_keys=True))
+  print("summary", json.dumps(report["summary"], sort_keys=True))
+  print("rows", json.dumps(report["rows"], sort_keys=True))
+  PY
+notes: no oracle/phase/schedule/rule label in any learner; oracle marked privileged true-rule scheduled DP; replays counted apart; CPU timings not citable; differences <0.2 inconclusive; test split refused; outputs from r2 parallel-world run
+output: lab/runs/lcsf-val.json (git-ignored, not archived)
