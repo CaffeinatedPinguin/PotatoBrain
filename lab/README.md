@@ -182,6 +182,9 @@ per task) then describe the frozen check, while `solved_learning` and `solved_le
 from a separate pass that observes during the test. The default `no` keeps the old behaviour: S0/S1
 learned during the test, and their published numbers include that.
 
+## Behavioural material abstraction (ab1/ab2)
+`lab.skill_abstraction` learns hidden material classes from 2-bit probe reactions and a need -> signature map, with controls `prototypes`, `no_prototypes`, `appearance_memory`, `no_transfer`, `random_grouping` and a marked provided `ceiling`; `test` is refused. ab2 adds per-probe missing (`-1`) and flipped reactions (`--noise`, `--dropout`), fresh unknown appearances in a new 1-target/3-complement-decoy application, and new experiences to a 3-success threshold versus `fresh` and no-abstraction controls (`--protocol ab2`). See [screening-abstraction.md](../docs/experiments/screening-abstraction.md) (ab1 and ab2 sections) and the ab2 manifest [abstraction2-val-manifest.txt](../docs/results/skill/abstraction2-val-manifest.txt).
+
 ## Needs screening (N1)
 
 `lab.skill_needs` puts two decaying needs on the S0 world: each is a bit condition, refilled by
@@ -242,22 +245,37 @@ control); the true-rules ceiling is marked privileged and `test` is refused. `co
 See [screening-long-life.md](../docs/experiments/screening-long-life.md) and
 [long-life-val-manifest.txt](../docs/results/skill/long-life-val-manifest.txt).
 ## I1 integrated life protocol (stages 1-3)
+## I1 integrated life protocol (stages 1-3 and I1b)
 `lab.i1_env` defines the controlled I1 family: an unknown hidden-rule transition world plus a
 hidden-property probe world (2 objects, 4 channels, public costs, hidden reliabilities), skill A
-transition tasks, skill B episodes, partial rule change (`CHANGED=2`), a new detour family and
-composite task C requiring object choice and transition planning. `lab.i1_life` runs one
-`Resident` object (both components carried through stages 1-3 without reset) using existing
-components (`skill_i0.I0Agent`, `skill_belief.TrackedContext`/`ModelAgent`,
+transition tasks, skill B episodes, partial rule change (`CHANGED=2`), a new detour family,
+composite task C requiring object choice and transition planning (conjunction), and the I1b
+interaction family `interaction_tasks`/`InteractionSession`: one public transition task plus a
+public `post_op` applied after its goal, whose actual A outcome decides whether B's hidden object
+is chosen or flipped (balanced hidden and flip, public goal/post_op, no hidden object in
+observations). Stage-2, conjunction and interaction tasks use disjoint deterministic slices.
+`lab.i1_life` runs one `Resident` object without reset using existing components
+(`skill_i0.I0Agent`, `skill_belief.TrackedContext`/`ModelAgent`,
 `e5a_voi.LearnedVoiAgent`/`NeverAgent`/`AlwaysAgent`/`ThresholdAgent`/`CheapestOnceAgent`/
-`ScriptedVoiAgent`/`PrivilegedVoiAgent`) with variants `resident`, `overwrite`, `scratch`, `no_voi`,
-`always`, `threshold`, `cheapest_once`, marked `scripted`, `random` and marked `ceiling`; it
-reports per stage lived/delivered/updates/predictions/measured replays/timeouts, CPU, separate
-transition/VOI memory, 5-episode learning curves, per-world task counts and per-seed medians,
-refuses `test`, and `render_report` renders tables from the JSON. Composite C uses balanced hidden
-episodes and is explicitly a conjunction. Stages 4-6 are registered only in
-[i1-protocol.md](../docs/experiments/i1-protocol.md); manifest
-[i1-val-manifest.txt](../docs/results/i1-val-manifest.txt). CLI:
-`python -m lab.i1_life --split val --worlds 5 --seeds 0,1,2 --out lab/runs/i1-val.json`.
+`ScriptedVoiAgent`/`PrivilegedVoiAgent`). The registered stages 1-3 CLI keeps variants
+`resident`, `overwrite`, `scratch`, `no_voi`, `always`, `threshold`, `cheapest_once`, marked
+`scripted`, `random` and marked `ceiling` and renders `render_report` (see
+[i1-protocol.md](../docs/experiments/i1-protocol.md), manifest
+[i1-val-manifest.txt](../docs/results/i1-val-manifest.txt)). The I1b suite
+(`--suite i1b`, variants `delivered` control, `self` with its `SelfAcquirer` observed-memory
+component and source-counted own/delivered counters, `random`, marked `ceiling`) adds a frozen
+stage-4 probe (`learn=False`) of C-conjunction and C-interaction in the same resident with fresh
+per-family controls `a_only`, `b_only`, `both_independent` (natural B choice + standalone A plan),
+`scratch` planning from zero and marked `ceiling`, full per-policy counters (ticks, transitions,
+predictions, updates, replays, nodes, finished/abandoned/timeouts, CPU) and final transition/VOI
+memory; `render_report_i1b` renders tables from the JSON. The ablation interface
+`Resident(..., components=...)`/`resolve_components`/`--components` toggles `context` and `voi`
+(including the stage-3 fresh agent); `sf`, `latent_cause` and `discovered_skills` are reserved
+and not attached yet. Stages 5-6 stay registered in the protocol and are not run. Both CLI modes
+refuse `test`. CLI:
+`python -m lab.i1_life --split val --worlds 5 --seeds 0,1,2 --out lab/runs/i1-val.json`
+or `python -m lab.i1_life --suite i1b --split val --worlds 5 --seeds 0,1,2 --out lab/runs/i1b-val.json`;
+manifest `docs/results/i1b-val-manifest.txt`.
 
 ## Save/resume and sensor schema (SAVE-1)
 `lab.skill_save` wraps an `I0Agent` from outside (`Resident(agent, env, needs, task)`): `save`
@@ -319,6 +337,19 @@ supplied, 0 learned experiences). Test is frozen; practice and discovery experie
 updates, experience memory, option memory, nodes and CPU are reported separately, with
 per-world/seed rows and `test` refused. See `docs/experiments/screening-skill-discovery.md` and
 `lab/skill_options.py --help`.
+
+`--experiment discovery2` runs the SK2 screening in the same module: it refines the learned
+initiation set with one-literal counterexample executions from a synthetic test-state reset
+(drop a literal only when reversing it still gives the learned effect), observes every test,
+verification and relearn step into the feature model, and marks `refined`/`reverify` as
+`harness_reset` (privileged synthetic reset, excluded from fair-information claims like `given`).
+It evaluates held-out composition and discrimination tasks against fair `options`/`ungated` and
+other controls (real CPU ms per task reported next to nodes), then applies an actual rule change
+(last B rule targets a spare bit) and compares `stale` with `reverify` (one execution per option,
+invalidate and relearn on contradiction); `given` is the marked privileged supplied-conditions
+ceiling and `test` is refused. Results are recorded in the SK2 section of
+`docs/experiments/screening-skill-discovery.md` with manifest
+`docs/results/skill/skill-discovery2-val-manifest.txt`.
 
 ## Context and evidence screening (W1/W2/W12)
 
@@ -416,6 +447,22 @@ replay CPU, memory entries/state bytes/archive bytes, and per-seed medians; `tes
 Results are in
 [screening-latent-cause.md](../docs/experiments/screening-latent-cause.md) and
 [latent-cause-val-manifest.txt](../docs/results/skill/latent-cause-val-manifest.txt).
+
+`lab.skill_latent_life` (p129b) adds the integrated latent-cause life and per-context successor
+feature screening (`val` only, `test` refused): one uninterrupted `i1_life.Resident` with
+`I0Agent(LatentModel)` as transition memory over `rare` (noise .05), `long` (10,512 experiences,
+noise .02) and `contexts` (6 contexts > cap 4/2/1, post-hoc evicted-cause labels) scenarios with
+task success after life versus a fresh individual and controls `overwrite`, `context`, `belief`,
+`window`, `replay_uniform`, latent ablations `latent_capped` (`weight_cap=32`), `latent_cap2`,
+`latent_cap1` and marked `ceiling`; `LatentModel` exposes `current`/`models` for the existing
+I0Agent/I1 interface without algorithm copies. The SF part stores successor-feature bundles per
+latent cause and switches/reuses them on context change (`latent_sf`), against `stale_sf`,
+`refresh_sf`, `overwrite_sf`, `context_sf`, `fresh_sf` and marked true-rule `ceiling` on the N1
+needs world A1 -> B changed structure -> A2, reporting task score/alive, builds/reuses/switches,
+cells, state bytes, replays and CPU separately. `lab/skill_latent.py` also fixes capacity=1
+eviction (evicts the active/only cause) and adds optional `weight_cap` default unchanged. Results
+are in [screening-latent-cause.md](../docs/experiments/screening-latent-cause.md) and
+[latent-cause2-val-manifest.txt](../docs/results/skill/latent-cause2-val-manifest.txt).
 
 ## Few-shot pilot (fs1)
 

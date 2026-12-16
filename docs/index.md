@@ -64,6 +64,8 @@
 | [results/skill/s5-dependencies-val-manifest.txt](results/skill/s5-dependencies-val-manifest.txt) | S5 dependency `val` runs: commit, image, commands, seeds (no archive) |
 | [experiments/screening-n1-needs.md](experiments/screening-n1-needs.md) | N1 screening: two decaying needs, goal choice and plan length (not citable) |
 | [results/skill/n1-needs-val-manifest.txt](results/skill/n1-needs-val-manifest.txt) | N1 needs `val` run: commit, image, command, seeds (no archive) |
+| [experiments/screening-abstraction.md](experiments/screening-abstraction.md) | ab1/ab2 screening: behavioural material abstraction, controls and refusal; ab2 simpler noisy/partial reactions, unknown objects, transfer application and new-experience threshold (not citable) |
+| [results/skill/abstraction2-val-manifest.txt](results/skill/abstraction2-val-manifest.txt) | ab2 `val` run: commit/image/command, noise/dropout, seeds, arms and summary (no archive) |
 | [experiments/screening-i0.md](experiments/screening-i0.md) | I0 screening: one resident stream, plan invalidation with causes, shared tick budget incl. needs deferral and bounded prediction verification (Thinker/needs/I0), unfinished item-search restart, first bottleneck (not citable) |
 | [experiments/screening-obs002.md](experiments/screening-obs002.md) | OBS-002 Event Recorder pilot: bounded buffer, storage/replay, loss policy and cadence (not citable) |
 | [results/obs002-manifest.txt](results/obs002-manifest.txt) | OBS-002 Event Recorder pilot command and settings (no archive) |
@@ -71,14 +73,16 @@
 | [experiments/screening-save1.md](experiments/screening-save1.md) | SAVE-1 screening: mid-plan save/resume, atomic fallback and sensor schema migration (not citable) |
 | [results/skill/i0-val-manifest.txt](results/skill/i0-val-manifest.txt) | I0 `val` run: commit, image, command, seeds (no archive) |
 | [experiments/screening-i0r.md](experiments/screening-i0r.md) | I0-R screening: what exactly is lost in I0, confounds, cross, paired copies (not citable) |
-| [experiments/i1-protocol.md](experiments/i1-protocol.md) | I1 integrated-life protocol: stages 1-6 registered, one-resident stages 1-3 `val` pilot with strong VOI controls, balanced C conjunction and before/after validity (not citable) |
+| [experiments/i1-protocol.md](experiments/i1-protocol.md) | I1 integrated-life protocol: stages 1-6 registered, stages 1-3 `val` pilot, I1b self-acquisition, C-conjunction/interaction and ablation interface with before/after validity (not citable) |
 | [results/i1-val-manifest.txt](results/i1-val-manifest.txt) | I1 stages 1-3 `val` pilot run: commit, image, command, seeds, variants, measures (no archive) |
+| [results/i1b-val-manifest.txt](results/i1b-val-manifest.txt) | I1b r2 self-acquired experiences, disjoint C-conjunction/interaction and ablation interface `val` run: commit, image, command, seeds, measures (no archive) |
 | [results/skill/i0r-val-manifest.txt](results/skill/i0r-val-manifest.txt) | I0-R `val` run: commit, image, command, seeds (no archive) |
 | [experiments/screening-belief-currency.md](experiments/screening-belief-currency.md) | Belief-currency screening: confidence update and selective decay of stale beliefs vs overwrite/context/evidence/window; p20b ablation, unseen items, rare/noisy change and A -> B -> A return (not citable) |
 | [results/skill/belief-currency-val-manifest.txt](results/skill/belief-currency-val-manifest.txt) | Belief-currency `val` run: commit, image, command, seed (no archive) |
 | [results/skill/belief-currency2-val-manifest.txt](results/skill/belief-currency2-val-manifest.txt) | Belief-currency 2 (p20b) `val` run: ablations, rare/noisy change, unseen probes, return: commit, image, command, seed (no archive) |
-| [experiments/screening-latent-cause.md](experiments/screening-latent-cause.md) | Latent-cause memory screening (p20c): bounded CRP agent, old-rule recovery without replay vs context/evidence/window/belief/uniform replay and marked ceiling; before/after validity, per-seed results (not citable) |
+| [experiments/screening-latent-cause.md](experiments/screening-latent-cause.md) | Latent-cause memory screening (p20c, plus p129b integrated I1 life and per-context SF section): bounded CRP agent, old-rule recovery without replay vs context/evidence/window/belief/uniform replay and marked ceiling; before/after validity, per-seed results (not citable) |
 | [results/skill/latent-cause-val-manifest.txt](results/skill/latent-cause-val-manifest.txt) | Latent-cause memory (p20c) `val` run: commit, image, command, settings, seeds, results summary (no archive) |
+| [results/skill/latent-cause2-val-manifest.txt](results/skill/latent-cause2-val-manifest.txt) | Latent-cause integration/life/SF-context (p129b) `val` run: commit, image, command, worlds/seeds, variants, settings, results summary (no archive) |
 | [experiments/screening-p5-uncertainty.md](experiments/screening-p5-uncertainty.md) | P5 screening: a hidden rule variant, prior vs probe under two error costs (not citable) |
 | [results/skill/p5-uncertainty-val-manifest.txt](results/skill/p5-uncertainty-val-manifest.txt) | P5 uncertainty `val` runs: commit, image, commands, seeds (no archive) |
 | [experiments/screening-p4-failure.md](experiments/screening-p4-failure.md) | P4 screening: a memory of failed plans against observe-and-replan (not citable) |
@@ -87,8 +91,9 @@
 | [results/skill/p1c-thinking-val-manifest.txt](results/skill/p1c-thinking-val-manifest.txt) | p1c thinking `val` reuse vs restart: commit, image, commands, seeds (no archive) |
 | [experiments/screening-u1-fragments.md](experiments/screening-u1-fragments.md) | P3/U1 screening: plan fragments from own successful practice plans used as search steps, planned vs experienced counters and separate memory (not citable) |
 | [results/skill/u1-fragments-val-manifest.txt](results/skill/u1-fragments-val-manifest.txt) | P3/U1 fragments `val` run: commit, image, command, seeds (no archive) |
-| [experiments/screening-skill-discovery.md](experiments/screening-skill-discovery.md) | SK1 skill discovery screening: options learned from own trajectories, initiation/effect, composition, ungated length-4 control and unseen context (not citable) |
+| [experiments/screening-skill-discovery.md](experiments/screening-skill-discovery.md) | SK1 skill discovery screening: options learned from own trajectories, initiation/effect, composition, ungated length-4 control and unseen context; plus SK2 section: harness-marked counterexamples for necessary vs accidental initiation literals, real CPU cost, invalidation after a real rule change (not citable) |
 | [results/skill/skill-discovery-val-manifest.txt](results/skill/skill-discovery-val-manifest.txt) | SK1 skill discovery `val` run: commit, image, command, seeds, controls, counters (no archive) |
+| [results/skill/skill-discovery2-val-manifest.txt](results/skill/skill-discovery2-val-manifest.txt) | SK2 skill discovery `val` run: condition discrimination, CPU cost, rule-change invalidation, seeds, controls (no archive) |
 | [experiments/screening-n1-optimum.md](experiments/screening-n1-optimum.md) | N1 optimum: exact need-choice ceiling, order/model decomposition (not citable) |
 | [results/skill/n1-optimum-val-manifest.txt](results/skill/n1-optimum-val-manifest.txt) | N1 optimum `val` run: commit, image, command, seeds (no archive) |
 | [experiments/screening-successor-features.md](experiments/screening-successor-features.md) | Successor-feature pilot and SF2 screening on N1 needs: transfer weights, changed dynamics/structure, controls and cost (not citable) |

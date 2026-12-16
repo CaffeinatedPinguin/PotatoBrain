@@ -19,7 +19,7 @@ import resource
 import struct
 import sys
 import time
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 
 from .env import SPLITS, derive_seed
@@ -34,6 +34,9 @@ EXPERIENCE_LOOKS = 8
 EXPERIENCE, TRANSFER = 24, 8
 KINDS = ("same_look", "new_look", "trap")
 OBSERVATION_SIZE = OBJECTS + 1 + 3 + 1
+NOISE, DROPOUT = 0.15, 0.15
+NEW_EPISODES, SUCCESS_STREAK = 40, 3
+FRESH_BASE = 10_000_000
 
 
 @dataclass(frozen=True)
@@ -44,6 +47,17 @@ class Episode:
     materials: tuple[int, ...]
     target_material: int
     index: int
+    noise: float = 0.0
+    dropout: float = 0.0
+    noise_seed: int = 0
+
+    def __post_init__(self):
+        for name, value in (("noise", self.noise), ("dropout", self.dropout)):
+            if (isinstance(value, bool) or not isinstance(value, (int, float))
+                    or not 0.0 <= value <= 1.0):
+                raise ValueError(f"{name} must be a probability in [0, 1]")
+        if self.noise + self.dropout > 1.0 + 1e-12:
+            raise ValueError("noise + dropout must not exceed 1")
 
     def begin(self):
         return Session(self)
@@ -55,6 +69,8 @@ class Session:
     def __init__(self, episode):
         self._episode, self._tick, self._done = episode, 0, False
         self._last = (-1, -1, -1)
+        self._reaction_rng = (random.Random(episode.noise_seed)
+                              if episode.noise or episode.dropout else None)
 
     def observation(self):
         return (self._episode.appearances + (self._episode.need,)
@@ -68,7 +84,14 @@ class Session:
         episode, reward = self._episode, 0
         if action < CHOOSE_BASE:
             obj, probe = divmod(action, PROBES)
-            self._last = (obj, probe, SIGNATURES[episode.materials[obj]][probe])
+            reaction = SIGNATURES[episode.materials[obj]][probe]
+            if self._reaction_rng is not None:
+                roll = self._reaction_rng.random()
+                if roll < episode.dropout:
+                    reaction = -1
+                elif roll < episode.dropout + episode.noise:
+                    reaction = 1 - reaction
+            self._last = (obj, probe, reaction)
             done = self._tick + 1 >= BUDGET
         else:
             obj = action - CHOOSE_BASE
@@ -83,14 +106,19 @@ def _episode(kind, need, appearances, materials, target, index):
     return Episode(kind, need, tuple(appearances), tuple(materials), target, index)
 
 
-def _world(split, index):
-    seed = derive_seed("skill-abstraction", split, index)
-    rng = random.Random(seed)
+def _material_for_need(rng):
     need_of_material = list(range(MATERIALS))
     rng.shuffle(need_of_material)
     material_for_need = [None] * MATERIALS
     for material, need in enumerate(need_of_material):
         material_for_need[need] = material
+    return material_for_need
+
+
+def _world(split, index):
+    seed = derive_seed("skill-abstraction", split, index)
+    rng = random.Random(seed)
+    material_for_need = _material_for_need(rng)
     fresh_per_kind = {"same_look": OBJECTS - 1, "new_look": OBJECTS, "trap": 2}
     fresh_count = TRANSFER * sum(fresh_per_kind.values())
     ids = rng.sample(range(1, 10_000_000), EXPERIENCE_LOOKS + fresh_count)
@@ -237,7 +265,7 @@ class PrototypeAgent(BaseAgent):
         self._need = observation[OBJECTS]
         last_obj, last_probe, last_reaction = observation[OBJECTS + 1: OBJECTS + 4]
         self._steps_left = observation[OBJECTS + 4]
-        if last_obj >= 0 and last_probe in range(PROBES):
+        if last_obj >= 0 and last_probe in range(PROBES) and last_reaction in (0, 1):
             self._record_reaction(last_obj, last_probe, last_reaction)
 
     def act(self, observation):
@@ -601,6 +629,247 @@ def _by_seed(rows):
     return out
 
 
+AB2_ARMS = ("simple", "prototypes", "appearance_memory", "no_transfer", "fresh", "ceiling")
+AB2_FACTORIES = {
+    "simple": lambda seed: NoPrototypeSetAgent(seed),
+    "prototypes": lambda seed: PrototypeAgent(seed),
+    "appearance_memory": lambda seed: AppearanceMemoryAgent(seed),
+    "no_transfer": lambda seed: NoTransferAgent(seed),
+    "fresh": lambda seed: NoPrototypeSetAgent(seed),
+    "ceiling": lambda seed: ProvidedCeilingAgent(),
+}
+AB2_DISCOVERY = set(AB2_ARMS) - {"fresh", "ceiling"}
+
+
+def episodes2(split, index, noise=NOISE, dropout=DROPOUT, new_episodes=NEW_EPISODES):
+    """ab2: noisy/partial discovery stream then a fresh unknown-object application."""
+    if split not in SPLITS or split == "test":
+        raise ValueError("abstraction runs on val (or train), never test")
+    if not isinstance(index, int) or isinstance(index, bool) or index < 0:
+        raise ValueError("world index must be non-negative")
+    if not isinstance(new_episodes, int) or isinstance(new_episodes, bool) \
+            or new_episodes < 0:
+        raise ValueError("new episodes must be non-negative")
+    Episode("application", 0, (0,) * OBJECTS, (0,) * OBJECTS, 0, 0, noise, dropout)
+    experience, _ = _world(split, index)
+    discovery = tuple(
+        replace(ep, noise=noise, dropout=dropout,
+                noise_seed=derive_seed("skill-abstraction-ab2", split, index,
+                                       "experience", ep.index))
+        for ep in experience)
+    seed = derive_seed("skill-abstraction", split, index)
+    material_for_need = _material_for_need(random.Random(seed))
+    fresh_rng = random.Random(derive_seed("skill-abstraction-ab2", split, index, "fresh"))
+    fresh_ids = iter(fresh_rng.sample(range(FRESH_BASE, FRESH_BASE + 10_000_000),
+                                      new_episodes * OBJECTS))
+    app_rng = random.Random(derive_seed("skill-abstraction-ab2", split, index, "application"))
+    application = []
+    for i in range(new_episodes):
+        need = app_rng.randrange(MATERIALS)
+        target = material_for_need[need]
+        decoy = target ^ (MATERIALS - 1)
+        materials = [target] + [decoy] * (OBJECTS - 1)
+        appearances = [next(fresh_ids) for _ in range(OBJECTS)]
+        order = list(range(OBJECTS))
+        app_rng.shuffle(order)
+        application.append(Episode(
+            "application", need,
+            tuple(appearances[j] for j in order),
+            tuple(materials[j] for j in order), target, i,
+            noise, dropout,
+            derive_seed("skill-abstraction-ab2", split, index, "application", i)))
+    return discovery, tuple(application)
+
+
+def _first_streak(rewards, streak):
+    """1-based episode index ending the first run of ``streak`` successes, else None."""
+    run = 0
+    for position, reward in enumerate(rewards, 1):
+        run = run + 1 if reward == 1 else 0
+        if run >= streak:
+            return position
+    return None
+
+
+AB2_KEYS = (
+    "discovery_success", "discovery_experiences", "new_success", "new_experiences",
+    "new_episodes_to_threshold", "new_experiences_to_threshold", "threshold_reached",
+    "wrong_new_generalizations", "replays", "updates", "discovery_updates", "new_updates",
+    "prototype_updates", "need_updates", "appearance_updates", "prototypes",
+    "appearance_entries", "memory_entries", "cpu_us_per_step", "update_cpu_us",
+    "new_update_cpu_us",
+)
+
+
+def evaluate_ab2(split, worlds=10, seeds=(0, 1, 2), agents=AB2_ARMS,
+                 experience=EXPERIENCE, new_episodes=NEW_EPISODES,
+                 noise=NOISE, dropout=DROPOUT, success_streak=SUCCESS_STREAK,
+                 commit="unknown", dirty="unknown", image="unknown"):
+    """Run ab2 independent lives on val; returns per-world/per-seed rows and summaries."""
+    if split not in SPLITS or split == "test":
+        raise ValueError("abstraction runs on val (or train), never test")
+    if not isinstance(worlds, int) or isinstance(worlds, bool) or worlds < 1 or not seeds:
+        raise ValueError("worlds and seeds must be positive")
+    if not isinstance(experience, int) or isinstance(experience, bool) \
+            or not 0 <= experience <= EXPERIENCE:
+        raise ValueError("experience must be in 0..EXPERIENCE")
+    if not isinstance(new_episodes, int) or isinstance(new_episodes, bool) \
+            or new_episodes < 1:
+        raise ValueError("new episodes must be positive")
+    if not isinstance(success_streak, int) or isinstance(success_streak, bool) \
+            or success_streak < 1:
+        raise ValueError("success streak must be positive")
+    if not isinstance(noise, (int, float)) or isinstance(noise, bool) or not 0 <= noise <= 1 \
+            or not isinstance(dropout, (int, float)) or isinstance(dropout, bool) \
+            or not 0 <= dropout <= 1 or noise + dropout > 1 + 1e-12:
+        raise ValueError("noise and dropout must be probabilities with noise+dropout <= 1")
+    for name in agents:
+        if name not in AB2_FACTORIES:
+            raise ValueError(f"unknown agent: {name}")
+    rows = []
+    for name in agents:
+        for seed in seeds:
+            for world in range(worlds):
+                agent = AB2_FACTORIES[name](seed)
+                agent.reset_life()
+                discovery_eps, app_eps = episodes2(split, world, noise, dropout, new_episodes)
+                discovery_eps = discovery_eps[:experience]
+                if name not in AB2_DISCOVERY:
+                    discovery_eps = ()
+                trace = hashlib.sha256(split.encode("ascii"))
+                trace.update(struct.pack("<QQ", world, seed))
+                steps = act_ns = 0
+                peak_memory = 0
+                phase_steps = {"discovery": 0, "application": 0}
+                phase_act_ns = {"discovery": 0, "application": 0}
+
+                def play(episode, phase):
+                    nonlocal steps, act_ns, peak_memory
+                    session = episode.begin()
+                    if getattr(agent, "privileged", False) and hasattr(agent, "set_episode"):
+                        agent.set_episode(episode)
+                    agent.reset()
+                    done, reward, ep_steps = False, 0, 0
+                    while not done:
+                        observation = session.observation()
+                        started = time.process_time_ns()
+                        action = agent.act(observation)
+                        elapsed = time.process_time_ns() - started
+                        act_ns += elapsed
+                        phase_act_ns[phase] += elapsed
+                        reward, done = session.step(action)
+                        agent.observe(reward, done)
+                        ep_steps += 1
+                        steps += 1
+                        phase_steps[phase] += 1
+                        peak_memory = max(peak_memory, int(agent.memory_size()))
+                        trace.update(struct.pack(f"<{len(observation)}i", *observation)
+                                     + struct.pack("<ii", action, reward))
+                    return reward, ep_steps
+
+                disc_hits = 0
+                for episode in discovery_eps:
+                    reward, _ = play(episode, "discovery")
+                    disc_hits += reward
+                disc_metrics = _metrics(agent)
+                new_rewards, new_step_counts = [], []
+                for episode in app_eps:
+                    reward, ep_steps = play(episode, "application")
+                    new_rewards.append(reward)
+                    new_step_counts.append(ep_steps)
+                metrics = _metrics(agent)
+                streak_end = _first_streak(new_rewards, success_streak)
+                reached = streak_end is not None
+                used_episodes = streak_end if reached else len(new_rewards)
+                cumulative = 0
+                threshold_steps = 0
+                for count in new_step_counts[:used_episodes]:
+                    cumulative += count
+                threshold_steps = cumulative
+                new_hits = sum(new_rewards)
+                rows.append({
+                    "agent": name, "seed": seed, "world": world,
+                    "provided": name in PROVIDED,
+                    "discovery_success": (disc_hits / len(discovery_eps)
+                                          if discovery_eps else None),
+                    "discovery_experiences": phase_steps["discovery"],
+                    "new_success": new_hits / len(app_eps),
+                    "new_experiences": phase_steps["application"],
+                    "new_episodes_to_threshold": used_episodes,
+                    "new_experiences_to_threshold": threshold_steps,
+                    "threshold_reached": reached,
+                    "wrong_new_generalizations": len(app_eps) - new_hits,
+                    "replays": 0,
+                    "updates": metrics["updates"],
+                    "discovery_updates": disc_metrics["updates"],
+                    "new_updates": metrics["updates"] - disc_metrics["updates"],
+                    "prototype_updates": metrics["prototype_updates"],
+                    "need_updates": metrics["need_updates"],
+                    "appearance_updates": metrics["appearance_updates"],
+                    "prototypes": metrics["prototypes"],
+                    "appearance_entries": metrics["appearance_entries"],
+                    "memory_entries": peak_memory,
+                    "cpu_us_per_step": act_ns / max(steps, 1) / 1000.0,
+                    "new_cpu_us_per_step": (phase_act_ns["application"]
+                                            / max(phase_steps["application"], 1) / 1000.0),
+                    "update_cpu_us": (metrics["train_ns"] / 1e3
+                                      / max(len(discovery_eps) + len(app_eps), 1)),
+                    "new_update_cpu_us": ((metrics["train_ns"] - disc_metrics["train_ns"]) / 1e3
+                                          / max(len(app_eps), 1)),
+                    "trace_sha256": trace.hexdigest(),
+                })
+    return {
+        "split": split, "worlds": worlds, "seeds": list(seeds),
+        "agents": list(agents), "experience": experience, "new_episodes": new_episodes,
+        "success_streak": success_streak, "noise": noise, "dropout": dropout,
+        "matrices": {"objects": OBJECTS, "materials": MATERIALS},
+        "manifest": {
+            "python": platform.python_version(),
+            "platform": platform.platform(),
+            "peak_rss_kib": resource.getrusage(resource.RUSAGE_SELF).ru_maxrss,
+            "commit": commit, "dirty": dirty, "image": image,
+            "provided_ceiling": "ceiling receives true target properties; not a learner",
+            "reactions": "per probe dropout gives -1 missing, else noise flips the bit; reward exact",
+            "application": "fresh unknown looks; one target material and three complement decoys; "
+                           "same need->material map as discovery",
+        },
+        "rows": rows, "summary": _summary2(rows), "by_seed": _by_seed2(rows),
+    }
+
+
+def _summary2(rows):
+    out = []
+    keys = AB2_KEYS + ("new_cpu_us_per_step",)
+    for name in dict.fromkeys(row["agent"] for row in rows):
+        group = [row for row in rows if row["agent"] == name]
+        entry = {"agent": name, "rows": len(group), "provided": name in PROVIDED}
+        for key in keys:
+            values = [row[key] for row in group if row[key] is not None]
+            entry[key] = _median(values) if values else None
+            entry[key + "_min"] = min(values) if values else None
+            entry[key + "_max"] = max(values) if values else None
+        entry["threshold_share"] = sum(row["threshold_reached"] for row in group) / len(group)
+        out.append(entry)
+    return out
+
+
+def _by_seed2(rows):
+    out = []
+    keys = AB2_KEYS + ("new_cpu_us_per_step",)
+    for name in dict.fromkeys(row["agent"] for row in rows):
+        seeds = list(dict.fromkeys(row["seed"] for row in rows if row["agent"] == name))
+        for seed in seeds:
+            group = [row for row in rows if row["agent"] == name and row["seed"] == seed]
+            entry = {"agent": name, "seed": seed, "worlds": len(group),
+                     "provided": name in PROVIDED}
+            for key in keys:
+                values = [row[key] for row in group if row[key] is not None]
+                entry[key] = _median(values) if values else None
+            entry["threshold_share"] = sum(row["threshold_reached"] for row in group) / len(group)
+            out.append(entry)
+    return out
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(prog="python -m lab.skill_abstraction",
                                      description=__doc__)
@@ -608,14 +877,29 @@ def main(argv=None):
     parser.add_argument("--out", required=True)
     parser.add_argument("--worlds", type=int, default=10)
     parser.add_argument("--seeds", default="0,1,2")
-    parser.add_argument("--agents", default=",".join(AGENT_NAMES))
+    parser.add_argument("--agents", default=None)
     parser.add_argument("--experience", type=int, default=EXPERIENCE)
     parser.add_argument("--transfer", type=int, default=TRANSFER)
+    parser.add_argument("--protocol", choices=("ab1", "ab2"), default="ab1")
+    parser.add_argument("--noise", type=float, default=NOISE)
+    parser.add_argument("--dropout", type=float, default=DROPOUT)
+    parser.add_argument("--new-episodes", type=int, default=NEW_EPISODES)
+    parser.add_argument("--success-streak", type=int, default=SUCCESS_STREAK)
+    parser.add_argument("--commit", default="unknown")
+    parser.add_argument("--dirty", default="unknown")
+    parser.add_argument("--image", default="unknown")
     args = parser.parse_args(argv)
-    agents = tuple(args.agents.split(","))
+    agents = (tuple(args.agents.split(",")) if args.agents is not None else
+              (AB2_ARMS if args.protocol == "ab2" else AGENT_NAMES))
     try:
-        report = evaluate(args.split, args.worlds, _ints(args.seeds, "seeds"), agents,
-                          args.experience, args.transfer)
+        if args.protocol == "ab2":
+            report = evaluate_ab2(args.split, args.worlds, _ints(args.seeds, "seeds"), agents,
+                                  args.experience, args.new_episodes, args.noise,
+                                  args.dropout, args.success_streak,
+                                  args.commit, args.dirty, args.image)
+        else:
+            report = evaluate(args.split, args.worlds, _ints(args.seeds, "seeds"), agents,
+                              args.experience, args.transfer)
     except ValueError as error:
         print(f"lab.skill_abstraction: {error}", file=sys.stderr)
         return 2

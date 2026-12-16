@@ -65,19 +65,28 @@ class LatentCauseAgent:
 
     def __init__(self, seed: int = 0, alpha: float = ALPHA,
                  noise_prior: float = NOISE_PRIOR, odds: float = DECISION_ODDS,
-                 min_evidence: int = MIN_EVIDENCE, capacity: int = CAUSE_CAP) -> None:
+                 min_evidence: int = MIN_EVIDENCE, capacity: int = CAUSE_CAP,
+                 weight_cap: int | None = None) -> None:
         if alpha <= 0 or not 0.0 < noise_prior < 1.0 or odds <= 1.0:
             raise ValueError("alpha, noise_prior and odds must be positive probabilities")
         if not isinstance(min_evidence, int) or min_evidence < 1:
             raise ValueError("min_evidence must be a positive integer")
         if not isinstance(capacity, int) or capacity < 1:
             raise ValueError("cause capacity must be a positive integer")
+        if weight_cap is not None and (not isinstance(weight_cap, int) or weight_cap < 1):
+            raise ValueError("weight_cap must be a positive integer or None")
         self._seed, self.alpha, self.noise_prior = seed, alpha, noise_prior
         self.odds, self.min_evidence, self.capacity = odds, min_evidence, capacity
+        self.weight_cap = weight_cap
         self.causes: list[Cause] = []
         self.active, self.pending = 0, {}
         self.tick = self.creates = self.switches = self.evictions = self.rejected = 0
         self._next_id = 0
+
+    def _touch(self, cause: Cause) -> None:
+        cause.weight = (min(cause.weight + 1, self.weight_cap) if self.weight_cap
+                        else cause.weight + 1)
+        cause.last = self.tick
 
     def predict(self, item: Item, op: int) -> Item | None:
         if not self.causes:
@@ -87,7 +96,8 @@ class LatentCauseAgent:
     def _append_cause(self) -> Cause:
         if len(self.causes) >= self.capacity:
             choices = [i for i in range(len(self.causes)) if i != self.active]
-            drop = min(choices, key=lambda i: (self.causes[i].last, i))
+            drop = min(choices or [self.active],
+                       key=lambda i: (self.causes[i].last, i))
             self.causes.pop(drop)
             self.evictions += 1
         cause = Cause(self._seed + 101 * self._next_id)
@@ -108,8 +118,7 @@ class LatentCauseAgent:
         stored = _exact(active.model, item, op)
         if stored is None or stored == result:
             active.model.observe(item, op, result)
-            active.weight += 1
-            active.last = self.tick
+            self._touch(active)
             self.pending.pop(key, None)
             return
         m = self.pending.get(key, 0) + 1
@@ -135,11 +144,9 @@ class LatentCauseAgent:
             self.switches += 1
             self.pending.clear()
             target.model.observe(item, op, result)
-            target.weight += 1
-            target.last = self.tick
+            self._touch(target)
         else:
-            active.weight += 1
-            active.last = self.tick
+            self._touch(active)
             self.rejected += 1
 
 
