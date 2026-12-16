@@ -636,6 +636,20 @@ in the lcsf section of
 [screening-latent-cause.md](../docs/experiments/screening-latent-cause.md) and
 [lcsf-val-manifest.txt](../docs/results/skill/lcsf-val-manifest.txt).
 
+`evaluate_sf_compare` / `--suite sf-compare` runs the registered decisive `val` comparison of
+full SF, local SF and the strong simple planners on that same non-saturated hidden-switch
+family (10 worlds x seeds 0-1 by default; `test` refused in API and CLI before output): it
+reuses the existing `_LCSFSource` arms (`weighted_plan`, `replan`, `full_sf`, `local_sf`,
+budgeted `lcsf`, marked privileged `oracle`) and adds explicit success/optimum
+(`success_ticks`/`success_rate`), exact-SF versus fallback tick accounting with
+`unaccounted_ticks`, per-row one-time model/prep/solve/policy/revalue CPU, per-tick CPU
+mean/p95/max, per-tick node budget, whole-structure bytes and cells, per-seed rows, per-world
+spread and deterministic bootstrap 95% CIs with paired differences, and a mechanism summary;
+it also reports calibration flags for the pre-registered full-SF/default and local-SF lighter
+decision. Results and the keep-experimental decision are in
+[screening-sf-compare.md](../docs/experiments/screening-sf-compare.md) and
+[sf-compare-val-manifest.txt](../docs/results/skill/sf-compare-val-manifest.txt).
+
 ## Few-shot pilot (fs1)
 
 `fewshot.FewShotTask(mode, objects, repetitions=1, update=False, shuffled=False, distractors=2, gap=4)`

@@ -8,7 +8,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from lab import skill_i0, skill_sf, skill_sf_i0 as sf_i0
+from lab import skill_i0, skill_latent_life, skill_sf, skill_sf_i0 as sf_i0
 from lab.skill import world
 from lab.skill_model import FeatureModelAgent
 from lab.skill_needs import needs_task
@@ -360,6 +360,107 @@ class IntegrationTest(unittest.TestCase):
             with self.assertRaises(ValueError):
                 sf_i0.evaluate("test", 1, seeds=(0,), practice_pairs=4, ticks=4,
                                max_level=2)
+
+
+class SFCompareTest(unittest.TestCase):
+    def test_sf_compare_mechanism_usage_cost_memory_quality_and_refusal(self):
+        report = skill_latent_life.evaluate_sf_compare(
+            "val", worlds=1, seeds=(0,), practice_pairs=16, ticks=24, max_level=2,
+            budget=64, period=4, commit="local", dirty="yes",
+            image="python:3.13.18-slim")
+        self.assertEqual(report["experiment"], "sf_compare")
+        self.assertEqual(report["split"], "val")
+        self.assertEqual(report["seeds"], [0])
+        self.assertEqual(len(report["rows"]), 6)
+        ticks = report["ticks"]
+        by_arm = {row["arm"]: row for row in report["rows"]}
+        self.assertEqual(set(by_arm), set(skill_latent_life.LCSF_ARMS))
+        for row in report["rows"]:
+            self.assertEqual(row["replays"], 0)
+            self.assertEqual(row["privileged"], row["arm"] == "oracle")
+            self.assertTrue(row["policy_ticks_accounted"])
+            self.assertEqual(row["unaccounted_ticks"], 0)
+            self.assertTrue(row["budget_ok"])
+            self.assertLessEqual(row["budget_nodes_max"], row["budget"])
+            self.assertLessEqual(row["cpu_us_mean"], row["cpu_us_p95"] + 1e-9)
+            self.assertLessEqual(row["cpu_us_p95"], row["cpu_us_max"] + 1e-9)
+            self.assertGreaterEqual(row["cpu_us_mean"], 0.0)
+            self.assertAlmostEqual(row["act_cpu_us"],
+                                   row["cpu_us_mean"] * ticks, places=5)
+            self.assertAlmostEqual(row["score"], row["success_rate"], places=9)
+            self.assertEqual(row["success_ticks"],
+                             int(round(row["success_rate"] * ticks)))
+            self.assertEqual(row["ticks"], ticks)
+        self.assertEqual(by_arm["full_sf"]["sf_used_ticks"], ticks)
+        self.assertEqual(by_arm["full_sf"]["fallback_ticks"], 0)
+        self.assertGreater(by_arm["full_sf"]["solve_nodes"], 0)
+        self.assertGreater(by_arm["full_sf"]["memory_bytes"], 0)
+        self.assertEqual(by_arm["local_sf"]["sf_used_ticks"], ticks)
+        self.assertEqual(by_arm["local_sf"]["fallback_ticks"], 0)
+        self.assertEqual(by_arm["local_sf"]["local_calls"], ticks)
+        self.assertGreater(by_arm["local_sf"]["local_work"], 0)
+        self.assertGreater(by_arm["local_sf"]["memory_bytes"], 0)
+        self.assertLess(by_arm["local_sf"]["memory_bytes"],
+                        by_arm["full_sf"]["memory_bytes"])
+        self.assertEqual(by_arm["lcsf"]["sf_used_ticks"]
+                         + by_arm["lcsf"]["fallback_ticks"], ticks)
+        self.assertGreater(by_arm["lcsf"]["solve_nodes"], 0)
+        self.assertGreater(by_arm["lcsf"]["memory_bytes"], 0)
+        for arm in ("weighted_plan", "replan"):
+            self.assertEqual(by_arm[arm]["sf_used_ticks"], 0)
+            self.assertEqual(by_arm[arm]["fallback_ticks"], 0)
+            self.assertEqual(by_arm[arm]["simple_planner_ticks"], ticks)
+            self.assertEqual(by_arm[arm]["experiences"], 16)
+        self.assertEqual(by_arm["weighted_plan"]["memory_bytes"], 0)
+        self.assertEqual(by_arm["replan"]["simple_planner_ticks"], ticks)
+        self.assertGreater(by_arm["replan"]["memory_bytes"], 0)
+        self.assertEqual(by_arm["oracle"]["oracle_ticks"], ticks)
+        self.assertEqual(by_arm["oracle"]["experiences"], 0)
+        self.assertGreater(by_arm["oracle"]["oracle_build_cpu_us"], 0.0)
+        mechanism = report["mechanism"]
+        for key in ("policy_ticks_accounted", "budget_ok",
+                    "budget_nodes_max_le_budget", "replays_zero",
+                    "privileged_only_oracle", "oracle_experiences_zero",
+                    "learned_experiences_equal", "full_sf_uses_sf_all_ticks",
+                    "local_sf_uses_local_all_ticks",
+                    "lcsf_sf_plus_fallback_equals_ticks",
+                    "planner_arms_not_sf"):
+            self.assertTrue(mechanism[key], key)
+        self.assertEqual(mechanism["max_within_world_seed_score_spread"], 0.0)
+        calibration = report["calibration"]
+        self.assertIn("oracle", calibration)
+        self.assertIn("best_simple_control_arm", calibration)
+        self.assertIn("ceiling_separates_controls", calibration)
+        self.assertIn("full_sf_benefit_ge_0_2", calibration)
+        self.assertIn("local_lighter_candidate", calibration)
+        self.assertLess(calibration["local_memory_bytes_ratio"], 1.0)
+        self.assertGreater(by_arm["oracle"]["score"], 0.0)
+        uncertainty = report["uncertainty"]
+        self.assertEqual(len(uncertainty["arms"]["full_sf"]["per_world"]), 1)
+        world_row = uncertainty["arms"]["full_sf"]["per_world"][0]
+        self.assertEqual(world_row["world"], 0)
+        self.assertEqual(world_row["min"], world_row["max"])
+        difference = uncertainty["differences"]["full_sf_minus_weighted_plan"]
+        self.assertEqual(difference["n"], 1)
+        self.assertEqual(len(difference["ci95"]), 2)
+        self.assertIn("full_sf_uses_sf_all_ticks", mechanism)
+        self.assertTrue(mechanism["full_sf_uses_sf_all_ticks"])
+        self.assertEqual(report["manifest"]["commit"], "local")
+        self.assertEqual(report["manifest"]["dirty"], "yes")
+
+    def test_sf_compare_refuses_test_split_in_api_and_cli(self):
+        with self.assertRaises(ValueError):
+            skill_latent_life.evaluate_sf_compare(
+                "test", worlds=1, seeds=(0,), practice_pairs=4, ticks=8,
+                max_level=1)
+        with self.assertRaises(ValueError):
+            skill_latent_life.evaluate("test", worlds=1, seeds=(0,), suite="sf-compare")
+        with tempfile.TemporaryDirectory() as directory:
+            output = Path(directory) / "refused.json"
+            code = skill_latent_life.main([
+                "--split", "test", "--suite", "sf-compare", "--out", str(output)])
+            self.assertEqual(code, 2)
+            self.assertFalse(output.exists())
 
 
 if __name__ == "__main__":

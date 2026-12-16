@@ -13,6 +13,7 @@ import argparse
 import copy
 import hashlib
 import json
+import math
 import pickle
 import platform
 import random
@@ -71,6 +72,13 @@ LCSF_METRICS = (
     "job_restarts", "forced_finishes", "approximate", "revalue_cells",
     "revalue_cpu_us", "solve_cpu_us", "policy_cpu_us", "model_cpu_us",
     "memory_bytes", "sf_used_ticks", "act_cpu_us", "cpu_us_max")
+SFC_METRICS = LCSF_METRICS + (
+    "success_ticks", "success_rate", "simple_planner_ticks", "oracle_ticks",
+    "unaccounted_ticks", "cpu_us_mean", "cpu_us_p95", "budget", "budget_nodes_max",
+    "prep_cpu_us", "initial_policy_cpu_us", "oracle_build_cpu_us")
+SFC_PRACTICE, SFC_TICKS, SFC_MAX_LEVEL, SFC_BUDGET, SFC_PERIOD = 96, 240, 2, 512, 4
+SFC_DEFAULT_WORLDS = 10
+SFC_DEFAULT_SEEDS = (0, 1)
 UNKNOWN = "unknown"
 LIFE_METRICS = (
     "experiences", "replays", "updates", "false_changes", "detection_lag", "detected",
@@ -1305,10 +1313,15 @@ class _LCSFSource:
         self.old_local_calls = self.old_local_work = 0
         self.sf_nodes_total = self.sf_nodes_max = self.combined_nodes_max = 0
         self.fallback_ticks = self.sf_used_ticks = self.memory_bytes = 0
+        self.success_ticks = 0
+        self.initial_policy_cpu_us = 0.0
         self.policy = self.layers = self.local = None
         if arm == "full_sf":
+            started = time.process_time_ns()
             self.policy = skill_sf.gpi_policy(
                 self.nexts, tables, skill_sf.BASES, self.weights)
+            self.initial_policy_cpu_us = (
+                time.process_time_ns() - started) / 1000.0
             self.table_cells = _table_cells(tables, self.states)
         elif arm == "local_sf":
             self.local = skill_sf.TruncatedLocalPolicy(
@@ -1318,7 +1331,9 @@ class _LCSFSource:
             started = time.process_time_ns()
             self.layers = skill_sf.value_layers(
                 self.nexts, self.features, self.weights, ticks=self.ticks)
-            self.revalue_cpu_us += (time.process_time_ns() - started) / 1000.0
+            elapsed = time.process_time_ns() - started
+            self.initial_policy_cpu_us = elapsed / 1000.0
+            self.revalue_cpu_us += elapsed / 1000.0
             self.revalue_cells += self.states * self.ticks
             self.replan_cells += self.states * self.ticks
         elif arm == "oracle":
@@ -1330,6 +1345,7 @@ class _LCSFSource:
                int(levels[1] > 0))
         reward = _weighted_score(phi, _lcsf_weight(tick, self.period))
         self.score_sum += reward
+        self.success_ticks += int(reward >= 1.0 - 1e-9)
         if self.tracker.observe(phi, reward):
             self.weights = self.tracker.weights()
             started = time.process_time_ns()
@@ -1453,9 +1469,42 @@ class _LCSFSource:
         return out
 
 
+def _p95(values):
+    """Nearest-rank 95th percentile (stdlib only)."""
+    if not values:
+        return 0.0
+    ordered = sorted(values)
+    index = max(0, min(len(ordered) - 1, math.ceil(0.95 * len(ordered)) - 1))
+    return ordered[index]
+
+
+def _compare_extras(source, arm, ticks, meter, budget, prep_cpu_us=0.0):
+    cpu_us = [value / 1000.0 for value in meter]
+    simple = ticks if arm in ("weighted_plan", "replan") else 0
+    oracle = ticks if arm == "oracle" else 0
+    sf_used, fallback = source.sf_used_ticks, source.fallback_ticks
+    unaccounted = ticks - (sf_used + fallback + simple + oracle)
+    return {
+        "ticks": ticks,
+        "success_ticks": source.success_ticks,
+        "success_rate": source.success_ticks / ticks if ticks else 0.0,
+        "simple_planner_ticks": simple, "oracle_ticks": oracle,
+        "unaccounted_ticks": unaccounted,
+        "policy_ticks_accounted": unaccounted == 0,
+        "cpu_us_mean": sum(cpu_us) / len(cpu_us) if cpu_us else 0.0,
+        "cpu_us_p95": _p95(cpu_us),
+        "cpu_us_max": max(cpu_us) if cpu_us else 0.0,
+        "budget": budget, "budget_nodes_max": source.combined_nodes_max,
+        "budget_ok": source.combined_nodes_max <= budget,
+        "prep_cpu_us": prep_cpu_us,
+        "initial_policy_cpu_us": source.initial_policy_cpu_us,
+        "oracle_build_cpu_us": 0.0,
+    }
+
+
 def _lcsf_run_row(arm, env, task, split, index, seed, model, model_updates, model_cpu_us,
                   bundle, tables, oracle_layers, ticks, max_level, period, practice_pairs,
-                  budget, cache_capacity, weight_capacity):
+                  budget, cache_capacity, weight_capacity, extra=False, prep_cpu_us=0.0):
     manager = None
     if arm == "lcsf":
         manager = _SFManager("latent_sf", seed, cache_capacity=cache_capacity,
@@ -1479,6 +1528,8 @@ def _lcsf_run_row(arm, env, task, split, index, seed, model, model_updates, mode
         "act_cpu_us": sum(meter) / 1000.0 if meter else 0.0,
         "cpu_us_max": max(meter) / 1000.0 if meter else 0.0,
     })
+    if extra:
+        row.update(_compare_extras(source, arm, ticks, meter, budget, prep_cpu_us))
     return row
 
 
@@ -1749,6 +1800,278 @@ def evaluate_lcsf(split: str, worlds: int = 4, seeds=(0, 1), practice_pairs=LCSF
     }
 
 
+def _bootstrap_ci(values, draws=1000, seed=0):
+    if not values:
+        return [None, None]
+    n = len(values)
+    if n == 1 or max(values) == min(values):
+        return [values[0], values[0]]
+    rng = random.Random(seed)
+    means = [sum(values[rng.randrange(n)] for _ in range(n)) / n
+             for _ in range(draws)]
+    means.sort()
+    return [means[int(0.025 * (draws - 1))], means[int(0.975 * (draws - 1))]]
+
+
+def _stats(values):
+    if not values:
+        return {"n": 0, "mean": None, "median": None, "min": None, "max": None,
+                "std": None, "ci95": [None, None]}
+    mean = sum(values) / len(values)
+    std = ((sum((v - mean) ** 2 for v in values) / (len(values) - 1)) ** 0.5
+           if len(values) > 1 else 0.0)
+    return {"n": len(values), "mean": mean, "median": _median(values),
+            "min": min(values), "max": max(values), "std": std,
+            "ci95": _bootstrap_ci(values)}
+
+
+def _sf_compare_uncertainty(rows, arms):
+    per_arm = {}
+    world_means = {}
+    for arm in arms:
+        arm_rows = [row for row in rows if row["arm"] == arm]
+        worlds = sorted({row["world"] for row in arm_rows})
+        per_world, means = [], []
+        for world in worlds:
+            values = [float(row["score"]) for row in arm_rows
+                      if row["world"] == world]
+            mean = sum(values) / len(values)
+            means.append(mean)
+            per_world.append({"world": world, "n": len(values), "mean": mean,
+                              "min": min(values), "max": max(values)})
+        world_means[arm] = {item["world"]: item["mean"] for item in per_world}
+        all_scores = [float(row["score"]) for row in arm_rows]
+        per_arm[arm] = {
+            "arm": arm, "score": _stats(means),
+            "row_min": min(all_scores) if all_scores else None,
+            "row_max": max(all_scores) if all_scores else None,
+            "per_world": per_world,
+        }
+    pairs = (("full_sf", "weighted_plan"), ("full_sf", "replan"),
+             ("local_sf", "weighted_plan"), ("local_sf", "replan"),
+             ("local_sf", "full_sf"), ("lcsf", "weighted_plan"),
+             ("lcsf", "replan"), ("lcsf", "full_sf"), ("full_sf", "oracle"),
+             ("local_sf", "oracle"), ("weighted_plan", "oracle"),
+             ("replan", "oracle"), ("lcsf", "oracle"))
+    differences = {}
+    for left, right in pairs:
+        if left not in world_means or right not in world_means:
+            continue
+        common = sorted(set(world_means[left]) & set(world_means[right]))
+        diffs = [world_means[left][world] - world_means[right][world]
+                 for world in common]
+        entry = _stats(diffs)
+        entry["practical_threshold"] = 0.2
+        entry["inconclusive_below_0_2"] = (
+            abs(entry["mean"]) < 0.2 if entry["mean"] is not None else None)
+        entry["ci95_includes_zero"] = (
+            entry["ci95"][0] <= 0.0 <= entry["ci95"][1]
+            if entry["mean"] is not None else None)
+        entry["per_world"] = [
+            {"world": world,
+             "difference": world_means[left][world] - world_means[right][world]}
+            for world in common]
+        differences[f"{left}_minus_{right}"] = entry
+    return {"arms": per_arm, "differences": differences,
+            "bootstrap": {"draws": 1000, "seed": 0,
+                          "unit": "world mean over seeds",
+                          "paired": "world-paired differences"}}
+
+
+def _sfc_summarize(rows, seeds, arms):
+    summary = []
+    for arm in arms:
+        data = [row for row in rows if row["arm"] == arm]
+        if not data:
+            continue
+        per_seed = {}
+        for seed in seeds:
+            runs = [row for row in data if row["seed"] == seed]
+            if runs:
+                per_seed[str(seed)] = {
+                    key: sum(float(row[key]) for row in runs) / len(runs)
+                    for key in SFC_METRICS}
+        entry = {"arm": arm, "runs": len(data), "privileged": arm == "oracle",
+                 "ceiling": arm == "oracle", "per_seed": per_seed}
+        entry.update({key: _median([p[key] for p in per_seed.values()])
+                      for key in SFC_METRICS})
+        summary.append(entry)
+    return summary
+
+
+def _sfc_calibration(summary, arms):
+    by = {row["arm"]: row for row in summary}
+    out = {}
+    oracle = by.get("oracle", {}).get("score")
+    if oracle is not None:
+        out["oracle"] = oracle
+        out["oracle_below_one"] = oracle < 1.0
+        simples = [name for name in ("weighted_plan", "replan") if name in by]
+        if simples:
+            best_arm = max(simples, key=lambda name: by[name]["score"])
+            best = by[best_arm]["score"]
+            out["best_simple_control_arm"] = best_arm
+            out["best_simple_control"] = best
+            out["oracle_minus_best_simple_control"] = oracle - best
+            out["ceiling_separates_controls"] = oracle - best >= 0.2
+            out["ceiling_saturated"] = oracle - best < 0.2
+        out["floor"] = oracle <= 0.2
+        for arm in arms:
+            if arm in by:
+                gap = by[arm]["score"] - oracle
+                out[f"{arm}_minus_oracle"] = gap
+                out[f"{arm}_optimality_gap"] = oracle - by[arm]["score"]
+                out[f"{arm}_optimality_ratio"] = (
+                    by[arm]["score"] / oracle if oracle else None)
+                out[f"inconclusive_{arm}_vs_oracle"] = abs(gap) < 0.2
+        for left, right in (("full_sf", "local_sf"), ("full_sf", "weighted_plan"),
+                            ("full_sf", "replan"), ("local_sf", "weighted_plan"),
+                            ("local_sf", "replan"), ("lcsf", "weighted_plan"),
+                            ("lcsf", "replan"), ("lcsf", "full_sf")):
+            if left in by and right in by:
+                gap = by[left]["score"] - by[right]["score"]
+                out[f"{left}_minus_{right}"] = gap
+                out[f"inconclusive_{left}_vs_{right}"] = abs(gap) < 0.2
+        if "full_sf" in by and "best_simple_control" in out:
+            gap = by["full_sf"]["score"] - out["best_simple_control"]
+            out["full_sf_minus_best_simple"] = gap
+            out["full_sf_benefit_ge_0_2"] = gap >= 0.2
+            out["full_sf_remains_experimental"] = gap < 0.2
+    if "full_sf" in by and "local_sf" in by:
+        full_score, local_score = by["full_sf"]["score"], by["local_sf"]["score"]
+        full_bytes = by["full_sf"].get("memory_bytes") or 0.0
+        local_bytes = by["local_sf"].get("memory_bytes") or 0.0
+        out["full_minus_local"] = full_score - local_score
+        out["inconclusive_full_vs_local"] = abs(full_score - local_score) < 0.2
+        out["local_memory_bytes_ratio"] = (
+            local_bytes / full_bytes if full_bytes else None)
+        out["local_quality_no_loss_lt_0_2"] = (full_score - local_score) < 0.2
+        out["local_lighter_candidate"] = (
+            (full_score - local_score) < 0.2 and full_bytes > 0
+            and local_bytes <= 0.5 * full_bytes)
+    return out
+
+
+def _sfc_mechanism(rows, arms, ticks, practice_pairs):
+    def arm_rows(name):
+        return [row for row in rows if row["arm"] == name]
+    full, local, lcsf = arm_rows("full_sf"), arm_rows("local_sf"), arm_rows("lcsf")
+    mech = {
+        "rows": len(rows),
+        "policy_ticks_accounted": all(row["unaccounted_ticks"] == 0 for row in rows),
+        "budget_ok": all(row["budget_ok"] for row in rows),
+        "budget_nodes_max_le_budget": all(
+            row["budget_nodes_max"] <= row["budget"] for row in rows),
+        "replays_zero": all(row["replays"] == 0 for row in rows),
+        "privileged_only_oracle": all(
+            row["privileged"] == (row["arm"] == "oracle") for row in rows),
+        "oracle_experiences_zero": all(
+            row["experiences"] == 0 for row in arm_rows("oracle")),
+        "learned_experiences_equal": all(
+            row["experiences"] == practice_pairs for row in rows
+            if row["arm"] != "oracle"),
+        "full_sf_uses_sf_all_ticks": bool(full) and all(
+            row["sf_used_ticks"] == ticks and row["fallback_ticks"] == 0
+            for row in full),
+        "local_sf_uses_local_all_ticks": bool(local) and all(
+            row["sf_used_ticks"] == ticks and row["fallback_ticks"] == 0
+            for row in local),
+        "lcsf_sf_plus_fallback_equals_ticks": bool(lcsf) and all(
+            row["sf_used_ticks"] + row["fallback_ticks"] == ticks
+            for row in lcsf),
+        "planner_arms_not_sf": all(
+            row["sf_used_ticks"] == 0 and row["fallback_ticks"] == 0
+            for row in rows
+            if row["arm"] in ("weighted_plan", "replan", "oracle")),
+    }
+    spread = 0.0
+    for arm in arms:
+        for world in {row["world"] for row in rows if row["arm"] == arm}:
+            values = [row["score"] for row in rows
+                      if row["arm"] == arm and row["world"] == world]
+            if values:
+                spread = max(spread, max(values) - min(values))
+    mech["max_within_world_seed_score_spread"] = spread
+    return mech
+
+
+def _sf_compare_world(args):
+    (split, index, seeds, practice_pairs, ticks, max_level, budget, period, arms) = args
+    env, task, model, model_updates, model_cpu_us = _fit_lcsf_model(
+        split, index, practice_pairs)
+    bundle = skill_sf_i0._model_bundle(model.predict, task, max_level)
+    bundle_prep_cpu_us = bundle["prep_cpu_us"]
+    full_solve = _diagnostic_solve_full(bundle)
+    tables = full_solve["tables"]
+    started = time.process_time_ns()
+    true_next, _ = skill_sf.model_transitions(env.apply, task)
+    true_nexts, true_features = skill_sf.state_tables(true_next, task, max_level)
+    oracle_layers = _lcsf_layers(true_nexts, true_features, ticks, period)
+    oracle_build_cpu_us = (time.process_time_ns() - started) / 1000.0
+    rows = []
+    for seed in seeds:
+        for arm in arms:
+            row = _lcsf_run_row(
+                arm, env, task, split, index, seed, model, model_updates, model_cpu_us,
+                bundle, tables, oracle_layers, ticks, max_level, period,
+                practice_pairs, budget, SF_CACHE_CAP, SF_WEIGHT_CAP, extra=True,
+                prep_cpu_us=(0.0 if arm in ("weighted_plan", "lcsf", "oracle")
+                             else bundle_prep_cpu_us))
+            if arm == "full_sf":
+                row["solve_cpu_us"] = full_solve["solve_cpu_us"]
+                row["solve_nodes"] = full_solve["solve_nodes"]
+            elif arm == "oracle":
+                row["oracle_build_cpu_us"] = oracle_build_cpu_us
+            rows.append(row)
+    return rows
+
+
+def evaluate_sf_compare(split: str, worlds: int = SFC_DEFAULT_WORLDS,
+                        seeds=SFC_DEFAULT_SEEDS, practice_pairs: int = SFC_PRACTICE,
+                        ticks: int = SFC_TICKS, max_level: int = SFC_MAX_LEVEL,
+                        budget: int = SFC_BUDGET, period: int = SFC_PERIOD,
+                        arms=LCSF_ARMS, commit: str = UNKNOWN,
+                        dirty: str = UNKNOWN, image: str = UNKNOWN,
+                        workers: int = 1) -> dict:
+    """Decisive full-SF vs local-SF vs strong-simple-planner comparison (val only)."""
+    if split not in SPLITS or split == "test":
+        raise ValueError("only train or val are allowed; the test split is refused")
+    seeds, arms = tuple(seeds), tuple(arms)
+    if (worlds < 1 or not seeds or any(not isinstance(seed, int) for seed in seeds)
+            or not arms or any(arm not in LCSF_ARMS for arm in arms)
+            or practice_pairs < 0 or ticks < 2 or max_level < 1 or budget < 1
+            or period < 1 or not isinstance(workers, int) or workers < 1):
+        raise ValueError("invalid worlds, seeds, arms or sf-compare settings")
+    started = time.process_time()
+    tasks = [
+        (split, index, seeds, practice_pairs, ticks, max_level, budget, period, arms)
+        for index in range(worlds)]
+    if workers == 1 or worlds == 1:
+        results = [_sf_compare_world(args) for args in tasks]
+    else:
+        from concurrent.futures import ProcessPoolExecutor
+        with ProcessPoolExecutor(max_workers=min(workers, worlds)) as pool:
+            results = list(pool.map(_sf_compare_world, tasks))
+    rows = [row for world_rows in results for row in world_rows]
+    summary = _sfc_summarize(rows, seeds, arms)
+    return {
+        "experiment": "sf_compare", "split": split, "worlds": worlds,
+        "seeds": list(seeds), "practice": practice_pairs, "ticks": ticks,
+        "max_level": max_level, "budget": budget, "period": period,
+        "switch_weights": {"before": list(skill_sf_i0.W_BEFORE),
+                           "after": list(skill_sf_i0.W_AFTER)},
+        "cache_capacity": SF_CACHE_CAP, "weight_capacity": SF_WEIGHT_CAP,
+        "workers": workers, "arms": list(arms), "privileged": ["oracle"],
+        "replays": 0, "cpu_s": time.process_time() - started,
+        "manifest": {"commit": commit, "dirty": dirty, "image": image,
+                     "python": platform.python_version()},
+        "rows": rows, "summary": summary,
+        "uncertainty": _sf_compare_uncertainty(rows, arms),
+        "calibration": _sfc_calibration(summary, arms),
+        "mechanism": _sfc_mechanism(rows, arms, ticks, practice_pairs),
+    }
+
+
 def evaluate(split: str, worlds: int = 4, sf_worlds: int = 2, seeds=(0, 1, 2),
              scenarios=SCENARIOS, agents=AGENTS, sf_arms=SF_ARMS, suite: str = "both",
              commit: str = UNKNOWN, dirty: str = UNKNOWN, image: str = UNKNOWN,
@@ -1756,8 +2079,8 @@ def evaluate(split: str, worlds: int = 4, sf_worlds: int = 2, seeds=(0, 1, 2),
              checks: bool = True, workers: int = 1) -> dict:
     if split not in SPLITS or split == "test":
         raise ValueError("only train or val are allowed; the test split is refused")
-    if suite not in ("both", "life", "sf", "integrated", "lcsf"):
-        raise ValueError("suite must be both, life, sf, integrated or lcsf")
+    if suite not in ("both", "life", "sf", "integrated", "lcsf", "sf-compare"):
+        raise ValueError("suite must be both, life, sf, integrated, lcsf or sf-compare")
     started = time.process_time()
     report = {"split": split, "worlds": worlds, "sf_worlds": sf_worlds,
               "seeds": list(seeds), "scenarios": list(scenarios), "agents": list(agents),
@@ -1775,6 +2098,10 @@ def evaluate(split: str, worlds: int = 4, sf_worlds: int = 2, seeds=(0, 1, 2),
         report["lcsf"] = evaluate_lcsf(
             split, worlds, seeds, period=period, budget=budget, checks=checks,
             commit=commit, dirty=dirty, image=image, workers=workers)
+    if suite == "sf-compare":
+        report["sf_compare"] = evaluate_sf_compare(
+            split, worlds, seeds, budget=budget, period=period, commit=commit,
+            dirty=dirty, image=image, workers=workers)
     report["cpu_s"] = time.process_time() - started
     return report
 
@@ -1788,8 +2115,9 @@ def main(argv=None) -> int:
     parser.add_argument("--scenarios", default=",".join(SCENARIOS))
     parser.add_argument("--agents", default=",".join(AGENTS))
     parser.add_argument("--sf-agents", default=",".join(SF_ARMS))
-    parser.add_argument("--suite", choices=("both", "life", "sf", "integrated", "lcsf"),
-                        default="both")
+    parser.add_argument(
+        "--suite", choices=("both", "life", "sf", "integrated", "lcsf", "sf-compare"),
+        default="both")
     parser.add_argument("--lcsf-period", type=int, default=LCSF_PERIOD)
     parser.add_argument("--lcsf-budget", type=int, default=LCSF_BUDGET)
     parser.add_argument("--lcsf-workers", type=int, default=1)
