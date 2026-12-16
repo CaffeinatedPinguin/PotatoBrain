@@ -20,6 +20,8 @@ DEFAULT_CUSUM_THRESHOLD = 4.0
 AGGREGATION_GAP = 20
 CUSUM_ALLOWANCE = 0.5
 CUSUM_GRID = (1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 8.0, 10.0, 12.0, 16.0, 20.0, 30.0)
+CALIBRATION_CUSUM_GRID = (4.0, 6.0, 8.0, 10.0, 12.0, 16.0, 20.0, 24.0, 30.0,
+                          40.0, 50.0, 60.0, 80.0, 100.0)
 GTEST_GRID = (1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 8.0, 10.0, 12.0, 16.0, 20.0, 24.0, 26.0)
 WINDOW_GRID = (0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8, 0.9, 1.0)
 DETECTOR_METHODS = ("effect", "count", "gtest", "cusum")
@@ -474,13 +476,14 @@ def _detect(records, *, method, window, baseline_windows, threshold, persist,
 
 
 def _detect_runs(records, *, method, window, baseline_windows, threshold, persist,
-                 allowance=CUSUM_ALLOWANCE, all_alerts=False):
+                 allowance=CUSUM_ALLOWANCE, all_alerts=False, baseline_mode="mean"):
     groups = split_runs(records)
     if not groups:
         if method == "cusum":
             report = _cusum_extracted(extract_evidence(records), threshold=threshold,
                                       window=window, baseline_windows=baseline_windows,
-                                      allowance=allowance, all_alerts=all_alerts)
+                                      allowance=allowance, all_alerts=all_alerts,
+                                      baseline_mode=baseline_mode)
         else:
             report = _detect(records, method=method, window=window,
                              baseline_windows=baseline_windows, threshold=threshold,
@@ -498,7 +501,8 @@ def _detect_runs(records, *, method, window, baseline_windows, threshold, persis
             extracted = extract_evidence(items, gaps=gap_map.get((run, world, resident)))
             report = _cusum_extracted(extracted, threshold=threshold, window=window,
                                       baseline_windows=baseline_windows,
-                                      allowance=allowance, all_alerts=all_alerts)
+                                      allowance=allowance, all_alerts=all_alerts,
+                                      baseline_mode=baseline_mode)
         else:
             report = _detect(items, method=method, window=window,
                              baseline_windows=baseline_windows, threshold=threshold,
@@ -563,9 +567,12 @@ def gtest_control(records, *, window=DEFAULT_WINDOW,
 
 
 def _cusum_extracted(extracted, *, threshold, window, baseline_windows,
-                     allowance=CUSUM_ALLOWANCE, all_alerts=True):
+                     allowance=CUSUM_ALLOWANCE, all_alerts=True,
+                     baseline_mode="mean"):
     if window < 1 or baseline_windows < 1 or threshold <= 0 or allowance < 0:
         raise ValueError("invalid CUSUM parameters")
+    if baseline_mode not in ("mean", "window_median"):
+        raise ValueError(f"unknown CUSUM baseline_mode {baseline_mode!r}")
     gap_missing = [(lo, hi, f"sequence gap {lo}-{hi}") for lo, hi in extracted["gaps"]]
     by_signal = defaultdict(list)
     for item in extracted["missing"]:
@@ -611,7 +618,16 @@ def _cusum_extracted(extracted, *, threshold, window, baseline_windows,
             def scalar(value):
                 return float(value)
         base_scalars = [scalar(value) for value in base_values]
-        mean = sum(base_scalars) / len(base_scalars)
+        if baseline_mode == "window_median":
+            means = [sum(base_scalars[i:i + window]) / len(base_scalars[i:i + window])
+                     for i in range(0, len(base_scalars), window)
+                     if base_scalars[i:i + window]]
+            ordered = sorted(means)
+            mid = len(ordered) // 2
+            mean = (ordered[mid] if len(ordered) % 2 else
+                    0.5 * (ordered[mid - 1] + ordered[mid]))
+        else:
+            mean = sum(base_scalars) / len(base_scalars)
         variance = sum((value - mean) ** 2 for value in base_scalars) / len(base_scalars)
         scale = max(math.sqrt(variance), 0.1)
         alarm_count, skip_baseline, stopped = 0, baseline_windows, False
@@ -660,16 +676,69 @@ def _cusum_extracted(extracted, *, threshold, window, baseline_windows,
 
 def cusum_detect(records, *, threshold=DEFAULT_CUSUM_THRESHOLD, window=DEFAULT_WINDOW,
                  baseline_windows=DEFAULT_BASELINE, allowance=CUSUM_ALLOWANCE,
-                 all_alerts=False, extracted=None):
+                 all_alerts=False, extracted=None, baseline_mode="mean"):
     """Two-sided tabular CUSUM (Page 1954) per run over standardized per-sample evidence."""
     if extracted is not None:
         return _cusum_extracted(extracted, threshold=threshold, window=window,
                                 baseline_windows=baseline_windows,
-                                allowance=allowance, all_alerts=all_alerts)
+                                allowance=allowance, all_alerts=all_alerts,
+                                baseline_mode=baseline_mode)
     return _detect_runs(records, method="cusum", window=window,
                         baseline_windows=baseline_windows, threshold=threshold,
                         persist=DEFAULT_PERSIST, allowance=allowance,
-                        all_alerts=all_alerts)
+                        all_alerts=all_alerts, baseline_mode=baseline_mode)
+
+
+def pelt_change_points(values, penalty, min_size=1):
+    """Exact offline PELT (Killick et al. 2012, Algorithm 2) on an L2 segment cost.
+
+    Minimises ``sum SSE(segment) + penalty * segments`` with pruning condition
+    ``F[s] + C(s, t) + K <= F[t]`` and ``K = 0`` for the L2 cost; returns sorted
+    0-based start indices of segments after the first changepoint.
+    """
+    if penalty <= 0 or min_size < 1:
+        raise ValueError("penalty must be positive and min_size at least 1")
+    data = [float(value) for value in values]
+    n = len(data)
+    if n < 2 * min_size:
+        return []
+    prefix = [0.0] * (n + 1)
+    squares = [0.0] * (n + 1)
+    for index, value in enumerate(data, 1):
+        prefix[index] = prefix[index - 1] + value
+        squares[index] = squares[index - 1] + value * value
+
+    def cost(start, end):
+        length = end - start
+        total = prefix[end] - prefix[start]
+        return (squares[end] - squares[start]) - total * total / length
+
+    best_cost = [math.inf] * (n + 1)
+    previous = [0] * (n + 1)
+    best_cost[0] = -penalty
+    candidates = [0]
+    for end in range(1, n + 1):
+        best, best_start = math.inf, 0
+        for start in candidates:
+            if end - start < min_size:
+                continue
+            value = best_cost[start] + cost(start, end) + penalty
+            if value < best:
+                best, best_start = value, start
+        best_cost[end] = best
+        previous[end] = best_start
+        kept = []
+        for start in candidates:
+            if end - start < min_size or best_cost[start] + cost(start, end) <= best_cost[end]:
+                kept.append(start)
+        if best_cost[end] < math.inf:
+            kept.append(end)
+        candidates = kept
+    points, cursor = [], n
+    while cursor > 0 and previous[cursor]:
+        cursor = previous[cursor]
+        points.append(cursor)
+    return sorted(points)
 
 
 def aggregate_alerts(alerts, gap=AGGREGATION_GAP):
@@ -1165,12 +1234,284 @@ def write_i0_change_free_trace(path, *, split="val", index=0, seed=0, learn=32,
             "generation_cpu_us": round(generation_us, 2)}
 
 
+def _calibration_detect(extracted, threshold, *, window, baseline_windows, allowance,
+                        baseline_mode, aggregation_gap):
+    started = time.process_time_ns()
+    report = _cusum_extracted(extracted, threshold=threshold, window=window,
+                              baseline_windows=baseline_windows, allowance=allowance,
+                              all_alerts=True, baseline_mode=baseline_mode)
+    cpu_us = (time.process_time_ns() - started) / 1000.0
+    return report, aggregate_alerts(report["alerts"], aggregation_gap), round(cpu_us, 2)
+
+
+def _rate_summary(runs, ticks, threshold, baseline_windows, baseline_mode,
+                  total_rows, unique_runs, raw_alerts, by_signal_runs):
+    overall = bootstrap_rate_per_1000(runs, ticks)
+    return {
+        "threshold": threshold, "baseline_windows": baseline_windows,
+        "baseline_mode": baseline_mode, "raw_alerts": raw_alerts,
+        "events": sum(runs), "ticks": sum(ticks), "runs": total_rows,
+        "unique_runs": unique_runs, "rate_per_1000": overall["rate"],
+        "ci95": overall["ci95"], "ci_method": overall["ci_method"],
+        "by_signal": {signal: bootstrap_rate_per_1000(
+            by_signal_runs[signal], ticks) for signal in SIGNALS},
+    }
+
+
+def calibration_report(runs_dir=Path("lab/runs"), train_worlds=(0, 1, 2, 3),
+                       train_seeds=(0, 1, 2), val_worlds=tuple(range(20)),
+                       val_seeds=(0,), changed_worlds=tuple(range(10)),
+                       changed_seeds=(0,), learn=32, task_count=120,
+                       change_task_counts=(120, 120, 160), window=DEFAULT_WINDOW,
+                       baseline_windows=4, allowance=CUSUM_ALLOWANCE,
+                       target_rate=DETECTOR_TARGET_RATE,
+                       aggregation_gap=AGGREGATION_GAP,
+                       grid=CALIBRATION_CUSUM_GRID,
+                       control_threshold=30.0, control_baseline_windows=1):
+    """Calibrate stable-baseline CUSUM against current CUSUM on more independent worlds."""
+    from . import trace_adapters
+    runs_dir = Path(runs_dir)
+    runs_dir.mkdir(parents=True, exist_ok=True)
+    grid = tuple(grid)
+    if not grid or window < 1 or baseline_windows < 1 or control_baseline_windows < 1:
+        raise ValueError("invalid calibration parameters")
+    train, train_seen = [], {}
+    for world in train_worlds:
+        for seed in train_seeds:
+            path = runs_dir / f"obs-calibration-train-w{world}-s{seed}.jsonl"
+            meta = write_i0_change_free_trace(path, split="train", index=world, seed=seed,
+                                              learn=learn, task_count=task_count)
+            records = trace.load_jsonl(path)
+            extracted = extract_evidence(records)
+            signature = _behavior_signature(extracted)
+            duplicate_of = train_seen.get(signature)
+            if duplicate_of is None:
+                train_seen[signature] = [world, seed]
+            train.append({"meta": meta, "world": world, "seed": seed, "records": len(records),
+                          "extracted": extracted, "trace_bytes": path.stat().st_size,
+                          "duplicate_of": list(duplicate_of) if duplicate_of else None})
+    unique_train = [entry for entry in train if entry["duplicate_of"] is None]
+    candidates = []
+    for threshold in grid:
+        event_counts, ticks_total = Counter(), 0
+        for entry in unique_train:
+            ticks_total += entry["meta"]["ticks"]
+            _, events, _ = _calibration_detect(
+                entry["extracted"], threshold, window=window,
+                baseline_windows=baseline_windows, allowance=allowance,
+                baseline_mode="window_median", aggregation_gap=aggregation_gap)
+            for event in events:
+                event_counts[event["signal"]] += 1
+        total_events = sum(event_counts.values())
+        candidates.append({
+            "threshold": threshold, "events": total_events, "ticks": ticks_total,
+            "rate_per_1000": round(1000.0 * total_events / ticks_total, 3)
+            if ticks_total else None,
+            "by_signal": dict(event_counts)})
+    selected = next((item for item in candidates
+                     if item["rate_per_1000"] is not None
+                     and item["rate_per_1000"] <= target_rate), candidates[-1])
+    stable_threshold = selected["threshold"]
+    control_counts, control_ticks = Counter(), 0
+    for entry in unique_train:
+        control_ticks += entry["meta"]["ticks"]
+        _, events, _ = _calibration_detect(
+            entry["extracted"], control_threshold, window=window,
+            baseline_windows=control_baseline_windows, allowance=allowance,
+            baseline_mode="mean", aggregation_gap=aggregation_gap)
+        for event in events:
+            control_counts[event["signal"]] += 1
+    train_selection = {
+        "stable": {
+            "threshold": stable_threshold, "events": selected["events"],
+            "ticks": selected["ticks"], "runs": len(train),
+            "unique_runs": len(unique_train),
+            "rate_per_1000": selected["rate_per_1000"],
+            "by_signal": selected["by_signal"], "grid": candidates},
+        "control": {
+            "threshold": control_threshold,
+            "baseline_windows": control_baseline_windows, "baseline_mode": "mean",
+            "events": sum(control_counts.values()), "ticks": control_ticks,
+            "runs": len(train), "unique_runs": len(unique_train),
+            "rate_per_1000": round(1000.0 * sum(control_counts.values()) / control_ticks, 3)
+            if control_ticks else None,
+            "by_signal": dict(control_counts)},
+    }
+    config = {
+        "window": window, "baseline_windows": baseline_windows,
+        "stable_baseline_mode": "window_median", "allowance_sigma": allowance,
+        "control_baseline_windows": control_baseline_windows,
+        "control_baseline_mode": "mean", "control_threshold": control_threshold,
+        "target_rate_per_1000": target_rate, "aggregation_gap_ticks": aggregation_gap,
+        "threshold_grid": list(grid), "thresholds": {
+            "stable": stable_threshold, "control": control_threshold},
+        "train_worlds": list(train_worlds), "train_seeds": list(train_seeds),
+        "val_worlds": list(val_worlds), "val_seeds": list(val_seeds),
+        "changed_worlds": list(changed_worlds), "changed_seeds": list(changed_seeds),
+        "learn": learn, "task_count": task_count,
+        "change_task_counts": list(change_task_counts),
+        "relevant_signals": ["prediction_quality", "skill_success"],
+        "artifact_signals": ["environment"], "split": "train+val",
+        "cpu_scope": "detector only on already extracted resident evidence",
+    }
+    val_rows, val_seen = [], {}
+    val_totals = {method: {"runs": [], "raw": 0, "by_signal": {s: [] for s in SIGNALS}}
+                  for method in ("stable", "control")}
+    val_ticks = []
+    for world in val_worlds:
+        for seed in val_seeds:
+            path = runs_dir / f"obs-calibration-val-w{world}-s{seed}.jsonl"
+            meta = write_i0_change_free_trace(path, split="val", index=world, seed=seed,
+                                              learn=learn, task_count=task_count)
+            records = trace.load_jsonl(path)
+            started = time.process_time_ns()
+            extracted = extract_evidence(records)
+            extract_us = round((time.process_time_ns() - started) / 1000.0, 2)
+            signature = _behavior_signature(extracted)
+            duplicate_of = val_seen.get(signature)
+            unique = duplicate_of is None
+            if unique:
+                val_seen[signature] = [world, seed]
+                val_ticks.append(meta["ticks"])
+            row = _run_row(meta, extracted, len(records), path.stat().st_size)
+            row["duplicate_of"] = list(duplicate_of) if duplicate_of else None
+            row["extract_cpu_us"] = extract_us
+            row["analysis"] = {}
+            settings = {"stable": (stable_threshold, baseline_windows, "window_median"),
+                        "control": (control_threshold, control_baseline_windows, "mean")}
+            for method, (threshold, windows, mode) in settings.items():
+                report, events, cpu_us = _calibration_detect(
+                    extracted, threshold, window=window, baseline_windows=windows,
+                    allowance=allowance, baseline_mode=mode,
+                    aggregation_gap=aggregation_gap)
+                counts = Counter(event["signal"] for event in events)
+                row["analysis"][method] = {
+                    "threshold": threshold, "events": len(events),
+                    "raw_alerts": len(report["alerts"]),
+                    "events_by_signal": dict(counts),
+                    "event_ranges": [[event["signal"], event["tick_range"]]
+                                     for event in events],
+                    "cpu_us": cpu_us}
+                if unique:
+                    totals = val_totals[method]
+                    totals["runs"].append(len(events))
+                    totals["raw"] += len(report["alerts"])
+                    for signal in SIGNALS:
+                        totals["by_signal"][signal].append(counts.get(signal, 0))
+            val_rows.append(row)
+    val_summary = {
+        method: _rate_summary(
+            val_totals[method]["runs"], val_ticks,
+            stable_threshold if method == "stable" else control_threshold,
+            baseline_windows if method == "stable" else control_baseline_windows,
+            "window_median" if method == "stable" else "mean",
+            len(val_rows), len(val_ticks), val_totals[method]["raw"],
+            val_totals[method]["by_signal"])
+        for method in ("stable", "control")
+    }
+    changed_rows = []
+    for world in changed_worlds:
+        for seed in changed_seeds:
+            path = runs_dir / f"obs-calibration-changed-w{world}-s{seed}.jsonl"
+            started = time.process_time_ns()
+            meta = trace_adapters.write_i0_long_trace(
+                path, split="val", index=world, seed=seed, learn=learn,
+                task_counts=change_task_counts)
+            meta["generation_cpu_us"] = round((time.process_time_ns() - started) / 1000.0, 2)
+            records = trace.load_jsonl(path)
+            started = time.process_time_ns()
+            extracted = extract_evidence(records)
+            extract_us = round((time.process_time_ns() - started) / 1000.0, 2)
+            row = _run_row(meta, extracted, len(records), path.stat().st_size)
+            row.update(task_counts=meta["task_counts"], solved=meta["solved"],
+                       change_ticks=meta["change_ticks"], extract_cpu_us=extract_us,
+                       analysis={})
+            changes = sorted(meta.get("change_ticks") or [])
+            relevant = sorted(set(meta.get("affected_signals") or SIGNALS))
+            settings = {"stable": (stable_threshold, baseline_windows, "window_median"),
+                        "control": (control_threshold, control_baseline_windows, "mean")}
+            for method, (threshold, windows, mode) in settings.items():
+                report, events, cpu_us = _calibration_detect(
+                    extracted, threshold, window=window, baseline_windows=windows,
+                    allowance=allowance, baseline_mode=mode,
+                    aggregation_gap=aggregation_gap)
+                metrics = _long_detector_metrics(events, report["alerts"], meta)
+                boundary = changes[0] if changes else None
+                delays = {}
+                for signal in relevant:
+                    after = [event for event in events
+                             if boundary is not None and event["tick_range"][0] >= boundary
+                             and event["signal"] == signal]
+                    delays[signal] = (min(event["first_tick_range"][1] - boundary
+                                          for event in after) if after else None)
+                metrics.update(
+                    threshold=threshold, sensitivity=(len(metrics["detected_signals"])
+                                                      / len(relevant)) if relevant else None,
+                    delay_by_signal=delays, cpu_us=cpu_us)
+                row["analysis"][method] = metrics
+            changed_rows.append(row)
+    by_world = []
+    for world in changed_worlds:
+        subset = [row for row in changed_rows if row["world"] == world]
+        entry = {"world": world, "runs": len(subset),
+                 "seeds": [row["seed"] for row in subset]}
+        for method in ("stable", "control"):
+            analyses = [row["analysis"][method] for row in subset]
+            sensitivities = [item["sensitivity"] for item in analyses
+                             if item["sensitivity"] is not None]
+            delays = [item["delay_ticks"] for item in analyses
+                      if item["delay_ticks"] is not None]
+            entry[method] = {
+                "false_alarms": sum(item["false_alarms"] or 0 for item in analyses),
+                "sensitivity": (sum(sensitivities) / len(sensitivities))
+                if sensitivities else None,
+                "delay_ticks": (sum(delays) / len(delays)) if delays else None,
+                "detected_signals": sorted({s for item in analyses
+                                            for s in item["detected_signals"]}),
+                "missed_signals": sorted({s for item in analyses
+                                          for s in item["missed_signals"]}),
+            }
+        by_world.append(entry)
+    stable_analyses = [row["analysis"]["stable"] for row in changed_rows]
+    sensitivities = [item["sensitivity"] for item in stable_analyses
+                     if item["sensitivity"] is not None]
+    skill_misses = sum(1 for item in stable_analyses
+                       if "skill_success" in item["missed_signals"])
+    half = len(stable_analyses) / 2.0
+    low_sens = sum(1 for value in sensitivities if value < 0.5)
+    triggered = bool(stable_analyses) and (low_sens >= half or skill_misses >= half)
+    pelt_decision = {
+        "triggered": triggered,
+        "rule": "sensitivity < 0.5 in >= half of changed worlds OR skill_success missed "
+                "in >= half of changed worlds",
+        "changed_runs": len(stable_analyses),
+        "sensitivity_below_half_runs": low_sens,
+        "skill_success_missed_runs": skill_misses,
+    }
+    return {
+        "split": "train+val", "config": config,
+        "train_rows": [{"world": entry["world"], "seed": entry["seed"],
+                        "ticks": entry["meta"]["ticks"], "records": entry["records"],
+                        "duplicate_of": entry["duplicate_of"],
+                        "trace_bytes": entry["trace_bytes"]} for entry in train],
+        "train_selection": train_selection,
+        "val_change_free_summary": val_summary,
+        "val_change_free_rows": val_rows,
+        "val_changed_rows": changed_rows,
+        "changed_by_world": by_world,
+        "pelt_decision": pelt_decision,
+        "peak_rss_note": "process high-water mark, shared across rows",
+    }
+
+
 def _detector_alerts(extracted, method, threshold, *, window, baseline_windows,
-                     persist, all_alerts=True):
+                     persist, all_alerts=True, baseline_mode="mean",
+                     allowance=CUSUM_ALLOWANCE):
     if method == "cusum":
         return _cusum_extracted(extracted, threshold=threshold, window=window,
                                 baseline_windows=baseline_windows,
-                                allowance=CUSUM_ALLOWANCE, all_alerts=all_alerts)
+                                allowance=allowance, all_alerts=all_alerts,
+                                baseline_mode=baseline_mode)
     return _detect(None, method=method, window=window,
                    baseline_windows=baseline_windows, threshold=threshold,
                    persist=persist, all_alerts=all_alerts, extracted=extracted)
@@ -1420,6 +1761,8 @@ def main(argv=None):
                         help="run the long real I0/E5a val trace experiment")
     parser.add_argument("--detectors", action="store_true",
                         help="compare window, G-test and CUSUM detectors on change-free runs")
+    parser.add_argument("--calibration", action="store_true",
+                        help="calibrate stable-baseline CUSUM on train/val change-free runs")
     parser.add_argument("--runs-dir", type=Path, default=Path("lab/runs"))
     parser.add_argument("--method", choices=("effect", "count", "gtest", "cusum"),
                         default="effect")
@@ -1430,13 +1773,16 @@ def main(argv=None):
     parser.add_argument("--persist", type=int, default=DEFAULT_PERSIST)
     parser.add_argument("--out", type=Path)
     args = parser.parse_args(argv)
-    modes = int(args.long) + int(args.detectors) + int(args.trace is not None)
+    modes = (int(args.long) + int(args.detectors) + int(args.calibration)
+             + int(args.trace is not None))
     if modes > 1:
-        raise SystemExit("choose one of --long, --detectors or --trace")
+        raise SystemExit("choose one of --long, --detectors, --calibration or --trace")
     if args.long:
         result = long_report(runs_dir=args.runs_dir)
     elif args.detectors:
         result = detector_report(runs_dir=args.runs_dir)
+    elif args.calibration:
+        result = calibration_report(runs_dir=args.runs_dir)
     elif args.trace is None:
         result = pilot_report()
     else:

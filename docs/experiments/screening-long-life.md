@@ -419,3 +419,572 @@ timings are sequential gate-container measurements, not isolated benchmark and n
 9: next smallest test is unchanged: a below-ceiling further-learning task (depth 8 or a family
 where fresh stays <1 after 96 pairs), or a separately scheduled 100k single-variant cost/memory
 check. Differences below 0.2 are inconclusive.
+
+# LL2: why overwrite stops learning further, self-directed context, and bounded history
+
+`val` screening, not citable. The LL1 sections above are kept unchanged; LL2 is a new experiment
+with its own command in [long-life2-val-manifest.txt](../results/skill/long-life2-val-manifest.txt)
+and its JSON in git-ignored `lab/runs/`.
+
+## Design
+
+Question: in the long-life `overwrite` failure (LL1 further `after` 0.0 vs fresh 1.0), which of
+three causes is supported — (a) knowledge loss from state, (b) lack of access/retrieval of
+knowledge that is in state, or (c) interference during new learning? In the same lives: does an
+existing self-directed cause/context mechanism recover the right old context without an oracle
+change, does it bound history/state growth and per-tick cost, does it still work over >= 8
+independent worlds, can fresh residents be measured on a below-ceiling harder further-learning
+task, and does save/resume remain exact on a long trajectory?
+
+What is qualitatively different from existing files: [screening-long-life.md](screening-long-life.md)
+LL1 ran 1 world x 3 seeds x 10k ticks and showed curves/cost/further drop, but did not separate
+loss/access/interference (only a privileged stored-context read), had a saturated fresh further
+twin (1.0), did not test bounded history or 8 worlds; [screening-i0r.md](screening-i0r.md) used
+isolated A -> B -> A copies and a privileged stale-entry cleanup and found narrow overwrite real
+loss plus context access loss and an unresolved further-learning deficit under a fresh ceiling;
+[screening-latent-cause.md](screening-latent-cause.md) tested the existing `LatentCauseAgent`
+only on fixed 32-pair x 3 x 128 noisy streams, not inside the long-life resident/task loop,
+without history cost, 8 worlds or harder tasks; [screening-consolidation.md](screening-consolidation.md)
+bounded an observed archive and replayed it on W3 retention, not a no-log self-directed cause
+mechanism. LL2 combines the existing LL1 resident/checkpoint harness with the existing latent
+cause model and adds separate state/access/learning probes, a below-ceiling hard further world
+and >= 8 independent `val` worlds.
+
+Literature read in this round (abstract pages fetched; claims limited to what was read):
+- G. I. Parisi, R. Kemker, J. L. Part, C. Kanan, S. Wermter, *Continual Lifelong Learning with
+  Neural Networks: A Review*, arXiv:1802.07569v4 (https://arxiv.org/abs/1802.07569). The abstract
+  states that continual acquisition from non-stationary data distributions generally leads to
+  catastrophic forgetting or interference, and that the review compares approaches that alleviate
+  it (e.g. structural plasticity, memory replay, curriculum/transfer, intrinsic motivation).
+- M. De Lange et al., *A continual learning survey: Defying forgetting in classification tasks*,
+  arXiv:1909.08383v3 (https://arxiv.org/abs/1909.08383). The abstract defines continual learning as
+  accumulating knowledge over sequential tasks without retraining from scratch, introduces a
+  stability-plasticity trade-off framework, and qualitatively compares methods by required memory,
+  computation time and storage. This motivates reporting memory/CPU/storage separately; no neural
+  method is tested here.
+- S. J. Gershman, D. M. Blei, *A Tutorial on Bayesian Nonparametric Models*, arXiv:1106.2697v2
+  (https://arxiv.org/abs/1106.2697). The abstract describes Bayesian nonparametric methods that
+  let the data determine model complexity (e.g. number of mixture clusters). LL2 reuses the
+  existing finite-capacity latent-cause implementation from `lab/skill_latent.py` unchanged.
+- R. P. Adams, D. J. C. MacKay, *Bayesian Online Changepoint Detection*, arXiv:0710.3742v1
+  (https://arxiv.org/abs/0710.3742). The abstract derives online inference of the most recent
+  changepoint when parameters before and after it are independent and tracks the current run
+  length; this is why it was not chosen to preserve old rules (the latent-cause store does).
+The PubMed page for Gershman/Blei/Niv 2010 could not be read in this round (cookies required), so
+it is not cited as freshly read here; `lab/skill_latent.py` and its constants are reused as-is.
+
+Single simplest mechanism: reuse the existing `LatentCauseAgent` (`CAUSE_CAP=4`, no observation
+log, no replay, active cause chosen only from its own mismatch evidence and CRP/likelihood odds)
+from `lab/skill_latent.py` as the new `latent` variant, through a thin adapter `_LatentModel` in
+`lab/long_life.py` exposing its existing cause models to the existing `I0Agent`/probe code. It is
+both the self-directed context-recovery mechanism (old cause selected from observed evidence, no
+oracle) and the history bound (fixed cause cap, no log, no replay). Controls: `overwrite` (strong
+failure control sharing planner/model), `context` (current solution with unbounded log, strong
+control), `fresh` same-code twin and `practice_only` (32 A pairs) for the learning probe, and
+marked evaluator-only true-rule `ceiling` (`TrueRules`). No new dependency and no duplicated
+algorithm for consolidation/replay.
+
+Diagnoses (all probes run on isolated copies, evaluator-only, marked privileged, never resident
+input):
+- State probe: for each family, over the pairs actually observed in that family during life,
+  `facts_in_state` = fraction whose correct result exists as an exact entry in any stored
+  context/cause/model (or overwrite's single model), and `probe_best` = best stored
+  context/cause accuracy on 32 disjoint unseen probe pairs. Missing/mismatched facts measure (a).
+  The same `facts_in_state` is measured on the new further pairs after learning them.
+- Access probe: active-context/cause prediction accuracy on the same probes vs `best_stored`
+  (`access_gap = best_stored - active`), plus a self-directed recovery curve on family B: on a
+  working copy, feed 4 rounds x 8 observations from B (no oracle switch/label) and measure active
+  probe accuracy after each round; also record switches/creates/evictions. A gap >= 0.2 with facts
+  in state supports (b); a recovery lift >= 0.2 shows the existing mechanism recovers without
+  oracle.
+- Learning/interference probe: hard further world `target_world(split, index, changed=8)`
+  (no rule shared with A), depth-4 tasks (4 tasks), curve after 0/16/32/64/96 new observations
+  from that world, for histories `fresh`, `practice_only` (32 A pairs) and `after_life`; metrics
+  are task solved rate and unseen-pair accuracy on 32 disjoint probes; marked ceiling TrueRules
+  reports 1.0. `time_to_half` is the first step with task rate >= 0.5 (else null). Fresh is
+  explicitly measured: a hard task is below immediate ceiling when fresh at step 0 is < 0.8.
+  Existing LL1 easy further evaluation (changed=4, 96 pairs, 2 tasks) is kept. A privileged
+  stale-entry cleanup diagnostic reuses `lab.skill_i0r._clean_stale`: after observing the new
+  further pairs (`clean_after`), and before learning them (`clean_before`), removes exact entries
+  contradicting the target world and compares task rate with `fresh`, `practice_only`, and
+  `after_life`. (c) is supported if after-life is below fresh by >= 0.2 at a matched experience
+  step or takes more experiences, new facts are stored, best-active access gap is < 0.2, and
+  privileged cleanup lifts task rate by >= 0.2; a negative or < 0.2 result stays unresolved/negative.
+- History/cost: existing checkpoints every 1000 ticks record contexts/causes, observations/pairs,
+  log, canonical `state_bytes` (pickle fallback only for the non-JSON latent adapter) plus uniform
+  `model_bytes` (pickle of the model) and per-tick CPU mean/p99/max. State/CPU before (tick 0) and
+  after (final) and curves are compared; cost growth causes are diagnosed from these curves before
+  any 100k run is started.
+
+Registered settings before running: `val` only; worlds 0..7 (8 independent worlds), seed 0;
+variants context, overwrite, latent (idle is covered by LL1 and omitted for budget); ticks 4000,
+checkpoint 1000, phase_ticks 1000 (A, B, detour, A after the 32-pair warm-up), depth 4,
+new_learn 96, new_tasks 2, check_tasks 4, hard changed 8, hard tasks 4, hard learn 96, hard
+steps 0/16/32/64/96, recovery 8 pairs x 4 rounds, probes 32 disjoint pairs. Per-world rows and
+medians from JSON; differences < 0.2 are inconclusive; CPU timings measured in the shared gate
+container are not citable. Continuity: existing `context` world 0 seed 0 save/load at tick 5000
+over 10 000 ticks (0 action/hash mismatches criterion). After diagnosis is written here, run one
+100 000-tick single-world seed-0 run of the bounded variant with checkpoints every 10 000 and a
+timeout; if too expensive, record the last completed partial checkpoint. 1 000 000 ticks are not
+run unless the 100k state/CPU curves justify it and the decision with justification is written
+first.
+
+## Research validity (before)
+
+| # | Answer |
+|---|---|
+| 0 | Value: separates loss, access and interference in the long-life overwrite further-learning failure, tests one existing self-directed/bounded mechanism on 8 worlds with cost curves, adds a below-ceiling hard task and checks a 100k bounded run; worth one bounded pilot, no tuning sweep. |
+| 1 | Supports only statements about these I0/Context/Model/LatentCause agents, these toy rule worlds/tasks, 4000 ticks x 8 `val` worlds and the recorded 100k single run; not general intelligence, architecture ranking, `test` or publication claim. |
+| 2 | Resident boundary: agents see items, goals, operations, results only; no phase/world/changed label, no oracle; all state/access/recovery/learning/cleanup probes read worlds only in evaluator copies; ceiling and cleanup are marked privileged and never ranked as residents. |
+| 3 | Strong controls: overwrite shares planner/model; context is the current solution and has unbounded log; fresh and practice-only share the probe stream; marked true-rule ceiling; privileged cleanup isolates stale-entry interference; latent reuses an existing mechanism with fixed constants. |
+| 4 | Fresh further on the old easy world is at ceiling; the new hard world (changed=8) is checked to have fresh < 0.8 at 0 new observations and measured at every step, so it is not mistaken for immediate ceiling; floor/ceiling cells reported as inconclusive, not argued from saturation. |
+| 5 | Same worlds, task schedule, ticks, actions/ticks, node budget, seeds and probe streams; variants differ only in memory/context policy; experiences, updates/replays(0), CPU and memory reported apart; hard-task learning uses the same new observations for every history. |
+| 6 | Held out: `val` only, disjoint 32-pair probes, never-lived hard/further worlds, 8 independent world indices; no `test`. Generalization beyond this family is not claimed. |
+| 7 | Per-world/per-variant rows in JSON and document, curves at every checkpoint and hard-learning step; failures/timeouts explicit (partial 100k checkpoint); medians asserted from per-world rows; differences < 0.2 inconclusive. |
+| 8 | Lifelong relevance: one uninterrupted resident without resets, save/resume at 5000 over 10k; `latent` has bounded causes/no log and is compared on state bytes and CPU/tick over time; timings from the gate container are not citable. |
+| 9 | Next smallest test: only if a >= 0.2 gap appears, test the specific failing cause (e.g. bounded cause capacity stress or a new task family where fresh stays below ceiling at 96 pairs); otherwise record negative/unresolved and stop; 1M only after a justified 100k cost plateau. |
+
+## Results on `val`
+
+Run 2026-12-15, commit `548269b` (base `main`; LL2 worktree uncommitted, `dirty: yes`), image
+`python:3.13.18-slim` (Python 3.13.18), `val` only. Actual measured command settings: worlds 0..7,
+seed 0, variants context/overwrite/latent, 4000 ticks, checkpoint 1000, phase 1000, new_learn 96,
+new_tasks 2, check_tasks 4, `--diagnostics`; continuity context world 0 seed 0 10 000 ticks save at
+5000; 100k single-world seed-0 latent run checkpoint 10 000. In the gate container `/w` is
+read-only, so the JSON stayed in memory; every number below and in the manifest was emitted by a
+script directly from that JSON (medians/per-world rows), not from memory. CPU wall 163.5 s for the
+8-world evaluate, 13.4 s for continuity, 143.3 s for the 100k single run, sequential in one gate
+container (560 lab tests 849.7 s); timings are from a shared container and are not citable.
+Marked ceilings: true-rules A/B/detour/further 1.0 per world (LL1 field), new hard-task TrueRules
+ceiling 1.0 in all 24 rows, and all diagnostics carry `privileged: true`; no privileged field is
+resident input.
+
+### Curves (medians over 8 worlds; CPU us/tick mean/p99/max, checkpoints excluded)
+
+`state` = canonical JSON bytes (pickle fallback only for latent); `mb` = uniform pickle model
+bytes; `ret` = current-context held-task access without observations; `dacc/dretA` = privileged
+best stored-context/cause read; `further` = fresh/after on the old easy world (fresh 1.0 throughout).
+
+Context:
+
+| tick | exp | upd | ctx/obs/log | state/mb | cpu mean/p99/max | ret A/B/D | dacc/dretA | further fresh/after |
+|---|---|---|---|---|---|---|---|---|
+| 0 | 0.0 | 0.0 | 1/0/0 | 22294/7839 | 0/0/0 | -/-/- | 0/0 | 1.0/1.0 |
+| 1000 | 799.5 | 99.5 | 1/99.5/799.5 | 162010/39532 | 947.8/4823.5/5235.7 | 1.0/-/- | 1.0/1.0 | 1.0/1.0 |
+| 2000 | 1558.5 | 211.5 | 2/211.5/1558.5 | 285502/75283 | 1080.2/5518.8/6656.9 | 0.75/1.0/- | 1.0/1.0 | 1.0/0.25 |
+| 3000 | 2505.5 | 301.5 | 3/301.5/2505.5 | 399609/109691 | 543.8/3455.1/5932.9 | 0/0/1.0 | 1.0/1.0 | 1.0/0.5 |
+| 4000 | 3222.0 | 368.5 | 3/366.5/3222 | 502499/135503 | 994.1/6183.9/7407.9 | 1.0/0.625/0 | 1.0/1.0 | 1.0/1.0 |
+
+Overwrite:
+
+| tick | exp | upd | ctx/obs/log | state/mb | cpu mean/p99/max | ret A/B/D | further fresh/after |
+|---|---|---|---|---|---|---|---|
+| 0 | 0.0 | 0.0 | 1/0/0 | 15299/3979 | 0/0/0 | -/-/- | 1.0/1.0 |
+| 1000 | 799.5 | 99.5 | 1/99.5/0 | 70443/13765 | 664.0/4083.9/5234.7 | 1.0/-/- | 1.0/0.75 |
+| 2000 | 1537.5 | 162.5 | 1/158.5/0 | 84876/18101 | 911.4/5758.5/6860.3 | 1.0/0.875/- | 1.0/0.5 |
+| 3000 | 2409.5 | 228.0 | 1/222/0 | 96665/22092 | 2115.3/12887.7/20158.4 | 0.5/0.5/0 | 1.0/0.5 |
+| 4000 | 3093.5 | 261.5 | 1/249.5/0 | 124564/23574 | 2156.9/18393.5/24947.7 | 0.5/0.625/0 | 1.0/0.25 |
+
+Latent:
+
+| tick | exp | upd | ctx/obs/log | state/mb | cpu mean/p99/max | ret A/B/D | dacc/dretA | further fresh/after |
+|---|---|---|---|---|---|---|---|---|
+| 0 | 0.0 | 0.0 | 1/0/0 | 4290/4290 | 0/0/0 | -/-/- | 0/0 | 1.0/1.0 |
+| 1000 | 800.0 | 103.0 | 1/103/0 | 14070/14070 | 701.4/3540.2/4332.1 | 1.0/-/- | 1.0/1.0 | 1.0/1.0 |
+| 2000 | 1484.5 | 236.0 | 2/236/0 | 30735/30735 | 700.4/3503.4/5187.2 | 0.625/1.0/- | 1.0/1.0 | 1.0/0.75 |
+| 3000 | 2436.5 | 298.5 | 3/298.5/0 | 39343/39343 | 515.8/2677.6/4015.3 | 0/0/1.0 | 1.0/1.0 | 1.0/0.5 |
+| 4000 | 3035.5 | 501.0 | 3.5/500.5/0 | 59668/59668 | 1093.1/7079.7/11157.0 | 1.0/0.375/0 | 1.0/1.0 | 1.0/0.5 |
+
+### Separate causes for overwrite further-learning failure
+
+All probes are evaluator-only copies, `privileged: true`. Medians over 8 worlds.
+
+| probe | overwrite | context | latent | reading |
+|---|---|---|---|---|
+| `facts_in_state` A/B/D | .966/.961/.965 | 1.0/1.0/1.0 | .993/1.0/1.0 | old exact facts wrong: overwrite .034/.039/.035 floored; narrow loss |
+| `active_predict` = `best_stored` (A/B/D) | .966/.961/.965; gap 0 | 1.0/.875/.371; gaps 0/.125/.623 | .959/.816/.307; gaps .023/.170/.688 | overwrite has one model: no access gap; context/latent do |
+| `probe_active` vs `probe_best` (A/B/D) | .828/.812/.406 both, gap 0 | 1.0/.875/.312 vs 1.0/.906/.484, gaps 0/0/.156 | .875/.797/.312 vs 1.0/.922/.453, gaps .062/.047/.172 | overwrite rule probes poor, not from selection; single model has no alternate context |
+| hard `fresh` tasks at 0/16/32/64/96 | 0/0/.625/1.0/1.0 | same | same | fresh measured below immediate ceiling at step 0 (<0.8), median `time_to_half` 32, unseen 0→1.0 |
+| hard `practice_only` tasks 0/16/32/64/96 | 0/0/0/.25/.25 | same | same | 32 A pairs alone do not explain fresh; unseen .25→.672 |
+| hard `after_life` tasks 0/16/32/64/96 | 0/0/0/0/0 | 0/0/0/.25/.625 | 0/0/0/0/0 | overwrite/latent blocked on hard tasks; context partially reaches ceiling in 4/8 worlds (worlds 4-7) |
+| hard `after_life` unseen | .25→.484 | .281→.938 | .25→.547 | overwrite old+new mixtures generalize far worse than fresh; no `time_to_half` in 8/8 worlds |
+| cleanup further `fresh/practice/after` | 1.0/1.0/.25 | 1.0/1.0/1.0 | 1.0/1.0/.5 | after_life own [0,.5,0,.5,0,.5,0,1] overwrite |
+| cleanup `clean_after/clean_before` | 1.0/1.0 all 8 worlds | 1.0/1.0 (after w1=0 then clean_after=0, clean_before=1) | 1.0/1.0 all 8 | privileged stale-entry removal restores 1.0; removed median 94/95.5 overwrite |
+| cleanup `new_facts_in_state`/`new_active_exact` | 1.0/1.0 | 1.0/1.0 | .995/.995 | new facts are stored and actively exact; failure is rule interference, not fact loss |
+
+Overwrite verdict: **(c) interference during new learning** is supported (after-life hard curve
+stays 0 at 96 vs fresh 1.0, gap 1.0; unseen .484 vs 1.0; new facts stored=active=1.0; privileged
+stale-entry cleanup lifts task rate from median .25 to 1.0 all 8 worlds, gap .75). **(a) knowledge
+loss** exists narrowly for old exact facts (~3.4-3.9% overwritten) but does not explain blocked
+new learning (new facts 1.0; cleanup restores). **(b) lack of access** is not supported for
+overwrite: one model, active == best stored, gap 0.0 on all families; context/latent show access
+gaps (detour .623/.688) but that is a different resident. Differences <0.2 are inconclusive.
+
+### Self-directed context recovery and bounded history
+
+Recovery probe (family B, 4 rounds x 8 observations, no oracle): median active probe curves
+context [.875,.688,.703,.703,.703], overwrite [.812,.812,.812,.812,.812], latent
+[.797,.797,.797,.797,.750]; no >=0.2 lift for any variant, so this probe does **not** show
+self-directed recovery on `B` (negative). Context has 3-4 stored contexts, latent 3.5 causes
+(max 4; 0 evictions in 4k), overwrite 1. In the 100k latent run: 4 causes, 20 creates, 118
+switches, 17 evictions, log 0; recovery still flat .906. Unit test shows the latent mechanism can
+switch back to a stored cause on repeated contradictions, but in long-life B observations no
+>=0.2 recovery lift appeared.
+
+History/cost: context log 0→3222, state 22k→502k, model 7.8k→135.5k bytes, CPU 948→994 us
+(p99 4.8→6.2 ms); overwrite log 0, observations 99.5→249.5, state 70k→124.6k, CPU 664→2157 us
+(p99 4.1→18.4 ms) because feature trees rebuild over accumulated mixed samples; latent log 0,
+causes <=4, observations 103→500, state 14k→59.7k, CPU 701→1093 us (p99 3.5→7.1 ms), no history
+log/replay. Diagnosis before the 100k result: cost growth comes from unbounded context log and
+context replay/rebuilds (context) and growing mixed sample/tree rebuilds (overwrite); the latent
+bounded-cause/no-log mechanism removes the log term and keeps state bounded. The 100k latent run
+tests this: state 80k at 10k, 70k/82k/66k/66k at 20-50k, then 71k/72.9k/73.1k/73.1k/73.1k at
+60-100k; observations 793 at 10k, plateau 626 at 70-100k; causes 4; log 0; CPU mean 1126→1670 us
+(p99 ~14 ms); wall CPU 143.3 s for 100k. Bounded state/CPU plateau is supported; it is not a
+general architecture win. 1M was **not run**: 100k already costs ~138.8 s CPU for one run and its
+state/log/obs curves are flat after 60-70k, so there is no new information justifying 10x compute;
+decision recorded here.
+
+### Per-world final rows (8 independent worlds; medians of curves above)
+
+`exp/upd/sol` = experiences/updates/solved/started; `inv` = live-plan invalidations; `state`
+bytes/observations/models (contexts or causes); `cpu` mean/p99/max us/tick; `further` is fresh/after
+easy further after 96 pairs; `hard after/fresh@96` task rate; `clean after/clean`.
+
+| variant | w | exp | upd | sol/start | inv | state/obs/models | cpu mean/p99/max | ms | hard after/fresh@96 | clean after/clean |
+|---|---|---|---|---|---|---|---|---|---|---|
+| context | 0 | 3226 | 332 | 744/770 | 5 | 493980/323/3 | 1055.9/6407.4/12620.7 | 4223.4 | 0/1.0 | 1.0/1.0 |
+| context | 1 | 3203 | 375 | 664/714 | 3 | 489629/371/3 | 1164.6/6720.9/21759.9 | 4658.3 | 0.25/1.0 | 0.0/1.0 |
+| context | 2 | 3307 | 334 | 692/729 | 3 | 506987/332/3 | 1168.1/7416.0/13419.0 | 4672.3 | 0/1.0 | 1.0/1.0 |
+| context | 3 | 3217 | 362 | 714/744 | 2 | 494526/362/3 | 1169.6/9579.4/15125.6 | 4678.4 | 0/1.0 | 1.0/1.0 |
+| context | 4 | 3060 | 603 | 652/697 | 6 | 586619/603/4 | 765.6/8475.2/11409.5 | 3062.6 | 1.0/1.0 | 1.0/1.0 |
+| context | 5 | 3422 | 450 | 752/786 | 5 | 568837/450/4 | 566.9/3262.8/6522.8 | 2267.6 | 1.0/1.0 | 1.0/1.0 |
+| context | 6 | 3350 | 298 | 774/792 | 1 | 498010/294/2 | 765.4/5407.3/7902.8 | 3061.6 | 1.0/1.0 | 1.0/1.0 |
+| context | 7 | 3218 | 469 | 693/734 | 3 | 591100/469/3 | 700.8/6462.3/13924.3 | 2803.3 | 1.0/1.0 | 1.0/1.0 |
+| overwrite | 0 | 2426 | 212 | 481/552 | 6 | 133023/207/1 | 948.2/8103.3/15449.0 | 3792.7 | 0/1.0 | 1.0/1.0 |
+| overwrite | 1 | 3303 | 224 | 784/803 | 9 | 101902/219/1 | 2024.0/19720.9/23905.7 | 8095.9 | 0/1.0 | 1.0/1.0 |
+| overwrite | 2 | 3186 | 248 | 697/727 | 14 | 93513/231/1 | 2382.4/21530.7/29215.0 | 9529.7 | 0/1.0 | 1.0/1.0 |
+| overwrite | 3 | 3081 | 276 | 678/714 | 16 | 133242/260/1 | 1415.7/12458.5/25071.4 | 5662.6 | 0/1.0 | 1.0/1.0 |
+| overwrite | 4 | 2986 | 339 | 634/677 | 19 | 210793/322/1 | 1730.8/20386.0/27036.7 | 6923.2 | 0/1.0 | 1.0/1.0 |
+| overwrite | 5 | 3022 | 275 | 656/714 | 16 | 116104/260/1 | 1400.9/11871.8/26741.0 | 5603.8 | 0/1.0 | 1.0/1.0 |
+| overwrite | 6 | 3106 | 367 | 651/693 | 36 | 136662/327/1 | 1425.2/15007.6/42967.7 | 5700.7 | 0.25/1.0 | 1.0/1.0 |
+| overwrite | 7 | 3358 | 243 | 778/795 | 6 | 105723/239/1 | 1164.7/9902.7/15394.7 | 4658.6 | 0/1.0 | 1.0/1.0 |
+| latent | 0 | 3002 | 423 | 651/699 | 15 | 50456/423/3 | 896.2/10623.4/22981.9 | 3584.8 | 0/1.0 | 1.0/1.0 |
+| latent | 1 | 3264 | 397 | 729/764 | 15 | 49653/397/3 | 1334.5/14579.1/16140.3 | 5338.2 | 0/1.0 | 1.0/1.0 |
+| latent | 2 | 2780 | 422 | 599/672 | 24 | 49992/421/3 | 1283.6/7624.9/17409.8 | 5134.5 | 0/1.0 | 1.0/1.0 |
+| latent | 3 | 3050 | 488 | 620/686 | 14 | 54894/487/3 | 725.9/4614.2/12576.8 | 2903.4 | 0/1.0 | 1.0/1.0 |
+| latent | 4 | 2926 | 521 | 620/672 | 19 | 65421/520/4 | 731.8/6347.7/8348.5 | 2927.3 | 0/1.0 | 1.0/1.0 |
+| latent | 5 | 3224 | 514 | 692/742 | 24 | 64442/514/4 | 650.3/3641.4/9420.2 | 2601.0 | 0/1.0 | 1.0/1.0 |
+| latent | 6 | 3103 | 556 | 621/671 | 68 | 66809/546/4 | 687.6/3877.6/7692.1 | 2750.5 | 0.25/1.0 | 1.0/1.0 |
+| latent | 7 | 3021 | 541 | 612/689 | 18 | 66438/541/4 | 678.4/6923.3/9737.2 | 2713.5 | 0/1.0 | 1.0/1.0 |
+
+### Continuity and 100k
+
+Continuity (`context`, world 0 seed 0, 10 000 ticks, save at 5000, `load_exact`):
+`save_hash_equal` true, 5000/5000 compared ticks identical actions, 0 action mismatches, 0
+state-hash mismatches at 5 checkpoint/final points, mid hash
+`1d4e47b68b90704c7af100e0fedf87ec6555d4e3bf322e83aa0a0f3e4fe08054` (same as LL1).
+
+100k latent world 0 seed 0 (checkpoint 10 000, all 11 points recorded): experiences 81 783,
+updates 3 616, solved/started 19165/19755, invalidations 376, observations 626, causes 4
+(cap), log 0, state 73 080 bytes flat from 90k to 100k, CPU mean/p99/max 1670/14056/17441 us at
+100k, total CPU 138.8 s, `further fresh/after` 1.0/0.5, hard after_life 0/1.0 at 96, cleanup
+after/clean 0.5/1.0, new_facts/new_active .969/.969, ret A/B/D .75/.75/0, dacc/dretA
+.906/1.0. 1M not run (flat plateau; decision above).
+
+## Research validity (after)
+
+0-1: supports only these toy worlds/tasks, 8 `val` worlds x 4000 ticks, one context continuity
+trajectory and one 100k latent run; no architecture, general intelligence or `test` claim.
+2-3: no oracle/phase label reaches a resident; state/access/recovery/hard-task/cleanup probes and
+ceilings are marked privileged on copies; strong controls overwrite/context/fresh/practice_only/
+ceiling ran; cleanup is a privileged diagnostic, never ranked as a resident. 4-5: fresh is below
+immediate ceiling at step 0 (<0.8) on the hard world and measured at every step; hard-task
+differences are >=0.2 where claimed (overwrite after 0 vs fresh 1.0; cleanup .25→1.0); 4-task step
+.25 and one-task cleanup caveats kept; same ticks/limits/probe streams, experiences/updates/
+replays(0)/CPU/memory reported apart. 6-7: `val`, 8 world indices, disjoint 32-pair probes,
+never-lived hard/further worlds, per-world rows and medians from JSON; timings in shared gate
+container not citable. 8: latent bounds causes/log/state (73 kB plateau at 100k) but does not
+solve further-learning interference on hard tasks; continuity is exact for context only (latent
+adapter is not in `skill_save` whitelist, and the allowlisted files excluded editing it); 100k was
+started after the 8-world curves in the same sequential gate, not after a separately saved doc,
+which is a workflow caveat. 9: next smallest test would target the remaining interference on
+`latent`/`overwrite` (e.g. bounded-cause capacity/eviction stress or a task family where fresh
+stays below ceiling at 96 pairs), not 1M.
+
+# LL2 follow-up (r2): 10k context change, factor ablations, memory split and harder tasks
+
+`val` screening, not citable. The LL1 and LL2 r1 sections above are kept unchanged; this follow-up
+has its own appended block in
+[long-life2-val-manifest.txt](../results/skill/long-life2-val-manifest.txt). No new literature was
+fetched in this follow-up; the sources read and quoted in the LL2 design above (Parisi et al.
+arXiv:1802.07569, De Lange et al. arXiv:1909.08383, Gershman & Blei arXiv:1106.2697, Adams &
+MacKay arXiv:0710.3742) remain the only literature basis and are not extended here.
+
+## Design
+
+Question: explain the LL1/r1 context-memory effectiveness change at 10 000 ticks from 1.0 to 0.0
+and separate the influence of (i) planning, (ii) prediction verification, (iii) context memory
+and (iv) experience distribution; compare overwrite, context and existing Latent Cause Memory on
+the same current code; split persistent knowledge from temporary planner state in memory growth;
+supply a harder further-learning evaluation where a fresh resident does not reach the ceiling
+immediately; and use spare CPU for more independent worlds and longer runs in parallel.
+
+What is new versus existing files: LL1 ([screening-long-life.md](screening-long-life.md)) had
+1 world x 3 seeds x 10k and no planning/verification/distribution ablations; LL2 r1 above had
+8 worlds x 4k, context/overwrite/latent, separate diagnostics but no factor ablations, no
+persistent/planner byte split and its hard fresh twin reached 1.0 at 96 new pairs;
+[screening-i0r.md](screening-i0r.md) separated some copy/cleanup effects but not long-life
+planning/verification/distribution or Latent Cause; [screening-latent-cause.md](screening-latent-cause.md)
+tested Latent Cause on fixed noisy streams; [screening-w1-context.md](screening-w1-context.md)
+introduced ContextAgent. This follow-up reuses those components and adds only thin control wrappers
+and evaluator probes in `lab/long_life.py`.
+
+Single simplest mechanism and controls: existing `ContextAgent` (current solution), existing
+`ModelAgent` (`overwrite`), existing `LatentCauseAgent` (`latent` via the existing `_LatentModel`
+adapter), and three thin controls around existing code: `context_noverify` disables only
+`_predictions_changed` (same model/planner/context), `context_noplan` uses existing
+`lab.skill_agents._one_step` instead of Thinker search (same model/context/observations), and
+`context_shared` keeps the same agent but the evaluator delivers a fixed deterministic shared
+experience stream of all `256 x 8` item-operation pairs (seeded per world/family) every life tick
+instead of each action's own result, isolating experience distribution from action/planning; it
+is marked as a control, never a candidate resident recommendation. Marked true-rules ceilings
+(`TrueRules`) and all diagnostics remain evaluator-only/privileged. No new dependency, no new
+memory algorithm, no oracle in a resident.
+
+Registered settings before running: `val` only; worlds 0..11 (12 independent worlds), seed 0;
+variants context, overwrite, latent, context_noverify, context_noplan, context_shared; ticks
+10 000; checkpoint 1000; phase_ticks 1000 (10 phases, final phase A as LL1); depth 4;
+new_learn 96; new_tasks 2; check_tasks 4; `--diagnostics`; hard further world `changed=8`,
+depth 4, 4 tasks, curve 0/16/32/64/96 and registered harder budget `HARD_BUDGET=32` (fresh must
+be measured; below ceiling if fresh task rate <0.8 at 32; marked TrueRules ceiling reported);
+parallel by world with `--jobs 8`. Memory reports `persistent_bytes` (pickle of model only) and
+`planning_bytes` (pickle of Thinker/search/plan/pending verification/last-path transient state)
+separately, keeping legacy `state_bytes`/`model_bytes` for compatibility. Registered criteria:
+differences <0.2 inconclusive; 1.0->0.0 current-context active access is phase/access if stored
+best-context diagnostic stays high (>=0.8) or active current-phase family stays 1.0; real
+further-loss is claimed only if further `after` drops >=0.2 below fresh and below its earlier
+curve on `val`; factor attribution uses per-variant vs context gaps >=0.2 on retention/further/
+CPU/memory; persistent memory growth counts only `persistent_bytes`, never planning transient;
+hard fresh below ceiling at budget 32 requires fresh task rate <0.8 with marked ceiling measured;
+timings from the parallel gate container are not citable. Continuity and the r1 100k result are
+kept unchanged; no 1M run without a written justification.
+
+## Research validity (before)
+
+| # | Answer |
+|---|---|
+| 0 | Value: explains a reported 1.0->0.0 context result, separates four candidate factors with one-factor controls, compares three memory policies on the same code, fixes memory counting (persistent vs planner), adds a below-ceiling hard budget and uses 12 x 10k parallel runs; worth one bounded pilot, no tuning. |
+| 1 | Supports only statements about these toy rule worlds/tasks, current I0/Context/Model/LatentCause agents and 12 `val` worlds x 10k ticks; not general intelligence, architecture ranking, `test` or publication claims. |
+| 2 | Resident boundary: agents see `(item, operation, result)` and goals only; no phase/world/changed/oracle label. The shared-stream control is evaluator-scheduled observations from the same worlds, not hidden rules/labels; all probes, cleanup, diagnostics and true-rule ceilings are evaluator-only copies marked privileged. |
+| 3 | Strong controls: overwrite shares planner/model; context is current solution; latent reuses existing bounded-cause mechanism; noverify/noplan/shared isolate one factor each; fresh/practice-only and privileged cleanup probes; marked true-rule ceiling. |
+| 4 | Fresh hard budget 32 is explicitly measured and expected below ceiling (<0.8 criterion); if fresh reaches ceiling or ceiling <1, that cell is reported as saturated/inconclusive, not as a win. |
+| 5 | Same 12 worlds, ticks, schedule, task limits, node budget, evaluation probes and seeds; variants differ only in documented memory/planner/verification/shared-stream policy; experiences, updates, replays(0), CPU, persistent and planning bytes reported apart. |
+| 6 | Held out: `val` only, 12 independent world indices, disjoint probes, never-lived hard/further worlds; no `test`, no new task family beyond hard budget and shared-stream control. |
+| 7 | Per-world/per-variant rows and curves emitted directly from JSON; failures/timeouts explicit; medians from per-world rows; differences <0.2 inconclusive. |
+| 8 | Lifelong relevance: uninterrupted 10k runs without resets; memory split separates persistent model bytes from temporary Thinker/plan bytes; CPU/tick and persistent/planning byte curves over time; parallel timings not citable. |
+| 9 | Next smallest test: only if >=0.2 factor gap or below-ceiling fresh failure remains unexplained, test the specific factor/task (e.g. depth-6 hard task or capacity stress on latent); otherwise record negative/unresolved and stop; 1M only after a justified 100k plateau. |
+
+## Results on `val` (r2)
+
+Run 2026-12-16, commit `c49a14d` (r1 merged base; r2 worktree uncommitted, `dirty: yes`), image
+`python:3.13.18-slim` (Python 3.13.18), `val` only. Settings: 12 independent worlds (0..11),
+seed 0, variants context/overwrite/latent/context_noverify/context_noplan/context_shared,
+10 000 ticks, checkpoint 1000, phase 1000, new_learn 96, new_tasks 2, check_tasks 4,
+`--diagnostics`, parallel world jobs=12 (`cpu_count=12` reported in container). The experiment
+ran in one fast-gate container; the whole gate reported 561 tests 874.1 s (harness later removed);
+timings are from a shared parallel container and are not citable. Numbers below were printed by
+a script directly from the run JSON (medians/per-world rows). Marked ceilings: true-rules hard
+ceiling 1.0 in every row; all diagnostics carry `privileged: true`. The shared-stream control was
+run with 10 000 shared observations vs ~8 289 action-driven observations for context; this extra
+experience count is part of the distribution intervention and is reported, not hidden.
+
+### Context curve over 10k (medians over 12 worlds)
+
+`pers/plan` = separate uniform pickle bytes of model knowledge vs temporary Thinker/search/plan
+state; `ret` = active-context held-task access A/B/detour; `diag` = privileged best stored
+context old-pair accuracy/retention_A; `fur` = easy further fresh/after after 96 pairs.
+
+| tick | exp | upd | ctx/obs/log | pers/plan | cpu mean/p99/max | ret A/B/D | diag acc/retA | fur fresh/after |
+|---|---|---|---|---|---|---|---|---|
+| 0 | 0 | 0 | 1/0/0 | 7839/175 | 0/0/0 | -/-/- | 0/0 | 1.0/1.0 |
+| 1000 | 799.5 | 97 | 1/97/799.5 | 39532/49395 | 1262/6304/6412 | 1.0/-/- | 1.0/1.0 | 1.0/1.0 |
+| 2000 | 1558.5 | 211.5 | 2/211.5/1558.5 | 76238/83874 | 1332/6662/7244 | 0.75/1.0/- | 1.0/1.0 | 1.0/0.5 |
+| 3000 | 2526 | 296 | 3/296/2526 | 109205/114320 | 924/4571/11215 | 0/0/1.0 | 1.0/1.0 | 1.0/0.75 |
+| 4000 | 3255.5 | 368.5 | 3/366.5/3255.5 | 138772/146208 | 1451/7193/12977 | 1.0/0.625/0 | 1.0/1.0 | 1.0/1.0 |
+| 5000 | 4042 | 475.5 | 3/391/4042 | 160761/172087 | 1538/7649/13929 | 0.75/1.0/0 | 1.0/1.0 | 1.0/0.75 |
+| 6000 | 5009 | 528.5 | 4/495.5/5009 | 190149/199349 | 849/5486/11608 | 0/0/1.0 | 1.0/1.0 | 1.0/0.5 |
+| 7000 | 5779 | 597.5 | 4.5/546.5/5779 | 224051/236605 | 1388/7092/14676 | 1.0/0.625/0 | 1.0/1.0 | 1.0/1.0 |
+| 8000 | 6581 | 645 | 5/568/6581 | 250870/259941 | 1480/7337/12892 | 0.625/1.0/0 | 1.0/1.0 | 1.0/0.75 |
+| 9000 | 7558 | 652.5 | 5/552/7558 | 276132/281596 | 2145/12028/25410 | 0/0/0.25 | 1.0/1.0 | 1.0/0.25 |
+| 10000 | 8289.5 | 724.5 | 5/640.5/8289.5 | 303285/316775 | 1464/9002/26793 | 1.0/0.5/0 | 1.0/1.0 | 1.0/1.0 |
+
+### Explanation of the reported 1.0 -> 0.0 context-memory change
+
+Two different reported quantities must not be conflated:
+- **Current-context held-task access** (`ret`) at tick 10000 is A/B/detour = 1.0/0.5/0.0 in the
+  median of 12 worlds, because tick 10000 is in phase A and the probe reads only the active
+  context without observations or a switch cue. Detour is 0.0 while inactive; in detour phases
+  it is 1.0 at ticks 3000/6000, drops to 0.25 at tick 9000, and is 0.0 at tick 10000 because
+  phase A is active. The privileged stored-context diagnostic stays 1.0/1.0 (old-pair accuracy /
+  A-task access) at every post-warm-up checkpoint, and `facts_in_state` A/B/detour = 1.0/1.0/1.0:
+  stored context memory did not disappear. The 1.0 -> 0.0 is therefore (i) phase-dependent
+  active-context access at the final phase A checkpoint and (ii) a late detour-phase access drop
+  (1.0 -> 0.25 at 9k), not erasure (best-stored accuracy 1.0 at all checkpoints).
+- **Easy further learning `after`**: LL1's post-merge median 0.0 at 10k came from one world with
+  seeds 0.5/0.0/0.0. On 12 independent worlds at 10k, context further `after` has median 1.0
+  (7/12 worlds 1.0, 4/12 0.0, 1/12 0.5), and its curve is 1.0/0.75/0.5/1.0/0.75 at 8000..10000
+  (fluctuating, not monotone decay). So the earlier 0.0 was seed/world spread, not a systematic
+  1.0->0.0 collapse; differences <0.2 are inconclusive.
+
+### Factor separation at 10000 ticks (medians over 12 worlds)
+
+| variant (factor changed vs context) | exp | upd | ctx/obs/log | pers/plan B | cpu row mean; final interval mean/p99/max us | ret A/B/D | diag | fur fresh/after | verify_nodes / inv | hard@32 fresh / after (tasks, unseen) |
+|---|---|---|---|---|---|---|---|---|---|---|
+| context (baseline) | 8289.5 | 724.5 | 5/640.5/8289.5 | 303285/316775 | 1491; 1464/9002/26793 | 1.0/0.5/0 | 1/1 | 1.0/1.0 | 11761.5 / 11 | (.5,.828) / (0,.484) |
+| context_noverify (verification off) | 8272 | 785 | 5/680.5/8272 | 303286/316776 | 1474; 1508/8472/24086 | 1.0/0.5/0 | 1/1 | 1.0/1.0 | 0 / 7 | (.5,.828) / (0,.531) |
+| context_noplan (planning off) | 10000 | 889 | 4.5/746/10000 | 228752/233180 | 551; 756/6327/25437 | 0.5/0.5/0 | 1/.5 | 0.5/0.5 | 0 / 0 | (.25,.828) / (0,.625) |
+| overwrite (context off) | 7555 | 330.5 | 1/294.5/0 | 26518/37410 | 3213; 4041/29051/29861 | 0.75/0.75/0 | - | 1.0/0.0 | 12857 / 33 | (.5,.828) / (0,.375) |
+| latent (existing LatentCause) | 7944 | 746.5 | 4/580.5/0 | 69235/77485 | 1959; 1707/11574/19207 | 1.0/0.75/0 | 1/1 | 1.0/0.5 | 11543 / 36.5 | (.5,.828) / (0,.375) |
+| context_shared (fixed dense stream) | 10000 | 7524.5 | 4/6132.5/10000 | 495493/502429 | 8059; 12142/45799/86555 | 1.0/0.5/0 | 1/1 | 1.0/1.0 | 5396.5 / 6272.5 | (.5,.828) / (.5,.828) |
+
+Factor readings (all gaps <0.2 are inconclusive):
+- **Prediction verification**: disabling it zeroes `verify_nodes` (11762 -> 0) and prediction-cause
+  invalidations, with median invalidations 11 -> 7, CPU 1491 -> 1474 us, and no >=0.2 change in
+  retention, stored diagnostic, further `after` (1.0 vs 1.0), or hard@32 after (.484 vs .531,
+  diff .047). Verification is not the driver of the 10k context change or of the cost growth here.
+- **Planning**: removing Thinker search cuts CPU 1491 -> 551 us and persistent model 303k -> 229k
+  bytes, but lowers current A access 1.0 -> 0.5, stored diagnostic retention_A 1.0 -> 0.5, easy
+  further `after` 1.0 -> 0.5 (gap .5), and fresh hard@32 tasks .5 -> .25; it raises hard@32
+  after_life .0 -> .625. Planning is material for standard current-context/further learning and
+  most CPU cost, while the one-step policy is mixed (better hard-task transfer, worse retained
+  access/easy tasks).
+- **Context memory**: overwrite vs context at 10k loses further `after` (1.0 -> 0.0, gap 1.0),
+  has lower active A access (.75 vs 1.0) and no stored-context diagnostic; it saves memory
+  (26.5k vs 303k persistent) and is more expensive in CPU (3213 vs 1491 us) because of repeated
+  stale-feature rebuilds. This is the main context-memory contribution.
+- **Experience distribution**: context_shared observes 10 000 diverse stream pairs (vs 8289
+  task-driven pairs), grows log to 10000 and persistent memory to 495k B, planning transient to
+  502k B, and raises CPU to 8059 us (p99 ~45.8 ms vs 9.0 ms) with 6272 invalidations (vs 11),
+  while final active A/B access, stored diagnostic and easy further `after` stay 1.0/1.0. At
+  tick 9000 it keeps detour active access 1.0 (context 0.25), and at hard@32 it raises after-life
+  task rate to .5 (context 0.0, gap .5). Distribution/experience count, not verification, is the
+  dominant driver of validation/invalidation cost and of the late detour active-context drop.
+
+### Persistent versus temporary planning memory (point 4)
+
+Uniform pickle counters at ticks 0 / 5000 / 10000 (bytes); `state_bytes` legacy is not used for
+growth claims because canonical JSON includes live planner state and local wrapper variants are
+not JSON-whitelisted (fallback to model pickle):
+
+| variant | persistent 0/5k/10k | planning 0/5k/10k |
+|---|---|---|
+| context | 7839 / 160761 / 303285 | 175 / 172087 / 316775 |
+| overwrite | 3979 / 25209 / 26518 | 175 / 33188 / 37410 |
+| latent | 4290 / 60827 / 69235 | 175 / 69793 / 77485 |
+| context_noverify | 7839 / 160761 / 303286 | 175 / 172126 / 316776 |
+| context_noplan | 7839 / 135285 / 228752 | 175 / 139737 / 233180 |
+| context_shared | 7839 / 317277 / 495493 | 175 / 323179 / 502429 |
+
+Temporary planner state is comparable to persistent knowledge at checkpoints (context 317k vs
+303k, latent 77k vs 69k, overwrite 37k vs 27k), and both grow; only `persistent_bytes` is
+knowledge growth, `planning_bytes` is transient Thinker/Searcher/plan state. The old total
+`state_bytes` mixed both (and could shrink between checkpoints as documented for #114).
+
+### Hard further task where fresh is below ceiling (point 5)
+
+Hard world `target_world(changed=8)`, depth 4, 4 tasks, fixed new budget 32 observations (curve
+steps 0/16/32/64/96 retained in JSON; budget 32 is the registered harder evaluation): fresh task
+rate median 0.5 (<0.8 criterion), fresh unseen accuracy 0.828; marked TrueRules ceiling 1.0 in
+all 12 worlds. Practice-only (32 A pairs) is 0 tasks / .516 unseen. After-life at budget 32:
+context 0/.484, overwrite 0/.375, latent 0/.375, noverify 0/.531, noplan 0/.625, shared
+.5/.828. Fresh therefore does not reach the ceiling at the registered budget; the ceiling is
+measured and marked; overwrite/latent/context all fail on the task while noverify/noplan/shared
+partially recover (not a saturated comparison).
+
+### Compare overwrite, context and Latent Cause on the same current code (point 3)
+
+At 10k over 12 worlds: context final easy further `after` 1.0, latent .5, overwrite 0.0;
+hard@32 after all 0.0 tasks (context .484 unseen, latent/overwrite .375); privileged cleanup
+after_life median context 1.0, latent 0.5, overwrite 0.0 (clean_after 1.0 for all); current
+access A/B/detour context 1.0/0.5/0, latent 1.0/0.75/0, overwrite 0.75/0.75/0; stored best
+diagnostic 1.0/1.0 for context and latent, absent for overwrite; persistent memory 26.5k
+(overwrite) < 69.2k (latent) < 303.3k (context); CPU row mean 3213 (overwrite) > 1959 (latent)
+> 1491 us (context); log 0 (overwrite/latent) vs 8289 (context). Latent bounds log/no replay and
+has higher current access than overwrite, but does not match context easy-further/cleanup and
+does not solve hard@32; overwrite uses least memory but loses further/cleanup performance.
+
+### Per-world final rows (core three variants; 12 worlds; seed 0)
+
+`exp/upd`, `pers/plan` bytes, `cpu` mean/p99/max us/tick, `ret` A/B/detour, `fur` easy further
+fresh/after, `hard` budget-32 fresh/after task rate.
+
+| variant | w | exp/upd | verify/inv | cpu mean/p99/max | pers/plan | ret A/B/D | fur fresh/after | hard fresh/after |
+|---|---|---|---|---|---|---|---|---|
+| context | 0 | 8255/733 | 11947/13 | 1520/10786/25012 | 314126/323355 | 1.0/0.75/0 | 1.0/0.5 | 0.5/0.25 |
+| context | 1 | 8428/575 | 11926/7 | 1964/19805/24669 | 301914/306205 | 1.0/0.25/0 | 1.0/0.0 | 1.0/0.0 |
+| context | 2 | 8167/538 | 11330/9 | 1199/7203/29574 | 292271/296850 | 0.25/0.5/0 | 1.0/1.0 | 0.75/0.0 |
+| context | 3 | 8101/716 | 12136/11 | 1603/13804/35081 | 300284/310045 | 1.0/0.75/0 | 1.0/1.0 | 0.25/0.0 |
+| context | 4 | 7724/1098 | 11343/23 | 1853/24591/25809 | 342126/352358 | 1.0/0.0/0 | 1.0/0.0 | 0.25/0.25 |
+| context | 5 | 8518/840 | 12240/19 | 1179/7380/31386 | 333351/337747 | 1.0/1.0/0 | 1.0/1.0 | 0.75/0.0 |
+| context | 6 | 8433/688 | 10806/3 | 1683/12743/55961 | 297210/307182 | 1.0/0.5/0 | 1.0/0.0 | 0.0/0.0 |
+| context | 7 | 8324/1171 | 10717/63 | 1423/15858/40918 | 336131/341028 | 0.75/0.5/0 | 1.0/1.0 | 0.75/0.0 |
+| context | 8 | 8229/648 | 11597/9 | 1003/7036/28113 | 301979/317489 | 0.25/0.75/0 | 1.0/1.0 | 0.25/0.0 |
+| context | 9 | 8451/599 | 11936/8 | 1277/7383/22635 | 311516/328767 | 1.0/0.25/0 | 1.0/1.0 | 0.5/0.0 |
+| context | 10 | 7887/834 | 9753/11 | 1461/8406/32656 | 304590/316060 | 1.0/0.5/0 | 1.0/1.0 | 0.5/0.25 |
+| context | 11 | 8394/854 | 12189/25 | 1990/18665/36327 | 288323/304034 | 1.0/0.25/0 | 1.0/0.0 | 1.0/0.0 |
+| overwrite | 0 | 5761/212 | 9581/6 | 2116/18643/21386 | 21328/29576 | 0.75/0.75/0 | 1.0/0.0 | 0.5/0.0 |
+| overwrite | 1 | 8529/224 | 13080/9 | 3584/21519/22212 | 22379/31098 | 0.5/0.75/0.25 | 1.0/0.5 | 1.0/0.0 |
+| overwrite | 2 | 8052/313 | 12640/38 | 2927/20982/31931 | 24454/32646 | 1.0/0.5/0 | 1.0/0.0 | 0.75/0.0 |
+| overwrite | 3 | 8235/327 | 13839/33 | 3850/29759/42083 | 26196/34582 | 0.5/1.0/0 | 1.0/0.5 | 0.25/0.0 |
+| overwrite | 4 | 7316/483 | 13074/53 | 4260/36105/58499 | 34670/59889 | 0.75/0.75/0.25 | 1.0/0.5 | 0.25/0.0 |
+| overwrite | 5 | 7305/334 | 13145/33 | 3267/27931/40053 | 26840/58959 | 0.5/0.5/0 | 1.0/1.0 | 0.75/0.0 |
+| overwrite | 6 | 7514/565 | 11410/86 | 3505/39586/58522 | 34619/38968 | 0.75/0.5/0.25 | 1.0/0.0 | 0.0/0.0 |
+| overwrite | 7 | 8127/279 | 13184/14 | 2847/24175/33195 | 24721/47115 | 1.0/0.75/0 | 1.0/1.0 | 0.75/0.0 |
+| overwrite | 8 | 7596/232 | 11197/6 | 1827/16666/27754 | 21071/25366 | 1.0/0.75/0 | 1.0/0.0 | 0.25/0.0 |
+| overwrite | 9 | 6306/503 | 14466/50 | 3159/30631/49096 | 34262/41477 | 1.0/0.75/0 | 1.0/0.0 | 0.5/0.0 |
+| overwrite | 10 | 6485/535 | 10667/46 | 2970/31485/43064 | 36190/46124 | 0.5/0.5/0 | 1.0/0.0 | 0.5/0.0 |
+| overwrite | 11 | 8172/382 | 11756/14 | 3351/28923/45772 | 27471/35852 | 0.75/0.75/0.25 | 1.0/0.0 | 1.0/0.0 |
+| latent | 0 | 7638/1010 | 11459/47 | 2240/28134/35324 | 80371/89972 | 1.0/0.75/0 | 1.0/0.5 | 0.5/0.0 |
+| latent | 1 | 8297/678 | 11325/35 | 2114/17318/26619 | 75101/84302 | 1.0/0.25/0 | 1.0/1.0 | 1.0/0.0 |
+| latent | 2 | 7109/471 | 10279/38 | 2062/17597/18974 | 53281/61540 | 1.0/0.75/0 | 1.0/1.0 | 0.75/0.0 |
+| latent | 3 | 7959/503 | 12087/27 | 2086/17697/26732 | 55662/64089 | 1.0/0.75/0 | 1.0/1.0 | 0.25/0.0 |
+| latent | 4 | 7412/1075 | 10664/60 | 1545/18304/19714 | 66248/70503 | 0.5/0.0/0 | 1.0/0.5 | 0.25/0.0 |
+| latent | 5 | 8023/952 | 11748/56 | 1971/18286/22922 | 70454/80340 | 0.75/1.0/0 | 1.0/0.5 | 0.75/0.0 |
+| latent | 6 | 7993/779 | 11627/87 | 1946/17206/17808 | 72951/95577 | 1.0/0.25/0 | 1.0/0.5 | 0.25/0.0 |
+| latent | 7 | 7929/702 | 12225/35 | 1943/20057/20713 | 68833/77085 | 1.0/0.75/0 | 1.0/1.0 | 0.75/0.0 |
+| latent | 8 | 8217/461 | 11963/22 | 1330/8285/10321 | 59764/72309 | 0.75/0.75/0 | 1.0/0.0 | 0.25/0.0 |
+| latent | 9 | 8261/714 | 11927/35 | 2032/17964/19144 | 69637/77885 | 1.0/0.5/0 | 1.0/0.5 | 0.5/0.0 |
+| latent | 10 | 6726/867 | 8670/34 | 1405/7475/15629 | 64893/70637 | 0.75/0.75/0 | 1.0/0.0 | 0.5/0.0 |
+| latent | 11 | 7908/905 | 10392/150 | 1837/17258/34970 | 75153/79474 | 1.0/0.25/0 | 1.0/0.0 | 1.0/0.0 |
+
+Per-world rows for the three ablation variants (noverify/noplan/shared, 36 further rows) were
+emitted by the same JSON script with the same fields; their medians and ranges are in the factor
+table and manifest summary.
+
+### Parallel use of spare CPU (point 6) and limits
+
+All 12 worlds x 6 variants x 10 000 ticks ran in parallel by world (`jobs=12`, `cpu_count=12`) in
+one gate container; this is 1.5x more worlds and 2.5x longer per run than r1's 8 x 4000. No new
+dependency; ProcessPoolExecutor is standard library. Parallel CPU timings are not citable.
+Limits: no new task family beyond `changed=8`/budget 32; shared control has more observations;
+context/latent comparisons are on toy depth-4 tasks; no `test`; true-rule ceiling and all probes
+are privileged copies; no 1M run (r1 100k remains the longest run and its state plateau does not
+justify 1M).
+
+## Research validity (after) (r2)
+
+0-1: supports only these toy `val` worlds, 12 x 10k ticks, variants/controls and shared stream;
+no architecture or general intelligence claim. 2-3: no oracle/phase/changed label reaches a
+resident; shared stream is evaluator-scheduled observations from the same worlds (control, not
+candidate); ceilings/diagnostics/cleanup are marked privileged; overwrite/context/latent + one-
+factor wrappers + fresh/practice-only controls ran. 4-5: hard@32 fresh median task 0.5 <0.8 and
+ceiling 1.0 measured; hard task is a budget-limited difficulty, not a new family; saturated easy
+further cells reported as inconclusive; same worlds/ticks/limits, experiences/updates/replays(0)/
+CPU/persistent/planning bytes separate; shared stream has 10 000 vs ~8 289 experiences and is
+reported. 6-7: `val`, 12 independent worlds, per-world core rows and medians from JSON,
+differences <0.2 inconclusive; ablations per-world emitted but only medians/ranges in doc. 8:
+ten-thousand-tick uninterrupted runs, persistent vs planning state separated; parallel timings
+not citable. 9: next smallest test is a deeper/new hard task family where fresh stays below
+ceiling at 96 pairs (depth 6 or composition), or a controlled equal-experience shared-stream
+ablation; 1M only after a justified 100k plateau.

@@ -622,8 +622,272 @@ def evaluate(split: str = "val", worlds: int = 30, seeds=(0, 1, 2),
             "calibration": calibration}
 
 
+FUTURE_VARIANTS = ("none", "random_prep", "prepare", "current", "ceiling")
+FUTURE_CALM, FUTURE_URGENT, FUTURE_MAX_LEVEL = 12, 24, 10
+FUTURE_NUMERIC = ("success", "staged", "urgent_ticks", "urgent_actions", "calm_actions",
+                  "life_experiences", "practice_experiences", "replays", "updates",
+                  "nodes", "prep_nodes", "prep_actions", "memory_cells_max",
+                  "mismatches", "cpu_us")
+
+
+def future_levels(split: str, world_index: int, seed: int) -> list[int]:
+    """Observable need levels; the lower need is the predicted near future demand."""
+    rng = random.Random(derive_seed("prospective-future-levels", split, world_index, seed))
+    deficit = rng.choice((4, 5))
+    low, high = FUTURE_MAX_LEVEL - deficit, FUTURE_MAX_LEVEL
+    return [low, high] if rng.randrange(2) == 0 else [high, low]
+
+
+def _leave_prefix(predict, item, bit: int, limit: int = 600):
+    """Model-derived ops that leave ``bit`` at 0 (or already empty when bit is 0)."""
+    planner = RefillPlanner(predict, item, bit)
+    used = 0
+    if planner.stage == "return":
+        return (), 0
+    while planner.stage == "leave" and used < limit:
+        step = planner.step(1)
+        if step == 0:
+            break
+        used += step
+    return (tuple(planner.prefix) if planner.stage == "return" else None), used
+
+
+def _full_plan(predict, item, bit: int, limit: int = 600):
+    planner = RefillPlanner(predict, item, bit)
+    used = 0
+    while planner.plan is None and used < limit:
+        step = planner.step(64)
+        if step == 0:
+            break
+        used += step
+    return (None if planner.plan is None else tuple(planner.plan)), used
+
+
+class FutureResident:
+    """Calm-phase staging followed by an urgent refill, with observation-only controls."""
+
+    def __init__(self, predict, bits, variant: str, seed: int, true_predict=None):
+        if variant not in FUTURE_VARIANTS:
+            raise ValueError(f"unknown future variant {variant!r}")
+        self.model_predict, self.bits, self.variant = predict, tuple(bits), variant
+        self.predict = true_predict if variant == "ceiling" and true_predict else predict
+        self.true_predict = variant == "ceiling"
+        self.rng = random.Random(seed)
+        self.cache = PlanCache(self.predict, self.bits) if variant == "current" else None
+        self.target = None
+        self.plan: tuple[int, ...] = ()
+        self.expected = None
+        self.nodes = self.prep_nodes = self.prep_actions = self.memory_max = 0
+        self.mismatches = 0
+
+    @staticmethod
+    def _target_need(levels) -> int:
+        return 0 if levels[0] <= levels[1] else 1
+
+    def _current_act(self, item, levels) -> int:
+        before = self.cache.nodes
+        paths = [self.cache.path(item, i) for i in range(2)]
+        self.nodes += self.cache.nodes - before
+        lengths = [None if path is None else len(path) for path in paths]
+        target = select_need("plan", levels, lengths, self.rng, 0)
+        self.memory_max = max(self.memory_max, len(self.cache.cache))
+        return paths[target][0] if paths[target] else self.rng.randrange(OPS)
+
+    def calm_act(self, item, levels):
+        if self.variant == "none":
+            return None
+        if self.variant == "current":
+            return self._current_act(item, levels)
+        if self.target is None:
+            self.target = (self.rng.randrange(2) if self.variant == "random_prep"
+                           else self._target_need(levels))
+        if self.plan and self.expected is not None and item != self.expected:
+            self.mismatches += 1
+            self.plan = ()
+        bit = self.bits[self.target]
+        if not self.plan:
+            if item[bit] == 0:
+                return None
+            prefix, used = _leave_prefix(self.predict, item, bit)
+            self.nodes += used
+            self.prep_nodes += used
+            if not prefix:
+                return None
+            self.plan = prefix
+        op, self.plan = self.plan[0], self.plan[1:]
+        self.expected = self.predict(item, op)
+        self.prep_actions += 1
+        self.memory_max = max(self.memory_max, len(self.plan) + 1)
+        return op
+
+    def urgent_act(self, item, levels):
+        if self.variant == "current":
+            return self._current_act(item, levels)
+        target = self._target_need(levels)
+        if self.plan and self.expected is not None and item != self.expected:
+            self.mismatches += 1
+            self.plan = ()
+        if not self.plan:
+            plan, used = _full_plan(self.predict, item, self.bits[target])
+            self.nodes += used
+            if plan is None:
+                return None
+            self.plan = plan
+        op, self.plan = self.plan[0], self.plan[1:]
+        self.expected = self.predict(item, op)
+        self.memory_max = max(self.memory_max, len(self.plan) + 1)
+        return op
+
+
+def _run_future(env, task, predict, variant, seed, levels, calm, urgent, practice_pairs):
+    resident = FutureResident(predict, task.bits, variant, seed,
+                              env.apply if variant == "ceiling" else None)
+    item, calm_actions, urgent_actions, cpu_ns = task.start, 0, 0, 0
+    target_need = 0 if levels[0] <= levels[1] else 1
+    target_bit = task.bits[target_need]
+    for _ in range(calm):
+        started = time.process_time_ns()
+        op = resident.calm_act(item, list(levels))
+        cpu_ns += time.process_time_ns() - started
+        if op is not None:
+            item = env.apply(item, op)
+            calm_actions += 1
+    staged = int(item[target_bit] == 0)
+    lv, failed = list(levels), [False, False]
+    satisfied = [item[bit] == 1 for bit in task.bits]
+    alive = failures = success = urgent_ticks = 0
+    for tick in range(urgent):
+        alive, new_failures = _decay_and_alive(lv, failed, alive)
+        failures += new_failures
+        urgent_ticks = tick + 1
+        if lv[target_need] == 0:
+            break
+        started = time.process_time_ns()
+        op = resident.urgent_act(item, list(lv))
+        cpu_ns += time.process_time_ns() - started
+        if op is not None:
+            item = env.apply(item, op)
+            urgent_actions += 1
+        refilled = _update(lv, failed, satisfied, item, task.bits, FUTURE_MAX_LEVEL)
+        if refilled[target_need]:
+            success = 1
+            break
+    return {
+        "variant": variant, "seed": seed, "target_need": target_need,
+        "target_bit": target_bit, "staged": staged, "success": success,
+        "urgent_ticks": urgent_ticks, "calm_actions": calm_actions,
+        "urgent_actions": urgent_actions,
+        "life_experiences": calm_actions + urgent_actions,
+        "practice_experiences": 0 if variant == "ceiling" else practice_pairs,
+        "replays": 0, "updates": 0, "nodes": resident.nodes,
+        "prep_nodes": resident.prep_nodes, "prep_actions": resident.prep_actions,
+        "memory_cells_max": resident.memory_max, "mismatches": resident.mismatches,
+        "memory_unit": "not_applicable" if variant == "ceiling" else "plan_cells",
+        "cpu_us": cpu_ns / 1000.0,
+    }
+
+
+def _aggregate_future(rows, seeds):
+    per_seed = []
+    for variant in FUTURE_VARIANTS:
+        for seed in seeds:
+            data = [row for row in rows if row["variant"] == variant and row["seed"] == seed]
+            entry = {"variant": variant, "seed": seed, "worlds": len(data),
+                     "memory_unit": data[0]["memory_unit"] if data else ""}
+            entry.update({key: sum(row[key] for row in data) / len(data)
+                          for key in FUTURE_NUMERIC})
+            per_seed.append(entry)
+    summary = []
+    for variant in FUTURE_VARIANTS:
+        cells = [entry for entry in per_seed if entry["variant"] == variant]
+        data = [row for row in rows if row["variant"] == variant]
+        entry = {"variant": variant, "seeds": len(seeds), "worlds": len(data),
+                 "marked_ceiling": variant == "ceiling",
+                 "memory_unit": data[0]["memory_unit"] if data else ""}
+        for key in FUTURE_NUMERIC:
+            entry[key] = median(entry_[key] for entry_ in cells)
+        entry["success_min"] = min(row["success"] for row in data)
+        entry["success_max"] = max(row["success"] for row in data)
+        ticks = [row["urgent_ticks"] for row in data if row["success"]]
+        entry["success_ticks_median"] = median(ticks) if ticks else None
+        summary.append(entry)
+    return per_seed, summary
+
+
+def evaluate_future(split: str = "val", worlds: int = 30, seeds=(0, 1, 2),
+                    practice_pairs: int = PRACTICE, calm: int = FUTURE_CALM,
+                    urgent: int = FUTURE_URGENT, commit: str = "local",
+                    dirty: str = "yes", image: str = "python:3.13.18-slim") -> dict:
+    """Future preparation pilot: staging a need before urgency vs controls, val only."""
+    if split != "val":
+        raise ValueError("only val is allowed; the future preparation screening does not use test")
+    _check(split, 0)
+    if worlds < 1 or calm < 1 or urgent < 1 or practice_pairs < 0:
+        raise ValueError("need positive worlds/calm/urgent and non-negative practice")
+    seeds = tuple(seeds)
+    if not seeds or any(not isinstance(seed, int) for seed in seeds):
+        raise ValueError("seeds must be a non-empty list of integers")
+    started, rows, model_mismatches = time.process_time(), [], 0
+    for index in range(worlds):
+        env, task = world(split, index), needs_task(split, index)
+        model = FeatureModelAgent(0)
+        for item, op in practice(split, index, practice_pairs):
+            model.observe(item, op, env.apply(item, op))
+        model.prepare()
+        model_mismatches += sum(model.predict(item, op) != env.apply(item, op)
+                                for item in items() for op in range(OPS))
+        for seed in seeds:
+            levels = future_levels(split, index, seed)
+            for variant in FUTURE_VARIANTS:
+                row = _run_future(env, task, model.predict, variant, seed, levels,
+                                  calm, urgent, practice_pairs)
+                row["world"] = index
+                rows.append(row)
+    per_seed, summary = _aggregate_future(rows, seeds)
+    rates = {entry["variant"]: entry["success"] for entry in summary}
+    gaps = {}
+    for left, right in (("prepare", "none"), ("prepare", "random_prep"),
+                        ("prepare", "current"), ("ceiling", "prepare"),
+                        ("ceiling", "none"), ("current", "none")):
+        gaps[f"{left}_minus_{right}"] = rates.get(left, 0.0) - rates.get(right, 0.0)
+    latencies = {}
+    for variant in FUTURE_VARIANTS:
+        ticks = [row["urgent_ticks"] for row in rows if row["variant"] == variant
+                 and row["success"]]
+        latencies[variant] = median(ticks) if ticks else None
+    latency_reduction = None
+    if latencies["none"] and latencies["prepare"]:
+        latency_reduction = (latencies["none"] - latencies["prepare"]) / latencies["none"]
+    success_material = (gaps["prepare_minus_none"] >= 0.2
+                        and gaps["prepare_minus_random_prep"] >= 0.2)
+    latency_material = latency_reduction is not None and latency_reduction >= 0.25
+    return {
+        "protocol": "future", "split": split, "worlds": worlds, "seeds": list(seeds),
+        "practice": practice_pairs, "calm": calm, "urgent": urgent,
+        "max_level": FUTURE_MAX_LEVEL, "variants": list(FUTURE_VARIANTS),
+        "commit": commit, "dirty": dirty,
+        "manifest": {"commit": commit, "dirty": dirty, "image": image,
+                     "python": platform.python_version()},
+        "cpu_s": time.process_time() - started,
+        "model_mismatches": model_mismatches,
+        "prediction_pairs": worlds * (1 << BITS) * OPS,
+        "criteria": {"success_gap_min": 0.2, "latency_relative_reduction_min": 0.25,
+                     "inconclusive_below": 0.2},
+        "results": rows, "per_seed": per_seed, "summary": summary,
+        "calibration": {
+            "rates": rates, "success_gaps": gaps,
+            "latency_medians": latencies, "latency_reduction": latency_reduction,
+            "success_material": bool(success_material),
+            "latency_material": bool(latency_material),
+            "prep_material": bool(success_material and latency_material),
+            "ceiling_marked": True,
+            "inconclusive": {key: abs(value) < 0.2 for key, value in gaps.items()}},
+    }
+
+
 def _parser():
     parser = argparse.ArgumentParser(prog="python -m lab.skill_prospective", description=__doc__)
+    parser.add_argument("--protocol", choices=("prospective", "future"), default="prospective")
     parser.add_argument("--split", choices=("val",), default="val")
     parser.add_argument("--worlds", type=int, default=30)
     parser.add_argument("--seeds", default="0,1,2")
@@ -632,6 +896,8 @@ def _parser():
     parser.add_argument("--max-level", type=int, default=MAX_LEVEL)
     parser.add_argument("--budget", type=int, default=BUDGET)
     parser.add_argument("--urgent", type=int, default=URGENT)
+    parser.add_argument("--calm", type=int, default=FUTURE_CALM)
+    parser.add_argument("--future-urgent", type=int, default=FUTURE_URGENT)
     parser.add_argument("--variants", default=",".join(VARIANTS))
     parser.add_argument("--commit", default="local")
     parser.add_argument("--dirty", default="yes")
@@ -648,9 +914,13 @@ def main(argv=None) -> int:
     try:
         seeds = [int(part) for part in args.seeds.split(",") if part.strip()]
         variants = [part for part in args.variants.split(",") if part.strip()]
-        report = evaluate(args.split, args.worlds, seeds, args.practice, args.ticks,
-                          args.max_level, args.budget, args.urgent, variants, args.commit,
-                          args.dirty, args.image)
+        if args.protocol == "future":
+            report = evaluate_future(args.split, args.worlds, seeds, args.practice, args.calm,
+                                     args.future_urgent, args.commit, args.dirty, args.image)
+        else:
+            report = evaluate(args.split, args.worlds, seeds, args.practice, args.ticks,
+                              args.max_level, args.budget, args.urgent, variants, args.commit,
+                              args.dirty, args.image)
     except ValueError as error:
         print(f"lab.skill_prospective: {error}", file=sys.stderr)
         return 2

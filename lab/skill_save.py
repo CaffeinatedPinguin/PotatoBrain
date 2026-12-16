@@ -6,15 +6,18 @@ rules. Writes are atomic; a checksummed latest file falls back to the previous c
 """
 from __future__ import annotations
 
-import hashlib, json, os, random, tempfile
+import base64, hashlib, json, os, random, tempfile
 from collections import deque
 from dataclasses import dataclass
 from pathlib import Path
 
 from lab.skill import Rule, World
 from lab.skill_agents import ModelAgent, RandomAgent
+from lab.skill_belief import TrackedContext
 from lab.skill_context import ContextAgent
 from lab.skill_i0 import I0Agent, RandomI0, TrueRules, _Counted
+from lab.skill_latent import Cause, LatentCauseAgent
+from lab.skill_latent_life import LatentModel, _EmptyModel, _SFManager
 from lab.skill_model import FeatureModelAgent
 from lab.skill_needs import PlanCache
 from lab.skill_sf import SuccessorSolve, SuccessorSolveSet
@@ -67,11 +70,13 @@ class Resident:
 
 _CLASSES = {"Resident": Resident, "NeedsState": NeedsState, "TaskState": TaskState,
             "I0Agent": I0Agent, "SFI0Agent": SFI0Agent, "RandomI0": RandomI0,
-            "RandomAgent": RandomAgent, "ContextAgent": ContextAgent, "ModelAgent": ModelAgent,
+            "RandomAgent": RandomAgent, "ContextAgent": ContextAgent,
+            "TrackedContext": TrackedContext, "ModelAgent": ModelAgent,
             "FeatureModelAgent": FeatureModelAgent, "TrueRules": TrueRules, "World": World,
             "Rule": Rule, "Thinker": Thinker, "Searcher": Searcher, "PlanCache": PlanCache,
             "SuccessorSolve": SuccessorSolve, "SuccessorSolveSet": SuccessorSolveSet,
-            "_Counted": _Counted}
+            "_Counted": _Counted, "Cause": Cause, "LatentCauseAgent": LatentCauseAgent,
+            "LatentModel": LatentModel, "_EmptyModel": _EmptyModel, "_SFManager": _SFManager}
 
 
 def _canonical(obj) -> bytes:
@@ -92,6 +97,9 @@ def _rng(data) -> random.Random:
 def _pack(obj, seen: dict, nodes: list):
     if obj is None or isinstance(obj, (bool, int, float, str)):
         return obj
+    if isinstance(obj, (bytes, bytearray)):
+        return {"$": "bytearray" if isinstance(obj, bytearray) else "bytes",
+                "v": base64.b64encode(bytes(obj)).decode("ascii")}
     if isinstance(obj, tuple):
         return {"$": "tuple", "v": [_pack(x, seen, nodes) for x in obj]}
     if isinstance(obj, list):
@@ -142,6 +150,9 @@ def _unpack(payload: dict) -> Resident:
         if tag in ("tuple", "set", "deque"):
             values = (unpack(x) for x in value["v"])
             return {"tuple": tuple, "set": set, "deque": deque}[tag](values)
+        if tag in ("bytes", "bytearray"):
+            decoded = base64.b64decode(value["v"].encode("ascii"))
+            return bytearray(decoded) if tag == "bytearray" else decoded
         if tag == "rng":
             return _rng(value["v"])
         if tag == "dict":
@@ -173,7 +184,8 @@ def _unpack(payload: dict) -> Resident:
         raise SaveError("root is not a Resident")
     for obj in memo.values():
         if isinstance(obj, PlanCache):
-            obj.predict = root.agent.predict
+            owner = getattr(obj, "owner", None)
+            obj.predict = owner.predict if owner is not None else root.agent.predict
             for name, value in (("verify_nodes", 0), ("last_verify_nodes", 0),
                                 ("last_verify_ns", 0)):
                 if not hasattr(obj, name):

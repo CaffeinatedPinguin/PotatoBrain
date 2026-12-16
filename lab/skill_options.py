@@ -22,6 +22,7 @@ from collections import deque
 from dataclasses import dataclass
 from pathlib import Path
 
+from lab import e5a_voi, skill_causal
 from lab.env import SPLITS, derive_seed
 from lab.skill import Rule, World
 from lab.skill_fragments import Fragment, discover as discover_fragments, plan_with_fragments
@@ -223,7 +224,7 @@ def learn_options(trajectories, min_support: int = MIN_SUPPORT,
     return options, stats
 
 
-def plan_with_options(model, start, goal, options=(), limit: int = BUDGET):
+def plan_with_options(model, start, goal, options=(), limit: int = BUDGET, blind: bool = False):
     """BFS where a primitive operation or an applicable option is one transition and node."""
     if start == goal:
         return [], 0
@@ -240,7 +241,15 @@ def plan_with_options(model, start, goal, options=(), limit: int = BUDGET):
                 return paths[result], nodes
             queue.append(result)
         for option in options:
-            result = option.apply(node)
+            if blind:
+                result = list(node)
+                for bit, value in option.effect:
+                    result[bit] = value
+                result = tuple(result)
+                if result == node:
+                    continue
+            else:
+                result = option.apply(node)
             if result is None or result in paths:
                 continue
             paths[result] = paths[node] + list(option.ops)
@@ -258,13 +267,14 @@ class OptionAgent(FeatureModelAgent):
         super().__init__(seed)
         self.ops, self.options, self.fragments = ops, tuple(options), tuple(fragments)
         self.mode, self.limit = mode, limit
-        self.nodes, self.plan_length = 0, 0
+        self.nodes, self.plan_length, self.blind = 0, 0, False
 
     def plan(self, item, goal):
         if self.mode == "fragments":
             path, self.nodes = plan_with_fragments(self, item, goal, self.fragments, self.limit)
         else:
-            path, self.nodes = plan_with_options(self, item, goal, self.options, self.limit)
+            path, self.nodes = plan_with_options(self, item, goal, self.options, self.limit,
+                                                 blind=self.blind)
         self.plan_length = len(path) if path is not None else 0
         return path
 
@@ -738,10 +748,12 @@ def _summarize_rows(rows, group_fields):
     groups = {}
     for row in rows:
         groups.setdefault(tuple(row[field] for field in group_fields), []).append(row)
-    per_task = ("solved", "nodes", "experienced_steps", "test_observations", "cpu_ms")
+    per_task = ("solved", "nodes", "experienced_steps", "test_observations", "cpu_ms",
+                "retention_solved")
     per_row = ("practice_steps", "discovery_experiences", "refinement_experiences",
                "change_experiences", "replays", "updates", "experience_memory",
-               "memory_skills", "memory_ops", "memory_literals", "invalidations", "relearned")
+               "memory_skills", "memory_ops", "memory_literals", "invalidations", "relearned",
+               "kept")
     summary = []
     for key, cells in sorted(groups.items()):
         total, n = sum(r["tasks"] for r in cells), len(cells)
@@ -779,9 +791,10 @@ class _EnvModel:
         return self.env.apply(item, op)
 
 
-def _metrics(env, agent, tasks):
+def _metrics(env, agent, tasks, limit=None):
     started = time.process_time_ns()
-    played = [_play(env, agent, task, 2 * task.depth, False) for task in tasks]
+    played = [_play(env, agent, task, 2 * task.depth if limit is None else limit, False)
+              for task in tasks]
     cpu_ms = (time.process_time_ns() - started) / 1e6 / len(tasks)
     longest = [c["longest_plan"] for c in played if c["solved"] and c["longest_plan"]]
     return {"tasks": len(tasks), "solved": sum(c["solved"] for c in played) / len(tasks),
@@ -1042,6 +1055,656 @@ def evaluate2(split="val", worlds=10, tasks=TEST_TASKS, seeds=SEEDS, budget=BUDG
                                                   for d in invalidation_discovery)}
 
 
+SK3_AGENTS = ("scratch", "options", "fixed", "voi", "ungated", "random", "u1", "blind",
+              "given")
+SK3_INVALIDATION_AGENTS = ("scratch", "stale", "ungated", "selective", "reset_all", "given")
+SK3_FAMILIES = ("composition", "discrimination", "hazard")
+PLAN_LIMIT = 8192
+HAZARD_BUDGET = SKILL_LENGTH - 1
+HAZARD_PLAN_BUDGET = 64
+SK3_HYPOTHESES = (
+    skill_causal.Hypothesis("necessary", ("y",), (("x", "y", 0.0),)),
+    skill_causal.Hypothesis("accidental", ("y",), (("x", "y", 1.0),)),
+)
+
+
+def sk3_world(split: str, index: int) -> World:
+    """SK1 chain world; unused C ops enable reachable context toggles only when enabled."""
+    _check(split, index)
+    r = roles(split, index)
+    rules = list(option_world(split, index).rules)
+    enable = r.chains[2][2]
+    rules[r.ops[8]] = Rule(r.chains[0][-1], 1, enable)
+    rules[r.ops[9]] = Rule(enable, 1, r.trigger)
+    rules[r.ops[10]] = Rule(enable, 1, r.spare[0])
+    return World(tuple(rules))
+
+
+def sk3_start_state(split: str, index: int) -> tuple[int, ...]:
+    r = roles(split, index)
+    item = [0] * BITS
+    item[r.trigger], item[r.chains[2][2]] = 1, 1
+    for bit in r.chains[0]:
+        item[bit] = 1
+    return tuple(item)
+
+
+def sk3_training_tasks(split: str, index: int, count: int = TRAIN_TASKS) -> list[Task]:
+    """SK1 training tasks with C distractor bits varied so they enter no initiation set."""
+    r = roles(split, index)
+    found = []
+    for k, task in enumerate(training_tasks(split, index, count)):
+        start, goal = list(task.start), list(task.goal)
+        for j, bit in enumerate(r.chains[2]):
+            start[bit] = goal[bit] = (k // 2 + j) % 2
+        found.append(Task(tuple(start), tuple(goal), task.depth))
+    return found
+
+
+def sk3_changed_world(split: str, index: int) -> World:
+    env, r = sk3_world(split, index), roles(split, index)
+    rules, old = list(env.rules), env.rules[r.ops[7]]
+    rules[r.ops[7]] = Rule(old.condition, old.value, r.spare[2])
+    return World(tuple(rules))
+
+
+def sk3_changed_training_tasks(split: str, index: int, count: int = TRAIN_TASKS) -> list[Task]:
+    r = roles(split, index)
+    b = r.chains[1]
+    found = []
+    for k, task in enumerate(sk3_training_tasks(split, index, count)):
+        start, goal = list(task.start), list(task.goal)
+        if k % 2:
+            start[r.spare[2]] = 0
+            for bit in b[:3]:
+                goal[bit] = 1
+            goal[b[3]], goal[r.spare[2]] = start[b[3]], 1
+        found.append(Task(tuple(start), tuple(goal), task.depth))
+    return found
+
+
+def hazard_tasks(split: str, index: int, count: int = TEST_TASKS) -> list[Task]:
+    """Tasks starting with a necessary initiation literal violated (already-set skill bit)."""
+    _check(split, index)
+    r = roles(split, index)
+    a, b = r.chains[0], r.chains[1]
+    found = []
+    for k in range(count):
+        start = [0] * BITS
+        start[r.trigger] = 1
+        if k % 2 == 0:
+            start[a[0]], start[a[1]] = 1, 1
+            goal = list(start)
+            for bit in a:
+                goal[bit] = 1
+        else:
+            for bit in a:
+                start[bit] = 1
+            start[b[0]], start[b[1]] = 1, 1
+            goal = list(start)
+            for bit in b:
+                goal[bit] = 1
+        found.append(Task(tuple(start), tuple(goal), SKILL_LENGTH - 2))
+    return found
+
+
+def _option_signature(items):
+    return sorted((o.ops, tuple(sorted(o.initiation)), tuple(sorted(o.effect))) for o in items)
+
+
+def _paths_to(model, start, targets, limit=PLAN_LIMIT, cache=None):
+    """One bounded BFS from start; shortest path to every reachable literal pattern."""
+    remaining = dict(targets)
+    found, paths, queue, nodes = {}, {start: []}, deque([start]), 0
+
+    def predict(node, op):
+        if cache is None:
+            return model.predict(node, op)
+        key = (node, op)
+        if key not in cache:
+            cache[key] = model.predict(node, op)
+        return cache[key]
+
+    def check(node):
+        for key in list(remaining):
+            if all(node[bit] == value for bit, value in remaining[key]):
+                found[key] = paths[node]
+                del remaining[key]
+
+    check(start)
+    while queue and nodes < limit and remaining:
+        node = queue.popleft()
+        nodes += 1
+        for op in range(model.ops):
+            result = predict(node, op)
+            if result is None or result in paths:
+                continue
+            paths[result] = paths[node] + [op]
+            check(result)
+            if not remaining:
+                break
+            queue.append(result)
+    return found
+
+
+def _reachable_refine(env, agent, options, start, seed=0, use_voi=True):
+    """Real-action counterexample tests: navigate to a state, execute the option, observe all."""
+    rng = random.Random(seed)
+    current, dropped, blocked, tested = start, set(), set(), set()
+    keys = [(i, bit) for i, opt in enumerate(options) for bit, _ in opt.initiation]
+    beliefs = {key: 0.5 for key in keys}
+    cache = {}
+    stats = {"tests": 0, "dropped_literals": 0, "kept_literals": 0,
+             "travel_steps": 0, "test_steps": 0, "experiences": 0, "updates": 0,
+             "skipped_unreachable": 0, "untested_literals": 0, "pairs": set()}
+
+    while True:
+        targets = {}
+        for i, bit in keys:
+            if (i, bit) in tested or (i, bit) in blocked:
+                continue
+            value = dict(options[i].initiation)[bit]
+            targets[(i, bit)] = tuple(
+                (b, v) for b, v in options[i].initiation if b != bit) + ((bit, 1 - value),)
+        paths = _paths_to(agent, current, targets, PLAN_LIMIT, cache=cache)
+        candidates = []
+        for key in targets:
+            if key not in paths:
+                blocked.add(key)
+                stats["skipped_unreachable"] += 1
+                continue
+            cost = len(paths[key])
+            if use_voi:
+                gain = e5a_voi._voi_gain(beliefs[key], 0, 1.0, float(cost))
+                if gain > 1e-9:
+                    candidates.append((gain, key, paths[key]))
+            else:
+                candidates.append((0.0, key, paths[key]))
+                break
+        if not candidates:
+            break
+        if use_voi:
+            best = max(item[0] for item in candidates)
+            _, key, path = rng.choice(
+                [item for item in candidates if abs(item[0] - best) <= 1e-9])
+        else:
+            _, key, path = candidates[0]
+        index, bit = key
+        for op in path:
+            result = env.apply(current, op)
+            agent.observe(current, op, result)
+            stats["pairs"].add((current, op))
+            current = result
+        stats["travel_steps"] += len(path)
+        option = options[index]
+        expected = list(current)
+        for b, v in option.effect:
+            expected[b] = v
+        for op in option.ops:
+            result = env.apply(current, op)
+            agent.observe(current, op, result)
+            stats["pairs"].add((current, op))
+            current = result
+        stats["test_steps"] += len(option.ops)
+        stats["tests"] += 1
+        failure = 0 if current == tuple(expected) else 1
+        likes = [skill_causal._likelihood(hyp, ("y", 1), (failure, 1), "pair", 0.0)
+                 for hyp in SK3_HYPOTHESES]
+        total = sum(likes)
+        if total:
+            beliefs[key] = likes[0] / total
+        tested.add(key)
+        if beliefs[key] < 0.5:
+            dropped.add(key)
+            stats["dropped_literals"] += 1
+        else:
+            stats["kept_literals"] += 1
+    stats["experiences"] = stats["travel_steps"] + stats["test_steps"]
+    stats["updates"] = stats["experiences"]
+    stats["untested_literals"] = len([k for k in keys if k not in tested and k not in blocked])
+    refined = tuple(
+        Option(o.ops, tuple(p for p in o.initiation if (i, p[0]) not in dropped),
+               o.effect, o.support)
+        for i, o in enumerate(options))
+    return refined, stats, current
+
+
+def _verify_reachable(env, agent, options, start):
+    """Execute each option once from its real reached initiation state in the changed world."""
+    current = start
+    updated = []
+    stats = {"tests": 0, "invalidations": 0, "relearned": 0, "travel_steps": 0,
+             "test_steps": 0, "experiences": 0, "updates": 0, "pairs": set(),
+             "skipped_unreachable": 0}
+    for option in options:
+        if option.matches(current):
+            path = []
+        else:
+            target = list(current)
+            for bit, value in option.initiation:
+                target[bit] = value
+            path, _ = plan_with_options(agent, current, tuple(target), (), PLAN_LIMIT)
+        if path is None:
+            stats["skipped_unreachable"] += 1
+            updated.append(option)
+            continue
+        for op in path:
+            result = env.apply(current, op)
+            agent.observe(current, op, result)
+            stats["pairs"].add((current, op))
+            current = result
+        stats["travel_steps"] += len(path)
+        before = current
+        expected = list(before)
+        for bit, value in option.effect:
+            expected[bit] = value
+        for op in option.ops:
+            result = env.apply(current, op)
+            agent.observe(current, op, result)
+            stats["pairs"].add((current, op))
+            current = result
+        stats["test_steps"] += len(option.ops)
+        stats["tests"] += 1
+        if current == tuple(expected):
+            updated.append(option)
+            continue
+        changed = [bit for bit in range(BITS) if current[bit] != before[bit]]
+        if not changed:
+            updated.append(option)
+            continue
+        old_bits = {bit for bit, _ in option.initiation}
+        added = [(bit, before[bit]) for bit in changed if bit not in old_bits]
+        updated.append(Option(option.ops, tuple(sorted(option.initiation + tuple(added))),
+                              tuple((bit, current[bit]) for bit in changed), option.support))
+        stats["invalidations"] += 1
+        stats["relearned"] += 1
+    stats["experiences"] = stats["travel_steps"] + stats["test_steps"]
+    stats["updates"] = stats["experiences"]
+    return tuple(updated), stats, current
+
+
+def _sk3_world(payload):
+    split, index, tasks, seeds, budget, experience, train_tasks, min_support = payload
+    env, r = sk3_world(split, index), roles(split, index)
+    start = sk3_start_state(split, index)
+    started = time.process_time_ns()
+    agent = OptionAgent(OPS, seed=0, mode="options", limit=DISCOVERY_LIMIT)
+    supplied = set()
+    for item, op in practice_pairs(split, index, experience):
+        result = env.apply(item, op)
+        agent.observe(item, op, result)
+        supplied.add((item, op))
+    agent.prepare()
+    practice_ms = (time.process_time_ns() - started) / 1e6
+
+    started = time.process_time_ns()
+    training = sk3_training_tasks(split, index, train_tasks)
+    cells = [_play(env, agent, task, 2 * task.depth, True) for task in training]
+    agent.prepare()
+    discovery_ms = (time.process_time_ns() - started) / 1e6
+    for cell in cells:
+        supplied.update(cell["observed_pairs"])
+    trajectories = [(cell["states"][0], cell["ops"], cell["states"][-1])
+                    for cell in cells if cell["solved"] and len(cell["ops"]) >= MIN_LENGTH]
+    discovery_experiences = sum(cell["experienced_steps"] for cell in cells)
+    started = time.process_time_ns()
+    raw_options, stats = learn_options(trajectories, min_support)
+    option_ms = (time.process_time_ns() - started) / 1e6
+    started = time.process_time_ns()
+    u1, u1_stats = discover_fragments(agent, training, DISCOVERY_LIMIT, min_support,
+                                      FRAGMENT_LENGTHS)
+    u1_ms = (time.process_time_ns() - started) / 1e6
+    started = time.process_time_ns()
+    ungated, ungated_stats = discover_fragments(agent, training, DISCOVERY_LIMIT, min_support,
+                                                UNGATED_LENGTHS)
+    ungated_ms = (time.process_time_ns() - started) / 1e6
+    true_opts = true_options(split, index)
+    given_counts = {"skills": 0, "ops": 0, "initiation_literals": 0, "effect_literals": 0}
+    for option in true_opts:
+        given_counts["skills"] += 1
+        given_counts["ops"] += len(option.ops)
+        given_counts["initiation_literals"] += len(option.initiation)
+        given_counts["effect_literals"] += len(option.effect)
+
+    started = time.process_time_ns()
+    voi_agent = copy.deepcopy(agent)
+    refined_voi, voi_stats, _ = _reachable_refine(
+        env, voi_agent, raw_options, start,
+        seed=derive_seed("skill-options-voi", split, index), use_voi=True)
+    voi_ms = (time.process_time_ns() - started) / 1e6
+    started = time.process_time_ns()
+    fixed_agent = copy.deepcopy(agent)
+    refined_fixed, fixed_stats, _ = _reachable_refine(
+        env, fixed_agent, raw_options, start, use_voi=False)
+    fixed_ms = (time.process_time_ns() - started) / 1e6
+    voi_pairs = voi_stats.pop("pairs")
+    fixed_pairs = fixed_stats.pop("pairs")
+    base_memory = len(supplied)
+    voi_memory = len(supplied | voi_pairs)
+    fixed_memory = len(supplied | fixed_pairs)
+
+    condition_discovery = {
+        "world": index, "tasks": len(training),
+        "solved": sum(cell["solved"] for cell in cells) / len(cells),
+        "practice_steps": experience, "discovery_experiences": discovery_experiences,
+        "experiences_to_library": experience + discovery_experiences,
+        "replays": 0, "updates": experience + discovery_experiences,
+        "nodes": sum(cell["nodes"] for cell in cells) / len(cells),
+        "option_library": len(raw_options), "option_ops": stats["memory_ops"],
+        "option_candidates": stats["candidates"],
+        "option_initiation_literals": sum(len(i.initiation) for i in raw_options),
+        "option_effect_literals": sum(len(i.effect) for i in raw_options),
+        "options": _dump_options(raw_options),
+        "voi_library": len(refined_voi), "voi_initiation_literals":
+            sum(len(i.initiation) for i in refined_voi),
+        "voi_effect_literals": sum(len(i.effect) for i in refined_voi),
+        "voi_options": _dump_options(refined_voi),
+        "voi_fixed_library": len(refined_fixed),
+        "fixed_initiation_literals": sum(len(i.initiation) for i in refined_fixed),
+        "fixed_effect_literals": sum(len(i.effect) for i in refined_fixed),
+        "voi_matches_true": _option_signature(refined_voi) == _option_signature(true_opts),
+        "fixed_matches_true": _option_signature(refined_fixed) == _option_signature(true_opts),
+        "voi_tests": voi_stats["tests"], "voi_dropped_literals": voi_stats["dropped_literals"],
+        "voi_kept_literals": voi_stats["kept_literals"],
+        "voi_travel_steps": voi_stats["travel_steps"], "voi_test_steps": voi_stats["test_steps"],
+        "voi_experiences": voi_stats["experiences"], "voi_updates": voi_stats["updates"],
+        "voi_skipped_unreachable": voi_stats["skipped_unreachable"],
+        "voi_untested_literals": voi_stats["untested_literals"],
+        "voi_experience_memory": voi_memory, "test_state_reset": False,
+        "fixed_tests": fixed_stats["tests"], "fixed_dropped_literals":
+            fixed_stats["dropped_literals"], "fixed_kept_literals": fixed_stats["kept_literals"],
+        "fixed_travel_steps": fixed_stats["travel_steps"], "fixed_test_steps":
+            fixed_stats["test_steps"], "fixed_experiences": fixed_stats["experiences"],
+        "fixed_updates": fixed_stats["updates"], "fixed_skipped_unreachable":
+            fixed_stats["skipped_unreachable"], "fixed_experience_memory": fixed_memory,
+        "fixed_untested_literals": fixed_stats["untested_literals"],
+        "u1_library": len(u1), "u1_ops": sum(len(i.ops) for i in u1),
+        "ungated_library": len(ungated), "ungated_ops": sum(len(i.ops) for i in ungated),
+        "experience_memory": base_memory,
+        "practice_ms": practice_ms, "discovery_ms": discovery_ms, "option_ms": option_ms,
+        "u1_ms": u1_ms, "ungated_ms": ungated_ms, "voi_ms": voi_ms, "fixed_ms": fixed_ms}
+    condition_rows = []
+    held = {"composition": composition_tasks(split, index, tasks),
+            "discrimination": discrimination_tasks(split, index, tasks),
+            "hazard": hazard_tasks(split, index, tasks)}
+    for seed in seeds:
+        for name in SK3_AGENTS:
+            if name == "given":
+                chosen = GivenAgent(env, true_opts, budget)
+                choices = true_opts
+                practice = discovery = refinement = 0
+                memory, privileged, blind = 0, True, False
+            else:
+                if name == "fixed":
+                    source, choices, refinement = fixed_agent, refined_fixed, fixed_stats["experiences"]
+                    memory = fixed_memory
+                elif name in ("voi", "blind"):
+                    source, choices, refinement = voi_agent, refined_voi, voi_stats["experiences"]
+                    memory = voi_memory
+                else:
+                    source = agent
+                    choices = raw_options if name == "options" else ()
+                    refinement, memory = 0, base_memory
+                chosen = copy.deepcopy(source)
+                chosen.rng, chosen.limit, chosen.reuse = random.Random(seed), budget, True
+                chosen.reset_plan()
+                chosen.nodes = chosen.plan_length = 0
+                if name in ("ungated", "u1", "random"):
+                    chosen.mode, chosen.options = "fragments", ()
+                    chosen.fragments = tuple({
+                        "ungated": ungated, "u1": u1,
+                        "random": random_fragments(raw_options,
+                                                   derive_seed("skill-options-random",
+                                                               split, index, seed))}[name])
+                    choices = chosen.fragments
+                else:
+                    chosen.mode, chosen.fragments = "options", ()
+                    chosen.options = choices
+                    chosen.blind = name == "blind"
+                practice, discovery, privileged, blind = experience, discovery_experiences, False, name == "blind"
+            skills = len(choices)
+            ops = sum(len(item.ops) for item in choices)
+            literals = sum(len(getattr(item, "initiation", ())) for item in choices)
+            for family in SK3_FAMILIES:
+                hazard = family == "hazard"
+                old_limit = chosen.limit
+                chosen.limit = HAZARD_PLAN_BUDGET if hazard else budget
+                metrics = _metrics(env, chosen, held[family],
+                                   HAZARD_BUDGET if hazard else None)
+                chosen.limit = old_limit
+                condition_rows.append(_row(
+                    index, seed, name, {"family": family, **metrics},
+                    (practice, discovery, refinement), memory, skills, ops, literals,
+                    privileged, extra={"blind": blind}))
+
+    changed_env = sk3_changed_world(split, index)
+    changed_held = changed_tasks(split, index, tasks)
+    retention_held = [task for k, task in enumerate(discrimination_tasks(split, index, tasks))
+                      if k % 2 == 0]
+    changed_true = true_changed_options(split, index)
+    started = time.process_time_ns()
+    selective_agent = copy.deepcopy(voi_agent)
+    selective_options, sel_stats, _ = _verify_reachable(
+        changed_env, selective_agent, refined_voi, start)
+    selective_ms = (time.process_time_ns() - started) / 1e6
+    sel_pairs = sel_stats.pop("pairs")
+    selective_memory = len(supplied | voi_pairs | sel_pairs)
+
+    started = time.process_time_ns()
+    reset_detect = copy.deepcopy(voi_agent)
+    _, detect_stats, reset_current = _verify_reachable(
+        changed_env, reset_detect, refined_voi, start)
+    detect_stats.pop("pairs")
+    reset_agent = OptionAgent(OPS, seed=0, mode="options", limit=DISCOVERY_LIMIT)
+    reset_observed = set()
+    for item, op in practice_pairs(split, index, experience):
+        result = changed_env.apply(item, op)
+        reset_agent.observe(item, op, result)
+        reset_observed.add((item, op))
+    reset_agent.prepare()
+    changed_training = sk3_changed_training_tasks(split, index, train_tasks)
+    reset_cells = [_play(changed_env, reset_agent, task, 2 * task.depth, True)
+                   for task in changed_training]
+    for cell in reset_cells:
+        reset_observed.update(cell["observed_pairs"])
+    retrain_experiences = sum(cell["experienced_steps"] for cell in reset_cells)
+    reset_trajectories = [(cell["states"][0], cell["ops"], cell["states"][-1])
+                          for cell in reset_cells
+                          if cell["solved"] and len(cell["ops"]) >= MIN_LENGTH]
+    reset_agent.prepare()
+    reset_raw, _ = learn_options(reset_trajectories, min_support)
+    reset_start = reset_cells[-1]["states"][-1] if reset_cells else reset_current
+    reset_options, reset_ref_stats, _ = _reachable_refine(
+        changed_env, reset_agent, reset_raw, reset_start,
+        seed=derive_seed("skill-options-reset", split, index), use_voi=True)
+    reset_ref_pairs = reset_ref_stats.pop("pairs")
+    reset_pairs = reset_observed | reset_ref_pairs
+    reset_memory = len(reset_pairs)
+    reset_ms = (time.process_time_ns() - started) / 1e6
+    reset_experiences = (detect_stats["experiences"] + experience + retrain_experiences
+                         + reset_ref_stats["experiences"])
+    reset_stats = {
+        "invalidations": len(refined_voi), "relearned": len(reset_options),
+        "kept": 0, "experiences": reset_experiences, "updates": reset_experiences,
+        "travel_steps": detect_stats["travel_steps"] + reset_ref_stats["travel_steps"],
+        "test_steps": detect_stats["test_steps"] + reset_ref_stats["test_steps"],
+        "practice_experiences": experience,
+        "retraining_experiences": retrain_experiences,
+        "refinement_tests": reset_ref_stats["tests"],
+        "experience_memory": reset_memory}
+    invalidation_discovery = {
+        "world": index, "tasks": len(changed_held),
+        "skills_before": len(refined_voi),
+        "selective_skills_after": len(selective_options),
+        "selective_invalidations": sel_stats["invalidations"],
+        "selective_relearned": sel_stats["relearned"],
+        "selective_kept": len(refined_voi) - sel_stats["invalidations"],
+        "selective_experiences": sel_stats["experiences"],
+        "selective_updates": sel_stats["updates"],
+        "selective_travel_steps": sel_stats["travel_steps"],
+        "selective_test_steps": sel_stats["test_steps"],
+        "selective_tests": sel_stats["tests"],
+        "selective_experience_memory": selective_memory,
+        "selective_matches_true": _option_signature(selective_options)
+                                  == _option_signature(changed_true),
+        "selective_options": _dump_options(selective_options),
+        "reset_invalidations": reset_stats["invalidations"],
+        "reset_relearned": reset_stats["relearned"],
+        "reset_experiences": reset_stats["experiences"],
+        "reset_updates": reset_stats["updates"],
+        "reset_practice_experiences": experience,
+        "reset_retraining_experiences": retrain_experiences,
+        "reset_travel_steps": reset_stats["travel_steps"],
+        "reset_test_steps": reset_stats["test_steps"],
+        "reset_tests": reset_ref_stats["tests"],
+        "reset_experience_memory": reset_memory,
+        "reset_skills_after": len(reset_options),
+        "reset_options": _dump_options(reset_options),
+        "test_state_reset": False, "replays": 0,
+        "selective_ms": selective_ms, "reset_ms": reset_ms}
+    invalidation_rows = []
+    for seed in seeds:
+        for name in SK3_INVALIDATION_AGENTS:
+            if name == "given":
+                chosen = GivenAgent(changed_env, changed_true, budget)
+                choices = changed_true
+                practice = discovery = refinement = 0
+                memory, privileged, invalidations, relearned, kept, change = 0, True, 0, 0, 0, 0
+            elif name == "selective":
+                chosen = copy.deepcopy(selective_agent)
+                choices, refinement = selective_options, voi_stats["experiences"]
+                change, memory = sel_stats["experiences"], selective_memory
+                invalidations, relearned = sel_stats["invalidations"], sel_stats["relearned"]
+                kept = len(refined_voi) - invalidations
+                practice, discovery, privileged = experience, discovery_experiences, False
+            elif name == "reset_all":
+                chosen = copy.deepcopy(reset_agent)
+                choices, refinement = reset_options, voi_stats["experiences"]
+                change, memory = reset_stats["experiences"], reset_memory
+                invalidations, relearned = reset_stats["invalidations"], reset_stats["relearned"]
+                kept = 0
+                practice, discovery, privileged = experience, discovery_experiences, False
+            elif name == "stale":
+                chosen = copy.deepcopy(voi_agent)
+                choices, refinement = refined_voi, voi_stats["experiences"]
+                change, memory = 0, voi_memory
+                invalidations = relearned = 0
+                kept = len(refined_voi)
+                practice, discovery, privileged = experience, discovery_experiences, False
+            else:
+                chosen = copy.deepcopy(agent)
+                choices = ungated if name == "ungated" else ()
+                refinement = change = 0
+                memory = base_memory
+                invalidations = relearned = kept = 0
+                practice, discovery, privileged = experience, discovery_experiences, False
+            if name != "given":
+                chosen.rng, chosen.limit, chosen.reuse = random.Random(seed), budget, True
+                chosen.reset_plan()
+                chosen.nodes = chosen.plan_length = 0
+                if name == "ungated":
+                    chosen.mode, chosen.options = "fragments", ()
+                    chosen.fragments = tuple(choices)
+                    choices = chosen.fragments
+                else:
+                    chosen.mode, chosen.fragments, chosen.options = "options", (), choices
+            skills = len(choices)
+            ops = sum(len(item.ops) for item in choices)
+            literals = sum(len(getattr(item, "initiation", ())) for item in choices)
+            metrics = _metrics(changed_env, chosen, changed_held)
+            chosen.reset_plan()
+            retention = _metrics(changed_env, chosen, retention_held)
+            invalidation_rows.append(_row(
+                index, seed, name, {"family": "changed", **metrics},
+                (practice, discovery, refinement), memory, skills, ops, literals,
+                privileged, change=change,
+                extra={"retention_tasks": len(retention_held),
+                       "retention_solved": retention["solved"],
+                       "retention_nodes": retention["nodes"],
+                       "invalidations": invalidations, "relearned": relearned,
+                       "kept": kept}))
+    return {"index": index, "condition_discovery": condition_discovery,
+            "condition_rows": condition_rows, "invalidation_discovery": invalidation_discovery,
+            "invalidation_rows": invalidation_rows, "given_counts": given_counts}
+
+
+def evaluate3(split="val", worlds=10, tasks=TEST_TASKS, seeds=SEEDS, budget=BUDGET,
+              experience=EXPERIENCE, train_tasks=TRAIN_TASKS, min_support=MIN_SUPPORT,
+              workers=1, *, commit=UNKNOWN, dirty=UNKNOWN, image=UNKNOWN) -> dict:
+    """Reachable counterexample tests (causal/VOI), harmful misuse and selective invalidation."""
+    if split not in SPLITS or split == "test":
+        raise ValueError("the test split is refused; this screening runs on val or train")
+    if worlds < 1 or tasks < 1 or experience < 1 or budget < 1 or min_support < 1 or workers < 1:
+        raise ValueError("worlds, tasks, experience, budget, min_support, workers must be positive")
+    if train_tasks not in _PATTERNS or not seeds or tasks > 4:
+        raise ValueError("train_tasks must be 2, 3 or 4, tasks 1..4 and seeds non-empty")
+    payloads = [(split, i, tasks, tuple(seeds), budget, experience, train_tasks, min_support)
+                for i in range(worlds)]
+    if workers == 1:
+        results = [_sk3_world(payload) for payload in payloads]
+    else:
+        from concurrent.futures import ProcessPoolExecutor
+        with ProcessPoolExecutor(max_workers=min(workers, worlds)) as pool:
+            results = list(pool.map(_sk3_world, payloads))
+    results.sort(key=lambda item: item["index"])
+    condition_discovery = [item["condition_discovery"] for item in results]
+    condition_rows = [row for item in results for row in item["condition_rows"]]
+    invalidation_discovery = [item["invalidation_discovery"] for item in results]
+    invalidation_rows = [row for item in results for row in item["invalidation_rows"]]
+    supplied_total = {key: sum(item["given_counts"][key] for item in results)
+                      for key in ("skills", "ops", "initiation_literals", "effect_literals")}
+    disc_fields = (
+        "practice_steps", "discovery_experiences", "replays", "updates", "option_library",
+        "option_ops", "option_candidates", "option_initiation_literals",
+        "option_effect_literals", "voi_library", "voi_initiation_literals",
+        "voi_effect_literals", "voi_tests", "voi_dropped_literals", "voi_kept_literals",
+        "voi_travel_steps", "voi_test_steps", "voi_experiences", "voi_updates",
+        "voi_skipped_unreachable", "voi_untested_literals", "fixed_tests",
+        "fixed_dropped_literals", "fixed_kept_literals", "fixed_travel_steps",
+        "fixed_test_steps", "fixed_experiences", "fixed_updates", "fixed_skipped_unreachable",
+        "fixed_untested_literals", "u1_library", "u1_ops", "ungated_library", "ungated_ops")
+    disc_mean = ("experiences_to_library", "nodes", "experience_memory",
+                 "voi_experience_memory", "fixed_experience_memory", "practice_ms",
+                 "discovery_ms", "option_ms", "u1_ms", "ungated_ms", "voi_ms", "fixed_ms")
+    inv_fields = ("skills_before", "selective_skills_after", "selective_invalidations",
+                  "selective_relearned", "selective_kept", "selective_experiences",
+                  "selective_updates", "selective_travel_steps", "selective_test_steps",
+                  "selective_tests", "reset_invalidations", "reset_relearned",
+                  "reset_experiences", "reset_updates", "reset_practice_experiences",
+                  "reset_retraining_experiences",
+                  "reset_travel_steps", "reset_test_steps", "reset_tests",
+                  "reset_skills_after", "replays")
+    inv_mean = ("selective_experience_memory", "reset_experience_memory", "selective_ms",
+                "reset_ms")
+    manifest = {"commit": commit, "dirty": dirty, "image": image,
+                "python": platform.python_version()}
+    return {
+        "experiment": "skill-discovery3", "split": split, "worlds": worlds,
+        "tasks": tasks, "seeds": list(seeds), "budget": budget, "experience": experience,
+        "train_tasks": train_tasks, "min_support": min_support, "workers": workers,
+        "hazard_budget": HAZARD_BUDGET, "manifest": manifest,
+        "supplied": {"agent": "given", "privileged": True, "worlds": worlds,
+                     **supplied_total,
+                     "note": "true rules and two true options supplied; 0 learned experiences"},
+        "condition_discovery": condition_discovery,
+        "condition_discovery_summary": _aggregate(
+            condition_discovery, sum_fields=disc_fields, mean_fields=disc_mean,
+            weighted_fields=("solved",)),
+        "condition_results": condition_rows,
+        "condition_summary": _summarize_rows(condition_rows, ("agent", "family")),
+        "condition_seed_summary": _summarize_rows(condition_rows, ("agent", "family", "seed")),
+        "invalidation_discovery": invalidation_discovery,
+        "invalidation_discovery_summary": _aggregate(
+            invalidation_discovery, sum_fields=inv_fields, mean_fields=inv_mean),
+        "invalidation_results": invalidation_rows,
+        "invalidation_summary": _summarize_rows(invalidation_rows, ("agent",)),
+        "invalidation_seed_summary": _summarize_rows(invalidation_rows, ("agent", "seed")),
+        "voi_matches_true_worlds": sum(d["voi_matches_true"] for d in condition_discovery),
+        "fixed_matches_true_worlds": sum(d["fixed_matches_true"] for d in condition_discovery),
+        "selective_matches_true_worlds": sum(d["selective_matches_true"]
+                                             for d in invalidation_discovery)}
+
+
 def _ints(value: str) -> list[int]:
     return [int(part) for part in value.split(",") if part.strip()]
 
@@ -1056,16 +1719,19 @@ def main(argv=None) -> int:
                           ("image", UNKNOWN)):
         parser.add_argument(f"--{name}", default=default)
     parser.add_argument("--dirty", choices=("yes", "no", UNKNOWN), default=UNKNOWN)
-    parser.add_argument("--experiment", choices=("discovery", "discovery2"),
+    parser.add_argument("--workers", default="1")
+    parser.add_argument("--experiment", choices=("discovery", "discovery2", "discovery3"),
                         default="discovery")
     parser.add_argument("--out", required=True)
     args = parser.parse_args(argv)
-    runner = evaluate if args.experiment == "discovery" else evaluate2
+    runner = {"discovery": evaluate, "discovery2": evaluate2,
+              "discovery3": evaluate3}[args.experiment]
+    extra = {"workers": int(args.workers)} if args.experiment == "discovery3" else {}
     try:
         report = runner(args.split, int(args.worlds), int(args.tasks), _ints(args.seeds),
                         int(args.budget), int(args.experience), int(args.train_tasks),
                         int(args.min_support), commit=args.commit, dirty=args.dirty,
-                        image=args.image)
+                        image=args.image, **extra)
     except ValueError as error:
         print(f"lab.skill_options: {error}", file=sys.stderr)
         return 2

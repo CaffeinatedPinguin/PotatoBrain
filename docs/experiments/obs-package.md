@@ -414,3 +414,37 @@ does not show: any causal/calibrated alert claim, general intelligence, external
 value, or generalization beyond `val`/I0; no architecture comparison or ceiling claim exists
 here, and differences in counts/bytes are structural, not behavioral scores. The next smallest
 test stays the owner/ChatGPT review with `event_id` citations.
+
+## Selected evidence export (ob2)
+
+The owner's question (1) stays answered by the p128b/#140 package instructions above: the
+canonical Docker command, manifest with hashes, attachment order and reviewer prompt are already
+in this document and [obs-package-manifest.txt](../results/obs-package-manifest.txt); the
+package remains git-ignored in `lab/runs/obs-package/` and is not committed. The p128b fast-gate
+package test still runs the real 10x3 `val` I0 stream through the same path and matches the
+manifest hashes (no new numbers overwrite old ones).
+
+Question (2) adds a **selected evidence export without raising any global report/package limit**.
+`python -m lab.obs_export` now accepts `--event-id RUN:SEQ`, `--run RUN` and/or `--resident ID`
+(aliases `--select-event`, `--select-run`, `--select-resident`). When one or more selectors are
+given, the package has one extra file `selected_evidence.json` (bounded to
+`MAX_SELECTED_BYTES=65536` and `max_records_per_fragment=160` records, truncation flagged) with
+`selection`, resolved identifiers/window, separated `resident`/`evaluator` arrays (evaluator
+records always marked `evaluator_only: true`), `unavailable_seqs` and scoped `gaps`.
+For `event_id` the window is `padding_ticks` around the event tick plus its `ref` chain, trimmed
+around the anchor seq; for a run/resident selector it exports the matching records in seq order.
+`metrics.json` only carries a small `selected_evidence` summary; `report.md` only notes counts
+and that global limits are unchanged; the manifest records `selected` and the SHA-256 of the
+extra file. `evidence.json`, alert/metric caps and `DEFAULT_LIMITS` are unchanged, `test` is
+still refused before output, and two exports are byte-identical. Test
+`test_selected_evidence_export_keeps_global_limits` checks the selected file contains the
+anchor and surrounding window with identifiers, view separation, deterministic repeat, manifest
+hash, and that the global evidence/alerts stay within the unchanged limits.
+
+Research validity (before/after, concise): value is an auditable evidence-by-request handoff for
+one event/run/resident without loosening the global report cap; it supports deterministic
+selection/context/identifiers and unchanged global bounds on synthetic traces (with injected
+evaluator snapshot), not causality, calibration or resident capability. Controls are the
+existing `obs_analyst` alert fragments and unchanged export limits; the extra file is bounded
+and marked truncated if cut. Held out only `val`/synthetic in the tests; `test` refused. No
+experiences/replays/updates are added (export instrumentation 0/0/0); CPU/RSS remain separate.

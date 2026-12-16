@@ -220,5 +220,120 @@ class EvaluateTest(unittest.TestCase):
                                               str(refused)]), 2)
             self.assertFalse(refused.exists())
 
+class MethodTest(unittest.TestCase):
+    def test_param_strategy_updates_weights_and_recent_evidence(self):
+        strategy = skill_meta.ParamStrategy(2, 0)
+        initial = list(strategy.weights)
+        action = strategy.act((7, 0))
+        self.assertIn(action, range(2))
+        strategy.observe((7, 0), action, 1)
+        row = strategy.stats[(7, 0)][action]
+        self.assertEqual(row[1], 1)
+        self.assertEqual(row[2], 1.0)
+        self.assertEqual(strategy.updates, 1)
+        self.assertNotEqual(strategy.weights, initial)
+
+    def test_learn_method_train_only_and_returns_weights(self):
+        for call in (lambda: skill_meta.learn_method("val", 0, episodes=1),
+                     lambda: skill_meta.learn_method("test", 0, episodes=1),
+                     lambda: skill_meta.learn_method("train", 0, train_families=("nope",))):
+            with self.assertRaises(ValueError):
+                call()
+        prior = skill_meta.learn_method("train", 0, episodes=2, ticks=6)
+        self.assertEqual(prior.split, "train")
+        self.assertEqual(prior.episodes, 2 * len(skill_meta.TRAIN_FAMILIES))
+        self.assertEqual(prior.experiences, prior.episodes * 6)
+        self.assertEqual(prior.updates, prior.experiences)
+        self.assertEqual(prior.bytes, 4 * 8)
+        self.assertEqual(len(prior.weights), 4)
+        self.assertNotEqual(prior.weights, skill_meta.METHOD_INIT_WEIGHTS)
+
+    def test_evaluate_method_arms_separation_and_refusals(self):
+        report = skill_meta.evaluate_method("val", 2, seeds=(0,), train_episodes=2,
+                                            val_episodes=2, ticks=6)
+        self.assertEqual(report["protocol"], "method")
+        self.assertEqual(report["split"], "val")
+        self.assertEqual(len(report["results"]), 2 * 2 * len(skill_meta.METHOD_ARMS))
+        self.assertEqual({row["arm"] for row in report["results"]},
+                         set(skill_meta.METHOD_ARMS))
+        training = report["training"][0]
+        self.assertEqual(len(training["weights"]), 4)
+        self.assertEqual(training["replays"], 0)
+        fresh = {(r["family"], r["world"]): r for r in report["results"]
+                 if r["arm"] == "fresh"}
+        for row in report["results"]:
+            self.assertEqual(row["experiences"], 12)
+            self.assertNotIn("strategy_plays", row)
+            if row["arm"] == "oracle":
+                self.assertTrue(row["ceiling"])
+                self.assertEqual(row["return_all"], 1.0)
+                self.assertEqual(row["value_updates"], 0)
+                self.assertEqual(row["method_updates"], 0)
+            elif row["arm"] == "fresh":
+                self.assertEqual([row[k] for k in (
+                    "pre_life_experiences", "pre_life_updates", "pre_life_cpu_us",
+                    "pre_life_bytes", "prior_bytes", "state_bytes")], [0, 0, 0, 0, 0, 0])
+            elif row["arm"] == "method":
+                self.assertEqual(row["pre_life_experiences"], training["experiences"])
+                self.assertEqual(row["pre_life_updates"], training["updates"])
+                self.assertEqual(row["pre_life_bytes"], row["prior_bytes"])
+                self.assertGreater(row["prior_bytes"], 0)
+                self.assertEqual(row["state_bytes"], row["prior_bytes"])
+                self.assertEqual(row["method_updates"], row["experiences"])
+                self.assertEqual(row["value_updates"], row["method_updates"])
+            elif row["arm"] == "reset":
+                self.assertTrue(row["prior_reset"])
+                self.assertEqual(row["prior_bytes"], 0)
+                self.assertEqual(row["state_bytes"], 0)
+                self.assertGreater(row["pre_life_bytes"], 0)
+                reference = fresh[(row["family"], row["world"])]
+                self.assertEqual([row[k] for k in (
+                    "first_success_experiences", "episodes_to_threshold",
+                    "experiences_to_threshold", "return_all", "return_last4")],
+                    [reference[k] for k in (
+                        "first_success_experiences", "episodes_to_threshold",
+                        "experiences_to_threshold", "return_all", "return_last4")])
+            elif row["arm"] == "knowledge":
+                self.assertEqual(row["prior_bytes"], 0)
+                self.assertGreater(row["knowledge_bytes"], 0)
+                self.assertEqual(row["pre_life_experiences"],
+                                 training["knowledge_experiences"])
+                self.assertEqual(row["pre_life_updates"], training["knowledge_updates"])
+                self.assertGreater(row["knowledge_hits"], 0)
+            elif row["arm"] in ("memory", "recent"):
+                self.assertEqual(row["method_updates"], 0)
+                self.assertGreater(row["value_updates"], 0)
+            elif row["arm"] == "random":
+                self.assertEqual(row["value_updates"], 0)
+        set_pairs = {(p["family"], p["current"], p["reference"]) for p in report["paired"]}
+        for family in skill_meta.VAL_FAMILIES:
+            for pair in (("method", "fresh"), ("method", "memory"), ("method", "recent"),
+                         ("knowledge", "fresh"), ("knowledge", "memory")):
+                self.assertIn((family,) + pair, set_pairs)
+            for key in ("method_vs_fresh", "method_vs_memory", "method_vs_recent",
+                        "knowledge_vs_fresh", "knowledge_vs_memory"):
+                self.assertIn("material", report["effects"][family][key])
+        with self.assertRaises(ValueError):
+            skill_meta.evaluate_method("test", 1, seeds=(0,))
+        with self.assertRaises(ValueError):
+            skill_meta.evaluate_method("val", 0, seeds=(0,))
+
+    def test_cli_method_refuses_test_and_writes_json(self):
+        with tempfile.TemporaryDirectory() as directory:
+            out, refused = Path(directory) / "method.json", Path(directory) / "no.json"
+            code = skill_meta.main([
+                "--protocol", "method", "--split", "val", "--worlds", "1", "--seeds", "0",
+                "--train-episodes", "2", "--val-episodes", "2", "--ticks", "6",
+                "--commit", "local", "--dirty", "yes", "--image", "python:3.13.18-slim",
+                "--out", str(out)])
+            self.assertEqual(code, 0)
+            report = json.loads(out.read_text(encoding="utf-8"))
+            self.assertEqual(report["protocol"], "method")
+            self.assertEqual(skill_meta.main([
+                "--protocol", "method", "--split", "test", "--out", str(refused)]), 2)
+            self.assertFalse(refused.exists())
+
+
+
 if __name__ == "__main__":
     unittest.main()

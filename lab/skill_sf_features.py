@@ -147,13 +147,15 @@ def learn_predictive_features(pairs, dim=FEATURE_DIM, ridge=1e-6):
     if not pairs:
         raise ValueError("need at least one observed transition")
     m, n = len(pairs[0][0]), len(pairs)
+    y_dim = len(pairs[0][1])
     xs, ys = [pair[0] for pair in pairs], [pair[1] for pair in pairs]
     mx = [sum(x[i] for x in xs) / n for i in range(m)]
-    my = [sum(y[i] for y in ys) / n for i in range(m)]
+    my = [sum(y[i] for y in ys) / n for i in range(y_dim)]
     xc = [[x[i] - mx[i] for i in range(m)] for x in xs]
-    yc = [[y[i] - my[i] for i in range(m)] for y in ys]
+    yc = [[y[i] - my[i] for i in range(y_dim)] for y in ys]
     sigma = [[sum(x[i] * x[j] for x in xc) / n for j in range(m)] for i in range(m)]
-    c = [[sum(y[i] * x[j] for y, x in zip(yc, xc)) / n for j in range(m)] for i in range(m)]
+    c = [[sum(y[i] * x[j] for y, x in zip(yc, xc)) / n for j in range(m)]
+         for i in range(y_dim)]
     for i in range(m):
         sigma[i][i] += ridge
     inv = [[0.0] * m for _ in range(m)]
@@ -191,26 +193,33 @@ def random_encoder(max_level, seed, dim=FEATURE_DIM):
     return [[rng.gauss(0.0, 1.0) * scale for _ in range(dim)] for _ in range(m)]
 
 
-def observe_stream(env, task, max_level, count, seed):
-    """Reward-free stream of observed state transitions under seeded uniform operations."""
+def observe_transitions(env, task, max_level, count, seed):
+    """Reward-free stream of observed (state, operation, next_state) transitions."""
     count_lv = max_level + 1
     level2 = count_lv * count_lv
     rng = random.Random(seed)
     item, l0, l1 = task.start, max_level, max_level
-    pairs = []
+    rows = []
     for _ in range(count):
         code = _code(item)
         state = code * level2 + l0 * count_lv + l1
         d0, d1 = max(l0 - 1, 0), max(l1 - 1, 0)
-        new_item = env.apply(item, rng.randrange(OPS))
+        op = rng.randrange(OPS)
+        new_item = env.apply(item, op)
         ncode = _code(new_item)
         n0 = max_level if (((code >> task.bits[0]) & 1) == 0
                            and ((ncode >> task.bits[0]) & 1)) else d0
         n1 = max_level if (((code >> task.bits[1]) & 1) == 0
                            and ((ncode >> task.bits[1]) & 1)) else d1
-        pairs.append((state, ncode * level2 + n0 * count_lv + n1))
+        rows.append((state, op, ncode * level2 + n0 * count_lv + n1))
         item, l0, l1 = new_item, n0, n1
-    return pairs
+    return rows
+
+
+def observe_stream(env, task, max_level, count, seed):
+    """Reward-free stream of observed state transitions under seeded uniform operations."""
+    return [(left, right)
+            for left, _, right in observe_transitions(env, task, max_level, count, seed)]
 
 
 def _raw_pairs(pairs, max_level):

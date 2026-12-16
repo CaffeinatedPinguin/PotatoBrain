@@ -23,6 +23,8 @@ from dataclasses import dataclass, replace
 from pathlib import Path
 
 from .env import SPLITS, derive_seed
+from .e5a_voi import (PAYOFF as VOI_PAYOFF, LearnedVoiAgent,
+                      _update_belief, _voi_gain)
 from .skill_analogy import _ints
 
 OBJECTS, MATERIALS, PROBES = 4, 4, 2
@@ -640,6 +642,17 @@ AB2_FACTORIES = {
 }
 AB2_DISCOVERY = set(AB2_ARMS) - {"fresh", "ceiling"}
 
+APP3_OBJECTS = 2
+APP3_CHOOSE = APP3_OBJECTS * PROBES
+APP3_ACTIONS = APP3_CHOOSE + APP3_OBJECTS
+APP3_OBSERVATION_SIZE = APP3_OBJECTS + 1 + 3 + APP3_CHOOSE + APP3_CHOOSE
+APP3_COST_OPTIONS = (1, 4, 10, 20)
+APP3_AVAILABILITY = 0.7
+APP3_FRESH_BASE = 20_000_000
+AB3_ARMS = ("voi", "fresh", "no_abstraction", "appearance_memory",
+            "heuristic", "ceiling")
+AB3_DISCOVERY = {"voi", "heuristic", "appearance_memory", "no_abstraction"}
+
 
 def episodes2(split, index, noise=NOISE, dropout=DROPOUT, new_episodes=NEW_EPISODES):
     """ab2: noisy/partial discovery stream then a fresh unknown-object application."""
@@ -679,6 +692,382 @@ def episodes2(split, index, noise=NOISE, dropout=DROPOUT, new_episodes=NEW_EPISO
             noise, dropout,
             derive_seed("skill-abstraction-ab2", split, index, "application", i)))
     return discovery, tuple(application)
+
+
+@dataclass(frozen=True)
+class AppEpisode:
+    """ab3: two fresh objects, complement goal, public probe costs/availability."""
+    need: int
+    appearances: tuple[int, ...]
+    materials: tuple[int, ...]
+    target_material: int
+    index: int
+    costs: tuple[int, ...]
+    available: tuple[bool, ...]
+    noise: float = 0.0
+    dropout: float = 0.0
+    noise_seed: int = 0
+    kind: str = "application"
+
+    def __post_init__(self):
+        for name, value in (("noise", self.noise), ("dropout", self.dropout)):
+            if (isinstance(value, bool) or not isinstance(value, (int, float))
+                    or not 0.0 <= value <= 1.0):
+                raise ValueError(f"{name} must be a probability in [0, 1]")
+        if self.noise + self.dropout > 1.0 + 1e-12:
+            raise ValueError("noise + dropout must not exceed 1")
+        if len(self.appearances) != APP3_OBJECTS or len(self.materials) != APP3_OBJECTS:
+            raise ValueError("application needs two appearances and materials")
+        if len(self.costs) != APP3_CHOOSE or any(
+                not isinstance(c, int) or isinstance(c, bool) or c < 1 for c in self.costs):
+            raise ValueError("application needs positive integer probe costs")
+        if len(self.available) != APP3_CHOOSE or any(
+                not isinstance(a, bool) for a in self.available):
+            raise ValueError("application needs boolean probe availability")
+
+    def begin(self):
+        return AppSession(self)
+
+
+class AppSession:
+    """Budgeted complement-choice episode with paid, sometimes unavailable probes."""
+
+    def __init__(self, episode):
+        self._episode, self._tick, self._done = episode, 0, False
+        self._last, self._cost, self._used = (-1, -1), 0, set()
+        self._reaction_rng = (random.Random(episode.noise_seed)
+                              if episode.noise or episode.dropout else None)
+
+    def observation(self):
+        ep = self._episode
+        return (ep.appearances + (ep.need, self._last[0], self._last[1],
+                                  BUDGET - self._tick) + ep.costs
+                + tuple(int(a) for a in ep.available))
+
+    def step(self, action):
+        if self._done:
+            raise RuntimeError("the episode is already finished")
+        if not isinstance(action, int) or isinstance(action, bool) \
+                or not 0 <= action < APP3_ACTIONS:
+            raise ValueError(f"unknown action: {action}")
+        ep = self._episode
+        if action < APP3_CHOOSE:
+            if not ep.available[action]:
+                raise ValueError(f"probe action unavailable: {action}")
+            if action in self._used:
+                raise ValueError(f"probe action already used: {action}")
+            obj, probe = divmod(action, PROBES)
+            reaction = SIGNATURES[ep.materials[obj]][probe]
+            if self._reaction_rng is not None:
+                roll = self._reaction_rng.random()
+                if roll < ep.dropout:
+                    reaction = -1
+                elif roll < ep.dropout + ep.noise:
+                    reaction = 1 - reaction
+            self._last = (action, reaction)
+            self._used.add(action)
+            self._cost += ep.costs[action]
+            self._tick += 1
+            return 0, False
+        obj = action - APP3_CHOOSE
+        success = int(ep.materials[obj] == ep.target_material)
+        reward = VOI_PAYOFF * success - self._cost
+        self._last, self._tick, self._done = (action, 0), self._tick + 1, True
+        return reward, True
+
+
+def episodes3(split, index, noise=NOISE, dropout=DROPOUT, new_episodes=NEW_EPISODES):
+    """ab3: noisy discovery then complement-choice application with paid/unavailable probes."""
+    if split not in SPLITS or split == "test":
+        raise ValueError("abstraction runs on val (or train), never test")
+    if not isinstance(index, int) or isinstance(index, bool) or index < 0:
+        raise ValueError("world index must be non-negative")
+    if not isinstance(new_episodes, int) or isinstance(new_episodes, bool) \
+            or new_episodes < 1:
+        raise ValueError("new episodes must be positive")
+    if not isinstance(noise, (int, float)) or isinstance(noise, bool) or not 0 <= noise <= 1 \
+            or not isinstance(dropout, (int, float)) or isinstance(dropout, bool) \
+            or not 0 <= dropout <= 1 or noise + dropout > 1 + 1e-12:
+        raise ValueError("noise and dropout must be probabilities with noise+dropout <= 1")
+    discovery, _ = episodes2(split, index, noise, dropout, 1)
+    seed = derive_seed("skill-abstraction", split, index)
+    material_for_need = _material_for_need(random.Random(seed))
+    app_rng = random.Random(derive_seed("skill-abstraction-ab3", split, index, "application"))
+    fresh_rng = random.Random(derive_seed("skill-abstraction-ab3", split, index, "fresh"))
+    fresh_ids = iter(fresh_rng.sample(range(APP3_FRESH_BASE, APP3_FRESH_BASE + 10_000_000),
+                                      new_episodes * APP3_OBJECTS))
+    application = []
+    for i in range(new_episodes):
+        need = app_rng.randrange(MATERIALS)
+        source = material_for_need[need]
+        target = source ^ (MATERIALS - 1)
+        materials = [target, source]
+        app_rng.shuffle(materials)
+        appearances = tuple(next(fresh_ids) for _ in range(APP3_OBJECTS))
+        costs = tuple(app_rng.choice(APP3_COST_OPTIONS) for _ in range(APP3_CHOOSE))
+        available = tuple(bool(app_rng.random() < APP3_AVAILABILITY)
+                          for _ in range(APP3_CHOOSE))
+        application.append(AppEpisode(
+            need, appearances, tuple(materials), target, i, costs, available,
+            noise, dropout, derive_seed("skill-abstraction-ab3", split, index,
+                                        "application", i)))
+    return discovery, tuple(application)
+
+
+class ApplicationVoiAgent(BaseAgent):
+    """ab3: complement need map from discovery + e5a_voi probe VOI under costs/availability."""
+
+    def __init__(self, seed=0, target_sig=None, policy="voi"):
+        self._seed, self._rng = seed, random.Random(seed)
+        self._initial_target, self.policy = dict(target_sig or {}), policy
+        self._qmodel = LearnedVoiAgent(seed)
+        self.target_sig = dict(self._initial_target)
+        self.updates = self.need_updates = self.reliability_updates = 0
+        self.prototype_updates = self.appearance_updates = 0
+        self.train_ns = self.probes = self.info_cost = 0
+        self.reset()
+
+    def reset_life(self):
+        self._rng, self._qmodel = random.Random(self._seed), LearnedVoiAgent(self._seed)
+        self.target_sig = dict(self._initial_target)
+        self.updates = self.need_updates = self.reliability_updates = 0
+        self.prototype_updates = self.appearance_updates = 0
+        self.train_ns = self.probes = self.info_cost = 0
+        self.reset()
+
+    def reset(self):
+        self._appearances, self._need = (-1,) * APP3_OBJECTS, -1
+        self._partial = [{} for _ in range(APP3_OBJECTS)]
+        self._used, self._pending, self._belief = set(), None, 0.5
+        self._steps_left, self._costs, self._available = 0, (), ()
+        self._spent, self._records, self._taken = 0, [], None
+
+    def _q(self, probe):
+        return self._qmodel._q(probe)
+
+    def _probe(self, action):
+        self._used.add(action)
+        self._pending = action
+        self.probes += 1
+        self.info_cost += self._costs[action]
+        self._spent += self._costs[action]
+        return action
+
+    def _choose(self, obj):
+        self._taken = APP3_CHOOSE + obj
+        return self._taken
+
+    def _ingest(self, observation):
+        self._appearances = tuple(observation[:APP3_OBJECTS])
+        self._need = observation[APP3_OBJECTS]
+        last_action, last_reaction = observation[APP3_OBJECTS + 1: APP3_OBJECTS + 3]
+        self._steps_left = observation[APP3_OBJECTS + 3]
+        self._costs = tuple(observation[APP3_OBJECTS + 4: APP3_OBJECTS + 4 + APP3_CHOOSE])
+        self._available = tuple(bool(a) for a in
+                                observation[APP3_OBJECTS + 4 + APP3_CHOOSE:])
+        if self._pending is not None and last_action == self._pending:
+            action, self._pending = self._pending, None
+            obj, probe = divmod(action, PROBES)
+            if last_reaction in (0, 1):
+                self._partial[obj][probe] = last_reaction
+                target = self.target_sig.get(self._need)
+                if target is not None:
+                    match = int(last_reaction == target[probe])
+                    self._belief = _update_belief(self._belief, obj, self._q(probe), match)
+                    self._records.append((action, match))
+
+    def _unknown_action(self):
+        for obj in range(APP3_OBJECTS):
+            if len(self._partial[obj]) >= PROBES:
+                continue
+            choices = [a for a in range(APP3_CHOOSE)
+                       if a // PROBES == obj and a % PROBES not in self._partial[obj]
+                       and a not in self._used and self._available[a]]
+            if choices:
+                return self._probe(min(choices, key=lambda a: (self._costs[a], a)))
+        return self._choose(0)
+
+    def _voi_action(self):
+        best_gain, best = None, []
+        for action in range(APP3_CHOOSE):
+            if action in self._used or not self._available[action]:
+                continue
+            obj, probe = divmod(action, PROBES)
+            gain = _voi_gain(self._belief, obj, self._q(probe), self._costs[action])
+            if gain <= 1e-9:
+                continue
+            if best_gain is None or gain > best_gain + 1e-9:
+                best_gain, best = gain, [action]
+            elif abs(gain - best_gain) <= 1e-9:
+                best.append(action)
+        if best:
+            return self._probe(self._rng.choice(best))
+        return self._choose(0 if self._belief >= 0.5 else 1)
+
+    def _heuristic_action(self):
+        if not self._used:
+            choices = [a for a in range(APP3_CHOOSE) if self._available[a]]
+            if choices:
+                return self._probe(min(choices, key=lambda a: (self._costs[a], a)))
+        return self._choose(0 if self._belief >= 0.5 else 1)
+
+    def _confirm_action(self, target):
+        confirmed = [i for i in range(APP3_OBJECTS)
+                     if len(self._partial[i]) == PROBES
+                     and (self._partial[i][0], self._partial[i][1]) == target]
+        if confirmed:
+            return self._choose(confirmed[0])
+        viable = [i for i in range(APP3_OBJECTS)
+                  if all(self._partial[i][p] == target[p] for p in self._partial[i])]
+        for i in viable:
+            for probe in range(PROBES):
+                action = i * PROBES + probe
+                if (probe not in self._partial[i] and action not in self._used
+                        and self._available[action]):
+                    return self._probe(action)
+        return self._choose(viable[0] if viable else 0)
+
+    def act(self, observation):
+        self._ingest(observation)
+        self._taken = None
+        if self._steps_left <= 1:
+            return self._choose(0 if self._belief >= 0.5 else 1)
+        target = self.target_sig.get(self._need)
+        if target is None:
+            return self._unknown_action()
+        if self.policy == "heuristic":
+            return self._heuristic_action()
+        if self.policy == "confirm":
+            return self._confirm_action(target)
+        return self._voi_action()
+
+    def observe(self, reward, done):
+        if not done or self._taken is None or self._taken < APP3_CHOOSE:
+            return
+        chosen = self._taken - APP3_CHOOSE
+        success = int(reward == VOI_PAYOFF - self._spent)
+        hidden = chosen if success else 1 - chosen
+        need = self._need
+        started = time.process_time_ns()
+        changed = False
+        if self._records and self.target_sig.get(need) is not None:
+            for action, match in self._records:
+                obj, probe = divmod(action, PROBES)
+                self._qmodel.counts[probe][0] += int(match == int(obj == hidden))
+                self._qmodel.counts[probe][1] += 1
+                self.reliability_updates += 1
+                self.updates += 1
+                changed = True
+        partial = self._partial[chosen]
+        if len(partial) == PROBES:
+            sig = (partial[0], partial[1])
+            inferred = sig if success else tuple(1 - bit for bit in sig)
+            if self.target_sig.get(need) != inferred:
+                self.target_sig[need] = inferred
+                self.need_updates += 1
+                self.updates += 1
+                changed = True
+        if changed:
+            self.train_ns += time.process_time_ns() - started
+
+    def memory_size(self):
+        return (2 * len(self.target_sig)
+                + sum(len(partial) for partial in self._partial)
+                + sum(2 for _, total in self._qmodel.counts if total > 0)
+                + len(self._used) + len(self._records) + 2)
+
+
+class AppLookupAgent(BaseAgent):
+    """No-abstraction control: appearance -> need lookup, never probes."""
+
+    def __init__(self, seed=0, appearance_need=None, failed=None):
+        self._seed, self._rng = seed, random.Random(seed)
+        self._initial_app = dict(appearance_need or {})
+        self._initial_failed = set(failed or ())
+        self.appearance_need, self.failed = dict(self._initial_app), set(self._initial_failed)
+        self.updates = self.appearance_updates = 0
+        self.prototype_updates = self.need_updates = self.reliability_updates = 0
+        self.train_ns = 0
+        self.reset()
+
+    def reset_life(self):
+        self._rng = random.Random(self._seed)
+        self.appearance_need, self.failed = dict(self._initial_app), set(self._initial_failed)
+        self.updates = self.appearance_updates = 0
+        self.prototype_updates = self.need_updates = self.reliability_updates = 0
+        self.train_ns = 0
+        self.reset()
+
+    def reset(self):
+        self._appearances, self._need, self._taken, self._chosen_app = (-1,) * APP3_OBJECTS, -1, None, -1
+
+    def act(self, observation):
+        self._appearances, self._need = tuple(observation[:APP3_OBJECTS]), observation[APP3_OBJECTS]
+        self._taken = None
+        need = self._need
+        known = [i for i, app in enumerate(self._appearances)
+                 if self.appearance_need.get(app) == need]
+        if known:
+            obj = known[0]
+        else:
+            untried = [i for i, app in enumerate(self._appearances)
+                       if (app, need) not in self.failed]
+            obj = untried[0] if untried else 0
+        self._taken, self._chosen_app = APP3_CHOOSE + obj, self._appearances[obj]
+        return self._taken
+
+    def observe(self, reward, done):
+        if not done or self._taken is None:
+            return
+        appearance, need = self._chosen_app, self._need
+        started = time.process_time_ns()
+        changed = False
+        if reward == VOI_PAYOFF:
+            if self.appearance_need.get(appearance) != need:
+                self.appearance_need[appearance] = need
+                changed = True
+        elif (appearance, need) not in self.failed:
+            self.failed.add((appearance, need))
+            changed = True
+        if changed:
+            self.appearance_updates += 1
+            self.updates += 1
+            self.train_ns += time.process_time_ns() - started
+
+    def memory_size(self):
+        return len(self.appearance_need) + len(self.failed)
+
+
+class AppCeilingAgent(BaseAgent):
+    """Marked ceiling: true target object is provided, no probes or updates."""
+
+    provided, privileged = True, True
+
+    def __init__(self):
+        self._target = 0
+
+    def set_episode(self, episode):
+        self._target = episode.materials.index(episode.target_material)
+
+    def act(self, observation):
+        return APP3_CHOOSE + self._target
+
+    def memory_size(self):
+        return 1
+
+
+def _metrics3(agent):
+    return {
+        "updates": getattr(agent, "updates", 0),
+        "prototype_updates": getattr(agent, "prototype_updates", 0),
+        "need_updates": getattr(agent, "need_updates", 0),
+        "reliability_updates": getattr(agent, "reliability_updates", 0),
+        "appearance_updates": getattr(agent, "appearance_updates", 0),
+        "prototypes": len(agent.prototypes) if hasattr(agent, "prototypes") else 0,
+        "appearance_entries": (len(agent.appearance_sig)
+                               if hasattr(agent, "appearance_sig") else 0),
+        "train_ns": getattr(agent, "train_ns", 0),
+    }
 
 
 def _first_streak(rewards, streak):
@@ -870,6 +1259,265 @@ def _by_seed2(rows):
     return out
 
 
+AB3_KEYS = (
+    "discovery_success", "discovery_experiences", "new_success", "new_experiences",
+    "net", "new_episodes_to_threshold", "new_experiences_to_threshold", "threshold_reached",
+    "probes", "info_cost", "probe_episodes", "no_probe_episodes", "unnecessary_probes",
+    "available_probes", "replays", "updates", "discovery_updates", "new_updates",
+    "prototype_updates", "need_updates", "reliability_updates", "appearance_updates",
+    "prototypes", "appearance_entries", "memory_entries", "cpu_us_per_step",
+    "new_cpu_us_per_step", "update_cpu_us", "new_update_cpu_us",
+)
+
+
+def _complement_map(need_sig):
+    return {need: (1 - sig[0], 1 - sig[1]) for need, sig in need_sig.items()}
+
+
+def evaluate_ab3(split, worlds=10, seeds=(0, 1, 2), agents=AB3_ARMS,
+                 experience=EXPERIENCE, new_episodes=NEW_EPISODES,
+                 noise=NOISE, dropout=DROPOUT, success_streak=SUCCESS_STREAK,
+                 commit="unknown", dirty="unknown", image="unknown"):
+    """Run ab3 independent lives on val; returns per-world/per-seed rows and summaries."""
+    if split not in SPLITS or split == "test":
+        raise ValueError("abstraction runs on val (or train), never test")
+    if not isinstance(worlds, int) or isinstance(worlds, bool) or worlds < 1 or not seeds:
+        raise ValueError("worlds and seeds must be positive")
+    if not isinstance(experience, int) or isinstance(experience, bool) \
+            or not 0 <= experience <= EXPERIENCE:
+        raise ValueError("experience must be in 0..EXPERIENCE")
+    if not isinstance(new_episodes, int) or isinstance(new_episodes, bool) \
+            or new_episodes < 1:
+        raise ValueError("new episodes must be positive")
+    if not isinstance(success_streak, int) or isinstance(success_streak, bool) \
+            or success_streak < 1:
+        raise ValueError("success streak must be positive")
+    if not isinstance(noise, (int, float)) or isinstance(noise, bool) or not 0 <= noise <= 1 \
+            or not isinstance(dropout, (int, float)) or isinstance(dropout, bool) \
+            or not 0 <= dropout <= 1 or noise + dropout > 1 + 1e-12:
+        raise ValueError("noise and dropout must be probabilities with noise+dropout <= 1")
+    for name in agents:
+        if name not in AB3_ARMS:
+            raise ValueError(f"unknown agent: {name}")
+    q_true = ((1.0 - noise - dropout) / (1.0 - dropout)) if dropout < 1.0 else 0.5
+    rows = []
+    for name in agents:
+        for seed in seeds:
+            for world in range(worlds):
+                discovery_eps, app_eps = episodes3(split, world, noise, dropout, new_episodes)
+                discovery_eps = discovery_eps[:experience] if name in AB3_DISCOVERY else ()
+                trace = hashlib.sha256(split.encode("ascii"))
+                trace.update(struct.pack("<QQ", world, seed))
+                steps = act_ns = peak_memory = app_steps = app_act_ns = 0
+                phase_steps = {"discovery": 0, "application": 0}
+
+                def play_disc(agent, episode):
+                    nonlocal steps, act_ns, peak_memory
+                    session = episode.begin()
+                    agent.reset()
+                    done, reward, ep_steps = False, 0, 0
+                    while not done:
+                        observation = session.observation()
+                        started = time.process_time_ns()
+                        action = agent.act(observation)
+                        act_ns += time.process_time_ns() - started
+                        reward, done = session.step(action)
+                        agent.observe(reward, done)
+                        ep_steps += 1
+                        steps += 1
+                        phase_steps["discovery"] += 1
+                        peak_memory = max(peak_memory, int(agent.memory_size()))
+                        trace.update(struct.pack(f"<{len(observation)}i", *observation)
+                                     + struct.pack("<ii", action, reward))
+                    return reward
+
+                disc_agent = None
+                if name in AB3_DISCOVERY:
+                    if name in ("voi", "heuristic"):
+                        disc_agent = NoPrototypeSetAgent(seed)
+                    elif name == "appearance_memory":
+                        disc_agent = AppearanceMemoryAgent(seed)
+                    else:
+                        disc_agent = NoTransferAgent(seed)
+                    disc_agent.reset_life()
+                disc_hits = 0
+                for episode in discovery_eps:
+                    disc_hits += play_disc(disc_agent, episode)
+                disc_metrics = (_metrics3(disc_agent) if disc_agent is not None
+                                else _metrics3(AppCeilingAgent()))
+                if name in ("voi", "fresh"):
+                    target = (_complement_map(disc_agent.need_sig)
+                              if name == "voi" else {})
+                    agent = ApplicationVoiAgent(seed, target, "voi")
+                elif name == "heuristic":
+                    agent = ApplicationVoiAgent(seed, _complement_map(disc_agent.need_sig),
+                                                "heuristic")
+                elif name == "appearance_memory":
+                    agent = ApplicationVoiAgent(seed, _complement_map(disc_agent.need_sig),
+                                                "confirm")
+                elif name == "no_abstraction":
+                    agent = AppLookupAgent(seed, disc_agent.appearance_need,
+                                           disc_agent.failed)
+                else:
+                    agent = AppCeilingAgent()
+                agent.reset_life()
+                new_rewards, new_step_counts = [], []
+                probes_life = info_cost_life = probe_episodes = unnecessary = 0
+                available_total = sum(sum(ep.available) for ep in app_eps)
+                for episode in app_eps:
+                    session = episode.begin()
+                    if getattr(agent, "privileged", False) and hasattr(agent, "set_episode"):
+                        agent.set_episode(episode)
+                    agent.reset()
+                    done, ep_steps, ep_success, ep_probes = False, 0, 0, 0
+                    true_belief = 0.5
+                    while not done:
+                        observation = session.observation()
+                        started = time.process_time_ns()
+                        action = agent.act(observation)
+                        elapsed = time.process_time_ns() - started
+                        act_ns += elapsed
+                        app_act_ns += elapsed
+                        if action < APP3_CHOOSE:
+                            obj, probe = divmod(action, PROBES)
+                            if _voi_gain(true_belief, obj, q_true,
+                                         episode.costs[action]) <= 1e-9:
+                                unnecessary += 1
+                        reward, done = session.step(action)
+                        if action < APP3_CHOOSE:
+                            ep_probes += 1
+                            probes_life += 1
+                            info_cost_life += episode.costs[action]
+                            reaction = session._last[1]
+                            if reaction in (0, 1):
+                                probe = action % PROBES
+                                match = int(reaction == SIGNATURES[
+                                    episode.target_material][probe])
+                                true_belief = _update_belief(
+                                    true_belief, action // PROBES, q_true, match)
+                        else:
+                            ep_success = int(
+                                episode.materials[action - APP3_CHOOSE]
+                                == episode.target_material)
+                        agent.observe(reward, done)
+                        ep_steps += 1
+                        steps += 1
+                        app_steps += 1
+                        phase_steps["application"] += 1
+                        peak_memory = max(peak_memory, int(agent.memory_size()))
+                        trace.update(struct.pack(f"<{len(observation)}i", *observation)
+                                     + struct.pack("<ii", action, reward))
+                    if ep_probes:
+                        probe_episodes += 1
+                    new_rewards.append(ep_success)
+                    new_step_counts.append(ep_steps)
+                metrics = _metrics3(agent)
+                streak_end = _first_streak(new_rewards, success_streak)
+                reached = streak_end is not None
+                used_episodes = streak_end if reached else len(new_rewards)
+                threshold_steps = sum(new_step_counts[:used_episodes])
+                new_hits = sum(new_rewards)
+                disc_count = len(discovery_eps) + len(app_eps)
+                rows.append({
+                    "agent": name, "seed": seed, "world": world,
+                    "provided": name in PROVIDED,
+                    "discovery_success": (disc_hits / len(discovery_eps)
+                                          if discovery_eps else None),
+                    "discovery_experiences": phase_steps["discovery"],
+                    "new_success": new_hits / len(app_eps),
+                    "new_experiences": phase_steps["application"],
+                    "net": (VOI_PAYOFF * new_hits - info_cost_life) / len(app_eps),
+                    "new_episodes_to_threshold": used_episodes,
+                    "new_experiences_to_threshold": threshold_steps,
+                    "threshold_reached": reached,
+                    "probes": probes_life, "info_cost": info_cost_life,
+                    "probe_episodes": probe_episodes,
+                    "no_probe_episodes": len(app_eps) - probe_episodes,
+                    "unnecessary_probes": unnecessary,
+                    "available_probes": available_total,
+                    "replays": 0,
+                    "updates": disc_metrics["updates"] + metrics["updates"],
+                    "discovery_updates": disc_metrics["updates"],
+                    "new_updates": metrics["updates"],
+                    "prototype_updates": (disc_metrics["prototype_updates"]
+                                          + metrics["prototype_updates"]),
+                    "need_updates": (disc_metrics["need_updates"]
+                                     + metrics["need_updates"]),
+                    "reliability_updates": (disc_metrics["reliability_updates"]
+                                            + metrics["reliability_updates"]),
+                    "appearance_updates": (disc_metrics["appearance_updates"]
+                                           + metrics["appearance_updates"]),
+                    "prototypes": metrics["prototypes"],
+                    "appearance_entries": max(disc_metrics["appearance_entries"],
+                                              metrics["appearance_entries"]),
+                    "memory_entries": peak_memory,
+                    "cpu_us_per_step": act_ns / max(steps, 1) / 1000.0,
+                    "new_cpu_us_per_step": app_act_ns / max(app_steps, 1) / 1000.0,
+                    "update_cpu_us": ((disc_metrics["train_ns"] + metrics["train_ns"])
+                                      / 1e3 / max(disc_count, 1)),
+                    "new_update_cpu_us": metrics["train_ns"] / 1e3 / max(len(app_eps), 1),
+                    "trace_sha256": trace.hexdigest(),
+                })
+    return {
+        "split": split, "worlds": worlds, "seeds": list(seeds),
+        "agents": list(agents), "experience": experience, "new_episodes": new_episodes,
+        "success_streak": success_streak, "noise": noise, "dropout": dropout,
+        "matrices": {"objects": OBJECTS, "application_objects": APP3_OBJECTS,
+                     "materials": MATERIALS},
+        "manifest": {
+            "python": platform.python_version(),
+            "platform": platform.platform(),
+            "peak_rss_kib": resource.getrusage(resource.RUSAGE_SELF).ru_maxrss,
+            "commit": commit, "dirty": dirty, "image": image,
+            "provided_ceiling": "ceiling receives the true target object; not a learner",
+            "reactions": "per probe dropout gives -1 missing, else noise flips the bit; "
+                         "terminal reward = 20*success - probe costs",
+            "application": "two globally fresh objects: one complement of the discovery "
+                           "need material (target), one discovery need material (decoy); "
+                           "one-use probes with public costs and availability",
+            "cost_options": list(APP3_COST_OPTIONS),
+            "availability": APP3_AVAILABILITY,
+        },
+        "rows": rows, "summary": _summary3(rows), "by_seed": _by_seed3(rows),
+    }
+
+
+def _summary3(rows):
+    return _group3(rows, False)
+
+
+def _by_seed3(rows):
+    return _group3(rows, True)
+
+
+def _group3(rows, by_seed):
+    out = []
+    for name in dict.fromkeys(row["agent"] for row in rows):
+        groups = {}
+        for row in rows:
+            if row["agent"] != name:
+                continue
+            key = row["seed"] if by_seed else name
+            groups.setdefault(key, []).append(row)
+        for key, group in groups.items():
+            entry = {"agent": name, "provided": name in PROVIDED}
+            if by_seed:
+                entry["seed"] = key
+                entry["worlds"] = len(group)
+            else:
+                entry["rows"] = len(group)
+            for key_name in AB3_KEYS:
+                values = [row[key_name] for row in group if row[key_name] is not None]
+                entry[key_name] = _median(values) if values else None
+                if not by_seed:
+                    entry[key_name + "_min"] = min(values) if values else None
+                    entry[key_name + "_max"] = max(values) if values else None
+            entry["threshold_share"] = sum(row["threshold_reached"]
+                                           for row in group) / len(group)
+            out.append(entry)
+    return out
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(prog="python -m lab.skill_abstraction",
                                      description=__doc__)
@@ -880,7 +1528,7 @@ def main(argv=None):
     parser.add_argument("--agents", default=None)
     parser.add_argument("--experience", type=int, default=EXPERIENCE)
     parser.add_argument("--transfer", type=int, default=TRANSFER)
-    parser.add_argument("--protocol", choices=("ab1", "ab2"), default="ab1")
+    parser.add_argument("--protocol", choices=("ab1", "ab2", "ab3"), default="ab1")
     parser.add_argument("--noise", type=float, default=NOISE)
     parser.add_argument("--dropout", type=float, default=DROPOUT)
     parser.add_argument("--new-episodes", type=int, default=NEW_EPISODES)
@@ -890,9 +1538,15 @@ def main(argv=None):
     parser.add_argument("--image", default="unknown")
     args = parser.parse_args(argv)
     agents = (tuple(args.agents.split(",")) if args.agents is not None else
-              (AB2_ARMS if args.protocol == "ab2" else AGENT_NAMES))
+              (AB3_ARMS if args.protocol == "ab3" else
+               (AB2_ARMS if args.protocol == "ab2" else AGENT_NAMES)))
     try:
-        if args.protocol == "ab2":
+        if args.protocol == "ab3":
+            report = evaluate_ab3(args.split, args.worlds, _ints(args.seeds, "seeds"), agents,
+                                  args.experience, args.new_episodes, args.noise,
+                                  args.dropout, args.success_streak,
+                                  args.commit, args.dirty, args.image)
+        elif args.protocol == "ab2":
             report = evaluate_ab2(args.split, args.worlds, _ints(args.seeds, "seeds"), agents,
                                   args.experience, args.new_episodes, args.noise,
                                   args.dropout, args.success_streak,

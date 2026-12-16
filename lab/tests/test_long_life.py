@@ -6,7 +6,9 @@ import unittest
 from pathlib import Path
 from lab import long_life
 from lab.skill_i0 import TrueRules
+from lab.skill_latent import CAUSE_CAP
 from lab.skill_save import TaskState
+from lab.skill_transfer import target_world
 
 SMALL = {"ticks": 120, "checkpoint": 60, "phase_ticks": 60,
          "new_learn": 16, "new_tasks": 1, "check_tasks": 1}
@@ -144,6 +146,158 @@ class LongLifeTest(unittest.TestCase):
         self.assertEqual(result["mid_tick"], 45)
         self.assertGreaterEqual(result["hash_points"], 1)
         self.assertEqual(len(result["state_hash_mid"]), 64)
+
+    def test_latent_self_directed_recovery_and_bounded_history(self):
+        plan = long_life._make_plan("val", 0, 1, 8, 1, extra=True)
+        latent = long_life._new_runner("val", 0, 0, "latent")
+        context = long_life._new_runner("val", 0, 0, "context")
+        overwrite = long_life._new_runner("val", 0, 0, "overwrite")
+        a_pairs, b_pairs = plan["pairs_a"], plan["pairs_a"]
+        env_a, env_b = plan["envs"]["A"], plan["envs"]["B"]
+        for resident in (latent, context, overwrite):
+            for item, op in a_pairs:
+                resident.agent.observe(item, op, env_a.apply(item, op))
+        for _ in range(4):
+            for item, op in b_pairs:
+                latent.agent.observe(item, op, env_b.apply(item, op))
+                context.agent.observe(item, op, env_b.apply(item, op))
+                overwrite.agent.observe(item, op, env_b.apply(item, op))
+        self.assertGreaterEqual(len(latent.agent.model.causes), 2)
+        self.assertLessEqual(len(latent.agent.model.causes), CAUSE_CAP)
+        a_probes = plan["pairs_a"]
+        recovery_plan = {**plan, "probes": a_probes, "recovery": a_pairs}
+        recovered = long_life._recovery_probe(latent.agent, recovery_plan)["A"]
+        self.assertGreaterEqual(recovered["probe_after"], 0.99)
+        self.assertLessEqual(recovered["counts_after"]["contexts"], CAUSE_CAP)
+        for _ in range(4):
+            for item, op in a_pairs:
+                latent.agent.observe(item, op, env_a.apply(item, op))
+        after = long_life._recovery_probe(latent.agent, recovery_plan)["A"]
+        self.assertGreaterEqual(after["probe_before"], 0.99)
+        self.assertLessEqual(len(latent.agent.model.causes), CAUSE_CAP)
+        memory = long_life._memory_info(latent.agent)
+        self.assertEqual(memory["log"], 0)
+        self.assertGreater(memory["observations"], 0)
+        self.assertLessEqual(memory["causes"], CAUSE_CAP)
+        self.assertGreater(long_life._state_bytes(latent), 0)
+        self.assertGreater(long_life._memory_info(context.agent)["log"], 0)
+        self.assertTrue(long_life._stored_context_diagnostic(latent.agent, plan)
+                        ["privileged"])
+        self.assertIsNone(long_life._stored_context_diagnostic(overwrite.agent, plan))
+        self.assertTrue(0.0 <= long_life._pair_acc(latent.agent, plan["probes"], env_a)
+                        <= 1.0)
+
+    def test_diagnostics_separate_loss_access_interference(self):
+        plan = long_life._make_plan("val", 0, 1, 96, 2, extra=True)
+        env_a, env_b = plan["envs"]["A"], target_world("val", 0, 8)
+        probe_plan = {**plan, "envs": {**plan["envs"], "B": env_b}}
+        history = {"A": {}, "B": {}, "detour": {}}
+        context = long_life._new_runner("val", 0, 0, "context")
+        overwrite = long_life._new_runner("val", 0, 0, "overwrite")
+        for resident in (context, overwrite):
+            for item, op in plan["pairs_a"]:
+                result = env_a.apply(item, op)
+                resident.agent.observe(item, op, result)
+                history["A"][(item, op)] = result
+        for item, op in plan["pairs_a"]:
+            result = env_b.apply(item, op)
+            context.agent.observe(item, op, result)
+            overwrite.agent.observe(item, op, result)
+            history["B"][(item, op)] = result
+        ctx = long_life._state_access(context.agent, probe_plan, history)["A"]
+        ow = long_life._state_access(overwrite.agent, probe_plan, history)["A"]
+        self.assertEqual(ctx["facts_in_state"], 1.0)
+        self.assertLess(ctx["active_predict"], ctx["best_stored_predict"] - 0.2)
+        self.assertGreater(ctx["access_gap"], 0.2)
+        self.assertLess(ow["facts_in_state"], 1.0)
+        self.assertEqual(ow["access_gap"], 0.0)
+        self.assertEqual(ow["active_predict"], ow["facts_in_state"])
+        fast_plan = {
+            **plan,
+            "further": {**plan["further"], "tasks": plan["further"]["tasks"][:1]}}
+        hard = long_life._hard_learning_probe(overwrite.agent.model, "overwrite",
+                                              0, fast_plan)
+        self.assertTrue(hard["privileged"])
+        self.assertTrue(hard["ceiling"]["privileged"])
+        self.assertEqual(hard["ceiling"]["tasks"], 1.0)
+        self.assertEqual(hard["budget"], long_life.HARD_BUDGET)
+        self.assertLess(hard["at_budget"]["fresh"]["tasks"], 1.0)
+        self.assertLess(hard["histories"]["fresh"]["tasks"][0], 0.8)
+        self.assertEqual(len(hard["histories"]["fresh"]["tasks"]),
+                         len(long_life.LEARN_STEPS))
+        cleanup = long_life._cleanup_probe(overwrite.agent.model, "overwrite",
+                                           0, fast_plan)
+        self.assertTrue(cleanup["privileged"])
+        self.assertEqual(cleanup["new_facts_in_state"], 1.0)
+        self.assertEqual(cleanup["new_active_exact"], 1.0)
+        self.assertGreater(cleanup["removed_after"], 0)
+        self.assertGreaterEqual(cleanup["clean_after"], cleanup["after_life"])
+        self.assertGreaterEqual(cleanup["fresh"], cleanup["after_life"])
+
+    def test_diagnostics_flag_and_new_refusal(self):
+        report = long_life.evaluate(
+            "val", 1, seeds=(0,), variants=("overwrite",), ticks=40, checkpoint=40,
+            phase_ticks=40, new_learn=8, new_tasks=1, check_tasks=1, diagnostics=True)
+        row = report["rows"][0]
+        self.assertTrue(row["diagnostics"]["privileged"])
+        self.assertEqual(report["hard_changed"], 8)
+        self.assertTrue(row["diagnostics"]["hard_learning"]["ceiling"]["privileged"])
+        for split in ("test", "train"):
+            with self.assertRaises(ValueError):
+                long_life.evaluate(split, 1, seeds=(0,), variants=("latent",),
+                                   diagnostics=True)
+        with tempfile.TemporaryDirectory() as tmp:
+            out = Path(tmp) / "refused.json"
+            code = long_life.main([
+                "--split", "test", "--worlds", "1", "--seeds", "0",
+                "--variants", "latent", "--diagnostics", "--ticks", "40",
+                "--out", str(out)])
+            self.assertEqual(code, 2)
+            self.assertFalse(out.exists())
+
+    def test_context_controls_and_persistent_planning_memory_split(self):
+        plan = long_life._make_plan("val", 0, 1, 8, 1, extra=True, shared=True)
+        normal = long_life._new_runner("val", 0, 0, "context").agent
+        noverify = long_life._new_runner("val", 0, 0, "context_noverify").agent
+        for agent in (normal, noverify):
+            agent.start_task()
+            agent.thinker.plan_predictions = ((plan["pairs_a"][0][0], 0, (9,)),)
+        self.assertTrue(normal._predictions_changed())
+        self.assertFalse(noverify._predictions_changed())
+        noplan = long_life._new_runner("val", 0, 0, "context_noplan")
+        for _ in range(long_life.LEARN):
+            long_life._tick(noplan, plan, True)
+        long_life._tick(noplan, plan, True)
+        self.assertEqual(noplan.agent.last_path, "noplan")
+        self.assertGreater(noplan.agent.stats["predictions"], 0)
+        shared = long_life._new_runner("val", 0, 0, "context_shared")
+        for _ in range(long_life.LEARN):
+            long_life._tick(shared, plan, True, tracker=None, shared=True)
+        tracker = {"A": {}, "B": {}, "detour": {}}
+        long_life._tick(shared, plan, True, tracker=tracker, shared=True)
+        self.assertIn(plan["shared"]["A"][0], tracker["A"])
+        resident = long_life._new_runner("val", 0, 0, "context")
+        for _ in range(long_life.LEARN):
+            long_life._tick(resident, plan, True)
+        resident.agent.model.prepare()
+        persistent = long_life._model_bytes(resident.agent.model)
+        resident.agent.start_task()
+        live_planning = long_life._planning_bytes(resident.agent)
+        bare = copy.deepcopy(resident.agent)
+        bare.end_task()
+        self.assertEqual(long_life._model_bytes(bare.model), persistent)
+        self.assertGreater(live_planning, long_life._planning_bytes(bare))
+        report = long_life.evaluate(
+            "val", 2, seeds=(0,), variants=("overwrite",), ticks=40,
+            checkpoint=40, phase_ticks=40, new_learn=8, new_tasks=1,
+            check_tasks=1, jobs=2)
+        self.assertEqual(report["worlds"], 2)
+        self.assertEqual([row["world"] for row in report["rows"]], [0, 1])
+        self.assertIn("persistent_bytes", report["rows"][0]["curves"][-1]["memory"])
+        self.assertIn("planning_bytes", report["rows"][0]["curves"][-1]["memory"])
+        with self.assertRaises(ValueError):
+            long_life.evaluate("test", 2, seeds=(0,),
+                               variants=("context_noverify",), jobs=2)
 
     def test_refusals_and_cli_write_no_output_for_test(self):
         for split in ("test", "train"):
