@@ -111,3 +111,24 @@ per-seed-r2 rows (means over worlds 0..9 for recorded arms; seeds are rollout se
   seed 1: weighted_plan budget_over_ticks 0 budget_ok true planner_cpu 3035.69 sf_update_cpu 0.0 policy_rebuild_cpu 0.0 off_tick_cpu 8347.05 other_tick_cpu 5940.14 act_cpu 8975.83; replan budget_over_ticks 59 budget_ok false planner_cpu 3731586.96 sf_update_cpu 0.0 policy_rebuild_cpu 0.0 off_tick_cpu 312359.78 other_tick_cpu 6778.21 act_cpu 10044.10; full_sf budget_over_ticks 59 budget_ok false planner_cpu 3192.56 sf_update_cpu 27019.93 policy_rebuild_cpu 1024895.78 off_tick_cpu 234692.88 other_tick_cpu 6384.15 act_cpu 9576.71; local_sf budget_over_ticks 0 budget_ok true planner_cpu 3033.08 sf_update_cpu 0.0 policy_rebuild_cpu 222.81 off_tick_cpu 190505.27 other_tick_cpu 5841.59 act_cpu 8874.68
   lcsf/oracle per-seed new counter rows were not separately transcribed; their summary medians are above and their old per-seed quality/usage rows remain historical above; lcsf exact/fallback ticks 25.6/214.4 and oracle ticks 240 in both seeds (deterministic score/usage spread 0).
 r2-notes: old r1 results above preserved as historical; new extraction printed compact per-world deterministic rows in the fast-gate output (same scores/usage as r1; new budget/cost fields per world recorded in that JSON-derived printout not archived); the explicit labels budget_scope/per_tick_work_measured/off_tick_work_bounded/unbounded_work/unmeasured_work and report budget_accounting are in every row/summary; no code semantics changed for registered hypothesis/threshold; test refused; timings not citable.
+
+# r3 correction (review #169): per-world oracle values re-extracted from JSON; old lines above kept historical
+date: 2026-12-16
+commit: b476986 (base HEAD after r2 wip; r3 doc-only correction with uncommitted changes)
+dirty: yes
+image: python:3.13.18-slim (Python 3.13.18)
+extract: evaluate_sf_compare("val", worlds=10, seeds=(0, 1), practice_pairs=96, ticks=240, max_level=2, budget=512, period=4, commit="b476986", dirty="yes", image="python:3.13.18-slim", workers=2) inside the fast-gate container, printing report["rows"] oracle and weighted_plan rows (JSON-derived, raw JSON not archived)
+oracle-per-world (both seeds 0 and 1 identical; json rows arm=="oracle"; oracle_ticks=240; experiences=0; alive .0041666667):
+  world 0 score .5 success_ticks 120
+  world 1 score .5 success_ticks 120
+  world 2 score .5 success_ticks 120
+  world 3 score .5 success_ticks 120
+  world 4 score .4958333333 success_ticks 119
+  world 5 score .5 success_ticks 120
+  world 6 score .5041666667 success_ticks 121
+  world 7 score .5 success_ticks 120
+  world 8 score .5041666667 success_ticks 121
+  world 9 score .4958333333 success_ticks 119
+learned-per-world (arm=="weighted_plan"; both seeds identical; all five learned arms share these scores in r1):
+  world 0 .2541667 (61); world 1 .2541667 (61); world 2 .2541667 (61); world 3 .2541667 (61); world 4 .25 (60); world 5 .2541667 (61); world 6 .2583333 (62); world 7 .2541667 (61); world 8 .2583333 (62); world 9 .2541667 (61)
+r3-note: only the document sentence listing per-world oracle was wrong (world 9 was grouped with 0.5 worlds); manifest r1 lines 35-44 and this JSON re-extraction agree: worlds 0,1,2,3,5,7 are 0.5/120, worlds 4 and 9 are .4958333/119, worlds 6 and 8 are .5041667/121; all other results/numbers are unchanged and preserved historical; test files untouched; test refused.

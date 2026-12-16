@@ -258,8 +258,10 @@ every learned arm vs optimum (gap 0.2454 > 0.2); statistically the learned-vs-si
 difference is exactly 0 in this sample (no observed uncertainty on these 10 worlds), while
 the gap to the optimum is also outside sampling uncertainty but says nothing about a wider
 world/model family (one frozen model seed per world; seeds are not model seeds). Per-world
-values: worlds 0,1,2,3,5,7,9 have learned score 0.2541667 and oracle 0.5; world 4 learned
-0.25 and oracle 0.4958333; worlds 6,8 learned 0.2583333 and oracle 0.5041667; `lcsf` exact-SF
+values (r3 JSON re-extraction): worlds 0,1,2,3,5,7 have learned score 0.2541667 and oracle
+0.5 (120 success ticks); world 4 learned 0.25 and oracle 0.4958333 (119 ticks); world 9 learned
+0.2541667 and oracle 0.4958333 (119 ticks); worlds 6,8 learned 0.2583333 and oracle 0.5041667
+(121 ticks); `lcsf` exact-SF
 ticks are nonzero only on world 3 (124 exact/116 fallback) and world 9 (132/108), all other
 worlds 0/240; full/local SF use their policy 240/240 on every world. Per-world deterministic
 rows are in the manifest.
