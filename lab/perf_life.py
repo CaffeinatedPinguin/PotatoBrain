@@ -505,6 +505,7 @@ class _I1DRunner:
         self.sf = {}
         self.skills_log = []
         self.resident_cpu_ns = 0
+        self.sf_cpu_ns = 0
         self.setup_cpu_ns = time.process_time_ns() - started
 
     def run(self):
@@ -512,8 +513,9 @@ class _I1DRunner:
         samples = []
         r = self.resident
         st, sf = self.stages, self.sf
-        timer = [0]
+        timer, sf_timer = [0], [0]
         originals = _wrap_resident(r, ("transition", "voi", "acquirer"), timer)
+        originals.update(_wrap_resident(r, ("sf",), sf_timer))
         try:
             st["stage1"] = i1_life._stage1(
                 r, self.env, self.stream, self.heldout, learn=True,
@@ -560,7 +562,8 @@ class _I1DRunner:
                 r, self.detour_env, self.split, self.index, self.seed, samples)
         finally:
             _restore_resident(r, originals)
-            self.resident_cpu_ns = timer[0]
+            self.sf_cpu_ns = sf_timer[0]
+            self.resident_cpu_ns = timer[0] + sf_timer[0]
         s4_resident = st["stage4_r2"]["policies"]["resident_discover"]
         self.real_ticks = int(
             st["stage1"].get("lived", 0) + s2.get("ticks", 0)
@@ -734,7 +737,7 @@ def _row_metrics(row):
     return {key: row.get(key) for key in (
         "ticks", "ticks_requested", "measurement_samples", "samples", "internal_ops",
         "cpu_us_mean", "cpu_us_p95", "cpu_us_p99", "cpu_us_max", "cpu_total_ms",
-        "process_cpu_total_ms", "process_cpu_ms", "resident_cpu_ms",
+        "process_cpu_total_ms", "process_cpu_ms", "resident_cpu_ms", "sf_cpu_ms",
         "sample_cpu_ms", "cpu_ticks_total_ms", "cpu_unmeasured_ms",
         "cpu_unmeasured_fraction", "process_cpu_us_per_real_tick",
         "resident_cpu_us_per_real_tick", "sample_cpu_us_per_real_tick",
@@ -783,6 +786,7 @@ def _measure_row(config, split, seed, ticks):
         "sample_cpu_ms": sample_ms,
         "resident_cpu_ms": resident_ms,
         "resident_cpu_ns": resident_ns,
+        "sf_cpu_ms": int(getattr(runner, "sf_cpu_ns", 0)) / 1e6,
         "process_cpu_total_ms": process_ms,
         "process_cpu_ms": process_ms,
         "cpu_total_ms": process_ms,

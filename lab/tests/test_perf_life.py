@@ -397,6 +397,8 @@ class PerfLifeTest(unittest.TestCase):
         self.assertGreater(runner.real_ticks, 0)
         self.assertNotEqual(len(samples), runner.real_ticks)
         self.assertGreater(runner.resident_cpu_ns, 0)
+        self.assertGreater(runner.sf_cpu_ns, 0)
+        self.assertGreaterEqual(runner.resident_cpu_ns, runner.sf_cpu_ns)
         self.assertGreater(counts["experiences"], 0)
         self.assertGreater(counts["updates"], 0)
         self.assertGreater(counts["model_updates"], 0)

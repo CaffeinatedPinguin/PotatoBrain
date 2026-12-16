@@ -347,7 +347,10 @@ world term is not a full future world cost. The pf3 r2 follow-up (same file) sep
 resident-only and sample CPU columns, makes `world_cost` use resident-only CPU per real simulated
 tick (not sample count/sample mean), adds a sample-count != tick-count regression test, and
 flags I1d (and other non-scaling configs) multi-resident shared-tick population as not measured
-rather than extrapolating it from I0; r1 numbers remain historical. See the pf3 r2 follow-up in
+rather than extrapolating it from I0; r1 numbers remain historical. The pf3 r3 follow-up wraps `resident.sf` (`_SFManager
+_prune/bundle`) in the I1d resident-only timer (`sf_cpu_ms`), reruns only touched i1d `val`
+rows and corrects its resident CPU/fits (r2 i1d values kept historical; r3 was measured under
+extreme host load and is non-citable). See the pf3 r3 follow-up in
 [perf-life.md](../docs/experiments/perf-life.md) and
 [perf-life-i1d-manifest.txt](../docs/results/perf-life-i1d-manifest.txt).
 

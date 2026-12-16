@@ -679,3 +679,42 @@ formula rows are not population evidence:
   no P1-P6 adequacy claim; resident-only CPU is direct component-call CPU, not a full OS profile;
   I1d multi-resident shared-tick scaling remains open and must be measured directly if needed.
   Differences < 0.2 remain uninterpreted.
+
+## pf3 r3 follow-up: include the resident SF manager in I1d resident-only CPU
+
+The r1 and r2 sections above are kept unchanged as **historical** results. Review #168 found
+that `_I1DRunner.run` timed only `("transition", "voi", "acquirer")` and omitted the resident's
+`lab.skill_latent_life._SFManager` (`resident.sf`: `_prune()` and `bundle()`), so the r2 I1d
+resident-only CPU (105.6/103.7/99.9 ms, 127.5 us/real tick) and I1d fits (2822/3763/4704) were
+under-counted. Fix: wrap `resident.sf` with its own `_ResidentTimer` (`sf_cpu_ns`) and add it to
+`resident_cpu_ns`; regression test asserts `sf_cpu_ns > 0` and included in `resident_cpu_ns`.
+Only the touched I1d `val` rows were rerun (other r2 historical results unchanged; `test`
+untouched). New result from JSON via temporary extraction script (removed): JSON sha256
+`bdb8f24c9134aa0a06f56c80ed9d32a7e2a6f9b62fb68205bad79b4e0e2284fb`; host was extremely loaded
+(loadavg before `21.93 21.80 18.21 19/1309 5`, after `20.98 21.60 18.20 23/1351 9`, uptime
+424368.02 -> 424383.97 s), so all r3 timings are **non-citable reference only** and not Wyse
+data. World tick (single transition lower bound, not full world): 0.688 us/tick over 2000 ticks.
+
+| i1d seed | real ticks | samples | ops | exp | upd | pred | CPU mean/p95/p99/max us | resident ms | SF ms | sample ms | process ms | res us/tick | save ms | state B | RSS peak KiB |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| 0 | 828 | 977 | 15003 | 370 | 314 | 14319 | 1659.2/1542.3/2382.7/600958.0 | 1066.6 | 857.2 | 1621.1 | 2617.0 | 1288.1 | 27.7 | 1264989 | 43372 |
+| 1 | 804 | 939 | 10073 | 460 | 405 | 9208 | 1498.8/1465.6/2221.3/424796.7 | 870.0 | 710.9 | 1407.4 | 2337.7 | 1082.1 | 15.1 | 655313 | 39320 |
+| 2 | 815 | 969 | 12402 | 517 | 439 | 11446 | 1735.8/1489.7/2670.5/541384.5 | 1117.7 | 917.6 | 1682.0 | 2734.7 | 1371.4 | 26.7 | 1273533 | 42256 |
+
+Medians: resident 1066.6 ms (including SF 857.2 ms), sample 1621.1 ms, process 2617.0 ms;
+resident/tick 1288.13 us; shares resident 0.408 / sample 0.619; SF builds 3, reuses 2/3/2,
+cells 106496/53248/106496; skill library 3/9/8; latent causes 2/1/2; observations 275/363/383.
+Real-tick `world_cost` recomputed from this JSON (only touched I1d N=1 direct measurement,
+`shared_population_measured=true` for this single-config run; no N>1 extrapolation):
+`resident_cpu_s_per_tick=0.001288134`, case N=1 CPU s/s clock 0.012888 (1.289 % one core,
+0.107 % all 12 cores, fraction of 50 % limit 0.00215); 30/40/50 % fits 279/372/465 all-core
+residents (23/31/38 one-core). The older r2 I1d numbers and fits above remain historical
+under-counts; the corrected resident CPU is dominated by the shared SF manager (710.9-917.6 ms).
+
+- **What it shows:** wrapping `resident.sf` raises I1d resident-only CPU to 870.0-1117.7 ms
+  (median 1066.6 ms), roughly 10x the r2 value, and its world_cost fit falls accordingly to
+  279/372/465; the three CPU columns remain ordered resident/sample <= process.
+- **What it does not show:** the r3 run happened at loadavg ~21 and is non-citable; it is not
+  Wyse 5070 data, the tree is dirty (`commit local`), no P1-P6 adequacy or capability claim, and
+  I1d shared-tick population >1 remains unmeasured/not extrapolated. Differences < 0.2 remain
+  uninterpreted.
