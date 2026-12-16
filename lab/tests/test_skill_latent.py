@@ -69,6 +69,33 @@ class LatentMechanismTest(unittest.TestCase):
         self.assertGreaterEqual(bounded.evictions, 1)
         self.assertEqual(bounded.predict(zero, 0), results[-1])
 
+    def test_capacity_one_evicts_active_and_adapts(self):
+        item, old, new = (0,) * 8, (1,) + (0,) * 7, (0, 1) + (0,) * 6
+        agent = skill_latent.LatentCauseAgent(0, capacity=1)
+        for _ in range(10):
+            agent.observe(item, 0, old)
+        self.assertEqual(agent.predict(item, 0), old)
+        for _ in range(3):
+            agent.observe(item, 0, new)
+        self.assertEqual(len(agent.causes), 1)
+        self.assertGreaterEqual(agent.evictions, 1)
+        self.assertEqual(agent.predict(item, 0), new)
+        # the evicted old rule is gone, so one contradiction cannot switch back to it
+        agent.observe(item, 0, old)
+        self.assertEqual(agent.predict(item, 0), new)
+
+    def test_weight_cap_changes_only_prior_weight(self):
+        item = (0,) * 8
+        capped = skill_latent.LatentCauseAgent(0, weight_cap=4)
+        plain = skill_latent.LatentCauseAgent(0)
+        for _ in range(20):
+            capped.observe(item, 0, (1,) + (0,) * 7)
+            plain.observe(item, 0, (1,) + (0,) * 7)
+        self.assertEqual(capped.causes[0].weight, 4)
+        self.assertEqual(plain.causes[0].weight, 20)
+        with self.assertRaises(ValueError):
+            skill_latent.LatentCauseAgent(0, weight_cap=0)
+
     def test_learners_have_no_environment_and_ceiling_is_marked(self):
         env = world("val", 0)
         for name in ("overwrite", "context", "evidence", "window", "belief", "latent",
