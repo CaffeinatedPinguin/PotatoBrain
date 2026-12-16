@@ -1,6 +1,7 @@
 """I1 integrated-life environment and harness: mechanism, controls, refusal, pilot."""
 from __future__ import annotations
 
+import atexit
 import contextlib
 import inspect
 import io
@@ -17,13 +18,16 @@ from lab.e5a_voi import (AlwaysAgent, CHOOSE, CheapestOnceAgent, LearnedVoiAgent
                          ThresholdAgent)
 from lab.i1_env import (C_TASKS, CompositeSession, InteractionSession, VOI_ACTIONS,
                         composite_success, composite_tasks, interaction_tasks)
-from lab.i1_life import (CHANGE_TARGET, NEW_CHUNKS, NEW_LEARN, NEW_TARGET, FrozenVoi,
-                         GapVoiAcquirer, I1C_COMPONENTS, MappingLearner, RandomExplorer,
-                         RandomVoi, Resident, SelfAcquirer, VARIANTS_I1C, VARIANTS_I1R,
-                         _c_episode, _continuity, _observe_source, _reverse, _replays,
+from lab.i1_life import (CHANGE_TARGET, DIAGNOSTIC_CAUSES, NEW_CHUNKS, NEW_LEARN,
+                         NEW_TARGET, FrozenVoi, GapVoiAcquirer, I1C_COMPONENTS,
+                         I1D_VARIANTS, MappingLearner, RandomExplorer, RandomVoi,
+                         Resident, SelfAcquirer, SkillI0Agent, VARIANTS_I1C,
+                         VARIANTS_I1R, _c_episode, _continuity, _i1d_resident,
+                         _observe_source, _play_task_source, _reverse, _replays,
                          _stage4_r2, _stage5, _stage6, _transition_agent, _voi_agent,
-                         evaluate_i1b, evaluate_i1c, evaluate_i1r, render_report_i1b,
-                         render_report_i1c, render_report_i1r, resolve_components)
+                         evaluate_i1b, evaluate_i1c, evaluate_i1d, evaluate_i1r,
+                         render_report_i1b, render_report_i1c, render_report_i1d,
+                         render_report_i1r, resolve_components)
 from lab.skill_belief import BeliefAgent, TrackedContext
 from lab.skill_agents import ModelAgent
 from lab.skill_context import ContextAgent
@@ -843,3 +847,167 @@ class I1bPilotTest(unittest.TestCase):
                                 and row["stage1"]["delivered"] == i1_env.KNOWLEDGE
                                 for row in report["summary"]
                                 if row["variant"] == "delivered"))
+
+
+class I1dTest(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.report = evaluate_i1d("val", worlds=1, seeds=(0,),
+                                  variants=I1D_VARIANTS, workers=1)
+        cls.rows = {row["variant"]: row for row in cls.report["rows"]}
+
+    def test_shared_memory_and_sf_skill_mechanisms(self):
+        from lab.skill_tasks import shortest_path
+        env = i1_env.world("val", 0)
+        resident = _i1d_resident("integrated", env, 0)
+        self.assertIs(resident.acquirer.transition, resident.transition)
+        self.assertIs(resident.sf.agent, resident.transition.model)
+        self.assertIsInstance(resident.transition, SkillI0Agent)
+        self.assertTrue(resident.sf.agent is resident.acquirer._model())
+        # SF reuse and per-cause versioning on the same model object.
+        first = self.rows["integrated"]["sf"]["initial"]
+        reuse = self.rows["integrated"]["sf"]["initial_reuse"]
+        self.assertEqual(first["builds"], reuse["builds"])
+        self.assertGreater(reuse["reuses"], first["reuses"])
+        self.assertEqual(first["score"], reuse["score"])
+        self.assertGreaterEqual(self.rows["integrated"]["sf"]["changed"]["builds"], 1)
+        self.assertIn("detour", self.rows["integrated"]["sf"])
+        # Skill options learned from own task trajectories use the shared model.
+        task = i1_env.a_tasks("val", 0, 1, env.rules)[0]
+        ops = shortest_path(env.rules, task.start, task.goal)
+        traj = (task.start, tuple(ops), task.goal)
+        model = ModelAgent(0)
+        state = task.start
+        for op in ops:
+            nxt = env.rules.apply(state, op)
+            model.observe(state, op, nxt)
+            state = nxt
+        agent = SkillI0Agent(model, 0)
+        agent.learn_skills([traj, traj])
+        self.assertGreater(len(agent.skills), 0)
+        agent.start_task()
+        choice = agent.decide(task.start, task.goal)
+        self.assertEqual(choice, ops[0])
+        self.assertGreaterEqual(agent.skill_uses, 1)
+
+    def test_failure_classification_per_attempt(self):
+        from lab.skill_tasks import Task
+        env = i1_env.world("val", 0)
+        task = i1_env.a_tasks("val", 0, 1, env.rules)[0]
+        reverse = _reverse(env.rules)
+        attempts = []
+        _play_task_source(I0Agent(ModelAgent(0), 0), env, task, reverse, False,
+                          None, None, attempts=attempts)
+        self.assertEqual(len(attempts), 1)
+        self.assertEqual(attempts[0]["cause"], "no_knowledge")
+        solved = []
+        _play_task_source(I0Agent(TrueRules(env), 0), env, task, reverse, False,
+                          None, None, attempts=solved)
+        self.assertEqual(solved[0]["cause"], "success")
+
+        class NoPlan:
+            def __init__(self, true_env):
+                self.model = TrueRules(true_env)
+                self.stats = {"lived": 0, "delivered": 0, "updates": 0, "predictions": 0}
+            def start_task(self):
+                pass
+            def end_task(self):
+                pass
+            def decide(self, item, goal):
+                return None
+            def observe(self, item, op, result):
+                pass
+            def predict(self, item, op):
+                return self.model.predict(item, op)
+
+        stalled = []
+        _play_task_source(NoPlan(env), env, task, reverse, False, None, None,
+                          attempts=stalled)
+        self.assertEqual(stalled[0]["cause"], "no_plan")
+
+    def test_i1d_report_diagnosis_diagnostic_and_test_refusal(self):
+        report = self.report
+        self.assertEqual(len(report["rows"]), len(I1D_VARIANTS))
+        self.assertEqual(len(report["summary"]), len(I1D_VARIANTS))
+        self.assertTrue(all(row["continuity"]["ok"] for row in report["rows"]))
+        for row in report["rows"]:
+            self.assertEqual(row["stage5"]["delivered"], 0)
+            self.assertEqual(row["stage6"]["delivered"], 0)
+            self.assertIn("attempts", row["stage2"])
+            self.assertIn("attempts", row["stage5"])
+            diag = row["stage6"]["diagnosis"]
+            self.assertGreater(len(diag["after"]), 0)
+            self.assertGreater(len(diag["fresh"]), 0)
+            for attempt in diag["after"] + diag["fresh"]:
+                self.assertIn(attempt["cause"], DIAGNOSTIC_CAUSES)
+            policies = row["stage4_r2"]["policies"]
+            self.assertTrue({
+                "resident_discover", "fresh_learning_discover",
+                "diagnostic_correct_model", "ceiling"} <= set(policies))
+            self.assertTrue(policies["diagnostic_correct_model"]["diagnostic"])
+            self.assertTrue(policies["diagnostic_correct_model"]["privileged"])
+            self.assertGreater(policies["fresh_learning_discover"]["updates"], 0)
+            for attempt in policies["resident_discover"]["attempts"]:
+                self.assertIn("hypothesis_correct", attempt)
+                self.assertIn("plan_reached", attempt)
+                self.assertIn("target_reached", attempt)
+        self.assertTrue(self.rows["diagnostic_model"]["diagnostic"])
+        self.assertTrue(self.rows["diagnostic_model"]["privileged"])
+        self.assertFalse(self.rows["diagnostic_model"]["agent"])
+        self.assertTrue(self.rows["current"]["agent"])
+        self.assertIn("sf_known_features", self.rows["integrated"]["components"])
+        self.assertIn("selective_skills", self.rows["integrated"]["components"])
+        self.assertEqual(self.rows["ceiling"]["stage6"]["after_solved_rate"], 1.0)
+        text = render_report_i1d(report)
+        self.assertNotIn("pending", text)
+        for marker in ("Correct composition hypothesis", "Failure causes", "Shared-memory",
+                       "Per-world ranges", "int_diag", "diagnostic_correct_model"):
+            self.assertIn(marker, text)
+        with self.assertRaises(ValueError):
+            evaluate_i1d("test", 1, seeds=(0,))
+        with tempfile.TemporaryDirectory() as tmp:
+            refused = Path(tmp) / "refused.json"
+            with contextlib.redirect_stderr(io.StringIO()):
+                code = i1_life.main(["--suite", "i1d", "--split", "test",
+                                     "--out", str(refused)])
+            self.assertNotEqual(code, 0)
+            self.assertFalse(refused.exists())
+            accepted = Path(tmp) / "i1d.json"
+            code = i1_life.main(["--suite", "i1d", "--split", "val", "--worlds", "1",
+                                 "--seeds", "0", "--variants", "current",
+                                 "--jobs", "1", "--out", str(accepted)])
+            self.assertEqual(code, 0)
+            payload = json.loads(accepted.read_text(encoding="utf-8"))
+            self.assertNotIn("pending", render_report_i1d(payload))
+
+
+class I1dPilotTest(unittest.TestCase):
+    def test_val_i1d_pilot_report(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            output = Path(tmp) / "i1d-val.json"
+            code = i1_life.main([
+                "--suite", "i1d", "--split", "val", "--worlds", "5", "--seeds", "0,1,2",
+                "--variants", ",".join(I1D_VARIANTS), "--jobs", "2",
+                "--commit", "unknown", "--dirty", "yes",
+                "--image", "python:3.13.18-slim", "--out", str(output)])
+            self.assertEqual(code, 0)
+            report = json.loads(output.read_text(encoding="utf-8"))
+            self.assertEqual(len(report["rows"]), 5 * 3 * len(I1D_VARIANTS))
+            self.assertEqual(len(report["summary"]), 3 * len(I1D_VARIANTS))
+            text = render_report_i1d(report)
+            atexit.register(lambda: print("\n=== I1D PILOT ===\n" + text))
+            self.assertNotIn("pending", text)
+            for marker in ("Correct composition hypothesis", "Failure causes", "Shared-memory",
+                           "Per-world ranges", "diagnostic_correct_model", "int_res"):
+                self.assertIn(marker, text)
+            self.assertTrue(all(row["continuity"]["ok"] for row in report["rows"]))
+            self.assertTrue(all(row["stage5"]["delivered"] == 0
+                                and row["stage6"]["delivered"] == 0
+                                for row in report["rows"]))
+            ceiling = [row for row in report["rows"] if row["variant"] == "ceiling"]
+            self.assertTrue(all(row["stage6"]["after_solved_rate"] == 1.0
+                                for row in ceiling))
+            diagnostic = [row for row in report["rows"]
+                          if row["variant"] == "diagnostic_model"]
+            self.assertTrue(all(row["diagnostic"] and row["privileged"]
+                                and not row["agent"] for row in diagnostic))

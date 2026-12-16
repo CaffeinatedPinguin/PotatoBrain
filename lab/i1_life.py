@@ -153,7 +153,8 @@ def _transition_agent(name: str, env, seed: int, components=None):
 
 def _voi_agent(name: str, seed: int, components=None):
     active = resolve_components(components)
-    if name in ("resident", "overwrite", "scratch", "delivered", "self") + I1C_LEARNERS:
+    if name in ("resident", "overwrite", "scratch", "delivered", "self", "integrated",
+                "diagnostic_model") + I1C_LEARNERS:
         if "voi" not in active:
             return NeverAgent()
         return ModelVoiAgent(seed) if "consequence" in active else LearnedVoiAgent(seed)
@@ -275,6 +276,161 @@ class GapVoiAcquirer(SelfAcquirer):
         best = max(score for score, _ in scored)
         tied = [op for score, op in scored if abs(score - best) <= 1e-9]
         return self.rng.choice(tied)
+
+
+def _active_component(model):
+    if model is None:
+        return None
+    if hasattr(model, "causes"):
+        return model.causes[model.active].model if model.causes else None
+    if hasattr(model, "models"):
+        return model.models[model.current] if model.models else None
+    return model
+
+
+def _other_components(model):
+    if model is None:
+        return []
+    if hasattr(model, "causes"):
+        return [cause.model for i, cause in enumerate(model.causes) if i != model.active]
+    if hasattr(model, "models"):
+        return [member for i, member in enumerate(model.models) if i != model.current]
+    return []
+
+
+def _raw_predict(agent, item, op):
+    model = getattr(agent, "model", agent)
+    member = _active_component(model)
+    return None if member is None else member.predict(item, op)
+
+
+def _task_snapshot(agent, env, task):
+    from lab.skill_tasks import shortest_path
+    path = shortest_path(env, task.start, task.goal)
+    if path is None:
+        return {"path": 0, "active_ok": True, "other_context_ok": False,
+                "missing": 0, "wrong": 0}
+    item, missing, wrong = task.start, 0, 0
+    for op in path:
+        truth = env.apply(item, op)
+        predicted = _raw_predict(agent, item, op)
+        if predicted != truth:
+            if predicted is None:
+                missing += 1
+            else:
+                wrong += 1
+        item = truth
+    active_ok = missing == 0 and wrong == 0
+    other_ok = False
+    if not active_ok:
+        model = getattr(agent, "model", agent)
+        for member in _other_components(model):
+            node, ok = task.start, True
+            for op in path:
+                truth = env.apply(node, op)
+                if member.predict(node, op) != truth:
+                    ok = False
+                    break
+                node = truth
+            if ok:
+                other_ok = True
+                break
+    return {"path": len(path), "active_ok": active_ok, "other_context_ok": other_ok,
+            "missing": missing, "wrong": wrong}
+
+
+def _sequence_reaches_goal(agent, start, ops, goal):
+    item = start
+    for op in ops:
+        predicted = _raw_predict(agent, item, op)
+        if predicted is None:
+            return False
+        item = predicted
+    return item == goal
+
+
+def _classify_attempt(attempt):
+    if attempt.get("solved"):
+        return "success"
+    snapshot = attempt.get("knowledge") or {}
+    if not snapshot.get("active_ok", True):
+        if snapshot.get("other_context_ok"):
+            return "wrong_context"
+        return "no_knowledge" if snapshot.get("missing", 0) else "wrong_hypothesis"
+    if attempt.get("action_budget_hit") or (attempt.get("actions", 0) > 0
+                                           and attempt.get("tick_budget_hit")):
+        return "budget_limited"
+    if attempt.get("actions", 0) == 0:
+        return "no_plan"
+    if attempt.get("prediction_mismatch", 0) > 0:
+        return "wrong_plan_execution"
+    if attempt.get("model_reaches_goal"):
+        return "wrong_plan_execution"
+    return "no_plan"
+
+
+class SkillI0Agent(I0Agent):
+    """I0 planner that may follow a learned option path planned with the shared model."""
+    def __init__(self, model, seed=0, budget=skill_i0.BUDGET):
+        super().__init__(model, seed, budget)
+        self.ops = OPS
+        self.skills = ()
+        self.skill_path = ()
+        self.skill_expected = ()
+        self.skill_uses = 0
+
+    def learn_skills(self, trajectories):
+        from lab.skill_options import learn_options
+        options, stats = learn_options(trajectories, min_support=1)
+        self.skills = tuple(options)
+        self.skill_path = ()
+        self.skill_expected = ()
+        return stats
+
+    def start_task(self):
+        super().start_task()
+        self.skill_path = ()
+        self.skill_expected = ()
+
+    def _follow_skill(self, item, goal):
+        if self.skill_path and self.skill_expected and item == self.skill_expected[0]:
+            op = self.skill_path[0]
+            expected = self.predict(item, op)
+            if expected is not None:
+                self.skill_path, self.skill_expected = self.skill_path[1:], self.skill_expected[1:]
+                self.skill_uses += 1
+                self.last_path, self.last_nodes = "direct", 0
+                return op
+        self.skill_path = ()
+        self.skill_expected = ()
+        if not self.skills:
+            return None
+        from lab.skill_options import plan_with_options
+        path, _ = plan_with_options(self, item, goal, self.skills, limit=self.budget)
+        if not path:
+            return None
+        states, node = [], item
+        for op in path:
+            nxt = self.predict(node, op)
+            if nxt is None:
+                states = []
+                break
+            states.append(node)
+            node = nxt
+        if not states or node != goal:
+            return None
+        self.skill_path, self.skill_expected = tuple(path), tuple(states)
+        op = self.skill_path[0]
+        self.skill_path, self.skill_expected = self.skill_path[1:], self.skill_expected[1:]
+        self.skill_uses += 1
+        self.last_path, self.last_nodes = "direct", 0
+        return op
+
+    def decide(self, item, goal):
+        op = self._follow_skill(item, goal)
+        if op is not None:
+            return op
+        return super().decide(item, goal)
 
 
 class MappingLearner:
@@ -441,17 +597,27 @@ def _stage1(resident: Resident, env, stream, heldout, learn: bool = True,
 
 
 def _play_task_source(agent, env, task, reverse, learn, meter, source,
-                      observations=None):
+                      observations=None, attempts=None):
     agent.start_task()
     item, dist = task.start, _distances(reverse, task.goal)
     actions = ticks = experiences = 0
     first_drop = None
     solved = item == task.goal
+    attempt = None
+    if attempts is not None:
+        attempt = {"start": task.start, "goal": task.goal, "ops": [], "states": [task.start],
+                   "knowledge": _task_snapshot(agent, env, task),
+                   "prediction_mismatch": 0}
     while not solved and actions < skill_i0.TASK_ACTIONS and ticks < skill_i0.TASK_TICKS:
         started = time.process_time_ns()
         op = agent.decide(item, task.goal)
         if op is not None:
+            prediction = _raw_predict(agent, item, op) if attempt is not None else None
             result = env.apply(item, op)
+            if attempt is not None:
+                attempt["ops"].append(op)
+                attempt["states"].append(result)
+                attempt["prediction_mismatch"] += int(prediction != result)
             stats = getattr(agent, "stats", None)
             if meter is not None and stats is not None:
                 stats["lived"] += 1
@@ -470,18 +636,40 @@ def _play_task_source(agent, env, task, reverse, learn, meter, source,
     end = getattr(agent, "end_task", None)
     if end is not None:
         end()
+    if attempt is not None:
+        attempt.update({
+            "solved": solved, "ticks": ticks, "actions": actions,
+            "action_budget_hit": actions >= skill_i0.TASK_ACTIONS,
+            "tick_budget_hit": ticks >= skill_i0.TASK_TICKS,
+            "model_reaches_goal": _sequence_reaches_goal(agent, task.start,
+                                                         attempt["ops"], task.goal)})
+        attempt["cause"] = _classify_attempt(attempt)
+        attempts.append(attempt)
     return {"solved": solved, "ticks": ticks, "actions": actions,
             "experiences": experiences, "first_drop": first_drop}
 
 
-def _stage2(resident: Resident, env, task_list, reverse, source=None, cpu_samples=None):
+def _stage2(resident: Resident, env, task_list, reverse, source=None, cpu_samples=None,
+            diagnosis=None, trajectories=None):
     agent = resident.transition
     before, replay0, meter = _counts(agent), _replays(agent), []
     solved = experiences = ticks = actions = 0
     for task in task_list:
-        one = (_play_task(agent, env, task, reverse, True, meter)
-               if source is None
-               else _play_task_source(agent, env, task, reverse, True, meter, source))
+        local = None
+        attempts = diagnosis
+        if attempts is None and trajectories is not None:
+            local = attempts = []
+        if source is None:
+            one = _play_task(agent, env, task, reverse, True, meter)
+        else:
+            one = _play_task_source(agent, env, task, reverse, True, meter, source,
+                                    attempts=attempts)
+        if trajectories is not None:
+            record = (diagnosis[-1] if diagnosis is not None
+                      else (local[-1] if local else None))
+            if one["solved"] and record is not None and len(record["ops"]) >= 2:
+                trajectories.append((task.start, tuple(record["ops"]),
+                                     record["states"][-1]))
         solved += int(one["solved"])
         experiences += one["experiences"]
         ticks += one["ticks"]
@@ -497,6 +685,8 @@ def _stage2(resident: Resident, env, task_list, reverse, source=None, cpu_sample
         "replays": _replays(agent) - replay0,
         "cpu_us": sum(meter) / 1000.0,
     })
+    if diagnosis is not None:
+        out["attempts"] = diagnosis
     if cpu_samples is not None:
         cpu_samples.extend(value / 1000.0 for value in meter)
     resident.stages.append("stage2")
@@ -670,7 +860,7 @@ def _note_transition(agent_a, item, op, result, learn):
 
 
 def _c_episode(task, family, agent_a, voi_agent, choice_mode, plan_mode, learn=True,
-               cpu_samples=None, mapping_learner=None):
+               cpu_samples=None, mapping_learner=None, diagnose=False, attempts=None):
     """Run one composite/interaction C episode with acquired components or a named control."""
     session = CompositeSession(task) if family == "conjunction" else InteractionSession(task)
     env, start = task.world, task.transition.start
@@ -686,8 +876,10 @@ def _c_episode(task, family, agent_a, voi_agent, choice_mode, plan_mode, learn=T
     before = _counts(agent_a) if agent_a is not None else {k: 0 for k in STAT_KEYS}
     replay0 = _replays(agent_a) if agent_a is not None else 0
     meter, ticks, actions, transitions, voi_ticks, nodes = [], 0, 0, 0, 0, 0
-    inferred = mapped = None
+    inferred = mapped = hypothesis = flip = None
     last_reward = 0
+    plan_transitions = plan_steps = prediction_mismatch = 0
+    goal_reached = False
     coupled = family == "interaction" and plan_mode == "target"
 
     def timed_step(action):
@@ -736,13 +928,19 @@ def _c_episode(task, family, agent_a, voi_agent, choice_mode, plan_mode, learn=T
             op = agent_a.decide(item, goal)
             nodes += int(getattr(agent_a, "last_nodes", 0))
             if op is not None:
+                prediction = _raw_predict(agent_a, item, op) if diagnose else None
                 result = env.apply(item, op)
+                if diagnose:
+                    prediction_mismatch += int(prediction != result)
                 _note_transition(agent_a, item, op, result, learn)
                 timed_step(VOI_ACTIONS + op)
                 item = result
                 transitions += 1
+                plan_transitions += 1
             meter.append(time.process_time_ns() - started)
             steps += 1
+        plan_steps = steps
+        goal_reached = item == goal
         end_task = getattr(agent_a, "end_task", None)
         if end_task is not None:
             end_task()
@@ -756,6 +954,7 @@ def _c_episode(task, family, agent_a, voi_agent, choice_mode, plan_mode, learn=T
             transitions += 1
             meter.append(time.process_time_ns() - started)
             flip = int(item != goal)
+            hypothesis = mapping_learner.best() if mapping_learner is not None else "delivered"
             mapped = (mapping_learner.choose(inferred, flip)
                       if mapping_learner is not None else inferred ^ flip)
             timed_step(e5a_voi.CHOOSE + mapped)
@@ -773,7 +972,7 @@ def _c_episode(task, family, agent_a, voi_agent, choice_mode, plan_mode, learn=T
     if cpu_samples is not None:
         cpu_samples.extend(value / 1000.0 for value in meter)
     unfinished = not session._done
-    return {
+    row = {
         "success": int(success), "hidden": task.episode.hidden,
         "flip": task.flip() if family == "interaction" else None,
         "finished": int(session._done), "abandoned": int(unfinished and session._ticks < task.ticks),
@@ -786,6 +985,50 @@ def _c_episode(task, family, agent_a, voi_agent, choice_mode, plan_mode, learn=T
         "mapped": mapped, "reward": last_reward,
         "cpu_us": sum(meter) / 1000.0,
     }
+    if diagnose and attempts is not None:
+        if family == "interaction":
+            required = task.required_object(task.episode.hidden)
+            target = task.target()
+        else:
+            required, target = task.episode.hidden, task.transition.goal
+        chosen = session._chosen
+        choice_correct = bool(chosen is not None and chosen == required)
+        hypothesis_correct = None
+        if mapping_learner is not None and hypothesis is not None and inferred is not None:
+            if flip is not None:
+                hypothesis_correct = bool(
+                    MappingLearner.predict(hypothesis, inferred, flip) == required)
+        reached = bool(session._item == target)
+        if success:
+            cause = "success"
+        elif not goal_reached:
+            if plan_transitions >= skill_i0.TASK_ACTIONS:
+                cause = "budget_limited"
+            elif prediction_mismatch > 0:
+                cause = "wrong_hypothesis"
+            else:
+                cause = "no_plan"
+        elif hypothesis_correct is False:
+            cause = "wrong_hypothesis"
+        elif (family == "interaction" and inferred is not None
+              and inferred != task.episode.hidden):
+            cause = "wrong_inference"
+        elif not reached or not choice_correct:
+            cause = "wrong_plan_execution"
+        else:
+            cause = "wrong_plan_execution"
+        attempt = {
+            "hidden": task.episode.hidden, "flip": row["flip"],
+            "inferred": inferred, "mapped": mapped, "hypothesis": hypothesis,
+            "hypothesis_correct": hypothesis_correct, "required": required,
+            "chosen": chosen, "choice_correct": choice_correct,
+            "plan_reached": bool(goal_reached), "plan_transitions": plan_transitions,
+            "plan_steps": plan_steps, "prediction_mismatch": prediction_mismatch,
+            "target_reached": reached, "success": int(success),
+            "finished": int(session._done), "cause": cause}
+        row["diagnostic"] = attempt
+        attempts.append(attempt)
+    return row
 
 
 def _summarize_c(results):
@@ -875,7 +1118,7 @@ def _stage4(resident: Resident, env, split: str, index: int, seed: int,
 
 
 def _stage4_r2(resident: Resident, env, split: str, index: int, seed: int,
-               cpu_samples=None):
+               cpu_samples=None, diagnose=False):
     """Interaction C: delivered-rule demo, self-discovered mapping and fresh-learning controls."""
     jump = A_TASKS + A_ASSESS
     tasks = interaction_tasks(split, index, C_TASKS, offset=jump + C_TASKS)
@@ -906,19 +1149,30 @@ def _stage4_r2(resident: Resident, env, split: str, index: int, seed: int,
             "a": I0Agent(TrueRules(env), seed), "voi": PrivilegedVoiAgent(),
             "choice": "oracle", "plan": "target", "learn": False, "mapping": False},
     }
+    if diagnose:
+        policies["diagnostic_correct_model"] = {
+            "a": I0Agent(TrueRules(env), seed), "voi": copy.deepcopy(resident.voi),
+            "choice": "voi", "plan": "target", "learn": False, "mapping": True,
+            "diagnostic": True}
     out = {}
     for name, policy in policies.items():
         learner = MappingLearner() if policy["mapping"] else None
+        attempts = [] if diagnose else None
         results = [
             _c_episode(task, "interaction", policy["a"], policy["voi"],
                        policy["choice"], policy["plan"], learn=policy["learn"],
                        cpu_samples=(cpu_samples if name == "resident_discover" else None),
-                       mapping_learner=learner)
+                       mapping_learner=learner, diagnose=diagnose, attempts=attempts)
             for task in tasks
         ]
         summary = _summarize_c(results)
         if learner is not None:
             summary["mapping"] = learner.snapshot()
+        if policy.get("diagnostic"):
+            summary["diagnostic"] = True
+            summary["privileged"] = True
+        if attempts is not None:
+            summary["attempts"] = attempts
         out[name] = summary
     resident.stages.append("stage4_r2")
     return {"tasks": len(tasks), "policies": out}
@@ -957,7 +1211,7 @@ def _fresh_name(name):
 
 
 def _stage5(resident: Resident, env, split: str, index: int, seed: int, probes,
-            cpu_samples=None):
+            cpu_samples=None, diagnosis=None, trajectories=None):
     """Partial rule change: self-chosen changed-world tasks, probes and fresh control."""
     agent = resident.transition
     changed = env.changed
@@ -985,8 +1239,18 @@ def _stage5(resident: Resident, env, split: str, index: int, seed: int, probes,
     checkpoint(-1, 0)
     solved = experiences = ticks = actions = 0
     for position, task in enumerate(tasks):
+        local = None
+        attempts = diagnosis
+        if attempts is None and trajectories is not None:
+            local = attempts = []
         one = _play_task_source(agent, changed, task, reverse, True, meter, "own",
-                                observations=observations)
+                                observations=observations, attempts=attempts)
+        if trajectories is not None:
+            record = (diagnosis[-1] if diagnosis is not None
+                      else (local[-1] if local else None))
+            if one["solved"] and record is not None and len(record["ops"]) >= 2:
+                trajectories.append((task.start, tuple(record["ops"]),
+                                     record["states"][-1]))
         solved += int(one["solved"])
         experiences += one["experiences"]
         ticks += one["ticks"]
@@ -1016,6 +1280,8 @@ def _stage5(resident: Resident, env, split: str, index: int, seed: int, probes,
         "replays": _replays(agent) - replay0,
         "cpu_us": sum(meter) / 1000.0,
     })
+    if diagnosis is not None:
+        out["attempts"] = diagnosis
     if cpu_samples is not None:
         cpu_samples.extend(value / 1000.0 for value in meter)
     resident.stages.append("stage5")
@@ -1032,8 +1298,18 @@ def _frozen_rate(agent, env, task_list, reverse):
     return solved / len(task_list)
 
 
+def _diagnose_tasks(agent, env, task_list, reverse):
+    snapshot = copy.deepcopy(agent)
+    attempts = []
+    for task in task_list:
+        _play_task_source(snapshot, env, task, reverse, False, None, None,
+                          attempts=attempts)
+    return attempts
+
+
 def _stage6(resident: Resident, env, split: str, index: int, seed: int,
-            old_probes, old_changed, cpu_samples=None, acquisition="self"):
+            old_probes, old_changed, cpu_samples=None, acquisition="self",
+            diagnose=False):
     """New detour world: self-chosen new experiences, after-life vs fresh and controls."""
     detour = new_problem_world(split, index)
     tasks = new_problem_tasks(split, index, NEW_TASKS)
@@ -1043,6 +1319,7 @@ def _stage6(resident: Resident, env, split: str, index: int, seed: int,
         agent.model.env = detour
     before, replay0, meter = _counts(agent), _replays(agent), []
     observations, curve = [], []
+    diagnosis = None
     acquirer = _make_acquirer(acquisition, seed, agent)
     state = tasks[0].start if tasks else sorted(practice_items(split, index))[0]
     after_rate = fresh_rate = None
@@ -1068,6 +1345,9 @@ def _stage6(resident: Resident, env, split: str, index: int, seed: int,
                           "fresh_rate": fresh_rate,
                           "after_solved": int(round((after_rate or 0.0) * len(tasks))),
                           "fresh_solved": int(round((fresh_rate or 0.0) * len(tasks)))})
+            if diagnose and len(observations) == NEW_CHUNKS[-1]:
+                diagnosis = {"after": _diagnose_tasks(agent, detour, tasks, reverse),
+                             "fresh": _diagnose_tasks(fresh, detour, tasks, reverse)}
     scratch = _transition_agent("resident", detour, seed, resident.components)
     scratch_rate = _frozen_rate(scratch, detour, tasks, reverse)
     ceiling_rate = _frozen_rate(I0Agent(TrueRules(detour), seed), detour, tasks, reverse)
@@ -1103,6 +1383,8 @@ def _stage6(resident: Resident, env, split: str, index: int, seed: int,
         "curve": curve, "replays": _replays(agent) - replay0,
         "cpu_us": sum(meter) / 1000.0,
     })
+    if diagnosis is not None:
+        out["diagnosis"] = diagnosis
     if cpu_samples is not None:
         cpu_samples.extend(value / 1000.0 for value in meter)
     resident.stages.append("stage6")
@@ -1975,13 +2257,489 @@ def render_report_i1r(report: dict) -> str:
     return "\n".join(lines)
 
 
+I1D_VARIANTS = ("integrated", "current", "diagnostic_model", "ceiling")
+DIAGNOSTIC_CAUSES = ("success", "no_knowledge", "wrong_context", "wrong_hypothesis",
+                     "no_plan", "wrong_plan_execution", "budget_limited",
+                     "wrong_inference")
+
+
+def _i1d_resident(name: str, env, seed: int):
+    if name == "integrated":
+        from lab.skill_latent_life import LatentModel, _SFManager
+        model = LatentModel(seed, capacity=4)
+        transition = SkillI0Agent(model, seed)
+        resident = Resident.__new__(Resident)
+        resident.name, resident.env, resident.seed = name, env, seed
+        resident.components = resolve_components(("voi", "latent_cause"))
+        resident.transition, resident.voi = transition, LearnedVoiAgent(seed)
+        resident.acquirer = GapVoiAcquirer(seed, transition)
+        resident.stages = []
+        resident.sf = _SFManager("latent_sf", seed, latent_capacity=4)
+        resident.sf.agent = model
+        resident.skill_trajectories = []
+        return resident
+    if name == "current":
+        return Resident("current", env, seed, I1C_COMPONENTS["current"])
+    if name == "diagnostic_model":
+        resident = Resident("resident", env, seed, ("voi",))
+        resident.name = name
+        resident.transition = I0Agent(TrueRules(env), seed)
+        resident.voi = LearnedVoiAgent(seed)
+        resident.acquirer = SelfAcquirer(seed, resident.transition)
+        return resident
+    if name == "ceiling":
+        return Resident("ceiling", env, seed, I1C_COMPONENTS["ceiling"])
+    raise ValueError(f"unknown i1d variant {name!r}")
+
+
+def _sf_stage(resident, world_env, split, index, seed, cpu_samples=None):
+    sf = getattr(resident, "sf", None)
+    if sf is None:
+        return None
+    from lab import skill_sf
+    from lab.skill_needs import TICKS as NEEDS_TICKS, needs_task
+    started = time.process_time_ns()
+    sf._prune()
+    task = needs_task(split, index)
+    weights = (0.5, 1.0, 2.0)
+    bundle = sf.bundle(task, weights=weights)
+    model = sf.agent
+    version = (model.causes[model.active].version
+               if hasattr(model, "causes") and model.causes else 0)
+    out = skill_sf.rollout(world_env, task, bundle["cache"], weights,
+                           action_map=bundle["policy"], seed=seed,
+                           ticks=NEEDS_TICKS, max_level=skill_sf.PILOT_MAX_LEVEL)
+    elapsed = (time.process_time_ns() - started) / 1000.0
+    if cpu_samples is not None:
+        cpu_samples.append(elapsed)
+    return {"score": out["score"], "alive": out["alive"],
+            "builds": sf.builds, "reuses": sf.reuses, "switches": sf.switches,
+            "prunes": sf.prunes, "cached": len(sf._cache), "cells": bundle["cells"],
+            "source_index": bundle["source_index"], "version": version,
+            "cpu_us": elapsed}
+
+
+def _learn_skills_stage(resident, cpu_samples=None):
+    agent = resident.transition
+    if not hasattr(agent, "learn_skills"):
+        return None
+    started = time.process_time_ns()
+    trajectories = getattr(resident, "skill_trajectories", [])
+    stats = agent.learn_skills(trajectories)
+    elapsed = (time.process_time_ns() - started) / 1000.0
+    if cpu_samples is not None:
+        cpu_samples.append(elapsed)
+    return {"trajectories": len(trajectories), "library": len(agent.skills),
+            "memory_ops": stats.get("memory_ops", 0), "uses": agent.skill_uses,
+            "cpu_us": elapsed}
+
+
+def _i1d_world(split: str, index: int, seeds, variants):
+    env = world(split, index)
+    stream = knowledge_stream(split, index, KNOWLEDGE)
+    heldout = heldout_pairs(split, index, HELDOUT)
+    pool = a_tasks(split, index, A_TASKS + A_ASSESS, env.rules)
+    life_tasks, assess_tasks = pool[:A_TASKS], pool[A_TASKS:A_TASKS + A_ASSESS]
+    reverse = _reverse(env.rules)
+    base_voi, stride = e5a_voi.E5aVoi("standard"), B_EPISODES + B_ASSESS
+    life_b = EpisodeSlice(base_voi, index * stride)
+    assess_b = EpisodeSlice(base_voi, index * stride + B_EPISODES)
+    pool_items = sorted(practice_items(split, index))
+    probes = heldout_pairs(split, index, CHANGE_PROBES)
+    changed_probes = [pair for pair in probes
+                      if env.rules.apply(*pair) != env.changed.apply(*pair)]
+    detour_env = new_problem_world(split, index)
+    detour_tasks = new_problem_tasks(split, index, NEW_TASKS)
+    detour_reverse = _reverse(detour_env)
+    rows = []
+    for seed in seeds:
+        for name in variants:
+            resident = _i1d_resident(name, env, seed)
+            components = resident.components
+            integrated = name == "integrated"
+            samples = []
+            start_item = pool_items[seed % len(pool_items)]
+            s1 = _stage1(resident, env, stream, heldout, learn=True,
+                         start_item=start_item, source="delivered", cpu_samples=samples)
+            sf = {}
+            if integrated:
+                sf["initial"] = _sf_stage(resident, env.rules, split, index, seed, samples)
+                sf["initial_reuse"] = _sf_stage(resident, env.rules, split, index, seed,
+                                                samples)
+            trajectories = resident.skill_trajectories if integrated else None
+            s2_diag = []
+            s2 = _stage2(resident, env, life_tasks, reverse, source="own",
+                         cpu_samples=samples, diagnosis=s2_diag, trajectories=trajectories)
+            s2["assess_tasks"] = len(assess_tasks)
+            s2["assess_after"] = _checkpoint(resident.transition, env, assess_tasks, reverse)
+            s2["assess_after_hits"] = int(round(s2["assess_after"] * len(assess_tasks)))
+            s2["assess_fresh"] = _checkpoint(
+                _transition_agent(_fresh_name(name), env, seed, components),
+                env, assess_tasks, reverse)
+            s2["assess_fresh_hits"] = int(round(s2["assess_fresh"] * len(assess_tasks)))
+            skills_log = []
+            if integrated:
+                skills_log.append(_learn_skills_stage(resident, samples))
+            s3 = _stage3(resident, life_b, assess_b, split, B_EPISODES, B_ASSESS,
+                         cpu_samples=samples)
+            s4 = _stage4_r2(resident, env, split, index, seed, cpu_samples=samples,
+                            diagnose=True)
+            s4_cpu = s4["policies"]["resident_discover"]["cpu_us"]
+            s5_diag = []
+            s5 = _stage5(resident, env, split, index, seed, probes, cpu_samples=samples,
+                         diagnosis=s5_diag, trajectories=trajectories)
+            if integrated:
+                skills_log.append(_learn_skills_stage(resident, samples))
+                sf["changed"] = _sf_stage(resident, env.changed, split, index, seed,
+                                          samples)
+            acquisition = "gap_voi" if integrated else "self"
+            s6 = _stage6(resident, env, split, index, seed, probes, changed_probes,
+                         cpu_samples=samples, acquisition=acquisition, diagnose=True)
+            if integrated:
+                sf["detour"] = _sf_stage(resident, detour_env, split, index, seed, samples)
+            continuity = _continuity(resident, env, probes, detour_tasks,
+                                     detour_reverse, detour_env)
+            cpu = _cpu_distribution(samples)
+            sf_cpu = sum(stage["cpu_us"] for stage in sf.values() if stage is not None)
+            memory = _memory_i1c(resident)
+            model = getattr(resident.transition, "model", None)
+            memory["sf"] = ({"builds": resident.sf.builds, "reuses": resident.sf.reuses,
+                             "switches": resident.sf.switches, "prunes": resident.sf.prunes,
+                             "cached": len(resident.sf._cache)}
+                            if integrated else None)
+            memory["skills"] = ({"library": len(resident.transition.skills),
+                                 "uses": resident.transition.skill_uses}
+                                if integrated else None)
+            rows.append({
+                "variant": name, "world": index, "seed": seed,
+                "diagnostic": name == "diagnostic_model",
+                "privileged": name in ("ceiling", "diagnostic_model"),
+                "agent": name in ("integrated", "current"),
+                "components": sorted(components) + (
+                    ["sf_known_features", "selective_skills"] if integrated else []),
+                "stages_run": list(resident.stages),
+                "stage1": s1, "stage2": s2, "stage3": s3, "stage4_r2": s4,
+                "stage5": s5, "stage6": s6, "sf": sf,
+                "skills": ({"log": skills_log, "library": len(resident.transition.skills),
+                            "uses": resident.transition.skill_uses}
+                           if integrated else None),
+                "memory": memory,
+                "cpu_us": (s1["cpu_us"] + s2["cpu_us"] + s3["cpu_us"] + s4_cpu
+                           + s5["cpu_us"] + s6["cpu_us"] + sf_cpu),
+                "cpu_samples": cpu["n"], "cpu_us_mean": cpu["mean"],
+                "cpu_us_p95": cpu["p95"], "cpu_us_p99": cpu["p99"],
+                "cpu_us_max": cpu["max"],
+                "state_bytes": continuity["state_bytes"],
+                "continuity": continuity,
+                "replays": s1["replays"] + s2["replays"] + s3["replays"]
+                           + s4["policies"]["resident_discover"]["replays"]
+                           + s5["replays"] + s6["replays"],
+            })
+    return rows
+
+
+def _strip_attempts(value):
+    if isinstance(value, dict):
+        return {key: _strip_attempts(item) for key, item in value.items()
+                if key not in ("attempts", "diagnosis")}
+    return value
+
+
+def evaluate_i1d(split: str, worlds: int = 5, seeds=(0, 1, 2), variants=I1D_VARIANTS,
+                 workers: int = 1, commit: str = UNKNOWN, dirty: str = UNKNOWN,
+                 image: str = UNKNOWN) -> dict:
+    """Integrated resident (latent cause + per-cause SF + gap VOI + skills) and diagnosis."""
+    if split not in SPLITS or split == "test":
+        raise ValueError("only train or val are allowed; the test split is refused")
+    seeds, variants = tuple(seeds), tuple(variants)
+    if (worlds < 1 or workers < 1 or not seeds
+            or any(not isinstance(seed, int) for seed in seeds)
+            or not variants or any(name not in I1D_VARIANTS for name in variants)):
+        raise ValueError("worlds/workers positive, seeds integers and variants known")
+    started_cpu = time.process_time()
+    if workers > 1 and worlds > 1:
+        from concurrent.futures import ProcessPoolExecutor
+        with ProcessPoolExecutor(max_workers=min(workers, worlds)) as pool:
+            futures = [pool.submit(_i1d_world, split, index, seeds, variants)
+                       for index in range(worlds)]
+            rows = [row for future in futures for row in future.result()]
+    else:
+        rows = [row for index in range(worlds)
+                for row in _i1d_world(split, index, seeds, variants)]
+    summary = []
+    for name in variants:
+        for seed in seeds:
+            group = [row for row in rows
+                     if row["variant"] == name and row["seed"] == seed]
+            entry = {"variant": name, "seed": seed, "runs": len(group),
+                     "diagnostic": name == "diagnostic_model",
+                     "privileged": name in ("ceiling", "diagnostic_model"),
+                     "agent": name in ("integrated", "current"),
+                     "components": group[0]["components"]}
+            for stage in ("stage1", "stage2", "stage3", "stage5", "stage6"):
+                entry[stage] = _tree_median([row[stage] for row in group])
+            policies = {}
+            for policy in group[0]["stage4_r2"]["policies"]:
+                policies[policy] = _tree_median([
+                    _strip_attempts(row["stage4_r2"]["policies"][policy])
+                    for row in group])
+            entry["stage4_r2"] = {"tasks": group[0]["stage4_r2"]["tasks"],
+                                  "policies": policies}
+            entry["sf"] = _tree_median([row["sf"] for row in group
+                                        if row["sf"]])
+            entry["skills"] = _tree_median([row["skills"] for row in group
+                                            if row["skills"]])
+            for key in ("cpu_us", "cpu_samples", "cpu_us_mean", "cpu_us_p95",
+                        "cpu_us_p99", "cpu_us_max", "state_bytes", "replays"):
+                entry[key] = _median(row[key] for row in group)
+            entry["continuity_ok"] = all(row["continuity"]["ok"] for row in group)
+            entry["memory"] = {
+                "transition": {key: _median(row["memory"]["transition"][key]
+                                            for row in group)
+                               for key in sorted(group[0]["memory"]["transition"])},
+                "voi": {key: _median(row["memory"]["voi"][key] for row in group)
+                        for key in sorted(group[0]["memory"]["voi"])},
+            }
+            summary.append(entry)
+    return {
+        "split": split, "worlds": worlds, "seeds": list(seeds),
+        "variants": list(variants),
+        "diagnostic": ["diagnostic_model"], "privileged": ["ceiling", "diagnostic_model"],
+        "agents": ["integrated", "current"],
+        "workers": workers,
+        "stages": ["stage1", "stage2", "stage3", "stage4_r2", "stage5", "stage6",
+                   "sf", "skills"],
+        "settings": {"knowledge": KNOWLEDGE, "heldout": HELDOUT,
+                     "a_tasks": A_TASKS, "a_assess": A_ASSESS, "depth": DEPTH,
+                     "b_episodes": B_EPISODES, "b_assess": B_ASSESS,
+                     "voi_block": VOI_BLOCK, "task_actions": skill_i0.TASK_ACTIONS,
+                     "task_ticks": skill_i0.TASK_TICKS, "c_tasks": C_TASKS,
+                     "change_probes": CHANGE_PROBES, "change_tasks": CHANGE_TASKS,
+                     "change_target": CHANGE_TARGET, "new_learn": NEW_LEARN,
+                     "new_tasks": NEW_TASKS, "new_chunks": list(NEW_CHUNKS),
+                     "new_target": NEW_TARGET,
+                     "sf_max_level": __import__("lab.skill_sf", fromlist=["PILOT_MAX_LEVEL"]).PILOT_MAX_LEVEL},
+        "manifest": {"commit": commit, "dirty": dirty, "image": image,
+                     "python": platform.python_version()},
+        "cpu_s": time.process_time() - started_cpu, "peak_rss_kib": _peak_rss_kib(),
+        "rows": rows, "summary": summary,
+    }
+
+
+def _cause_counts(attempts):
+    counts = {cause: 0 for cause in DIAGNOSTIC_CAUSES}
+    for attempt in attempts:
+        cause = attempt.get("cause")
+        if cause in counts:
+            counts[cause] += 1
+    return counts
+
+
+def _cause_text(attempts):
+    counts = _cause_counts(attempts)
+    return ",".join(f"{name}:{counts[name]}" for name in DIAGNOSTIC_CAUSES
+                    if counts[name]) or "-"
+
+
+def render_report_i1d(report: dict) -> str:
+    lines = [f"split={report['split']} worlds={report['worlds']} "
+             f"seeds={report['seeds']} variants={report['variants']}"]
+    def md(cells):
+        return "| " + " | ".join(str(cell) for cell in cells) + " |"
+    cols = ["variant", "seed", "k_acc", "A_after", "B_succ", "int_res", "int_disc",
+            "int_fresh", "int_diag", "ch_unch", "ch_chg", "ch_rec", "det_after",
+            "det_fresh", "det_after_rec", "sf_init", "sf_chg", "sf_det", "sk_lib",
+            "sk_uses", "cpu_us", "state_bytes", "cont"]
+    lines += ["", md(cols), md(["---"] * len(cols))]
+    for row in report["summary"]:
+        k, a, b = row["stage1"], row["stage2"], row["stage3"]
+        s4 = row["stage4_r2"]["policies"]
+        s5, s6 = row["stage5"], row["stage6"]
+        sf = row.get("sf") or {}
+        sk = row.get("skills") or {}
+        sf_i = sf.get("initial") or {}
+        sf_c = sf.get("changed") or {}
+        sf_d = sf.get("detour") or {}
+        cont = "yes" if row["continuity_ok"] else "NO"
+        lines.append(md([
+            row["variant"], row["seed"], _f(k["knowledge_accuracy"]),
+            _f(a["assess_after"]), _f(b["success"]),
+            _f(s4["resident_delivered"]["success"]),
+            _f(s4["resident_discover"]["success"]),
+            _f(s4["fresh_learning_discover"]["success"]),
+            _f(s4["diagnostic_correct_model"]["success"]),
+            _f(s5["unchanged_accuracy"]), _f(s5["changed_accuracy"]),
+            _int_or_na(s5["recovery_experiences"]), _f(s6["after_solved_rate"]),
+            _f(s6["fresh_solved_rate"]),
+            _int_or_na(s6["after_recovery_experiences"]),
+            _f(sf_i.get("score")), _f(sf_c.get("score")), _f(sf_d.get("score")),
+            _int_or_na(sk.get("library", 0)), _int_or_na(sk.get("uses", 0)),
+            f"{row['cpu_us']:.1f}", f"{row['state_bytes']:.0f}", cont]))
+    lines += ["", "Correct composition hypothesis -> plan -> execution -> result "
+              "(interaction C attempts over worlds).",
+              md(["variant", "seed", "policy", "final_best", "final_hyp_correct",
+                  "attempts", "hyp_true", "plan_ok", "exec_ok", "success",
+                  "failure_causes"]),
+              md(["---"] * 11)]
+    want = ("resident_discover", "fresh_learning_discover", "diagnostic_correct_model")
+    for variant in report["variants"]:
+        for seed in report["seeds"]:
+            group = [row for row in report["rows"]
+                     if row["variant"] == variant and row["seed"] == seed]
+            for policy in want:
+                cells = [row["stage4_r2"]["policies"][policy] for row in group]
+                attempts = [attempt for cell in cells for attempt in cell.get("attempts", [])]
+                best = _mode(cell.get("mapping", {}).get("best") for cell in cells)
+                lines.append(md([
+                    variant, seed, policy, best, "yes" if best == "xor_flip" else "no",
+                    len(attempts),
+                    sum(bool(attempt.get("hypothesis_correct")) for attempt in attempts),
+                    sum(attempt["plan_reached"] for attempt in attempts),
+                    sum(attempt["target_reached"] for attempt in attempts),
+                    sum(attempt["success"] for attempt in attempts),
+                    _cause_text([attempt for attempt in attempts
+                                 if not attempt["success"]])]))
+    lines += ["", "Failure causes per attempt by stage (counts over worlds).",
+              md(["variant", "seed", "source", "attempts"] + list(DIAGNOSTIC_CAUSES)),
+              md(["---"] * (4 + len(DIAGNOSTIC_CAUSES)))]
+    for variant in report["variants"]:
+        for seed in report["seeds"]:
+            group = [row for row in report["rows"]
+                     if row["variant"] == variant and row["seed"] == seed]
+            sources = {
+                "stage2": [a for row in group for a in row["stage2"].get("attempts", [])],
+                "stage5": [a for row in group for a in row["stage5"].get("attempts", [])],
+                "stage6_after": [a for row in group
+                                 for a in row["stage6"].get("diagnosis", {})
+                                 .get("after", [])],
+                "stage6_fresh": [a for row in group
+                                 for a in row["stage6"].get("diagnosis", {})
+                                 .get("fresh", [])],
+            }
+            for source, rows in sources.items():
+                counts = _cause_counts(rows)
+                lines.append(md([variant, seed, source, len(rows)] + [
+                    counts[cause] for cause in DIAGNOSTIC_CAUSES]))
+    lines += ["", "Interaction C policies (medians over worlds).",
+              md(["variant", "seed", "policy", "success", "h0", "h1", "f0", "f1",
+                  "best_mapping", "diagnostic"]),
+              md(["---"] * 10)]
+    policies = ("resident_delivered", "resident_discover", "both_independent",
+                "fresh_learning_delivered", "fresh_learning_discover",
+                "diagnostic_correct_model", "ceiling")
+    for variant in report["variants"]:
+        for seed in report["seeds"]:
+            group = [row for row in report["rows"]
+                     if row["variant"] == variant and row["seed"] == seed]
+            for policy in policies:
+                cells = [row["stage4_r2"]["policies"][policy] for row in group
+                         if policy in row["stage4_r2"]["policies"]]
+                best = _mode(cell.get("mapping", {}).get("best")
+                             for cell in cells if "mapping" in cell)
+                best = best if any("mapping" in cell for cell in cells) else "-"
+                lines.append(md([
+                    variant, seed, policy,
+                    _f(_median(cell["success"] for cell in cells)),
+                    _f(_median(cell["hidden0_success"] for cell in cells)),
+                    _f(_median(cell["hidden1_success"] for cell in cells)),
+                    _f(_median(cell["flip0_success"] for cell in cells
+                               if cell["flip0_success"] is not None)
+                       if any(cell["flip0_success"] is not None for cell in cells)
+                       else None),
+                    _f(_median(cell["flip1_success"] for cell in cells
+                               if cell["flip1_success"] is not None)
+                       if any(cell["flip1_success"] is not None for cell in cells)
+                       else None),
+                    best, "yes" if cells and cells[0].get("diagnostic") else "no"]))
+    lines += ["", "Shared-memory integration: per-cause SF tables and learned skills.",
+              md(["variant", "seed", "sf_builds", "sf_reuses", "sf_switches",
+                  "sf_prunes", "sf_cached", "sf_cells", "sf_i", "sf_c", "sf_d",
+                  "initial_reuse_ok", "skill_lib", "skill_ops", "skill_uses"]),
+              md(["---"] * 15)]
+    for variant in report["variants"]:
+        for seed in report["seeds"]:
+            group = [row for row in report["rows"]
+                     if row["variant"] == variant and row["seed"] == seed
+                     and row["sf"]]
+            if not group:
+                continue
+            def med_sf(path):
+                values = []
+                for row in group:
+                    value = row["sf"]
+                    for part in path.split("."):
+                        value = value.get(part) if isinstance(value, dict) else None
+                    if value is not None:
+                        values.append(value)
+                return _median(values) if values else None
+            skill_lib = _median(row["skills"]["library"] for row in group)
+            skill_ops = _median(row["skills"]["log"][-1]["memory_ops"]
+                                if row["skills"]["log"] else 0 for row in group)
+            lines.append(md([
+                variant, seed, med_sf("detour.builds"), med_sf("detour.reuses"),
+                med_sf("detour.switches"), med_sf("detour.prunes"),
+                med_sf("detour.cached"), med_sf("detour.cells"),
+                _f(med_sf("initial.score")), _f(med_sf("changed.score")),
+                _f(med_sf("detour.score")),
+                "yes" if all(row["sf"]["initial_reuse"]["builds"]
+                             == row["sf"]["initial"]["builds"]
+                             and row["sf"]["initial_reuse"]["reuses"]
+                             > row["sf"]["initial"]["reuses"]
+                             and row["sf"]["initial_reuse"]["score"]
+                             == row["sf"]["initial"]["score"] for row in group)
+                else "NO",
+                _int_or_na(skill_lib), _int_or_na(skill_ops),
+                _int_or_na(_median(row["skills"]["uses"] for row in group))]))
+    lines += ["", "Per-world ranges (min..max over worlds; no statistical interval is claimed).",
+              md(["variant", "seed", "ch_chg", "det_after", "det_fresh",
+                  "det_after_rec", "sf_chg", "sf_det"]),
+              md(["---"] * 8)]
+    for variant in report["variants"]:
+        for seed in report["seeds"]:
+            group = [row for row in report["rows"]
+                     if row["variant"] == variant and row["seed"] == seed]
+            lines.append(md([
+                variant, seed,
+                _span([row["stage5"]["changed_accuracy"] for row in group], 3),
+                _span([row["stage6"]["after_solved_rate"] for row in group], 3),
+                _span([row["stage6"]["fresh_solved_rate"] for row in group], 3),
+                _span([row["stage6"]["after_recovery_experiences"] for row in group]),
+                _span([row["sf"]["changed"]["score"] for row in group
+                       if row["sf"].get("changed")], 3),
+                _span([row["sf"]["detour"]["score"] for row in group
+                       if row["sf"].get("detour")], 3)]))
+    lines += ["", "Cost, state and memory (medians over worlds; shared host, not citable).",
+              md(["variant", "seed", "cpu_us_total", "cpu_mean", "cpu_p95",
+                  "cpu_p99", "cpu_max", "cpu_n", "state_bytes", "cont", "replays",
+                  "contexts", "obs", "latent_causes", "voi_counts", "voi_mem"]),
+              md(["---"] * 16)]
+    for row in report["summary"]:
+        mem = row["memory"]
+        t, v = mem["transition"], mem["voi"]
+        raw = [item for item in report["rows"]
+               if item["variant"] == row["variant"] and item["seed"] == row["seed"]]
+        causes = _median(item["memory"].get("latent", {}).get("causes", 0)
+                         for item in raw)
+        lines.append(md([
+            row["variant"], row["seed"], f"{row['cpu_us']:.1f}",
+            f"{row['cpu_us_mean']:.2f}", f"{row['cpu_us_p95']:.2f}",
+            f"{row['cpu_us_p99']:.2f}", f"{row['cpu_us_max']:.2f}",
+            f"{row['cpu_samples']:.0f}", f"{row['state_bytes']:.0f}",
+            "yes" if row["continuity_ok"] else "NO", f"{row['replays']:.0f}",
+            f"{t['contexts']:.1f}", f"{t['observations']:.1f}",
+            f"{causes:.1f}", f"{v['counts']:.0f}", f"{v['memory_size']:.1f}"]))
+    return "\n".join(lines)
+
+
 def main(argv=None) -> int:
     parser = argparse.ArgumentParser(prog="python -m lab.i1_life", description=__doc__)
     parser.add_argument("--split", choices=SPLITS, default="val")
     parser.add_argument("--worlds", type=int, default=10)
     parser.add_argument("--seeds", default="0,1,2")
     parser.add_argument("--variants", default=None)
-    parser.add_argument("--suite", choices=("i1", "i1b", "i1c", "i1r"), default="i1")
+    parser.add_argument("--suite", choices=("i1", "i1b", "i1c", "i1r", "i1d"), default="i1")
+    parser.add_argument("--jobs", type=int, default=1,
+                        help="parallel world workers for i1d (default 1)")
     parser.add_argument("--components", default=None,
                         help="comma list for i1b ablation interface")
     parser.add_argument("--commit", default=UNKNOWN)
@@ -1993,7 +2751,7 @@ def main(argv=None) -> int:
     except SystemExit as exit_code:
         return int(exit_code.code)
     default_variants = {"i1": VARIANTS, "i1b": VARIANTS_I1B, "i1c": VARIANTS_I1C,
-                        "i1r": VARIANTS_I1R}
+                        "i1r": VARIANTS_I1R, "i1d": I1D_VARIANTS}
     variants = (args.variants if args.variants is not None
                 else ",".join(default_variants[args.suite]))
     components = (None if args.components is None
@@ -2010,6 +2768,9 @@ def main(argv=None) -> int:
         elif args.suite == "i1r":
             report = evaluate_i1r(args.split, args.worlds, seeds, names,
                                   args.commit, args.dirty, args.image)
+        elif args.suite == "i1d":
+            report = evaluate_i1d(args.split, args.worlds, seeds, names,
+                                  args.jobs, args.commit, args.dirty, args.image)
         else:
             report = evaluate(args.split, args.worlds, seeds, names,
                               args.commit, args.dirty, args.image)
