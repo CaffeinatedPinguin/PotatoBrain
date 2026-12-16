@@ -525,15 +525,16 @@ public `e5a_voi.PAYOFF`, prior 0.5, reliability 1 and travel-step cost; a litera
 posterior necessary probability is < 0.5. `fixed` uses the same real-action tests in a fixed literal
 order. A newly added `blind` control uses the same refined options but applies their effect macro
 without checking initiation (`plan_with_options(..., blind=True)`), and `hazard` tasks start with a
-necessary chain bit already set and a 4-action resource budget, so the wrong application exhausts the
-resource instead of reaching the goal. After one real rule change (last B rule targets spare2),
+necessary chain bit already set and a 3-action resource budget (below the 4-operation option length):
+executing all four option ops with true rules also does not reach the goal (it flips the already-set
+chain bit), so the unchecked application exhausts the budget without reaching the goal. After one real rule change (last B rule targets spare2),
 `selective` verifies each of its two options from a real reachable state, keeps unchanged A, and
 relearns changed B's effect plus the needed spare2 literal from the observed trajectory; `reset_all`
 detects the change, then wipes model and skills, redoes the 384 changed practice observations, 32
 changed training steps and reachable VOI refinement; `stale`/`ungated`/`scratch`/`given` are controls.
 
 **Controls.** Fair arms share the same practice/discovery observations, learned model, tasks, frozen
-test and `B = 3` (hazard action budget 4, planning limit 64): `scratch`, `options` (raw SK1-style gate),
+test and `B = 3` (hazard action budget 3, planning limit 64): `scratch`, `options` (raw SK1-style gate),
 `fixed` (reachable literal tests fixed order), `voi` (reachable causal/VOI tests), `ungated` (own
 length-4 sequences without conditions), `random` (same count/length fragments), `u1` (existing
 fragments lengths 2/3) and `blind` (VOI options applied without conditions). `given` is the separate
@@ -584,9 +585,9 @@ worlds, 4 in world2). Fixed order tested all 19 literals/world (190), dropped 9/
 10/world (100), 102.4 travel + 76 option steps = 178.4 experiences/world (10.0 literals; matches true
 10/10 worlds). Baseline is 384 practice + 32 discovery = 416 experiences/world; replays = 0. Fixed
 therefore costs 49.6 more experiences/world than VOI (+38.5 %) to drop the last conservative literals.
-Discovery timing means (process_time under workers=2, not citable): practice 55.34 ms, discovery
-186.52 ms, option learning 0.087 ms, U1 27.94 ms, ungated 27.75 ms; VOI refinement 1363.99 ms and
-fixed refinement 1179.75 ms/world (cached BFS still expensive in Python).
+Discovery timing means (process_time under workers=2, not citable): practice 81.51 ms, discovery
+267.10 ms, option learning 0.117 ms, U1 38.09 ms, ungated 37.06 ms; VOI refinement 1458.36 ms and
+fixed refinement 1343.36 ms/world (cached BFS still expensive in Python).
 
 Per-world refinement rows (VOI / fixed; literals are initiation literals after refinement):
 
@@ -607,17 +608,18 @@ Per-world refinement rows (VOI / fixed; literals are initiation literals after r
 
 | agent | composition solved / nodes / plan / steps | discrimination solved / nodes / steps | hazard solved / nodes / steps | memory skills / ops / literals | practice + discovery + refinement = updates | memory pairs | cpu ms/task comp / disc / hazard |
 |---|---|---|---|---|---|---|---|
-| scratch | 0.000 / 48.0 / — / 64.0 | 0.067 / 23.6 / 31.7 | 1.000 / 3.75 / 8.0 | 0 / 0 / 0 | 384 + 32 + 0 = 416 | 415.8 | 3.999 / 1.963 / 0.298 |
-| options (raw gate) | 0.500 / 25.5 / 8.0 / 48.0 | 0.058 / 23.5 / 31.6 | 1.000 / 3.75 / 8.0 | 2 / 8 / 19.0 | 384 + 32 + 0 = 416 | 415.8 | 2.190 / 2.008 / 0.306 |
-| fixed (reachable fixed) | 1.000 / 3.0 / 8.0 / 32.0 | 1.000 / 1.0 / 16.0 | 1.000 / 3.75 / 8.0 | 2 / 8 / 10.0 | 384 + 32 + 178.4 = 594.4 | 558.3 | 13.711 / 0.131 / 0.299 |
-| voi (reachable causal/VOI) | 1.000 / 3.0 / 8.0 / 32.0 | 0.950 / 2.15 / 16.8 | 1.000 / 3.75 / 8.0 | 2 / 8 / 11.3 | 384 + 32 + 128.8 = 544.8 | 534.3 | 1.733 / 0.226 / 0.297 |
-| ungated (no condition) | 1.000 / 3.0 / 8.0 / 32.0 | 1.000 / 1.0 / 16.0 | 1.000 / 3.75 / 8.0 | 2 / 8 / 0 | 384 + 32 + 0 = 416 | 415.8 | 0.472 / 0.170 / 0.446 |
-| random fragments | 0.000 / 48.0 / — / 64.0 | 0.067 / 23.6 / 31.7 | 1.000 / 3.75 / 8.0 | 2 / 8 / 0 | 384 + 32 + 0 = 416 | 415.8 | 6.487 / 3.228 / 0.446 |
-| u1 (lengths 2/3) | 0.000 / 48.0 / — / 64.0 | 0.867 / 5.68 / 18.4 | 1.000 / 1.0 / 8.0 | 10 / 24 / 0 | 384 + 32 + 0 = 416 | 415.8 | 11.464 / 1.412 / 0.247 |
-| blind (VOI options no gate) | 1.000 / 3.7 / 8.0 / 43.2 | 1.000 / 1.0 / 16.0 | 0.000 / 1.0 / 16.0 | 2 / 8 / 11.3 | 384 + 32 + 128.8 = 544.8 | 534.3 | 1.914 / 0.128 / 0.130 |
-| given (privileged ceiling) | 1.000 / 3.0 / 8.0 / 32.0 | 1.000 / 1.0 / 16.0 | 1.000 / 3.75 / 8.0 | 2 / 8 / 10 | 0 + 0 + 0 = 0 | 0 | 0.062 / 0.027 / 0.046 |
+| scratch | 0.000 / 48.0 / — / 64.0 | 0.067 / 23.6 / 31.7 | 1.000 / 3.75 / 8.0 | 0 / 0 / 0 | 384 + 32 + 0 = 416 | 415.8 | 4.697 / 2.286 / 0.346 |
+| options (raw gate) | 0.500 / 25.5 / 8.0 / 48.0 | 0.058 / 23.5 / 31.6 | 1.000 / 3.75 / 8.0 | 2 / 8 / 19.0 | 384 + 32 + 0 = 416 | 415.8 | 2.575 / 2.382 / 0.360 |
+| fixed (reachable fixed) | 1.000 / 3.0 / 8.0 / 32.0 | 1.000 / 1.0 / 16.0 | 1.000 / 3.75 / 8.0 | 2 / 8 / 10.0 | 384 + 32 + 178.4 = 594.4 | 558.3 | 16.450 / 0.152 / 0.346 |
+| voi (reachable causal/VOI) | 1.000 / 3.0 / 8.0 / 32.0 | 0.950 / 2.15 / 16.8 | 1.000 / 3.75 / 8.0 | 2 / 8 / 11.3 | 384 + 32 + 128.8 = 544.8 | 534.3 | 1.826 / 0.246 / 0.343 |
+| ungated (no condition) | 1.000 / 3.0 / 8.0 / 32.0 | 1.000 / 1.0 / 16.0 | 1.000 / 3.75 / 8.0 | 2 / 8 / 0 | 384 + 32 + 0 = 416 | 415.8 | 0.546 / 0.194 / 0.511 |
+| random fragments | 0.000 / 48.0 / — / 64.0 | 0.067 / 23.6 / 31.7 | 1.000 / 3.75 / 8.0 | 2 / 8 / 0 | 384 + 32 + 0 = 416 | 415.8 | 7.571 / 3.836 / 0.519 |
+| u1 (lengths 2/3) | 0.000 / 48.0 / — / 64.0 | 0.867 / 5.68 / 18.4 | 1.000 / 1.0 / 8.0 | 10 / 24 / 0 | 384 + 32 + 0 = 416 | 415.8 | 13.260 / 1.561 / 0.266 |
+| blind (VOI options no gate) | 1.000 / 3.7 / 8.0 / 43.2 | 1.000 / 1.0 / 16.0 | 0.000 / 1.0 / 12.0 | 2 / 8 / 11.3 | 384 + 32 + 128.8 = 544.8 | 534.3 | 1.928 / 0.148 / 0.138 |
+| given (privileged ceiling) | 1.000 / 3.0 / 8.0 / 32.0 | 1.000 / 1.0 / 16.0 | 1.000 / 3.75 / 8.0 | 2 / 8 / 10 | 0 + 0 + 0 = 0 | 0 | 0.068 / 0.029 / 0.051 |
 
-Hazard action budget is 4; `blind` exhausts 4 actions/task (16.0 reported sum over 4 tasks/world)
+Hazard action budget is 3 (below the 4-operation option length; executing all 4 true option ops also
+misses the goal); `blind` exhausts 3 actions/task (12.0 reported sum over 4 tasks/world)
 and fails all 80 tasks, while gated `voi`/`fixed` and primitive controls solve in 2 actions/task
 (8.0 per row); `blind` differs from `voi` by 1.000 on hazard though it ties at the ceiling on
 composition/discrimination (conditions happen to hold there). On `voi` vs `fixed`, task gaps are
@@ -647,15 +649,15 @@ CPU shown).**
 
 | family | seed | solved | nodes | experienced steps | cpu ms/task | plan length |
 |---|---|---|---|---|---|---|
-| composition | 0 | 1.000 | 3.000 | 32.0 | 1.715 | 8.0 |
-| composition | 1 | 1.000 | 3.000 | 32.0 | 1.742 | 8.0 |
-| composition | 2 | 1.000 | 3.000 | 32.0 | 1.741 | 8.0 |
-| discrimination | 0 | 0.950 | 2.150 | 16.8 | 0.227 | 4.0 |
-| discrimination | 1 | 0.950 | 2.150 | 16.8 | 0.227 | 4.0 |
-| discrimination | 2 | 0.950 | 2.150 | 16.8 | 0.226 | 4.0 |
-| hazard | 0 | 1.000 | 3.750 | 8.0 | 0.297 | 2.0 |
-| hazard | 1 | 1.000 | 3.750 | 8.0 | 0.296 | 2.0 |
-| hazard | 2 | 1.000 | 3.750 | 8.0 | 0.298 | 2.0 |
+| composition | 0 | 1.000 | 3.000 | 32.0 | 1.822 | 8.0 |
+| composition | 1 | 1.000 | 3.000 | 32.0 | 1.852 | 8.0 |
+| composition | 2 | 1.000 | 3.000 | 32.0 | 1.803 | 8.0 |
+| discrimination | 0 | 0.950 | 2.150 | 16.8 | 0.243 | 4.0 |
+| discrimination | 1 | 0.950 | 2.150 | 16.8 | 0.255 | 4.0 |
+| discrimination | 2 | 0.950 | 2.150 | 16.8 | 0.239 | 4.0 |
+| hazard | 0 | 1.000 | 3.750 | 8.0 | 0.339 | 2.0 |
+| hazard | 1 | 1.000 | 3.750 | 8.0 | 0.363 | 2.0 |
+| hazard | 2 | 1.000 | 3.750 | 8.0 | 0.326 | 2.0 |
 
 **Rule change and selective invalidation (10 worlds; 40 changed tasks per row; 20 A-retention tasks).**
 Actual change: one rule (last B target becomes spare2). `selective` tests each of its two options once
@@ -664,7 +666,7 @@ keeps A and updates B: invalidations 1, relearned 1, kept 1, skills 2 -> 2, chan
 A-retention 0.900. `stale`/`ungated`/`scratch` fail changed tasks (0.000); `given` reaches 1.000
 (privileged). `reset_all` invalidates 2 and relearns 2 after wiping model and skills, redoing 384
 changed practice + 32 changed training + reachable refinement: mean 550.1 change experiences/world
-(16.6 refinement tests, 106.4 test steps, 59.7 travel), total updates 1094.9 vs selective 557.1,
+(16.6 refinement tests, 74.4 test steps, 59.7 travel; the 32 retraining steps are reported separately), total updates 1094.9 vs selective 557.1,
 memory pairs 529.2 vs 542.5, changed solved 0.950, A-retention 0.700. Selective changed tasks are 1.000
 vs stale 0.000 (gap 1.0) and vs reset_all 0.950 (gap 0.05, inconclusive on success); selective costs
 ~44.7x fewer change experiences and ~2x fewer total updates than reset_all. Relearned selective
@@ -674,35 +676,35 @@ change/test observations are counted separately from frozen test tasks.
 
 | agent | changed solved | A retention | nodes changed | memory skills/ops/literals | practice + discovery + refinement + change = updates | memory pairs | invalidations / relearned / kept | cpu ms/task |
 |---|---|---|---|---|---|---|---|---|
-| scratch | 0.000 | 0.083 | 48.0 | 0 / 0 / 0 | 384 + 32 + 0 + 0 = 416 | 415.8 | 0 / 0 / 0 | 3.968 |
-| stale (old library) | 0.000 | 0.900 | 48.0 | 2 / 8 / 11.3 | 384 + 32 + 128.8 + 0 = 544.8 | 534.3 | 0 / 0 / 2 | 5.516 |
-| ungated (old fragments) | 0.000 | 1.000 | 48.0 | 2 / 8 / 0 | 384 + 32 + 0 + 0 = 416 | 415.8 | 0 / 0 / 0 | 6.607 |
-| selective | 1.000 | 0.900 | 3.0 | 2 / 8 / 12.3 | 384 + 32 + 128.8 + 12.3 = 557.1 | 542.5 | 1 / 1 / 1 | 9.980 |
-| reset_all | 0.950 | 0.700 | 5.25 | 2 / 8 / 13.3 | 384 + 32 + 128.8 + 550.1 = 1094.9 | 529.2 | 2 / 2 / 0 | 14.946 |
-| given (privileged ceiling) | 1.000 | 1.000 | 3.0 | 2 / 8 / 10 | 0 + 0 + 0 + 0 = 0 | 0 | 0 / 0 / 0 | 0.063 |
+| scratch | 0.000 | 0.083 | 48.0 | 0 / 0 / 0 | 384 + 32 + 0 + 0 = 416 | 415.8 | 0 / 0 / 0 | 4.797 |
+| stale (old library) | 0.000 | 0.900 | 48.0 | 2 / 8 / 11.3 | 384 + 32 + 128.8 + 0 = 544.8 | 534.3 | 0 / 0 / 2 | 6.733 |
+| ungated (old fragments) | 0.000 | 1.000 | 48.0 | 2 / 8 / 0 | 384 + 32 + 0 + 0 = 416 | 415.8 | 0 / 0 / 0 | 8.137 |
+| selective | 1.000 | 0.900 | 3.0 | 2 / 8 / 12.3 | 384 + 32 + 128.8 + 12.3 = 557.1 | 542.5 | 1 / 1 / 1 | 13.293 |
+| reset_all | 0.950 | 0.700 | 5.25 | 2 / 8 / 13.3 | 384 + 32 + 128.8 + 550.1 = 1094.9 | 529.2 | 2 / 2 / 0 | 19.940 |
+| given (privileged ceiling) | 1.000 | 1.000 | 3.0 | 2 / 8 / 10 | 0 + 0 + 0 + 0 = 0 | 0 | 0 / 0 / 0 | 0.073 |
 
 Per-seed invalidation rows (10 worlds each; 40 changed tasks per cell; 20 retention tasks; replays 0):
 
 | agent | seed | changed solved | retention | nodes | cpu ms/task | practice/discovery/refinement/change/updates | memory pairs | inv/rel/kept |
 |---|---|---|---|---|---|---|---|---|
-| selective | 0 | 1.000 | 0.900 | 3.0 | 9.816 | 384/32/128.8/12.3/557.1 | 542.5 | 1/1/1 |
-| selective | 1 | 1.000 | 0.900 | 3.0 | 10.276 | 384/32/128.8/12.3/557.1 | 542.5 | 1/1/1 |
-| selective | 2 | 1.000 | 0.900 | 3.0 | 9.850 | 384/32/128.8/12.3/557.1 | 542.5 | 1/1/1 |
-| reset_all | 0 | 0.950 | 0.700 | 5.25 | 14.927 | 384/32/128.8/550.1/1094.9 | 529.2 | 2/2/0 |
-| reset_all | 1 | 0.950 | 0.700 | 5.25 | 14.927 | 384/32/128.8/550.1/1094.9 | 529.2 | 2/2/0 |
-| reset_all | 2 | 0.950 | 0.700 | 5.25 | 14.983 | 384/32/128.8/550.1/1094.9 | 529.2 | 2/2/0 |
-| stale | 0 | 0.000 | 0.900 | 48.0 | 5.529 | 384/32/128.8/0/544.8 | 534.3 | 0/0/2 |
-| stale | 1 | 0.000 | 0.900 | 48.0 | 5.521 | 384/32/128.8/0/544.8 | 534.3 | 0/0/2 |
-| stale | 2 | 0.000 | 0.900 | 48.0 | 5.498 | 384/32/128.8/0/544.8 | 534.3 | 0/0/2 |
-| ungated | 0 | 0.000 | 1.000 | 48.0 | 6.650 | 384/32/0/0/416 | 415.8 | 0/0/0 |
-| ungated | 1 | 0.000 | 1.000 | 48.0 | 6.616 | 384/32/0/0/416 | 415.8 | 0/0/0 |
-| ungated | 2 | 0.000 | 1.000 | 48.0 | 6.554 | 384/32/0/0/416 | 415.8 | 0/0/0 |
-| scratch | 0 | 0.000 | 0.000 | 48.0 | 4.016 | 384/32/0/0/416 | 415.8 | 0/0/0 |
-| scratch | 1 | 0.000 | 0.100 | 48.0 | 3.932 | 384/32/0/0/416 | 415.8 | 0/0/0 |
-| scratch | 2 | 0.000 | 0.150 | 48.0 | 3.956 | 384/32/0/0/416 | 415.8 | 0/0/0 |
-| given | 0 | 1.000 | 1.000 | 3.0 | 0.066 | 0/0/0/0/0 | 0 | 0/0/0 |
-| given | 1 | 1.000 | 1.000 | 3.0 | 0.062 | 0/0/0/0/0 | 0 | 0/0/0 |
-| given | 2 | 1.000 | 1.000 | 3.0 | 0.061 | 0/0/0/0/0 | 0 | 0/0/0 |
+| selective | 0 | 1.000 | 0.900 | 3.0 | 13.154 | 384/32/128.8/12.3/557.1 | 542.5 | 1/1/1 |
+| selective | 1 | 1.000 | 0.900 | 3.0 | 12.963 | 384/32/128.8/12.3/557.1 | 542.5 | 1/1/1 |
+| selective | 2 | 1.000 | 0.900 | 3.0 | 13.761 | 384/32/128.8/12.3/557.1 | 542.5 | 1/1/1 |
+| reset_all | 0 | 0.950 | 0.700 | 5.25 | 19.482 | 384/32/128.8/550.1/1094.9 | 529.2 | 2/2/0 |
+| reset_all | 1 | 0.950 | 0.700 | 5.25 | 19.196 | 384/32/128.8/550.1/1094.9 | 529.2 | 2/2/0 |
+| reset_all | 2 | 0.950 | 0.700 | 5.25 | 21.143 | 384/32/128.8/550.1/1094.9 | 529.2 | 2/2/0 |
+| stale | 0 | 0.000 | 0.900 | 48.0 | 6.890 | 384/32/128.8/0/544.8 | 534.3 | 0/0/2 |
+| stale | 1 | 0.000 | 0.900 | 48.0 | 6.778 | 384/32/128.8/0/544.8 | 534.3 | 0/0/2 |
+| stale | 2 | 0.000 | 0.900 | 48.0 | 6.532 | 384/32/128.8/0/544.8 | 534.3 | 0/0/2 |
+| ungated | 0 | 0.000 | 1.000 | 48.0 | 8.324 | 384/32/0/0/416 | 415.8 | 0/0/0 |
+| ungated | 1 | 0.000 | 1.000 | 48.0 | 8.035 | 384/32/0/0/416 | 415.8 | 0/0/0 |
+| ungated | 2 | 0.000 | 1.000 | 48.0 | 8.053 | 384/32/0/0/416 | 415.8 | 0/0/0 |
+| scratch | 0 | 0.000 | 0.000 | 48.0 | 4.637 | 384/32/0/0/416 | 415.8 | 0/0/0 |
+| scratch | 1 | 0.000 | 0.100 | 48.0 | 4.865 | 384/32/0/0/416 | 415.8 | 0/0/0 |
+| scratch | 2 | 0.000 | 0.150 | 48.0 | 4.890 | 384/32/0/0/416 | 415.8 | 0/0/0 |
+| given | 0 | 1.000 | 1.000 | 3.0 | 0.070 | 0/0/0/0/0 | 0 | 0/0/0 |
+| given | 1 | 1.000 | 1.000 | 3.0 | 0.071 | 0/0/0/0/0 | 0 | 0/0/0 |
+| given | 2 | 1.000 | 1.000 | 3.0 | 0.077 | 0/0/0/0/0 | 0 | 0/0/0 |
 
 ## What SK3 shows and what it does not
 
@@ -719,10 +721,12 @@ Per-seed invalidation rows (10 worlds each; 40 changed tasks per cell; 20 retent
   (< 0.2, inconclusive), so no task-superiority claim; fixed matches true literals 10/10, VOI 0/10.
   Fair `ungated`/`given` are at ceiling, so task comparisons against them are saturated.
 - **Wrong application has a real resource consequence.** On hazard tasks that start with a necessary
-  chain bit already set, gated `voi`/`fixed` solve 1.000 in 2 actions (budget 4), while `blind` applies
-  the unchecked option macro, exhausts 4 actions/task and solves 0.000 (gap 1.000). `blind` still solves
-  composition/discrimination 1.000, so the hazard family is the discriminating test; this is a resource
-  budget/failure consequence, not an irreversible-state test.
+  chain bit already set, gated `voi`/`fixed` solve 1.000 in 2 actions (budget 3), while `blind` applies
+  the unchecked option macro, exhausts 3 actions/task and solves 0.000 (gap 1.000). The budget is below
+  the 4-operation option length, and executing all four true option ops from the hazard start also
+  leaves the goal unreached (the first op flips the already-set chain bit), so this is not a model
+  prediction artifact. `blind` still solves composition/discrimination 1.000, so the hazard family is
+  the discriminating test; this is a resource budget/failure consequence, not an irreversible-state test.
 - **Selective invalidation keeps the unchanged skill and is much cheaper than wiping.** After one rule
   change, `selective` records invalidations 1 / relearned 1 / kept 1, skills 2 -> 2, changed solved
   1.000 and A-retention 0.900; `stale`/`ungated`/`scratch` fail changed tasks 0.000 (gaps 1.0);
@@ -739,7 +743,7 @@ Per-seed invalidation rows (10 worlds each; 40 changed tasks per cell; 20 retent
 
 | # | Answer |
 |---|---|
-| 0-2 | `val` result: real-action reachable VOI refinement raises composition 0.500->1.000 and discrimination 0.058->0.950 without harness reset (all non-given `harness_reset` false); VOI leaves 1/4 expensive conservative literals (matches true 0/10 vs fixed 10/10) and costs 128.8 vs 178.4 experiences/world (saves 49.6, -38.5 %); task gaps vs fixed 0.000/0.050/0.000 (discrimination <0.2 inconclusive); `blind` fails hazard 0.000 vs gated 1.000 (gap 1.0) with 4 vs 2 actions/task; no oracle/rules read by resident arms, `given` separate privileged ceiling. |
-| 3-5 | Fair arms share 384 practice + 32 discovery, model, tasks, frozen test, B=3 (hazard action budget 4, planning 64); only refinement/change extra experiences, updates, memory and CPU are separated; replays 0. VOI is compared with fixed order (same real-action mechanism), raw options, scratch, random, U1, ungated and blind; given is privileged. Selective is compared with stale, ungated, scratch, reset_all and given, plus A-retention; gaps <0.2 not claimed; ungated/given saturated on task families. |
+| 0-2 | `val` result: real-action reachable VOI refinement raises composition 0.500->1.000 and discrimination 0.058->0.950 without harness reset (all non-given `harness_reset` false); VOI leaves 1/4 expensive conservative literals (matches true 0/10 vs fixed 10/10) and costs 128.8 vs 178.4 experiences/world (saves 49.6, -38.5 %); task gaps vs fixed 0.000/0.050/0.000 (discrimination <0.2 inconclusive); `blind` fails hazard 0.000 vs gated 1.000 (gap 1.0) with 3 vs 2 actions/task; no oracle/rules read by resident arms, `given` separate privileged ceiling. |
+| 3-5 | Fair arms share 384 practice + 32 discovery, model, tasks, frozen test, B=3 (hazard action budget 3, planning 64); only refinement/change extra experiences, updates, memory and CPU are separated; replays 0. VOI is compared with fixed order (same real-action mechanism), raw options, scratch, random, U1, ungated and blind; given is privileged. Selective is compared with stale, ungated, scratch, reset_all and given, plus A-retention; gaps <0.2 not claimed; ungated/given saturated on task families. |
 | 6-8 | Held out: 10 val worlds/roles/op labels, new composition/discrimination/hazard pairs and one actual changed rule with changed tasks; one crafted family, no `test` (API+CLI refuse). Per-world/seed rows in JSON and per-seed tables above; failures are budget hits, no timeouts. Redoes measured separately (VOI 128.8, fixed 178.4, selective 12.3, reset_all 550.1 experiences; updates and memory pairs; CPU phases non-citable parallel process_time); not a long uninterrupted resident. |
 | 9 | Next smallest test: improve the cost model or navigation to drop the remaining expensive conservative literal and compare VOI vs fixed at equal true-literal recovery, add an irreversible-state hazard and a multi-rule change where a subset of skills remains valid; otherwise record the real-action/VOI/misuse/selective-invalidation direction positive on this family and move to another family. |

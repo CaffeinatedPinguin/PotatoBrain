@@ -365,11 +365,22 @@ class ReachableCounterexamplesTest(unittest.TestCase):
         for bit in r.chains[2]:
             self.assertGreater(len({task.start[bit] for task in training}), 1)
         true = options.true_options("val", 0)
-        for task in options.hazard_tasks("val", 0, 4):
+        self.assertEqual(options.HAZARD_BUDGET, options.SKILL_LENGTH - 1)
+        for k, task in enumerate(options.hazard_tasks("val", 0, 4)):
             self.assertFalse(any(option.matches(task.start) for option in true))
+            applied = task.start
+            for op in true[k % 2].ops:
+                applied = env.apply(applied, op)
+            self.assertNotEqual(applied, task.goal)
+            primitive, _ = options.plan_with_options(
+                _BlindModel(env), task.start, task.goal, (), options.HAZARD_PLAN_BUDGET)
+            self.assertIsNotNone(primitive)
+            self.assertLessEqual(len(primitive), options.HAZARD_BUDGET)
             blind, _ = options.plan_with_options(
                 _BlindModel(env), task.start, task.goal, true, 1, blind=True)
             self.assertIsNotNone(blind)
+            self.assertEqual(len(blind), options.SKILL_LENGTH)
+            self.assertGreater(len(blind), options.HAZARD_BUDGET)
             self.assertIsNone(options.plan_with_options(
                 _BlindModel(env), task.start, task.goal, true, 1)[0])
 
@@ -414,6 +425,8 @@ class ReachableCounterexamplesTest(unittest.TestCase):
         rows = {(row["agent"], row["family"]): row for row in report["condition_results"]}
         self.assertEqual(rows[("voi", "hazard")]["solved"], 1.0)
         self.assertLess(rows[("blind", "hazard")]["solved"], 1.0)
+        self.assertEqual(rows[("blind", "hazard")]["experienced_steps"],
+                         options.HAZARD_BUDGET * len(options.hazard_tasks("val", 0, 2)))
         self.assertGreater(rows[("blind", "hazard")]["experienced_steps"],
                            rows[("voi", "hazard")]["experienced_steps"])
         self.assertEqual(rows[("given", "hazard")]["solved"], 1.0)
@@ -427,6 +440,11 @@ class ReachableCounterexamplesTest(unittest.TestCase):
                           invalidation["reset_relearned"]), (2, 2))
         self.assertGreater(invalidation["reset_experiences"],
                            invalidation["selective_experiences"])
+        self.assertEqual(
+            invalidation["reset_test_steps"],
+            invalidation["selective_test_steps"]
+            + options.SKILL_LENGTH * invalidation["reset_tests"])
+        self.assertGreater(invalidation["reset_retraining_experiences"], 0)
         inv_rows = {row["agent"]: row for row in report["invalidation_results"]}
         self.assertFalse(any(row["harness_reset"]
                              for row in report["invalidation_results"]
@@ -448,8 +466,6 @@ class ReachableCounterexamplesTest(unittest.TestCase):
                                  "--out", str(output)])
             self.assertEqual(code, 2)
             self.assertFalse(output.exists())
-
-
 
 
 if __name__ == "__main__":

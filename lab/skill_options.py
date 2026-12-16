@@ -1060,7 +1060,7 @@ SK3_AGENTS = ("scratch", "options", "fixed", "voi", "ungated", "random", "u1", "
 SK3_INVALIDATION_AGENTS = ("scratch", "stale", "ungated", "selective", "reset_all", "given")
 SK3_FAMILIES = ("composition", "discrimination", "hazard")
 PLAN_LIMIT = 8192
-HAZARD_BUDGET = SKILL_LENGTH
+HAZARD_BUDGET = SKILL_LENGTH - 1
 HAZARD_PLAN_BUDGET = 64
 SK3_HYPOTHESES = (
     skill_causal.Hypothesis("necessary", ("y",), (("x", "y", 0.0),)),
@@ -1527,8 +1527,7 @@ def _sk3_world(payload):
         "invalidations": len(refined_voi), "relearned": len(reset_options),
         "kept": 0, "experiences": reset_experiences, "updates": reset_experiences,
         "travel_steps": detect_stats["travel_steps"] + reset_ref_stats["travel_steps"],
-        "test_steps": detect_stats["test_steps"] + retrain_experiences
-                      + reset_ref_stats["test_steps"],
+        "test_steps": detect_stats["test_steps"] + reset_ref_stats["test_steps"],
         "practice_experiences": experience,
         "retraining_experiences": retrain_experiences,
         "refinement_tests": reset_ref_stats["tests"],
