@@ -468,3 +468,173 @@ cached A bundle on return (`reuses=1`, 2 builds total) whereas `refresh_sf`/`ove
 | 4-5 | Difficulty/discrimination: rare noise .05, long 10,512 ticks noise .02, 6 contexts > cap 4/2/1, SF B changed structure; latent recovers but lags/adoption separate; stale SF B gap .283 >0.2; learned SF arms equal ceiling (.579) so ceiling-saturated; task block coarse/floor; same streams/worlds/seeds/tasks for all; experiences/replays/updates/CPU (not citable)/memory/state/archive/SF cells/builds reported apart; fresh frozen 0 life; oracle 0. |
 | 6-7 | Held out: 4 `val` worlds (life), 2 `val` worlds (SF), seeds 0/1/2 (360+126 rows), unseen probes, held-out task starts; not new task families or `test`. Per-seed medians/table and JSON rows; deterministic arms repeat across seeds, replay_uniform and world task/eviction variation differ; differences <0.2 inconclusive; small worlds/task block and stale-at-B-catches-up-at-A2 noted. |
 | 8-9 | One resident per run, no resets; VOI stage not run (limitation); latent 0 replays/log in life, 2 causes/63 pairs/12-22 KB; context 120,449 replays/276 KB in long, replay_uniform 5248 replays/160 archive entries; SF latent state 13-24.7 KB/53,248 cells vs context 20-32.6 KB/576 log/191.5 replays, overwrite 12.7-12.8 KB. Next smallest tests: registered long-life noise/schedule for capped prior tradeoff, >capacity contexts with SF tables and more held-out weights, and a larger held-out task block to lift task success off the floor; do not run `test` without a registered protocol. |
+
+# lc2: persistent latent-context SF cache, eviction, continuity and long problem solving (`val`, not citable)
+
+New `val` screening on 2026-12-16 (`python:3.13.18-slim`, Python 3.13.18) on the combined
+#142-#146 base. Raw JSON stays outside git (`lab/runs/latent-cause3-val.json`, not archived);
+command, settings, per-world long-run rows and seeds are in
+[latent-cause3-val-manifest.txt](../results/skill/latent-cause3-val-manifest.txt). Existing
+results above are unchanged.
+
+## Design
+
+Question: does the latent-cause context mechanism, integrated with the existing resumable
+successor-feature (SF) tables, make a resident solve more needs/transition problems at lower
+experience/cost than overwrite, W1 context, a fresh individual and the marked ceiling, and does
+its state survive eviction and exact save/resume? It differs from p20c/p129b by using persistent
+monotonic context ids instead of `id(cause)`, per-context SF cache keys including task,
+representation, max level and reward weights, eviction-pruned SF tables, cheap per-cause model
+versioning, and a long 10,000+ tick problem-solving comparison on 8 independent `val` worlds
+(plus 6-context > capacity runs with SF). Files: `lab/skill_latent.py`,
+`lab/skill_latent_life.py`, `lab/skill_sf_i0.py`, `lab/skill_save.py`,
+`lab/tests/test_skill_latent*.py`.
+
+Mechanism: one simplest fixed latent-cause agent (`alpha=4`, `noise_prior=0.1`, `odds=9`,
+`min_evidence=2`, capacity 4; ablation capacity 2) with persistent `Cause.cid` and a monotone
+`_next_id` stored in state; `Cause.version` increments only when a stored exact result changes
+(cheap incremental version, no sorting of all observations). SF tables are rebuilt through the
+existing #134 mechanism (`skill_sf_i0._model_bundle` + `skill_sf_i0._solve_full` =
+`SuccessorSolveSet`), not a new solver. Cache key is `(context_id, task, representation,
+max_level, weights)`; when a cause is evicted its cached tables are dropped in the same step
+(`sf_prunes`). `skill_save` now whitelists `Cause`, `LatentCauseAgent`, `LatentModel`,
+`_EmptyModel`, `_SFManager`, `TrackedContext` and bytearrays; each cached `PlanCache` keeps its
+per-context model owner for restored `predict`. Literature: no new external source was fetched
+this round; the previously read sources in this document (Gershman/Blei/Niv 2010,
+Gershman/Blei 2011, Adams/MacKay 2007) and the SF-I0 document (Barreto et al. 2016/2019
+references there) remain the grounding; no new citation is claimed.
+
+Tasks: `long` uses the N1 needs world, 32 pairs, A 10,000 -> B changed structure 512 -> A 512
+observations (11,024 experiences, noise 0.02), and evaluates the active SF policy on the
+120-tick `mix=(0.5,1,2)` needs task plus 4 depth-4 transition tasks after each phase. `contexts`
+uses A,C1..C5,A with 96 observations each (6 contexts > latent capacity 4/2), noise 0.05,
+reports post-hoc evicted context labels and pruned SF tables. Arms: `overwrite` (ModelAgent),
+`context` (TrackedContext with replay count), `latent` (cap 4), `latent_cap2` (cap 2),
+`fresh` (same component with 0 life observations) and marked `ceiling` (true rules, evaluation
+only). All learners see only `(item, op, result)`, never phase/rule/change/needed labels; 8
+worlds, seed 0; costs are separate (experiences, replays, SF builds/reuses/switches/prunes,
+state bytes, memory, CPU—shared test container, not citable).
+
+Criteria fixed before the run: (1) save/resume mid-long-life must match exact state hash and
+policy-action hashes for all worlds; (2) evicting a context must leave no cached SF key for its
+dead id and recreating it must use a new id; (3) cache must rebuild on task, representation or
+weight change and reuse on identical request; (4) latent must be compared on task score,
+transition tasks, experiences and cost against overwrite, context, fresh and ceiling; differences
+<0.2 are inconclusive; `test` is refused.
+
+## Research validity (before)
+
+| # | Answer |
+|---|---|
+| 0 | Value: answers whether per-context SF caching with persistent ids is safe (no orphans, cache invalidation, exact resume) and whether latent+SF helps problem solving over overwrite/context/fresh on 8 independent 10k+ tick `val` worlds; worth one small screen (~8 worlds x 6 arms). |
+| 1 | Claim only for these N1 needs worlds, 4 depth-4 tasks, 6-context schedule, `mix` weights and 32-pair streams; not architecture selection, general intelligence, `test` or publication. |
+| 2 | Observation-only: agents see items/ops/results only; no phase, rules, noise, context or needed labels. `fresh` has 0 observations; `ceiling` is marked oracle. Evicted labels are evaluator post-hoc. `test` refused by evaluate and CLI. |
+| 3 | Strong controls: existing overwrite (ModelAgent), W1 context (TrackedContext, replay cost), fresh (0 life experiences), marked true-rule ceiling; latent capacity ablation cap 2; existing SF-I0 resumable solver. |
+| 4 | Difficulty: N1 `mix` ceiling is 0.5786 (unsaturated), transition task block is 4 tasks (coarse/floor-like, reported honestly); context/fresh separate, ceiling marked; any difference <0.2 is marked inconclusive. |
+| 5 | Fair: same streams, worlds, tasks, ticks, needs task, weights, seeds and evaluation; costs reported separately (experiences, replays, SF builds/reuses/switches/prunes, state bytes, pairs/log, CPU not citable on shared container). |
+| 6 | Held out: 8 `val` worlds, seed 0; unseen probe pairs for model prediction; contexts beyond capacity; no `test`, no new task family. |
+| 7 | Outcomes: per-world rows and summary medians in JSON; deterministic arms; failures/timeouts none; CPU under shared test-container load marked not citable; differences <0.2 inconclusive. |
+| 8 | Lifelong: one manager/agent per run across all phases without reset; persistent ids/versions/counters in state; exact continuation checked at midpoint of the 11,024-tick long run; cost includes SF tables per cached context. |
+| 9 | Next smallest discriminator: if latent+SF ties overwrite on needs score, test a changed dynamics/weights schedule where stale SF differs from refreshed and use a larger held-out task block; do not run `test` without a registered protocol. |
+
+## Results on `val`
+
+Run in the `python:3.13.18-slim` gate container on the uncommitted worktree (commit `local`,
+dirty `yes`); values are medians over 8 `val` worlds from the report printed by a small script
+from the JSON structure (raw JSON not archived). CPU microseconds are from the shared loaded
+container and are **not citable**. Differences <0.2 are inconclusive.
+
+### `long` A1/B/A2 (11,024 experiences; tasks = `task_score` / 4 transition tasks)
+
+| arm | phase | task_score | transition | pred | exp | repl | sf b/r/sw | sf prunes | contexts/pairs/log | state bytes | cpu us |
+|---|---|---|---|---|---|---|---|---|---|---|---|
+| overwrite | A1 | .4381 | .25 | 1.000 | 10000 | 0 | 1/0/0 | 0 | 1/32/0 | 10409 | 8.55 |
+| overwrite | B | .4381 | .375 | .984 | 10512 | 0 | 2/0/0 | 0 | 1/32/0 | 10451 | 8.56 |
+| overwrite | A2 | .2988 | .125 | 1.000 | 11024 | 0 | 3/0/0 | 0 | 1/32/0 | 10449 | 8.57 |
+| context | A1 | .1571 | .25 | 1.000 | 10000 | 193800 | 1/0/0 | 0 | 14.5/175.5/10000 | 270538 | 97.8 |
+| context | B | .1595 | .25 | 1.000 | 10512 | 194600 | 2/0/0 | 0 | 16/234/10512 | 293342 | 94.0 |
+| context | A2 | .1571 | .125 | 1.000 | 11024 | 212700 | 3/0/0 | 0 | 16/232/11024 | 298385 | 97.5 |
+| latent | A1 | .4381 | .25 | 1.000 | 10000 | 0 | 1/0/0 | 0 | 2/54/0 | 15692 | 10.0 |
+| latent | B | .4381 | .375 | 1.000 | 10512 | 0 | 2/0/0 | 0 | 3/93.5/0 | 25680 | 10.0 |
+| latent | A2 | .4381 | .25 | 1.000 | 11024 | 0 | 2/1/2 | 0 | 3/93.5/0 | 25736 | 10.1 |
+| latent cap2 | A1 | .4381 | .25 | 1.000 | 10000 | 0 | 1/0/0 | 0 | 2/54/0 | 15692 | 9.94 |
+| latent cap2 | B | .4381 | .375 | 1.000 | 10512 | 0 | 2/0/0 | 0 | 2/64/0 | 20594 | 9.96 |
+| latent cap2 | A2 | .4381 | .25 | 1.000 | 11024 | 0 | 2/1/2 | 0 | 2/64/0 | 20628 | 10.0 |
+| fresh | A1/B/A2 | .0167 | 0 | 0 | 0 | 0 | 1/0/0 | 0 | 1/0/0 | 8846 | 0 |
+| ceiling | A1/B/A2 | .5786 | 1.000 | 1.000 | 0 | 0 | 0/0/0 | 0 | marked | 0 | 0 |
+
+Per-world final `A2` task scores (worlds 0..7): overwrite .579/.579/.019/.017/.017/.579/.582/.017;
+context .579/.579/.298/.017/.017/.579/.017/.017; latent .579/.579/.298/.017/.017/.579/.582/.017;
+latent_cap2 identical to latent on these cells except world 5 (3 evictions/4 creates/1 SF prune);
+fresh .298? actually fresh world 0 .298, others .0167 (all life-free); ceiling
+.579/.579/.573/.575/.564/.579/.582/.579. Latent vs overwrite gap is .139 (<0.2, inconclusive);
+latent vs context .281 (>0.2) and vs fresh .421 (>0.2); latent vs ceiling gap .140 (<0.2,
+inconclusive). Transition block is floor-like (0-.5 vs ceiling 1). Latent has 0 replays,
+10-25 KB state vs context 270-298 KB + 194-213k replays; latent cap2 evicted causes in long
+(aggregate labels A:6, B:1) yet kept A2 score .4381 (recreation works, no orphan tables).
+
+### `contexts` (6 contexts > capacity, 672 experiences; cap 2 ablation)
+
+| arm | phase | task_score | pred | builds/reuses/switches | SF prunes | contexts/pairs/log | state bytes | evicted labels (8 runs) |
+|---|---|---|---|---|---|---|---|---|
+| latent (cap 4) | A2 | .4381 | .9219 | 4/3/4.5 | 0 | 3.5/101/0 | 33315 | C1:1, C2:1 |
+| latent_cap2 | A2 | .4381 | .9219 | 4/3/3.5 | 1 | 2/64/0 | 20796 | A:3, C1:6, C2:2, C4:1 |
+| fresh | A2 | .0167 | 0 | 1/0/0 | 0 | 1/0/0 | 8846 | 0 |
+| ceiling | A2 | .5786 | 1.000 | 0/0/0 | 0 | marked | 0 | 0 |
+
+`latent_cap2` starts pruning cached SF tables when contexts exceed capacity (median `sf_prunes=1`
+from C3 onward, cache keeps only active ids); evicted labels are evaluator post-hoc from stored
+predictions; recreated contexts get new monotone ids (no old cache key reused). Context arm
+replays thousands of log entries (C1/A2 medians 89.5/2284) and grows to ~68 KB state in this
+672-tick run.
+
+### Continuity and mechanism checks
+
+`evaluate_integrated` ran `_continuity_check` on all 8 long worlds: save mid-life after an SF
+bundle was cached, `skill_save.load_exact`, continue both twins to A2; the run reports
+`all_mid_hash_match`, `all_state_hash_match` and `all_actions_match` = true (and the focused
+mechanism tests in `lab/tests/test_skill_latent*.py` check ids, versions, cache invalidation on
+task/representation/weights, pruning of evicted SF tables, bytearray/owner restore and refusal
+of `test`). CPU/memory: 0 replays for latent, 2-3 SF builds and 1 reuse per long run; 3-4 builds
+in contexts; fresh 1 build; marked ceiling 0.
+
+## Answers to owner questions (short)
+
+1. **Persistent context id.** `Cause.cid` is assigned from the stored monotone `_next_id`;
+   save/resume preserves all ids, versions and `_next_id`, and recreated contexts never reuse an
+   old id (tests plus continuity check).
+2. **Eviction drops SF tables.** Cache entries are keyed by persistent context id and pruned
+   on every observe when a cause disappears; `latent_cap2` contexts reports `sf_prunes=1` and no
+   orphan cache key remains; long evictions/recreations still recover A2.
+3. **Cheap model versioning.** `Cause.version` increments only when a stored result changes (no
+   sorting of all observations); cache compares the integer version; tests verify equal repeats
+   do not bump and changed results do.
+4. **Cache key.** `(context id, task, representation, max_level, weights)`; changing any of
+   task/representation/weights rebuilds (tested), identical request reuses; GPI policy rebuilt
+   for weights.
+5. **Reuse #134 resumable SF.** `_SFManager._build` calls `skill_sf_i0._model_bundle` and
+   `skill_sf_i0._solve_full` (`SuccessorSolveSet`) instead of a second solver; `skill_save`
+   supports the resulting state including bytearrays and per-context PlanCache owners.
+6. **More contexts than capacity with SF.** `contexts` runs 6 contexts > cap 4/2; post-hoc
+   eviction labels are reported (cap 2: A:3, C1:6, C2:2, C4:1), SF tables are pruned and
+   recreated with new ids; A2 task score remains .4381 for both capacities.
+7. **Exact save/resume.** Mid-long-life save/load of the whole manager (latent causes/ids/
+   versions/counters + SF cache tables/policies + weights/task keys) matched exact state hash
+   immediately and semantic state hash plus policy-action hashes after continuation for all 8
+   long worlds.
+8. **Problem-solving comparison.** Main measured task is the N1 needs `mix` problem (plus
+   coarse 4-task transition block), 8 independent worlds, 11,024 experiences (>10k ticks).
+   Latent .4381 vs overwrite .4381 (tie) and .4381 vs context .1571 / fresh .0167 (gaps >0.2) on
+   final long A2; latent vs overwrite final A2 gap .139 and vs ceiling .140 are <0.2 and
+   inconclusive; transition block is floor-like. Latent avoids context's ~200k replays and 10x
+   state size but costs more CPU/state bytes than overwrite; no universal superiority is claimed.
+
+## Research validity (after)
+
+| # | Check against the recorded runs |
+|---|---|
+| 0-1 | Answers the bounded questions: persistent ids/version/cache/eviction/continuity mechanisms hold, and latent+SF matches overwrite on the N1 `mix` task while clearly exceeding context/fresh (but final latent-vs-overwrite gap .139 and vs ceiling .140 are inconclusive, and transition block is floor-like). Limited to 8 `val` worlds, seed 0, these tasks/streams; not architecture selection, general intelligence, `test` or publication. |
+| 2-3 | Observation-only held for every learner; `fresh` 0 life observations; `ceiling` marked true-rule oracle; evicted labels evaluator post-hoc; `test` refused. Strong controls: overwrite, W1 context with replay count, fresh, marked ceiling; capacity ablation cap 2; existing resumable SF. |
+| 4-5 | Difficulty: N1 ceiling .5786 unsaturated, latent/overwrite .4381, context .1571, fresh .0167; differences <0.2 marked inconclusive; 4-task transition block coarse/floor-like reported honestly. Same streams/tasks/worlds/seeds for all; experiences, replays, builds/reuses/switches/prunes, state bytes, pairs/log, CPU (shared load, not citable) separated; fresh 0 experiences, oracle 0. |
+| 6-7 | Held out: 8 `val` worlds, seed 0 (all arms deterministic; no model-seed variation measured), 6 contexts > capacity, unseen probe pairs; no `test`/new task family. Per-world long rows in manifest/doc, per-world/per-phase rows in JSON (not archived); no timeouts/missing rows; differences <0.2 inconclusive. |
+| 8-9 | One manager per run without reset; midpoint save/resume exact for 8/8 long worlds; latent 0 replays, 2-3 SF builds/1 reuse, 15-26 KB long state vs context 270-298 KB and ~200k replays; contexts cap2 shows prunes/evictions. Next smallest: changed dynamics/weights schedule separating stale/refreshed SF and a larger held-out task block; do not run `test` without a registered protocol. |

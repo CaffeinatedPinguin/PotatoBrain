@@ -76,6 +76,155 @@ class LatentLifeMechanismTest(unittest.TestCase):
         self.assertGreaterEqual(
             sum(summary["latent_cap2"]["evicted_label_counts"].values()), 1)
 
+    def test_sf_cache_key_invalidates_task_representation_weights(self):
+        manager = skill_latent_life._SFManager("latent_sf", 0, latent_capacity=2)
+        task, other = needs_task("val", 0), needs_task("val", 1)
+        self.assertNotEqual(task, other)
+        pairs, env = practice("val", 0, 8), world("val", 0)
+        for step in range(24):
+            item, op = pairs[step % len(pairs)]
+            manager.observe(item, op, env.apply(item, op))
+        first = manager.bundle(task, max_level=1)
+        self.assertIs(manager.bundle(task, max_level=1), first)
+        self.assertEqual((manager.builds, manager.reuses), (1, 1))
+        manager.bundle(task, max_level=1, representation="alternate")
+        self.assertEqual(manager.builds, 2)
+        manager.bundle(task, max_level=1, weights=(1.0, 0.0, 0.0))
+        self.assertEqual(manager.builds, 3)
+        manager.bundle(other, max_level=1)
+        self.assertEqual(manager.builds, 4)
+
+    def test_evicted_context_drops_sf_tables_and_recreation_uses_new_id(self):
+        manager = skill_latent_life._SFManager("latent_sf", 0, latent_capacity=2)
+        item, task = (0,) * 8, needs_task("val", 0)
+        results = [(1,) + (0,) * 7, (0, 1) + (0,) * 6, (0, 0, 1) + (0,) * 5]
+        for _ in range(12):
+            manager.observe(item, 0, results[0])
+        manager.bundle(task, max_level=1)
+        cold = manager.agent.causes[0].cid
+        self.assertIn(("cause", cold), [key[0] for key in manager._cache])
+        for result in results[1:]:
+            for _ in range(3):
+                manager.observe(item, 0, result)
+            manager.bundle(task, max_level=1)
+        self.assertGreaterEqual(manager.prunes, 1)
+        self.assertNotIn(cold, [cause.cid for cause in manager.agent.causes])
+        self.assertNotIn(("cause", cold), [key[0] for key in manager._cache])
+        builds = manager.builds
+        manager.bundle(task, max_level=1)
+        self.assertEqual(manager.builds, builds)  # current context cached, no orphan reuse
+        self.assertEqual(manager.reuses, 1)
+        for _ in range(3):
+            manager.observe(item, 0, results[0])
+        self.assertNotIn(cold, [cause.cid for cause in manager.agent.causes])
+        self.assertGreater(max(cause.cid for cause in manager.agent.causes), cold)
+        for key in manager._cache:
+            self.assertIn(key[0][1], {c.cid for c in manager.agent.causes})
+
+    def test_sf_manager_save_resume_keeps_ids_cache_and_policies(self):
+        from lab import skill_save
+        manager = skill_latent_life._SFManager("latent_sf", 0, latent_capacity=2)
+        item, task, env = (0,) * 8, needs_task("val", 0), world("val", 0)
+        old, new = (1,) + (0,) * 7, (0, 1) + (0,) * 6
+        for _ in range(12):
+            manager.observe(item, 0, old)
+        manager.bundle(task, max_level=1)
+        for _ in range(3):
+            manager.observe(item, 0, new)
+        manager.bundle(task, max_level=1)
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "latent-sf.json"
+            resident = skill_save.Resident(manager, env)
+            saved = skill_save.state_hash(resident)
+            skill_save.save(path, resident)
+            loaded = skill_save.load_exact(path)
+            self.assertEqual(skill_save.state_hash(loaded), saved)
+            restored = loaded.agent
+            self.assertEqual([c.cid for c in restored.agent.causes],
+                             [c.cid for c in manager.agent.causes])
+            self.assertEqual([c.version for c in restored.agent.causes],
+                             [c.version for c in manager.agent.causes])
+            self.assertEqual(set(key[0] for key in restored._cache),
+                             set(key[0] for key in manager._cache))
+            self.assertEqual((restored.builds, restored.reuses, restored.switches,
+                              restored.prunes),
+                             (manager.builds, manager.reuses, manager.switches,
+                              manager.prunes))
+            weights = skill_latent_life.SF_WEIGHTS[0][1]
+            original, copy_bundle = manager.bundle(task, max_level=1), restored.bundle(
+                task, max_level=1)
+            self.assertEqual(bytes(original["policy"]), bytes(copy_bundle["policy"]))
+            self.assertEqual(
+                skill_sf.rollout(env, task, original["cache"], weights,
+                                 action_map=original["policy"], ticks=8, max_level=1)["score"],
+                skill_sf.rollout(env, task, copy_bundle["cache"], weights,
+                                 action_map=copy_bundle["policy"], ticks=8,
+                                 max_level=1)["score"])
+            for _ in range(3):
+                manager.observe(item, 0, old)
+                restored.observe(item, 0, old)
+            self.assertEqual(skill_latent_life._semantic_hash(manager, env),
+                             skill_latent_life._semantic_hash(restored, env))
+
+    def test_integrated_long_problem_solving_continuity_and_refusal(self):
+        report = skill_latent_life.evaluate_integrated(
+            "val", worlds=1, seeds=(0,),
+            arms=("overwrite", "context", "latent", "fresh", "ceiling"),
+            long_a=24, long_b=8, context_phase=8, transition_tasks=1,
+            continuity=True)
+        self.assertEqual(report["split"], "val")
+        continuity = report["continuity_summary"]
+        self.assertTrue(continuity["all_mid_hash_match"])
+        self.assertTrue(continuity["all_state_hash_match"])
+        self.assertTrue(continuity["all_actions_match"])
+        rows = report["rows"]
+        self.assertEqual(len(rows), 1 * 1 * 5 * (3 + 7))
+        for row in rows:
+            if row["agent"] == "latent":
+                self.assertEqual(row["replays"], 0)
+                self.assertGreater(row["sf_cells"], 0)
+            if row["agent"] == "ceiling":
+                self.assertTrue(row["privileged"])
+                self.assertEqual(row["experiences"], 0)
+                self.assertEqual(row["transition_success"], 1.0)
+            if row["agent"] == "fresh":
+                self.assertEqual(row["experiences"], 0)
+        summary = {(s["scenario"], s["agent"], s["phase"]): s for s in report["summary"]}
+        self.assertIn(("long", "latent", "A2"), summary)
+        self.assertIn(("contexts", "latent", "A2"), summary)
+        with self.assertRaises(ValueError):
+            skill_latent_life.evaluate_integrated(
+                "test", worlds=1, seeds=(0,), arms=("latent",), continuity=False)
+        with tempfile.TemporaryDirectory() as tmp:
+            refused = Path(tmp) / "refused.json"
+            code = skill_latent_life.main([
+                "--split", "test", "--suite", "integrated", "--out", str(refused)])
+            self.assertEqual(code, 2)
+            self.assertFalse(refused.exists())
+
+    def test_integrated_many_contexts_reports_evictions_and_no_orphan_sf(self):
+        report = skill_latent_life.evaluate_integrated(
+            "val", worlds=1, seeds=(0,), arms=("latent_cap2",),
+            long_a=8, long_b=4, context_phase=96, transition_tasks=1,
+            continuity=False)
+        final = [row for row in report["rows"]
+                 if row["scenario"] == "contexts" and row["phase"] == "A2"]
+        self.assertEqual(len(final), 1)
+        row = final[0]
+        self.assertGreaterEqual(row["evictions"], 1)
+        self.assertGreaterEqual(row["sf_prunes"], 1)
+        self.assertTrue(row["evicted_causes"])
+        labels = {entry["context"] for entry in row["evicted_causes"]}
+        self.assertTrue(labels <= {"A", "C1", "C2", "C3", "C4", "C5"})
+        active = set(row["active_cids"])
+        self.assertTrue(active)
+        for key in row["sf_cache_keys"]:
+            if key and key[0] == "cause":
+                self.assertIn(key[1], active)
+        summary = {(s["scenario"], s["agent"], s["phase"]): s for s in report["summary"]}
+        labels = summary[("contexts", "latent_cap2", "A2")]["evicted_label_counts"]
+        self.assertGreaterEqual(sum(labels.values()), 1)
+
     def test_sf_switch_reuse_stale_and_refresh_mechanisms(self):
         split, index = "val", 0
         env_a = world(split, index)
@@ -161,7 +310,6 @@ class LatentLifeEvaluateTest(unittest.TestCase):
                 "--suite", "both", "--out", str(refused)])
             self.assertEqual(code, 2)
             self.assertFalse(refused.exists())
-
 
 if __name__ == "__main__":
     unittest.main()
