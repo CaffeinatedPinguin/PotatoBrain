@@ -429,6 +429,21 @@ citable) and `render_report_diag` renders all tables from the JSON. CLI:
 lab/runs/i1-transfer-diag-val.json`. See
 [i1-transfer-diagnosis.md](../docs/experiments/i1-transfer-diagnosis.md) and manifest
 [i1-transfer-diag-manifest.txt](../docs/results/i1-transfer-diag-manifest.txt).
+`lab.i1_nt2` is the NT2 calibrated stage-6 negative-transfer diagnosis (`val` only, `test`
+refused; thin runner/analysis over the existing I1e builders, cal6 frozen `detour6` level
+and NT1 copy helpers): it runs the I1e `minimal`, `with_skills` and `minimal_extra` life
+variants through stages 1, 2, 5 and calibrated stage 6 (64 `gap_voi` observations, chunks
+16/32/64), measures before/after solved rates, recovery curve/experiences, earlier-skill
+retention, wrong predictions/conflicts, planner/skill usage and separate
+experiences/updates/predictions/replays/CPU/state, and compares deep-copy diagnostic
+ablations `remove_old_conflicting`, `zero_old_knowledge`, marked `diagnostic_model` and
+marked `ceiling`; ordered SHA-256 task/verification/full/stage-6 streams and budgets are
+checked and mismatches raise. `--jobs N` parallelises worlds (shared-host timings not
+citable), `render_report` renders tables from the JSON and `test` is refused by API and
+CLI. CLI: `python -m lab.i1_nt2 --split val --worlds 5 --seeds 0,1,2 --jobs 2 --level
+detour6 --out lab/runs/i1-nt2-val.json`. See
+[i1-nt2.md](../docs/experiments/i1-nt2.md) and manifest
+[i1-nt2-manifest.txt](../docs/results/i1-nt2-manifest.txt).
 
 ## Save/resume and sensor schema (SAVE-1)
 `lab.skill_save` wraps an `I0Agent` from outside (`Resident(agent, env, needs, task)`): `save`
