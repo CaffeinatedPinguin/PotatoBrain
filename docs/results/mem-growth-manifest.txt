@@ -1,0 +1,64 @@
+MEM1 memory growth of the current resident on val (screening)
+Status: val screening on dirty worktree (c257bfa70aeebd5870f927e9b126a37aac39df5f, dirty: yes); NOT final proof; shared-host timings NON-CITABLE.
+Module: lab/mem_growth.py; tests: lab/tests/test_mem_growth.py; doc: docs/experiments/mem-growth.md.
+Image: python:3.13.18-slim (Python 3.13.18); split: val; worlds: 0,1; seeds: 0; regimes: stable,cyclic,variable;
+variants: minimal,current,ceiling (ceiling marked privileged true-rules; env rebound evaluator-only per cycle);
+life lengths 1x,4x,16x; cycle = existing perf_life._I1DRunner.run on one persistent Resident; jobs 2.
+64x decision: skipped (4 x 288 = 1152 stage cycles would exceed the 900 s gate budget).
+Command (equivalent CLI; the run was executed inside the gate container by the worker trigger because bash is restricted to test.sh and read-only git):
+  python -m lab.mem_growth --split val --worlds 2 --seeds 0 --regimes stable,cyclic,variable \
+    --variants minimal,current,ceiling --lengths 1,4,16 --jobs 2 \
+    --commit c257bfa70aeebd5870f927e9b126a37aac39df5f --dirty yes --image python:3.13.18-slim \
+    --out lab/runs/mem-growth-val.json
+Report JSON sha256: 965371a12ae098b06044195b43bc51fb315079ceaae941a3ed888b42b6b33d20 (520443 bytes, wall 179.47 s).
+Raw JSON is git-ignored/not archived; the printed report log is lab/runs/mem-growth-val.log (ignored).
+Settings: predict_pairs 64; stable=same world index; cyclic=alternating A/B worlds; variable=new world index per cycle;
+growth rule: slope per 1000 experiences (ticks if no experience growth), first interval cycles 1..4, second 4..max;
+verdict from median across worlds: second slope<=0 bounded; positive second slope with first<=0 or ratio>=0.5 linear;
+positive second slope ratio<0.5 sublinear; empirical up to 16x, not infinite proof.
+All 54 checkpoints state_restore_ok=true; replays=0 for minimal and ceiling; ceiling updates=0 and task rates 1.0
+(stage2/stage3/stage5_changed/stage5_unchanged/stage6_after/stage6_ceiling) on both worlds in all regimes.
+Per-world final 16x rows (state/persist/plan B, contexts/log/model/cache/plan/stage entries,
+experiences/own/updates/replays/predictions, resident CPU us/tick, save/restore ms, predict mean/max us,
+RSS KiB, Python object B); ticks and task rates in the JSON log:
+row regime variant world seed ticks state persist plan ctx log model cache plan stage exp own upd repl pred
+  resid_us save_ms restore_ms pred_mean pred_max rss_kib py_bytes
+1 stable minimal 0 0 12789 57307 43227 175 1 0 633 0 0 96 10179 2499 1178 0 110233 447.47 1.1127 1.0607 5.6167 15.823 39880 313374
+2 stable minimal 1 0 12826 75445 61551 175 2 0 793 0 0 96 10193 2513 1432 0 110518 286.85 1.3835 1.3818 6.4988 15.979 39780 467502
+3 stable current 0 0 12681 162860 148239 175 4 2470 977 0 0 96 10150 2470 1522 0 125546 163.86 2.6181 2.7202 6.8947 18.101 40548 1007939
+4 stable current 1 0 13094 149161 134850 175 5 2549 855 0 0 96 10229 2549 2008 13924 166887 255.25 2.3881 2.5047 7.3683 19.524 40424 872819
+5 stable ceiling 0 0 11440 9238 313 175 0 0 0 0 0 96 9984 2304 0 0 64400 11.58 0.4872 0.2426 1.3833 4.667 39888 16536
+6 stable ceiling 1 0 11408 9240 313 175 0 0 0 0 0 96 9984 2304 0 0 71968 13.02 0.4787 0.2432 1.4153 3.176 39772 16536
+7 cyclic minimal 0 0 13719 123844 110085 175 4 0 1237 0 0 96 10172 2492 2434 0 299280 523.68 2.2063 2.3165 7.6540 19.525 40296 818286
+8 cyclic minimal 1 0 13402 119836 106266 175 4 0 1195 0 0 96 10242 2562 2065 0 184033 567.24 2.2519 2.2463 7.3868 22.695 40032 762698
+9 cyclic current 0 0 13612 249915 235442 175 15 2602 1556 0 0 96 10282 2602 2445 2275 280579 188.53 3.8466 4.2468 8.2034 16.535 40752 1419103
+10 cyclic current 1 0 13494 217941 202847 175 10 2545 1498 0 0 96 10225 2545 2442 3495 261913 353.73 3.5250 3.8619 6.2415 18.552 40884 1286019
+11 cyclic ceiling 0 0 11440 9238 313 175 0 0 0 0 0 96 9984 2304 0 0 64864 11.77 0.4849 0.2630 1.3275 3.095 39744 16536
+12 cyclic ceiling 1 0 11400 9240 313 175 0 0 0 0 0 96 9984 2304 0 0 66904 11.40 0.4778 0.2478 1.4063 4.525 39764 16536
+13 variable minimal 0 0 13654 75805 62229 175 4 0 539 0 0 96 10166 2486 2837 0 269095 212.29 1.4054 1.4032 6.1375 15.665 40216 410102
+14 variable minimal 1 0 13511 66736 53433 175 4 0 405 0 0 96 10214 2534 2872 0 255114 296.61 1.2876 1.2328 5.4985 14.117 40192 327426
+15 variable current 0 0 13676 364927 349673 175 20 2558 2378 0 0 96 10238 2558 3023 299 290453 158.42 6.6168 6.7668 7.1272 20.605 41300 2305607
+16 variable current 1 0 13498 306748 291187 175 16 2497 2244 0 0 96 10177 2497 2984 5107 263025 149.71 4.5825 5.3123 7.8942 17.582 40780 1954171
+17 variable ceiling 0 0 11408 9240 313 175 0 0 0 0 0 96 9984 2304 0 0 101733 11.91 0.4908 0.2423 1.4216 4.610 40048 16536
+18 variable ceiling 1 0 11396 9240 313 175 0 0 0 0 0 96 9984 2304 0 0 109006 13.67 0.4838 0.2448 1.3852 4.738 39864 16536
+Summary medians [min..max] over 2 worlds at 16x (from report JSON; verdict by registered rule):
+minimal stable: state 66376 [57307..75445] linear; persist 52389 [43227..61551] linear; contexts 1.5 [1..2] linear/mixed;
+  log 0 bounded; model 713 [633..793] linear; stage_log 96 linear; cpu_us/tick 367 [287..447] sublinear; save/restore 1.25/1.22 ms.
+minimal cyclic: state 121840 [119836..123844] sublinear; persist 108175 [106266..110085] sublinear; contexts 4 [4..4] sublinear;
+  log 0 bounded; model 1216 [1195..1237] sublinear; stage_log 96 linear; cpu_us/tick 545 [524..567] sublinear; save/restore 2.23/2.28 ms.
+minimal variable: state 71270 [66736..75805] sublinear; persist 57831 [53433..62229] sublinear; contexts 4 [4..4] sublinear;
+  log 0 bounded; model 472 [405..539] sublinear; stage_log 96 linear; cpu_us/tick 254 [212..297] sublinear; save/restore 1.35/1.32 ms.
+current stable: state 156010 [149161..162860] linear; persist 141544 [134850..148239] linear; contexts 4.5 [4..5] sublinear;
+  log 2509.5 [2470..2549] linear; model 916 [855..977] linear; replays 6962 [0..13924] linear; stage_log 96 linear;
+  cpu_us/tick 210 [164..255] linear/mixed (small slope); save/restore 2.50/2.61 ms.
+current cyclic: state 233928 [217941..249915] sublinear; persist 219144 [202847..235442] sublinear; contexts 12.5 [10..15] sublinear;
+  log 2573.5 [2545..2602] linear; model 1527 [1498..1556] linear; replays 2885 [2275..3495] linear; stage_log 96 linear;
+  cpu_us/tick 271 [189..354] bounded; save/restore 3.69/4.05 ms.
+current variable: state 335837 [306748..364927] linear; persist 320430 [291187..349673] linear; contexts 18 [16..20] linear;
+  log 2527.5 [2497..2558] linear; model 2311 [2244..2378] linear; replays 2703 [299..5107] linear; stage_log 96 linear;
+  cpu_us/tick 154 [150..158] linear/mixed flat; save/restore 5.60/6.04 ms.
+ceiling all regimes: state 9239-9240 (stage_log only; persistent 313 bounded; contexts/log/model/cache/plan 0 bounded;
+  updates/replays 0 bounded; task rates 1.0; cpu_us/tick 12-13 small bounded/linear; save/restore 0.48/0.25 ms).
+Other bounded structures: cache 0, plan_entries 0, skills 0, trajectories 0, voi_bytes ~4021-4050 B, voi_memory_size 10-12,
+  planning_bytes constant 175 B at task-free checkpoints (live Thinker/search temporary, tested separately).
+Resident CPU/tick minimal 4x->16x ratio <=1.81 (<2x registered flag); all timings non-citable (shared host).
