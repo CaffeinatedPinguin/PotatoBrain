@@ -366,6 +366,12 @@ from a shared host are not citable and not a Wyse 5070 proof; `test` is refused.
 routes `skill_i0._needs_phase` ticks through the same shared tick proxy/clock as `i1_life` and
 reports `population_cost_load.categories.process` from real whole-process CPU with `shared_loop`
 reported separately (r1 numbers kept historical in [perf-life.md](../docs/experiments/perf-life.md)).
+The merge of #168 and #176 keeps both updates: I1d `resident_cpu_ms` includes the resident SF
+manager (`sf_cpu_ms`/`sf_cpu_ns`), the injected shared-tick clock reaches both component groups and
+rows keep `sf_cpu_ms` plus `run_cpu_ms`/`organism_cpu_ms`/`world_cpu_ms`/`diagnostics_cpu_ms`; the
+merged reference rerun and the separate Wyse placeholder/command are in the new sections of
+[perf-life.md](../docs/experiments/perf-life.md) and
+[perf-life-merge-manifest.txt](../docs/results/perf-life-merge-manifest.txt).
 
 The I1c continuation suite (`--suite i1c`, `lab.i1_life.evaluate_i1c`/`render_report_i1c`) runs one
 self-acquired `Resident` through stages 1-6: unchanged frozen stage 4, stage 5 partial `CHANGED=2`

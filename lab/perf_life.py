@@ -721,15 +721,9 @@ class _I1DRunner:
         samples = []
         r = self.resident
         st, sf = self.stages, self.sf
-<<<<<<< ours
         timer, sf_timer = [0], [0]
-        originals = _wrap_resident(r, ("transition", "voi", "acquirer"), timer)
-        originals.update(_wrap_resident(r, ("sf",), sf_timer))
-=======
-        timer = [0]
-        originals = _wrap_resident(r, ("transition", "voi", "acquirer", "sf"), timer,
-                                   clock)
->>>>>>> theirs
+        originals = _wrap_resident(r, ("transition", "voi", "acquirer"), timer, clock)
+        originals.update(_wrap_resident(r, ("sf",), sf_timer, clock))
         try:
             st["stage1"] = i1_life._stage1(
                 r, self.env, self.stream, self.heldout, learn=True,
@@ -1048,14 +1042,11 @@ def _measure_row(config, split, seed, ticks):
         "sample_cpu_ms": sample_ms,
         "resident_cpu_ms": resident_ms,
         "resident_cpu_ns": resident_ns,
-<<<<<<< ours
         "sf_cpu_ms": int(getattr(runner, "sf_cpu_ns", 0)) / 1e6,
-=======
         "run_cpu_ms": run_cpu_ms,
         "organism_cpu_ms": resident_ms,
         "world_cpu_ms": world_ms,
         "diagnostics_cpu_ms": max(0.0, run_cpu_ms - resident_ms - world_ms),
->>>>>>> theirs
         "process_cpu_total_ms": process_ms,
         "process_cpu_ms": process_ms,
         "cpu_total_ms": process_ms,

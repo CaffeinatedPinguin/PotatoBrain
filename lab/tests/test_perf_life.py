@@ -538,6 +538,40 @@ class PerfLifeTest(unittest.TestCase):
             self.assertEqual(code, 2)
             self.assertFalse(out.exists())
 
+    def test_i1d_row_keeps_sf_cpu_and_separates_organism_world_diagnostics(self):
+        if "i1d" not in perf_life.CONFIGS:
+            self.skipTest("i1d configuration unavailable")
+        row = perf_life._measure_row("i1d", "val", 0, 2)
+        self.assertGreater(row["sf_cpu_ms"], 0.0)
+        self.assertGreaterEqual(row["resident_cpu_ms"], row["sf_cpu_ms"])
+        self.assertEqual(row["organism_cpu_ms"], row["resident_cpu_ms"])
+        self.assertGreater(row["run_cpu_ms"], 0.0)
+        self.assertGreaterEqual(row["world_cpu_ms"], 0.0)
+        self.assertGreaterEqual(row["diagnostics_cpu_ms"], 0.0)
+        self.assertAlmostEqual(
+            row["run_cpu_ms"],
+            row["organism_cpu_ms"] + row["world_cpu_ms"] + row["diagnostics_cpu_ms"],
+            places=4)
+
+    def test_i1d_injected_clock_wraps_both_resident_and_sf(self):
+        if "i1d" not in perf_life.CONFIGS:
+            self.skipTest("i1d configuration unavailable")
+        runner = perf_life._I1DRunner("val", 0, 0, 2)
+        samples = runner.run(clock=lambda: 0)
+        self.assertTrue(samples)
+        self.assertEqual(runner.resident_cpu_ns, 0)
+        self.assertEqual(runner.sf_cpu_ns, 0)
+        self.assertGreater(runner.real_ticks, 0)
+
+    def test_worker_test_split_refused_and_writes_nothing(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            out = Path(tmp) / "refused-worker.json"
+            code = perf_life.main([
+                "--split", "test", "--worker", "row", "--worker-config", "i0",
+                "--ticks", "2", "--seeds", "0", "--out", str(out)])
+            self.assertEqual(code, 2)
+            self.assertFalse(out.exists())
+
 
 if __name__ == "__main__":
     unittest.main()
