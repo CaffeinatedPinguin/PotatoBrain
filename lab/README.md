@@ -333,6 +333,27 @@ save covers the partial/full SF budget job. See the pf2 section of
 [perf-life.md](../docs/experiments/perf-life.md) and
 [perf-life-ref2-manifest.txt](../docs/results/perf-life-ref2-manifest.txt).
 
+pf3 extends the same `val` cost protocol without changing earlier results or algorithms: adds
+the actual integrated I1d configuration (`i1d`, per-cause SF `_SFManager`, gap VOI and skills
+through the existing I1d stage functions), makes `i0_sf` re-observe practice pairs in a changed
+world mid-life so model updates, SF invalidation/update nodes and a refreshed budget job are
+measured during life, separates real simulated ticks, timing samples and internal operations,
+reports real process CPU with the non-sample difference, state save CPU/wall/bytes, p99/max and
+RSS, runs population scaling in one shared tick loop (outer tick, inner residents) with
+per-resident state save, and marks the single `World.apply` world term as a lower bound (not
+full world cost) with explicit 30-40 % mean / 50 % hard whole-simulation limits relative to
+declared logical cores (hardware-relative assumptions; P1-P6 proposals). A single-transition
+world term is not a full future world cost. The pf3 r2 follow-up (same file) separates process,
+resident-only and sample CPU columns, makes `world_cost` use resident-only CPU per real simulated
+tick (not sample count/sample mean), adds a sample-count != tick-count regression test, and
+flags I1d (and other non-scaling configs) multi-resident shared-tick population as not measured
+rather than extrapolating it from I0; r1 numbers remain historical. The pf3 r3 follow-up wraps `resident.sf` (`_SFManager
+_prune/bundle`) in the I1d resident-only timer (`sf_cpu_ms`), reruns only touched i1d `val`
+rows and corrects its resident CPU/fits (r2 i1d values kept historical; r3 was measured under
+extreme host load and is non-citable). See the pf3 r3 follow-up in
+[perf-life.md](../docs/experiments/perf-life.md) and
+[perf-life-i1d-manifest.txt](../docs/results/perf-life-i1d-manifest.txt).
+
 The I1c continuation suite (`--suite i1c`, `lab.i1_life.evaluate_i1c`/`render_report_i1c`) runs one
 self-acquired `Resident` through stages 1-6: unchanged frozen stage 4, stage 5 partial `CHANGED=2`
 adaptation (`target_tasks`, unchanged/changed held-out probes, recovery experiences, fresh control
@@ -380,6 +401,55 @@ result table; strong fresh-learning controls are retained in stage 4. `--jobs N`
 worlds in parallel (timings under parallel/shared load are not citable); `test` is refused. See
 [i1-integration.md](../docs/experiments/i1-integration.md) and manifest
 [i1d-val-manifest.txt](../docs/results/i1d-val-manifest.txt).
+
+The I1e suite (`--suite i1e`, `evaluate_i1e`/`render_report_i1e`) continues the I1d integration
+section as a new `val` pilot: the default `minimal` architecture (shared `LatentModel`,
+`GapVoiAcquirer`, `LearnedVoiAgent`; SF and option learning off by default but kept as
+`with_sf`/`with_skills` options), `no_gap_voi` and `current` ablations/strong control, marked
+`diagnostic_model` and marked `ceiling`. It compares an experienced resident with a fresh
+resident built by the same architecture/config/budget builder (`_i1e_resident(..., fresh=True)`,
+architecture signatures stored per row) on interaction C, matched stage-5 observations and
+stage-6 detour; replaces synchronous SF with the budgeted `_SFManager` path (`tick_budget=16`,
+SF and fallback decisions counted separately, per-tick SF+plan nodes <= 16, no synchronous
+calls); uses public `skill_options.selective_update` from a real task start and counts all
+verification experiences in stage-5 and matched fresh totals; adds per-attempt knowledge/plan/
+feedback fields (`knowledge_ok`, `plan_reached`, `feedback_observed`) to interaction-C
+diagnostics. `--jobs N` runs independent worlds in parallel (timings under parallel/shared load
+are not citable); `test` is refused. The r2 follow-up keeps before/after stage-5 checkpoints
+around verification, counts verification actions/ticks in stage-5 accounting, adds a matched
+no-skills control with the identical extra verification and detour observation streams (hash
+checked by ordered SHA-256, mismatch raises), and regression tests for these mechanisms. Results
+and before/after validity are in the I1e section of
+[i1-integration.md](../docs/experiments/i1-integration.md) with manifest
+[i1e-val-manifest.txt](../docs/results/i1e-val-manifest.txt).
+`lab.i1_calibration` (CAL6) is the independent stage-6 detour difficulty calibration module:
+`task_world(level, split, index)` and `tasks_for_level(level, split, index, count)` prepare
+existing detour depths 4..8 and two-block composition levels, with `control4` exactly the
+existing `new_problem_world`/`new_problem_tasks` regression control; harder detour levels keep
+outside-practice tasks first and fill from all verified forced-chain pattern states when fewer
+than `NEW_TASKS`. `calibrate` runs only on `train` (complete-level pooled fresh rate 0.3-0.8,
+closest to 0.5 tie by level order; otherwise closest-to-0.5 `best` with `calibrated=false`),
+`verify` only on `val`, and `screen` runs train calibration then frozen val verification with
+`control4`; fresh uses the existing default `Resident` transition and `SelfAcquirer` with
+`NEW_LEARN=64`, `scratch` is the zero-experience floor and the marked evaluation-only
+`I0Agent(TrueRules)` oracle is the reachability ceiling. `render_report` renders tables from the
+JSON; `test` is refused by API and CLI. See
+[i1-calibration.md](../docs/experiments/i1-calibration.md) and manifest
+[i1-calibration-manifest.txt](../docs/results/i1-calibration-manifest.txt).
+`lab.i1_transfer_diag` is the NT1 negative-transfer diagnostic (`val` only, `test` refused): it
+runs the existing minimal `current` resident through stages 1, 2, 5 and reproduces stage-6
+self-acquisition (64 detour observations), then compares the experienced state with fresh
+(same observations), fresh_zero floor, and deep-copy ablations `remove_old_conflicting`,
+`zero_context`, `full_budget` (16 -> 256 nodes) and marked `diagnostic_model` (`TrueRules`,
+same limited planner; diagnostic/privileged, not agent). It reports per-world/seed solved
+rates, true-path prediction stats, before/after state and conflict counts, first acquisition
+and frozen-task divergence ticks, paired cause gains/ranking, failure labels and separate
+transition counters/CPU/state bytes; `--jobs N` parallelises worlds (shared-host timings not
+citable) and `render_report_diag` renders all tables from the JSON. CLI:
+`python -m lab.i1_transfer_diag --split val --worlds 5 --seeds 0,1,2 --jobs 2 --out
+lab/runs/i1-transfer-diag-val.json`. See
+[i1-transfer-diagnosis.md](../docs/experiments/i1-transfer-diagnosis.md) and manifest
+[i1-transfer-diag-manifest.txt](../docs/results/i1-transfer-diag-manifest.txt).
 
 ## Save/resume and sensor schema (SAVE-1)
 `lab.skill_save` wraps an `I0Agent` from outside (`Resident(agent, env, needs, task)`): `save`
@@ -496,6 +566,27 @@ marked `ceiling`: object property signatures (probe-only) are stored separately 
 complement rule is used on failure; reports prior rejection events/episodes/experiences, before/after
 success, property/usefulness memory, probes/info cost, updates and CPU per seed/world. See the SK3
 r2 section of `docs/experiments/screening-skill-discovery.md` and the same manifest.
+
+## Acquisition screening (EXP1)
+`lab.acquire` runs the `val`-only acquisition experiment on a train-calibrated graded task suite
+in `composition_world`: fresh diverse-experience calibration chooses a suite (depth-1 easy plus
+depth-8 hard tasks, disjoint from transfer keys) and experience budget such that every train world
+is strictly between 0 and 1; `evaluate_acquisition` compares self-directed acquisition policies
+`random`, existing `SelfAcquirer`, existing `GapVoiAcquirer` (`e5a_voi._voi_gain`),
+count-based state/transition `DiversityAcquirer` and leaf-committee `DisagreementAcquirer`, all
+sharing one `I0Agent`/`ContextAgent` model and one sequential action/experience budget, against
+marked delivered diagnostics (`delivered_diverse`, `delivered_repeat`, privileged
+`delivered_coverage` true path pairs). Rows report actions, experiences, own/delivered, unique
+pairs/states/ops, updates, predictions, replays, half/final graded rates, equal-budget probe
+accuracies (rule probes, path prediction, no-plan, large planner budget, true-rules limited-planner
+ceiling), transfer solved rates (`chain`, `open`, changed-rule `changed`), CPU and
+persistent/planning/state memory; `render_report` renders tables from JSON. Calibration runs on
+`train` only and refuses `val`/`test`; the evaluator refuses `train`/`test`; `test` is never used.
+CLI: `python -m lab.acquire --calibrate --split train --worlds 8 --seeds 0 --jobs 4 --out
+lab/runs/acq-cal.json` and `python -m lab.acquire --split val --worlds 6 --seeds 0,1
+--suite-name <selected> --jobs 4 --out lab/runs/acq-val.json`. See
+[screening-acquisition.md](../docs/experiments/screening-acquisition.md) and
+[acquisition-val-manifest.txt](../docs/results/skill/acquisition-val-manifest.txt).
 
 ## Context and evidence screening (W1/W2/W12)
 
@@ -635,6 +726,25 @@ exact/current=false, and the val run can execute worlds in parallel (`--lcsf-wor
 in the lcsf section of
 [screening-latent-cause.md](../docs/experiments/screening-latent-cause.md) and
 [lcsf-val-manifest.txt](../docs/results/skill/lcsf-val-manifest.txt).
+
+`evaluate_sf_compare` / `--suite sf-compare` runs the registered decisive `val` comparison of
+full SF, local SF and the strong simple planners on that same non-saturated hidden-switch
+family (10 worlds x seeds 0-1 by default; `test` refused in API and CLI before output): it
+reuses the existing `_LCSFSource` arms (`weighted_plan`, `replan`, `full_sf`, `local_sf`,
+budgeted `lcsf`, marked privileged `oracle`) and adds explicit success/optimum
+(`success_ticks`/`success_rate`), exact-SF versus fallback tick accounting with
+`unaccounted_ticks`, per-row one-time model/prep/solve/policy/revalue CPU, per-tick CPU
+mean/p95/max, per-tick node budget, whole-structure bytes and cells, per-seed rows, per-world
+spread and deterministic bootstrap 95% CIs with paired differences, and a mechanism summary;
+it also reports calibration flags for the pre-registered full-SF/default and local-SF lighter
+decision. Its r2 review follow-up corrects the per-tick budget accounting for every arm
+(common path planner, replan DP on weight change, local SF work, full-SF policy rebuild, lcsf
+SF job), labels off-tick/unmeasured work explicitly (`budget_scope`,
+`per_tick_work_measured`, `off_tick_work_bounded`, `unbounded_work`, `unmeasured_work`,
+`budget_accounting`), and separates planner, SF-update and policy-rebuild CPU/nodes/counts.
+Results and the keep-experimental decision are in
+[screening-sf-compare.md](../docs/experiments/screening-sf-compare.md) and
+[sf-compare-val-manifest.txt](../docs/results/skill/sf-compare-val-manifest.txt).
 
 ## Few-shot pilot (fs1)
 
@@ -777,11 +887,25 @@ separate experiences/updates/replays/CPU/memory. Results and the new manifest ar
 signal<->change mapping, per-world before/after diffs, changed vs disjoint change-free control
 worlds, parallel world workers, `val` only) and keeps PELT offline without further tuning;
 `lab.obs_package --suite i1-stage6 --sample` writes a small event-selected package with
-`selected_evidence.json` into `docs/results/obs-package-sample/`, and `--suite i1d` is a prepared
-generator/instruction that clearly reports when PR #161's I1d code/results are not present in
-this base. Results/tables are in [screening-obs-calibration.md](../docs/experiments/screening-obs-calibration.md)
-and [obs-package.md](../docs/experiments/obs-package.md), hashes in
-[obs-pelt-manifest.txt](../docs/results/obs-pelt-manifest.txt).
+`selected_evidence.json` into `docs/results/obs-package-sample/`, and `--suite i1d` traces real
+I1d stage-6 lives with plan/action/result and memory/context fields. The ob4 follow-up adds
+`semantic_signal_audit()` known-case checks for `prediction_error` and
+`unmet_predicted_consequence`, scopes semantic extraction per run and breaks pairings across
+sequence gaps; `--tick-range`/`--tick-start`/`--tick-end` (and selection `tick_range`) bound
+selected evidence without raising global limits. The ob4 r2 follow-up makes the default
+`--suite i1d` package export one complete failed task attempt (`selection.attempt_id`, all
+records with `attempt_id` in `(tick, seq)` order, no sampling/truncation, verified
+`continuity` seq/tick gaps, 128 KiB complete-attempt cap) and splits `knowledge_update` from
+`context_change` event types in selected evidence. The r3 follow-up makes
+`verify_attempt_continuity()` check completeness against independent attempt bounds
+(first/last seq/tick and expected source count), detecting missing first/last/middle records,
+duplicates and wrong order, and checks derived events against their source parents without
+counting them as source records. Detector tuning (CUSUM/PELT) stays paused.
+Results/tables are in [screening-obs-calibration.md](../docs/experiments/screening-obs-calibration.md),
+[obs-signals.md](../docs/experiments/obs-signals.md) and
+[obs-package.md](../docs/experiments/obs-package.md), hashes in
+[obs-pelt-manifest.txt](../docs/results/obs-pelt-manifest.txt) and
+[obs-i1d-package-manifest.txt](../docs/results/obs-i1d-package-manifest.txt).
 ## Observation export (#89)
 
 `lab.obs_export` writes a deterministic read-only package for human or external-AI analysis:
@@ -791,9 +915,10 @@ section, separated resident/evaluator views and explicit `unavailable`/gaps), `m
 (versions, command, seed, input hashes) and `questions.md`. Command:
 `python -m lab.obs_export --trace TRACE.jsonl --out DIR`; optional `--alerts FILE` (labelled as
 caller-provided/unverified), `--results FILE`, `--seed N`, and `--event-id RUN:SEQ`, `--run RUN`,
-`--resident ID` to add a bounded `selected_evidence.json` with the context window around a
-selected event/run/resident and identifiers without raising the global limits; `--pilot` prints
-pilot JSON. It runs the OBS-005 analyst over resident-only events, omits resident snapshots,
+`--resident ID`, `--tick-range START:END` (`--tick-start`/`--tick-end`) to add a bounded
+`selected_evidence.json` with the context window around a selected event/run/resident/tick range
+and identifiers without raising the global limits; `--pilot` prints pilot JSON. It runs the
+OBS-005 analyst over resident-only events, omits resident snapshots,
 redacts path/e-mail strings and keys, bounds the whole evidence file plus metrics/report/results
 lists and refuses `test` splits before creating output. See
 [obs-export.md](../docs/experiments/obs-export.md),

@@ -898,32 +898,35 @@ SIGNAL_CHANGE_EXPECTATIONS = {
 SIGNAL_THRESHOLD = 0.2
 
 
-def _semantic_signal_samples(records, extracted=None):
-    """Resident-only semantic signals: prediction errors, failed plans, skill success,
-    and unmet predicted consequences (executed action vs its logged prediction)."""
+def _signals_for_run(records, extracted=None):
     if extracted is None:
-        extracted = extract_evidence(records)
+        extracted = extract_evidence(records, gaps=run_gaps(records))
     signals = {
         "prediction_error": [
             {"seq": item["seq"], "tick": item["tick"], "value": 1.0 - item["value"]}
             for item in extracted["signals"]["prediction_quality"]],
         "skill_success": [dict(item) for item in extracted["signals"]["skill_success"]],
         "failed_plan": [], "unmet_predicted_consequence": []}
-    pending, actions = {}, set()
+    pending, actions, prev_seq = {}, {}, None
     for record in records:
+        seq = record["seq"]
+        if prev_seq is not None and seq > prev_seq + 1:
+            pending.clear()
+            actions.clear()
+        prev_seq = seq
         if record["kind"] != "event" or record["view"] != "resident":
             continue
-        seq, tick, type_, data = (record["seq"], record["tick"],
-                                  record["type"], record["data"])
+        tick, type_, data = record["tick"], record["type"], record["data"]
         if type_ == "prediction" and isinstance(data.get("item"), list) \
                 and "prediction" in data:
             key = (tuple(data["item"]), data.get("op"))
-            pending[key] = (tick, tuple(data["prediction"]))
+            pending.setdefault(key, []).append(
+                (seq, tick, tuple(data["prediction"])))
         elif type_ == "action" and isinstance(data.get("action"), int) \
                 and not isinstance(data.get("action"), bool):
             signals["failed_plan"].append({"seq": seq, "tick": tick, "value": 0})
             if isinstance(data.get("item"), list):
-                actions.add((tick, tuple(data["item"]), data["action"]))
+                actions[(tick, tuple(data["item"]), data["action"])] = seq
         elif type_ == "unavailable" and data.get("what") == "action" \
                 and isinstance(data.get("item"), list) \
                 and isinstance(data.get("goal"), list):
@@ -931,13 +934,117 @@ def _semantic_signal_samples(records, extracted=None):
         elif type_ in ("observed", "outcome") and isinstance(data.get("result"), list) \
                 and isinstance(data.get("item"), list):
             key = (tuple(data["item"]), data.get("op"))
-            entry = pending.pop(key, None)
-            if entry is not None and entry[0] == tick \
-                    and (tick, key[0], key[1]) in actions:
+            entries = pending.pop(key, [])
+            action_seq = actions.get((tick, key[0], key[1]))
+            if action_seq is None or not entries:
+                continue
+            before = [entry for entry in entries
+                      if entry[1] == tick and entry[0] < action_seq]
+            if before:
+                _, _, prediction = max(before, key=lambda entry: entry[0])
                 signals["unmet_predicted_consequence"].append({
                     "seq": seq, "tick": tick,
-                    "value": int(entry[1] != tuple(data["result"]))})
+                    "value": int(prediction != tuple(data["result"]))})
     return signals
+
+
+def _semantic_signal_samples(records, extracted=None):
+    """Resident-only semantic signals per independent run; predictions never cross a run
+    or a sequence gap and unmet consequences require a prediction before the action."""
+    groups = split_runs(records)
+    if len(groups) <= 1:
+        return _signals_for_run(records, extracted)
+    combined = {name: [] for name in ("prediction_error", "skill_success",
+                                      "failed_plan", "unmet_predicted_consequence")}
+    for key in sorted(groups):
+        sub = _signals_for_run(
+            groups[key], extract_evidence(groups[key], gaps=run_gaps(groups[key])))
+        for name in combined:
+            combined[name].extend(sub[name])
+    return combined
+
+
+def semantic_signal_audit():
+    """Known-case check of prediction_error and unmet_predicted_consequence semantics."""
+    def build(events):
+        buffer = io.StringIO()
+        writer = trace.TraceWriter(buffer, "audit", "synthetic:val", "audit",
+                                   clock=None, model="audit")
+        item, goal = [0, 0], [1, 0]
+        for event in events:
+            kind, tick, data = event
+            if kind == "prediction":
+                data = {"item": item, "op": 0, "prediction": data}
+            elif kind == "action":
+                data = {"item": item, "goal": goal, "action": 0, "proposed": 0,
+                        "forced": False}
+            elif kind in ("observed", "outcome"):
+                data = {"item": item, "op": 0, "result": data}
+            elif kind == "unavailable_prediction":
+                kind, data = "unavailable", {"item": item, "op": 0,
+                                             "what": "prediction"}
+            elif kind == "gap":
+                writer.gap(0, "audit gap", missing=1)
+                continue
+            writer.event(kind, tick, data)
+        records = trace.read_jsonl(buffer.getvalue().splitlines())
+        signals = _semantic_signal_samples(records)
+        return {"prediction_error": [round(i["value"], 4)
+                                     for i in signals["prediction_error"]],
+                "unmet_predicted_consequence": [
+                    i["value"] for i in signals["unmet_predicted_consequence"]]}
+
+    result = {}
+    specs = {
+        "exact_match": [("prediction", 0, [0, 0]), ("action", 0, None),
+                        ("outcome", 0, [0, 0])],
+        "one_bit_mismatch": [("prediction", 0, [1, 0]), ("action", 0, None),
+                             ("outcome", 0, [0, 0])],
+        "prediction_after_action": [("action", 0, None), ("prediction", 0, [1, 0]),
+                                    ("outcome", 0, [0, 0])],
+        "missing_prediction": [("action", 0, None), ("outcome", 0, [0, 0])],
+        "unavailable_prediction": [("unavailable_prediction", 0, None),
+                                   ("action", 0, None), ("outcome", 0, [0, 0])],
+        "observed_without_action": [("prediction", 0, [1, 0]),
+                                    ("observed", 0, [0, 0])],
+        "gap_breaks_pair": [("prediction", 0, [1, 0]), ("gap", 0, None),
+                            ("action", 0, None), ("outcome", 0, [0, 0])],
+    }
+    expected = {
+        "exact_match": {"prediction_error": [0.0],
+                        "unmet_predicted_consequence": [0]},
+        "one_bit_mismatch": {"prediction_error": [0.5],
+                             "unmet_predicted_consequence": [1]},
+        "prediction_after_action": {"prediction_error": [0.5],
+                                    "unmet_predicted_consequence": []},
+        "missing_prediction": {"prediction_error": [],
+                               "unmet_predicted_consequence": []},
+        "unavailable_prediction": {"prediction_error": [],
+                                   "unmet_predicted_consequence": []},
+        "observed_without_action": {"prediction_error": [0.5],
+                                    "unmet_predicted_consequence": []},
+        "gap_breaks_pair": {"prediction_error": [],
+                            "unmet_predicted_consequence": []},
+    }
+    for name, events in specs.items():
+        observed = build(events)
+        result[name] = {"observed": observed, "expected": expected[name],
+                        "matches": observed == expected[name]}
+    return {"cases": result, "all_match": all(item["matches"]
+                                              for item in result.values()),
+            "definitions": {
+                "prediction_error": "1 - matched-bit fraction of a logged prediction "
+                                    "paired with the same-tick observed/outcome result; "
+                                    "unknown (None) predictions are unavailable, not errors",
+                "unmet_predicted_consequence": "1 if a logged prediction of the executed "
+                                               "(item, op) exists same tick and before the "
+                                               "action and differs from the outcome result",
+                "discrepancies": [
+                    "prediction_error conditions on pairs where a prediction was made; "
+                    "missing/unavailable prediction is reported separately and is not an error",
+                    "unmet_predicted_consequence only sees traces with an action event and "
+                    "same-tick prediction before that action; predicted plans reused on a "
+                    "later tick or direct observations without an action event are absent"]}}
 
 
 def _compare_signal_window(samples, boundary, expected):

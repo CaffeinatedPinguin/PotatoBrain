@@ -20,13 +20,17 @@ from lab.i1_env import (C_TASKS, CompositeSession, InteractionSession, VOI_ACTIO
                         composite_success, composite_tasks, interaction_tasks)
 from lab.i1_life import (CHANGE_TARGET, DIAGNOSTIC_CAUSES, NEW_CHUNKS, NEW_LEARN,
                          NEW_TARGET, FrozenVoi, GapVoiAcquirer, I1C_COMPONENTS,
-                         I1D_VARIANTS, MappingLearner, RandomExplorer, RandomVoi,
-                         Resident, SelfAcquirer, SkillI0Agent, VARIANTS_I1C,
-                         VARIANTS_I1R, _c_episode, _continuity, _i1d_resident,
-                         _observe_source, _play_task_source, _reverse, _replays,
-                         _stage4_r2, _stage5, _stage6, _transition_agent, _voi_agent,
-                         evaluate_i1b, evaluate_i1c, evaluate_i1d, evaluate_i1r,
-                         render_report_i1b, render_report_i1c, render_report_i1d,
+                         I1D_VARIANTS, I1E_AGENTS, I1E_VARIANTS, MappingLearner,
+                         RandomExplorer, RandomVoi, Resident, SelfAcquirer,
+                         SkillI0Agent, VARIANTS_I1C, VARIANTS_I1R, _SFNeedSource,
+                         _c_episode, _continuity, _i1d_resident, _i1e_resident,
+                         _i1e_signature, _learn_skills_stage, _observe_source,
+                         _observation_hash, _play_task_source, _reverse, _replays,
+                         _stage4_r2, _stage5, _stage6, _transition_agent,
+                         _verify_reachable_skills,
+                         _voi_agent, evaluate_i1b, evaluate_i1c, evaluate_i1d,
+                         evaluate_i1e, evaluate_i1r, render_report_i1b,
+                         render_report_i1c, render_report_i1d, render_report_i1e,
                          render_report_i1r, resolve_components)
 from lab.skill_belief import BeliefAgent, TrackedContext
 from lab.skill_agents import ModelAgent
@@ -1076,6 +1080,517 @@ class I1dPilotTest(unittest.TestCase):
             self.assertTrue(all(row["stage5"]["delivered"] == 0
                                 and row["stage6"]["delivered"] == 0
                                 for row in report["rows"]))
+            ceiling = [row for row in report["rows"] if row["variant"] == "ceiling"]
+            self.assertTrue(all(row["stage6"]["after_solved_rate"] == 1.0
+                                for row in ceiling))
+            diagnostic = [row for row in report["rows"]
+                          if row["variant"] == "diagnostic_model"]
+            self.assertTrue(all(row["diagnostic"] and row["privileged"]
+                                and not row["agent"] for row in diagnostic))
+
+
+class I1eTest(unittest.TestCase):
+    def test_same_architecture_fresh_vs_experienced_builders(self):
+        env = i1_env.world("val", 0)
+        item, op = i1_env.knowledge_stream("val", 0, 1)[0]
+        result = env.apply(item, op)
+        for name in I1E_AGENTS:
+            experienced = _i1e_resident(name, env, 0)
+            fresh = _i1e_resident(name, env, 0, fresh=True)
+            self.assertEqual(_i1e_signature(experienced), _i1e_signature(fresh))
+            self.assertEqual(experienced.transition.budget, skill_i0.BUDGET)
+            self.assertEqual(fresh.transition.budget, skill_i0.BUDGET)
+            if name == "with_sf":
+                self.assertTrue(experienced.use_sf)
+                self.assertEqual(experienced.sf.tick_budget, skill_i0.BUDGET)
+                self.assertEqual(fresh.sf.tick_budget, skill_i0.BUDGET)
+            else:
+                self.assertFalse(experienced.use_sf)
+                self.assertIsNone(experienced.sf)
+            self.assertEqual(experienced.use_skills, name == "with_skills")
+            self.assertEqual(fresh.use_skills, name == "with_skills")
+            self.assertEqual(isinstance(experienced.acquirer, GapVoiAcquirer),
+                             name not in ("no_gap_voi", "current"))
+            # Fresh has no knowledge; both builders are independent objects/instances.
+            self.assertIsNone(fresh.transition.predict(item, op))
+            self.assertIsNot(experienced.transition.model, fresh.transition.model)
+            experienced.transition.observe(item, op, result)
+            fresh.transition.observe(item, op, result)
+            self.assertEqual(experienced.transition.predict(item, op),
+                             fresh.transition.predict(item, op))
+        minimal = _i1e_resident("minimal", env, 0)
+        self.assertFalse(minimal.use_sf or minimal.use_skills)
+        minimal_extra = _i1e_resident("minimal_extra", env, 0)
+        self.assertEqual(_i1e_signature(minimal_extra), _i1e_signature(minimal))
+        self.assertFalse(minimal_extra.use_sf or minimal_extra.use_skills)
+        with_sf = _i1e_resident("with_sf", env, 0)
+        self.assertTrue(with_sf.use_sf and not with_sf.use_skills)
+        with_skills = _i1e_resident("with_skills", env, 0)
+        self.assertTrue(with_skills.use_skills and not with_skills.use_sf)
+        self.assertIsInstance(with_skills.transition, SkillI0Agent)
+        self.assertIsInstance(with_skills.transition.model, LatentCauseAgent)
+
+    def test_budgeted_sf_separates_fallback_from_sf_and_shares_budget(self):
+        class FakeManager:
+            def __init__(self):
+                self.budgets, self.ready = [], False
+
+            def advance(self, budget):
+                self.budgets.append(budget)
+                return min(2, budget)
+
+            def bundle(self, task, max_level=None, weights=None, budget=None):
+                if not self.ready:
+                    return {"ready": False, "policy": [9] * 16, "fallback": "greedy"}
+                return {"ready": True, "policy": [1] * 16}
+
+        class DummyAgent:
+            budget = skill_i0.BUDGET
+
+        manager = FakeManager()
+        source = _SFNeedSource(None, 3, manager=manager, task=object(),
+                               weights=(0.5, 1.0, 2.0))
+        args = (DummyAgent(), object(), (0,) * 8, [3, 3], [3, 3],
+                [None, None], [None, None], __import__("random").Random(0), 0, 0)
+        first = source.choose(*args, path_nodes=2)
+        self.assertIn(first, (0, 1))
+        self.assertEqual((source.sf_decisions, source.fallback_decisions), (0, 1))
+        self.assertFalse(source.ready_seen)
+        self.assertEqual(manager.budgets[0], skill_i0.BUDGET - 2)
+        self.assertLessEqual(source.combined_nodes_max, skill_i0.BUDGET)
+        manager.ready = True
+        second = source.choose(*args, path_nodes=2)
+        self.assertEqual(second, 1)
+        self.assertEqual((source.sf_decisions, source.fallback_decisions), (1, 1))
+        self.assertTrue(source.ready_seen)
+        self.assertLessEqual(source.combined_nodes_max, skill_i0.BUDGET)
+
+    def test_selective_update_reachable_experiences_counted_and_legacy_not_called(self):
+        from lab.skill_options import Option
+        from lab.skill_tasks import shortest_path
+        env = i1_env.world("val", 0)
+        task = i1_env.a_tasks("val", 0, 1, env.rules)[0]
+        path = shortest_path(env.rules, task.start, task.goal)
+        self.assertTrue(path)
+        effect = tuple((bit, task.goal[bit]) for bit in range(len(task.start))
+                       if task.start[bit] != task.goal[bit])
+        option = Option(tuple(path), tuple((bit, task.start[bit])
+                                           for bit in range(len(task.start))), effect, 1)
+        agent = SkillI0Agent(ModelAgent(0), 0)
+        agent.skills = (option,)
+        records = []
+        stats = _verify_reachable_skills(agent, env.rules, task.start, observations=records)
+        self.assertEqual(stats["mode"], "selective_update")
+        self.assertEqual((stats["tests"], stats["invalidations"]), (1, 0))
+        self.assertGreater(stats["experiences"], 0)
+        self.assertEqual(stats["experiences"], len(records))
+        self.assertEqual(stats["experiences"], stats["selective_experiences"])
+        self.assertEqual(agent.stats["own"], stats["experiences"])
+        self.assertEqual(agent.stats["lived"], stats["experiences"])
+        self.assertEqual(agent.stats["updates"], stats["updates"])
+        self.assertGreater(stats["updates"], 0)
+        self.assertEqual(records[0][0], task.start)
+        for item, op, result in records:
+            self.assertEqual(result, env.rules.apply(item, op))
+        # An unreachable initiation is skipped, not forced by a synthetic own experience.
+        blocked = SkillI0Agent(ModelAgent(0), 0)
+        blocked.skills = (Option((0,), tuple((bit, 0) for bit in range(len(task.start))),
+                                 ((0, 1),), 1),)
+        start = tuple(1 for _ in task.start)
+        skipped_records = []
+        skipped = _verify_reachable_skills(blocked, env.rules, start,
+                                           observations=skipped_records)
+        self.assertEqual(skipped["skipped_unreachable"], 1)
+        self.assertEqual(skipped["experiences"], 0)
+        self.assertEqual(skipped_records, [])
+        self.assertEqual(blocked.stats.get("own", 0), 0)
+        self.assertEqual(len(blocked.skills), 1)
+        # The I1e integration path calls public selective_update, not reverify_options.
+        resident = _i1e_resident("with_skills", env, 0)
+        resident.transition.skills = (option,)
+        with patch("lab.skill_options.reverify_options",
+                   side_effect=AssertionError("legacy reverify_options called")):
+            out = _learn_skills_stage(resident, env=env.rules, start=task.start,
+                                      observations=[])
+        self.assertEqual(out["invalidation"]["mode"], "selective_update")
+        self.assertEqual(out["invalidation"]["tests"], 1)
+        self.assertEqual(out["invalidation"]["experiences"], stats["experiences"])
+
+    def test_wrong_hypothesis_knowledge_plan_feedback_split(self):
+        env = i1_env.world("val", 0)
+        task = interaction_tasks("val", 0, 1)[0]
+        attempts = []
+        learner = MappingLearner()
+        empty = I0Agent(ModelAgent(0), 0)
+        _c_episode(task, "interaction", empty, LearnedVoiAgent(0), "voi", "target",
+                   learn=False, mapping_learner=learner, diagnose=True, attempts=attempts)
+        self.assertEqual(len(attempts), 1)
+        failed = attempts[0]
+        self.assertFalse(failed["knowledge_ok"])
+        self.assertFalse(failed["plan_reached"])
+        self.assertFalse(failed["feedback_observed"])
+        self.assertEqual(learner.total["inferred"], 0)
+        correct = I0Agent(TrueRules(env), 0)
+        solved_attempts = []
+        learner2 = MappingLearner()
+        _c_episode(task, "interaction", correct, LearnedVoiAgent(0), "voi", "target",
+                   learn=False, mapping_learner=learner2, diagnose=True,
+                   attempts=solved_attempts)
+        good = solved_attempts[0]
+        self.assertTrue(good["knowledge_ok"])
+        self.assertTrue(good["plan_reached"])
+        self.assertTrue(good["feedback_observed"])
+        self.assertEqual(learner2.total["inferred"], 1)
+        self.assertIn(good["feedback_reward"], (0, 1))
+
+    def test_stage5_recomputes_checkpoint_after_verification_and_hashes_streams(self):
+        env = i1_env.world("val", 0)
+        resident = _i1e_resident("current", env, 0)
+        probes = i1_env.heldout_pairs("val", 0, i1_life.CHANGE_PROBES)
+        changed_pair = next(pair for pair in probes
+                            if env.rules.apply(*pair) != env.changed.apply(*pair))
+        item, op = changed_pair
+        result = env.changed.apply(item, op)
+        self.assertEqual(_observation_hash([]),
+                         "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855")
+        self.assertNotEqual(_observation_hash([(item, op, result)]),
+                            _observation_hash([(item, op, result)] * 2))
+
+        def post_tasks(agent, changed, tasks):
+            agent.stats["lived"] += 1
+            _observe_source(agent, item, op, result, "own")
+            return {"observations": [(item, op, result)], "verification_cpu_us": 2.5}
+
+        fake = {"solved": False, "ticks": 0, "actions": 0, "experiences": 0,
+                "first_drop": None}
+        with patch.object(i1_life, "_play_task_source", return_value=fake):
+            out = _stage5(resident, env, "val", 0, 0, probes,
+                          trajectories=None, post_tasks=post_tasks)
+        self.assertFalse(out["observation_hash_match"] is False)
+        self.assertTrue(out["observation_hash_match"])
+        self.assertEqual(out["observation_hash_experienced"],
+                         out["observation_hash_fresh"])
+        self.assertEqual(out["experiences_before_verification"], 0)
+        self.assertEqual(out["actions_before_verification"], 0)
+        self.assertEqual(out["ticks_before_verification"], 0)
+        self.assertEqual(out["verification_experiences"], 1)
+        self.assertEqual(out["verification_actions"], 1)
+        self.assertEqual(out["verification_ticks"], 1)
+        self.assertEqual(out["verification_observations"], 1)
+        self.assertGreaterEqual(out["verification_updates"], 1)
+        self.assertEqual(out["verification_cpu_us"], 2.5)
+        self.assertGreaterEqual(out["cpu_us"],
+                                out["cpu_us_before_verification"] + 2.5)
+        self.assertEqual(out["experiences"], 1)
+        self.assertEqual(out["actions"], 1)
+        self.assertEqual(out["ticks"], 1)
+        self.assertEqual(out["changed_accuracy_before_verification"], 0.0)
+        self.assertGreater(out["changed_accuracy"], 0.0)
+        self.assertEqual(out["changed_accuracy_after_verification"],
+                         out["changed_accuracy"])
+        self.assertEqual(out["curve"][-1]["changed_accuracy"], out["changed_accuracy"])
+        self.assertTrue(out["curve"][-1]["verification"])
+        self.assertEqual(out["curve"][-1]["experiences"], 1)
+        self.assertEqual(out["fresh_changed_accuracy_before_verification"], 0.0)
+        self.assertGreater(out["fresh_changed_accuracy"], 0.0)
+        self.assertEqual(out["fresh_changed_accuracy_after_verification"],
+                         out["fresh_changed_accuracy"])
+        self.assertEqual(out["fresh_experiences"], 1)
+        self.assertEqual(out["fresh_own"], 1)
+        for suffix in ("before", "after"):
+            checkpoint = out[f"checkpoint_{suffix}"]
+            fresh_checkpoint = out[f"fresh_checkpoint_{suffix}"]
+            self.assertEqual(set(checkpoint), set(fresh_checkpoint))
+            for key in ("task", "experiences", "actions", "ticks",
+                        "observations", "updates", "unchanged_accuracy",
+                        "changed_accuracy"):
+                self.assertEqual(checkpoint[key], fresh_checkpoint[key])
+        self.assertEqual(out["task_stream_hash"], out["fresh_task_stream_hash"])
+        self.assertEqual(out["verification_stream_hash"],
+                         out["fresh_verification_stream_hash"])
+        self.assertEqual(out["full_stream_hash"], out["observation_hash_fresh"])
+
+    def test_evaluate_i1e_report_mechanisms_and_test_refusal(self):
+        from lab.skill_needs import TICKS as NEEDS_TICKS
+        report = evaluate_i1e("val", worlds=1, seeds=(0,),
+                              variants=("minimal", "with_sf", "with_skills",
+                                        "minimal_extra", "diagnostic_model", "ceiling"),
+                              workers=1)
+        self.assertEqual(len(report["rows"]), 6)
+        self.assertEqual(len(report["summary"]), 6)
+        rows = {row["variant"]: row for row in report["rows"]}
+        for row in report["rows"]:
+            self.assertTrue(row["continuity"]["ok"])
+            self.assertEqual(row["architecture"], row["fresh_architecture"])
+            self.assertEqual(row["stage5"]["delivered"], 0)
+            self.assertEqual(row["stage6"]["delivered"], 0)
+            self.assertEqual(row["stage5"]["own"], row["stage5"]["experiences"])
+            self.assertEqual(row["stage5"]["fresh_own"], row["stage5"]["fresh_experiences"])
+            self.assertEqual(row["stage5"]["experiences"],
+                             row["stage5"]["experiences_before_verification"]
+                             + row["stage5"]["verification_experiences"])
+            self.assertEqual(row["stage5"]["actions"],
+                             row["stage5"]["actions_before_verification"]
+                             + row["stage5"]["verification_actions"])
+            self.assertEqual(row["stage5"]["ticks"],
+                             row["stage5"]["ticks_before_verification"]
+                             + row["stage5"]["verification_ticks"])
+            self.assertEqual(row["stage5"]["verification_actions"],
+                             row["stage5"]["verification_experiences"])
+            self.assertEqual(row["stage5"]["verification_ticks"],
+                             row["stage5"]["verification_experiences"])
+            self.assertEqual(row["stage5"]["verification_observations"],
+                             row["stage5"]["verification_experiences"])
+            self.assertEqual(row["stage5"]["verification_own"],
+                             row["stage5"]["verification_experiences"])
+            self.assertEqual(
+                row["stage5"]["updates_after_verification"],
+                row["stage5"]["updates_before_verification"]
+                + row["stage5"]["verification_updates"])
+            self.assertEqual(
+                row["stage5"]["observations_after_verification"],
+                row["stage5"]["observations_before_verification"]
+                + row["stage5"]["verification_observations"])
+            self.assertGreaterEqual(row["stage5"]["verification_cpu_us"], 0.0)
+            self.assertEqual(row["verification_cpu_us"],
+                             row["stage5"]["verification_cpu_us"])
+            self.assertAlmostEqual(
+                row["verification_cpu_total"],
+                row["verification_cpu_us"] + row["verification_fresh_cpu_us"]
+                + row["verification_control_cpu_us"])
+            for suffix in ("before", "after"):
+                checkpoint = row["stage5"][f"checkpoint_{suffix}"]
+                fresh_checkpoint = row["stage5"][f"fresh_checkpoint_{suffix}"]
+                self.assertEqual(set(checkpoint), set(fresh_checkpoint))
+                for key in ("task", "experiences", "actions", "ticks",
+                            "observations"):
+                    self.assertEqual(checkpoint[key], fresh_checkpoint[key])
+                self.assertTrue(
+                    fresh_checkpoint["unchanged_accuracy"] is None
+                    or 0.0 <= fresh_checkpoint["unchanged_accuracy"] <= 1.0)
+                self.assertTrue(
+                    fresh_checkpoint["changed_accuracy"] is None
+                    or 0.0 <= fresh_checkpoint["changed_accuracy"] <= 1.0)
+            self.assertEqual(row["stage5"]["task_stream_hash"],
+                             row["stage5"]["fresh_task_stream_hash"])
+            self.assertEqual(row["stage5"]["verification_stream_hash"],
+                             row["stage5"]["fresh_verification_stream_hash"])
+            self.assertEqual(row["stage5"]["full_stream_hash"],
+                             row["stage5"]["observation_hash_fresh"])
+            self.assertTrue(row["stage5"]["observation_hash_match"])
+            self.assertTrue(row["stage6"]["observation_hash_match"])
+            self.assertEqual(len(row["stage5"]["observation_hash_experienced"]), 64)
+            self.assertEqual(len(row["stage6"]["observation_hash_experienced"]), 64)
+            self.assertEqual(row["stage6"]["fresh_experiences"], NEW_LEARN)
+            self.assertEqual(row["stage6"]["fresh_own"], NEW_LEARN)
+            self.assertIn("attempts", row["stage2"])
+            self.assertIn("attempts", row["stage5"])
+            self.assertIn("after", row["stage6"]["diagnosis"])
+            policies = row["stage4_r2"]["policies"]
+            self.assertTrue({"resident_learning_discover", "fresh_learning_discover",
+                             "diagnostic_correct_model"} <= set(policies))
+            for attempt in policies["resident_learning_discover"]["attempts"]:
+                self.assertIn("knowledge_ok", attempt)
+                self.assertIn("feedback_observed", attempt)
+                self.assertIn("plan_reached", attempt)
+            for stage in ("initial", "changed", "detour"):
+                sf = row["sf"][stage]
+                self.assertEqual(sf["sf_decisions"] + sf["fallback_decisions"],
+                                 NEEDS_TICKS)
+                self.assertEqual(sf["diagnostic_sync_calls"], 0)
+                if not sf["policy_ready"]:
+                    self.assertEqual(sf["sf_decisions"], 0)
+                if row["variant"] == "with_sf":
+                    self.assertEqual(sf["tick_budget"], skill_i0.BUDGET)
+                    self.assertLessEqual(sf["combined_nodes_max"], skill_i0.BUDGET)
+                    self.assertLessEqual(sf["sf_nodes_max"], skill_i0.BUDGET)
+        minimal, with_sf, with_skills = (rows["minimal"], rows["with_sf"],
+                                          rows["with_skills"])
+        self.assertNotIn("sf_known_features", minimal["components"])
+        self.assertNotIn("selective_skills", minimal["components"])
+        self.assertIn("gap_voi", minimal["components"])
+        self.assertIn("sf_known_features", with_sf["components"])
+        self.assertIn("selective_skills", with_skills["components"])
+        self.assertTrue(with_skills["stage5"]["curve"][-1]["verification"])
+        self.assertEqual(with_skills["stage5"]["curve"][-1]["changed_accuracy"],
+                         with_skills["stage5"]["changed_accuracy"])
+        matched5 = with_skills["stage5"]["matched_extra_control"]
+        self.assertEqual(matched5["mode"], "extra_experiences_without_skills")
+        self.assertEqual(matched5["skills_library"], 0)
+        self.assertEqual(matched5["verification_experiences"],
+                         with_skills["stage5"]["verification_experiences"])
+        self.assertEqual(matched5["own"],
+                         with_skills["stage5"]["verification_experiences"])
+        self.assertTrue(matched5["observation_hash_match"])
+        self.assertTrue(matched5["stream_hash_match"])
+        self.assertEqual(matched5["verification_observations"],
+                         with_skills["stage5"]["verification_experiences"])
+        self.assertEqual(matched5["verification_updates"], matched5["updates"])
+        self.assertEqual(matched5["changed_accuracy_before_verification"],
+                         with_skills["stage5"]["changed_accuracy_before_verification"])
+        self.assertEqual(matched5["changed_accuracy_after_verification"],
+                         with_skills["stage5"]["changed_accuracy_after_verification"])
+        matched6 = with_skills["stage6"]["matched_control"]
+        self.assertEqual(matched6["skills_library"], 0)
+        self.assertEqual(matched6["experiences"], NEW_LEARN)
+        self.assertEqual(matched6["actions"], NEW_LEARN)
+        self.assertEqual(matched6["ticks"], NEW_LEARN)
+        self.assertEqual(matched6["own"], NEW_LEARN)
+        self.assertTrue(matched6["observation_hash_match"])
+        self.assertGreaterEqual(matched6["solved_rate"], 0.0)
+        for other in (minimal, with_sf):
+            self.assertNotIn("matched_extra_control", other["stage5"])
+            self.assertNotIn("matched_control", other["stage6"])
+        minimal_extra = rows["minimal_extra"]
+        self.assertEqual(minimal_extra["architecture"], minimal["architecture"])
+        self.assertIsNone(minimal_extra["skills"])
+        self.assertNotIn("selective_skills", minimal_extra["components"])
+        for name in ("with_sf", "with_skills", "minimal_extra"):
+            self.assertEqual(rows[name]["stage5"]["task_stream_hash"],
+                             minimal["stage5"]["task_stream_hash"])
+            for key in ("actions_before_verification", "ticks_before_verification",
+                        "experiences_before_verification"):
+                self.assertEqual(rows[name]["stage5"][key], minimal["stage5"][key])
+        self.assertEqual(with_skills["stage5"]["verification_stream_hash"],
+                         minimal_extra["stage5"]["verification_stream_hash"])
+        self.assertEqual(with_skills["stage5"]["full_stream_hash"],
+                         minimal_extra["stage5"]["full_stream_hash"])
+        for key in ("verification_observations", "verification_updates",
+                    "verification_actions", "verification_ticks",
+                    "verification_experiences", "experiences", "actions", "ticks"):
+            self.assertEqual(with_skills["stage5"][key], minimal_extra["stage5"][key])
+        self.assertEqual(with_skills["stage6"]["observation_hash_experienced"],
+                         minimal_extra["stage6"]["observation_hash_experienced"])
+        self.assertEqual(minimal["stage6"]["observation_hash_experienced"],
+                         with_sf["stage6"]["observation_hash_experienced"])
+        self.assertGreater(minimal["sf"]["initial"]["fallback_decisions"], 0)
+        self.assertEqual(minimal["sf"]["initial"]["sf_decisions"], 0)
+        diagnostic = rows["diagnostic_model"]
+        self.assertTrue(diagnostic["diagnostic"] and diagnostic["privileged"]
+                        and not diagnostic["agent"])
+        self.assertTrue(rows["minimal"]["agent"])
+        diagnosis = diagnostic["stage4_r2"]["policies"]["diagnostic_correct_model"]
+        self.assertGreaterEqual(
+            sum(a["plan_reached"] for a in diagnosis["attempts"]),
+            sum(a["plan_reached"] for a in
+                minimal["stage4_r2"]["policies"]["resident_learning_discover"]["attempts"]))
+        text = render_report_i1e(report)
+        self.assertNotIn("pending", text)
+        for marker in ("Correct composition hypothesis", "knowledge_ok", "plan_ok",
+                       "feedback_obs", "Per-world ranges", "Budgeted SF",
+                       "Effective summary", "int_exp", "sk_ver_exp",
+                       "Verification before/after checkpoint accounting",
+                       "Verification counters and CPU costs",
+                       "Matched extra-experience control without skills",
+                       "Compared variants: identical observation order and budgets"):
+            self.assertIn(marker, text)
+        with self.assertRaises(ValueError):
+            evaluate_i1e("test", 1, seeds=(0,))
+        with tempfile.TemporaryDirectory() as tmp:
+            refused = Path(tmp) / "refused.json"
+            with contextlib.redirect_stderr(io.StringIO()):
+                code = i1_life.main(["--suite", "i1e", "--split", "test",
+                                     "--out", str(refused)])
+            self.assertNotEqual(code, 0)
+            self.assertFalse(refused.exists())
+            accepted = Path(tmp) / "i1e.json"
+            code = i1_life.main(["--suite", "i1e", "--split", "val", "--worlds", "1",
+                                 "--seeds", "0", "--variants", "minimal",
+                                 "--jobs", "1", "--out", str(accepted)])
+            self.assertEqual(code, 0)
+            payload = json.loads(accepted.read_text(encoding="utf-8"))
+            self.assertNotIn("pending", render_report_i1e(payload))
+
+
+class I1ePilotTest(unittest.TestCase):
+    def test_val_i1e_pilot_report(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            output = Path(tmp) / "i1e-val.json"
+            code = i1_life.main([
+                "--suite", "i1e", "--split", "val", "--worlds", "3", "--seeds", "0,1,2",
+                "--variants", ",".join(I1E_VARIANTS), "--jobs", "2",
+                "--commit", "unknown", "--dirty", "yes",
+                "--image", "python:3.13.18-slim", "--out", str(output)])
+            self.assertEqual(code, 0)
+            report = json.loads(output.read_text(encoding="utf-8"))
+            self.assertEqual(len(report["rows"]), 3 * 3 * len(I1E_VARIANTS))
+            self.assertEqual(len(report["summary"]), 3 * len(I1E_VARIANTS))
+            text = render_report_i1e(report)
+            atexit.register(lambda: print("\n=== I1E PILOT ===\n" + text))
+            self.assertNotIn("pending", text)
+            for marker in ("Correct composition hypothesis", "knowledge_ok", "plan_ok",
+                           "feedback_obs", "Per-world ranges", "Budgeted SF",
+                           "Effective summary", "sk_ver_exp",
+                           "Verification before/after checkpoint accounting",
+                           "Verification counters and CPU costs",
+                           "Matched extra-experience control without skills",
+                           "Compared variants: identical observation order and budgets"):
+                self.assertIn(marker, text)
+            self.assertTrue(all(row["continuity"]["ok"] for row in report["rows"]))
+            self.assertTrue(all(row["stage5"]["observation_hash_match"]
+                                and row["stage6"]["observation_hash_match"]
+                                for row in report["rows"]))
+            self.assertTrue(all(
+                row["stage5"]["actions"]
+                == row["stage5"]["actions_before_verification"]
+                + row["stage5"]["verification_actions"]
+                and row["stage5"]["ticks"]
+                == row["stage5"]["ticks_before_verification"]
+                + row["stage5"]["verification_ticks"]
+                for row in report["rows"]))
+            skills_rows = [row for row in report["rows"]
+                           if row["variant"] == "with_skills"]
+            self.assertTrue(all(row["stage5"]["matched_extra_control"]["skills_library"]
+                                == 0 for row in skills_rows))
+            self.assertTrue(all(row["stage6"]["matched_control"]["skills_library"] == 0
+                                for row in skills_rows))
+            self.assertTrue(all(row["stage5"]["delivered"] == 0
+                                and row["stage6"]["delivered"] == 0
+                                for row in report["rows"]))
+            self.assertTrue(all(row["architecture"] == row["fresh_architecture"]
+                                for row in report["rows"]))
+            for row in report["rows"]:
+                for suffix in ("before", "after"):
+                    checkpoint = row["stage5"][f"checkpoint_{suffix}"]
+                    fresh_checkpoint = row["stage5"][f"fresh_checkpoint_{suffix}"]
+                    self.assertEqual(set(checkpoint), set(fresh_checkpoint))
+                    for key in ("task", "experiences", "actions", "ticks",
+                                "observations"):
+                        self.assertEqual(checkpoint[key], fresh_checkpoint[key])
+                    self.assertTrue(
+                        fresh_checkpoint["unchanged_accuracy"] is None
+                        or 0.0 <= fresh_checkpoint["unchanged_accuracy"] <= 1.0)
+                    self.assertTrue(
+                        fresh_checkpoint["changed_accuracy"] is None
+                        or 0.0 <= fresh_checkpoint["changed_accuracy"] <= 1.0)
+                self.assertEqual(row["stage5"]["verification_observations"],
+                                 row["stage5"]["verification_experiences"])
+                self.assertGreaterEqual(row["stage5"]["verification_cpu_us"], 0.0)
+            by = {(row["world"], row["seed"], row["variant"]): row
+                  for row in report["rows"]}
+            for world in range(3):
+                for seed in report["seeds"]:
+                    base = by[(world, seed, "minimal")]
+                    control = by[(world, seed, "with_skills")]
+                    extra = by[(world, seed, "minimal_extra")]
+                    self.assertEqual(by[(world, seed, "with_sf")]["stage5"]
+                                     ["task_stream_hash"],
+                                     base["stage5"]["task_stream_hash"])
+                    self.assertEqual(control["stage5"]["task_stream_hash"],
+                                     base["stage5"]["task_stream_hash"])
+                    self.assertEqual(extra["stage5"]["task_stream_hash"],
+                                     base["stage5"]["task_stream_hash"])
+                    self.assertEqual(extra["stage5"]["full_stream_hash"],
+                                     control["stage5"]["full_stream_hash"])
+                    self.assertEqual(extra["stage5"]["verification_stream_hash"],
+                                     control["stage5"]["verification_stream_hash"])
+                    self.assertEqual(extra["stage6"]["observation_hash_experienced"],
+                                     control["stage6"]["observation_hash_experienced"])
+                    self.assertEqual(by[(world, seed, "with_sf")]["stage6"]
+                                     ["observation_hash_experienced"],
+                                     base["stage6"]["observation_hash_experienced"])
+                    self.assertIsNone(extra["skills"])
+                    self.assertNotIn("selective_skills", extra["components"])
             ceiling = [row for row in report["rows"] if row["variant"] == "ceiling"]
             self.assertTrue(all(row["stage6"]["after_solved_rate"] == 1.0
                                 for row in ceiling))

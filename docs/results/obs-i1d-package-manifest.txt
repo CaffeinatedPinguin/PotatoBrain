@@ -1,0 +1,78 @@
+# OBS ob4 I1d failed-attempt package and semantic signal verification manifest (not citable)
+# run 2026-12-16 in Docker python:3.13.18-slim through the lab test process (harness shell blocked direct docker; canonical commands use the same code paths); split val only; test refused before output
+# shared/parallel-host timings are not citable; peak RSS is the shared process high-water mark
+commit: uncommitted working tree (task instruction: do not commit; shell blocks commit); dirty: yes (pilot on dirty worktree is not final proof); image: python:3.13.18-slim; python: 3.13.18
+pilot-command: docker run --rm --network none -e PYTHONDONTWRITEBYTECODE=1 -v "$PWD:/w" -w /w python:3.13.18-slim python -m lab.obs_package --suite i1d --split val --worlds 1 --seeds 0 --variants integrated,current --out lab/runs/obs-i1d --summary lab/runs/obs-i1d.json
+full-command-doc: docker run --rm --network none -e PYTHONDONTWRITEBYTECODE=1 -v "$PWD:/w" -w /w python:3.13.18-slim python -m lab.obs_package --suite i1d --split val --worlds 5 --seeds 0,1,2 --variants integrated,current --out lab/runs/obs-i1d --summary lab/runs/obs-i1d.json
+fragment-command-doc: docker run --rm --network none -e PYTHONDONTWRITEBYTECODE=1 -v "$PWD:/w" -w /w python:3.13.18-slim python -m lab.obs_package --suite i1d --split val --worlds 1 --seeds 0 --variants integrated,current --run <run> --tick-range 0:64 --out lab/runs/obs-i1d-fragment --summary lab/runs/obs-i1d-fragment.json
+path: lab/runs/obs-i1d/ (git-ignored; 6 files report.md, questions.md, manifest.json, metrics.json, evidence.json, selected_evidence.json) and summary lab/runs/obs-i1d.json
+selected-path: lab/runs/obs-i1d/selected_evidence.json (README and ChatGPT prompt in docs/experiments/obs-package.md)
+split: val; worlds: 1; seeds: 0; variants: integrated,current; runs: 2 lives; stages 1-6 one Resident each; no test split
+trace: records 8654; ticks 348; bytes 2367206; runs 2; sha256 dacfbe06aea5bd70d344320320bf9dc7222ed650b512981824889f15401eed13
+failed_runs: i1d-stage6-integrated-val-w00-s0, i1d-stage6-current-val-w00-s0
+selection: run i1d-stage6-integrated-val-w00-s0; resolved identifiers val:0 / i1d-stage6-integrated-s0; tick_range [0,164]; seq_range [0,2721]; record_count 83; truncated true; event types action,hypothesis,observed,outcome,prediction; evaluator truth records 0 (resident-only trace)
+selected_row: world 0 seed 0 variant integrated; stage6 after_solved_rate 0.5 (2/4), fresh_solved_rate 1.0 (4/4), gain -0.5, scratch 0.0, ceiling 1.0, target 0.5, after_recovery_experiences 32, fresh_recovery_experiences 32, old_unchanged_accuracy 0.3333333333333333, old_changed_accuracy 0.6666666666666666; experiences lived 64 delivered 0 replays 0; updates 60; predictions 48; after_causes success 2, budget_limited 2; fresh_causes success 4; warmup stage1_knowledge_accuracy 0.8125, stage2_solved_rate 0.5, stage3_assess_success_after 0.9, stage5_unchanged_accuracy 0.4, stage5_changed_accuracy 0.3333333333333333
+seed_rows: seed 0 runs 2 records 8654 ticks 348 experiences 128 delivered 0 replays 0 updates 120 predictions 96
+package: files 6; total_bytes 174345 <= 196608; deterministic true repeats 2; alerts 4 listed 4; fragments 1; evidence_bytes 79849; evidence_truncated true; selected_records 83; selected_truncated true; selected_bytes 65534; evaluator_truth_records 0; export experiences/replays/updates 0/0/0; source experiences 128 delivered 0 replays 0 updates 120 predictions 96
+limits: max_alerts 8; max_evaluator_records 32; max_evidence_bytes 131072; max_fragments 6; max_metric_entries 64; max_records_per_fragment 120; max_report_alerts 8; max_results_bytes 16384; padding_ticks 2
+package_limits: max_files 6; max_total_bytes 196608 (unchanged); MAX_SELECTED_BYTES 65536 (unchanged)
+files_sha256:
+  evidence.json 79849 f791f573f90bccabfc6d004a9f88ad52baf9de16da55cdd2cfeeee603222f8bf
+  manifest.json 1621 676f196c1c31ed9b9f6da59e2751fbb39e4a8cdeabf880da76d2c02ee23270a0
+  metrics.json 22397 9f403c445e7fea2225a5fc514b3cdd4142fa8730f61ce2e1998db434a2c92a40
+  questions.md 1538 3fcb9c0c8fee0bfe69507f951be51faf67a058f68cecfad74715e69e6ab1bdc9
+  report.md 3406 342b5fc2a0422221a1bb13b2061a8f180a262b52617cd050a9060ac61d4778a7
+  selected_evidence.json 65534 a4c370d73f61deccd34c9c6f60034af7cc791a5eb6dce92fdb0ffcb292767503
+timing_note: export_cpu_us 2014913.6 and peak_rss_kib 96412 are gate-process measurements under load (not citable; peak RSS shared high-water); trace_cpu_us seed0 1914817.13 not citable
+semantic_audit: all_match true; exact_match prediction_error [0.0] unmet [0]; one_bit_mismatch [0.5] [1]; prediction_after_action [0.5] []; missing_prediction [] []; unavailable_prediction [] []; observed_without_action [0.5] []; gap_breaks_pair [] []
+semantic_discrepancies: prediction_error conditions on paired predictions (missing/unavailable predictions are separate, not errors, bit-fraction over vector); unmet_predicted_consequence requires an action event and same-tick prediction before that action (reused later plans/direct observations without action event are absent)
+semantic_checks: lab/tests/test_obs_package.py Ob4Test; cross-run/gap isolation and tick_range selection; test refusal in build_i1d_trace/obs_package CLI and selection with test world
+detector_status: CUSUM/PELT tuning paused; detector code/thresholds unchanged; PELT stays offline-only; no own AI Scientist/LLM/API; no oracle in resident
+tests: fast gate lab/tests 694 tests OK, 1 skipped
+
+# ob4 r2 review follow-up (2026-12-16), previous ob4 r1 values above unchanged
+status r2: run 2026-12-16 in Docker python:3.13.18-slim through the lab test process (harness shell blocked direct docker; canonical commands use same code paths); split val only; test refused before output; working tree uncommitted (task instruction: do not commit; shell blocks commit; pilot on dirty worktree not final proof); timings under shared load not citable; peak RSS shared high-water
+r2-command: docker run --rm --network none -e PYTHONDONTWRITEBYTECODE=1 -v "$PWD:/w" -w /w python:3.13.18-slim python -m lab.obs_package --suite i1d --split val --worlds 1 --seeds 0 --variants integrated,current --out lab/runs/obs-i1d --summary lab/runs/obs-i1d.json
+r2-attempt-command-doc: add --attempt-id <run>:attempt-<NNNN> or --run <run> to select that complete failed task attempt; omit --tick-range (attempt selection is complete by construction)
+r2-path: lab/runs/obs-i1d/selected_evidence.json (6-file package in lab/runs/obs-i1d/, git-ignored); README and ChatGPT prompt in docs/experiments/obs-package.md (ob4 r2 section)
+r2-split: val; worlds 1; seeds 0; variants integrated,current; runs 2 lives; no test split
+r2-trace: records 8654; ticks 348; bytes 2893568; runs 2; sha256 5cb10780d49d9e99e4cbb65841c64e4f67e6ee8c6412de7dc937b047694772f0
+r2-failed_runs: i1d-stage6-integrated-val-w00-s0, i1d-stage6-current-val-w00-s0
+r2-selection: run i1d-stage6-integrated-val-w00-s0; attempt_id i1d-stage6-integrated-val-w00-s0:attempt-0006; solved false; actions 8; goal [1,0,0,0,1,0,1,0]; first_seq 1287; last_seq 1334; first_tick 67; last_tick 74; resident i1d-stage6-integrated-s0; world val:0
+r2-selected: selected_evidence.json 25397 bytes sha256 eb7544bdf65d97d998c5c2150a9cce4161a488f9459b82923558e513ee528db8; complete_attempt true; sampling false; truncated false; source_record_count 48; record_count 48; types action,hypothesis,outcome,prediction; evaluator truth records 0 (resident-only)
+r2-continuity: continuous true; seq_continuous true; tick_continuous true; tick_non_decreasing true; missing_seqs 0; missing_ticks 0; record_count 48; seq_range [1287,1334]; tick_range [67,74]
+r2-event-separation: observed/outcome processed 318; knowledge_updated 120; context_identity_changed 0; knowledge_update and context_change are separate derived event types (parent_event_id, derived true) when present; old memory_updated/context_changed remain compatible aliases
+r2-selected_row: world 0 seed 0 variant integrated; stage6 after_solved_rate 0.5 (2/4), fresh_solved_rate 1.0 (4/4), gain -0.5, scratch 0.0, ceiling 1.0, target 0.5, after_recovery_experiences 32, fresh_recovery_experiences 32, old_unchanged_accuracy 0.3333333333333333, old_changed_accuracy 0.6666666666666666; experiences lived 64 delivered 0 replays 0; updates 60; predictions 48; after_causes success 2, budget_limited 2; fresh_causes success 4
+r2-seed_rows: seed 0 runs 2 records 8654 ticks 348 experiences 128 delivered 0 replays 0 updates 120 predictions 96
+r2-package: files 6; total_bytes 149594 <= 196608; deterministic true repeats 2; alerts 4 listed 4; fragments 1; evidence_bytes 94020; evidence_truncated true; selected_records 48; selected_truncated false; selected_bytes 25397; selected_complete_attempt true; selected_sampling false; evaluator_truth_records 0; export experiences/replays/updates 0/0/0; source experiences 128 delivered 0 replays 0 updates 120 predictions 96
+r2-limits: max_alerts 8; max_evaluator_records 32; max_evidence_bytes 131072; max_fragments 6; max_metric_entries 64; max_records_per_fragment 120; max_report_alerts 8; max_results_bytes 16384; padding_ticks 2 unchanged; package max_files 6; max_total_bytes 196608 unchanged; MAX_SELECTED_BYTES 65536 unchanged; new complete-attempt cap MAX_COMPLETE_ATTEMPT_BYTES 131072 for selected complete attempt only
+r2-files_sha256:
+  evidence.json 94020 24394b0dcea0a30d3c28a52a3eeedfc7527c161fc4d84f52108fa7e6d7da0ebf
+  manifest.json 2208 7cba8b95382b3ba3679bda846a54b83feed61757f57fbbb4c0257ca6139b58e5
+  metrics.json 23026 3abf90e753b1526d6270f0922b9d35b9c135d05ba90eab45daf7fca042fb8d2b
+  questions.md 1538 3fcb9c0c8fee0bfe69507f951be51faf67a058f68cecfad74715e69e6ab1bdc9
+  report.md 3405 f58951661c2d40c9d12240cd4965feb78d0139cea23f52de638556b52dc84a43
+  selected_evidence.json 25397 eb7544bdf65d97d998c5c2150a9cce4161a488f9459b82923558e513ee528db8
+r2-timing_note: export_cpu_us 2120256.58 and peak_rss_kib 102744 are shared-gate measurements under load (not citable); trace_cpu_us seed0 1961468.43 not citable
+r2-semantic-audit: all_match true; exact_match prediction_error [0.0] unmet [0]; one_bit_mismatch [0.5] [1]; prediction_after_action [0.5] []; missing_prediction [] []; unavailable_prediction [] []; observed_without_action [0.5] []; gap_breaks_pair [] []
+r2-tests: new/updated regression tests cover complete failed attempt selection (48 records complete, no sampling, sequence equality), attempt_id on every attempt event, continuity true for all attempts and false for a deliberately gapped trace (missing_seqs 1), derived knowledge_update/context_change separation on a synthetic split trace, tick_range/attempt conflict, test refusal on i1d build/CLI/export; fast gate lab/tests 695 tests OK, 1 skipped
+r2-historical: all ob4 r1/p89b/p128b/m140/ob2/ob3 numbers, thresholds, commands and sample hashes above are unchanged; old selected run sampling section is historical only
+r2-limitations: pilot n=2 lives; selected complete attempt is 48 frozen records without model updates so it cannot alone explain the stage-6 gap; context_identity_changed 0 in this pilot stage6 trace (no context identity switch); timings not citable; uncommitted worktree pilot; no test split; CUSUM/PELT tuning paused
+
+# ob4 r3 OB5 completeness follow-up (2026-12-16), all previous r1/r2 values above unchanged
+r3-status: minimal verifier fix in lab/obs_export.py; existing export limits and historical results unchanged; uncommitted worktree (instruction: do not commit; shell blocks commit; pilot on dirty worktree not final proof); only val/synthetic tests; test refused; no CUSUM/PELT changes; no new mechanism
+r3-completeness: verify_attempt_continuity(records, attempt_id, bounds) checks source records against independently recorded bounds/count (first_seq/last_seq, first_tick/last_tick, record_count from builder attempts metadata passed as attempt_bounds); reports count_ok, expected_*, missing_first(_seq/_tick), missing_last, missing_middle, missing_seqs/missing_ticks, duplicates/duplicate_seqs/duplicate_event_ids/duplicate_count, order_ok/incorrect_order/tick_non_decreasing, source_record_count, derived_record_count, total_record_count, derived_ok/derived_errors, continuous
+r3-derived: derived events (derived true or type knowledge_update/context_change) excluded from source completeness counts and checked against source parents (parent_exists/event_id format, seq/tick/run/world/resident/attempt match, parent flag matches type, orphan/duplicate/missing expected derived); source-only verification remains valid with derived_expected false
+r3-regression-tests: clean bounded attempt; missing first; missing last; missing middle; duplicate record; reordered records; gapped sequence; selection continuity against attempt_bounds detects missing first; derived excluded from source count (source 1, derived 1, total 2, count_ok with expected_count 1); orphan derived; mismatched derived tick; missing expected derived; source-only clean; all in lab/tests/test_obs_package.py Ob4Test; old r2 tests unchanged
+r3-val: rerun of touched small val I1d package test with attempt_bounds from independently stored attempt metadata (same code path); selected attempt i1d-stage6-integrated-val-w00-s0:attempt-0006; expected_count 48, expected first/last seq 1287/1334, first/last tick 67/74; source_record_count 48, derived_record_count 0, total_record_count 48, count_ok true, order_ok true, incorrect_order false, duplicates false, missing_first/last/middle false, missing_seqs 0, missing_ticks 0, derived_ok true, derived_errors [], continuous true; complete_attempt true, sampling false, truncated false
+r3-package: files 6; total_bytes 151808 <= 196608; deterministic true repeats 2; selected_evidence.json 26013 bytes; export experiences/replays/updates 0/0/0; source experiences 128 delivered 0 replays 0 updates 120 predictions 96; trace 2 runs records 8654 ticks 348 bytes 2893568 sha256 5cb10780d49d9e99e4cbb65841c64e4f67e6ee8c6412de7dc937b047694772f0
+r3-files_sha256:
+  evidence.json 94020 24394b0dcea0a30d3c28a52a3eeedfc7527c161fc4d84f52108fa7e6d7da0ebf
+  manifest.json 3007 a29dacd56e5032b78c93d24c6d272228f6c6f1c53ff4641ad3ed61ce20409393
+  metrics.json 23825 c109b6d84eda93e12176c6ffbbfa9574aa81119afbefa7ced074c0815517c13a
+  questions.md 1538 3fcb9c0c8fee0bfe69507f951be51faf67a058f68cecfad74715e69e6ab1bdc9
+  report.md 3405 02dd862259ce6c6d867b11935389277d53cbbd622136fc0c9cb92d90796d4615
+  selected_evidence.json 26013 0ef703f11b959d49954517a7eae5b899c96d40cebb2f8d02986c13b627f0c129
+r3-timing_note: export_cpu_us 2206255.8 and peak_rss_kib 102308 are shared-gate measurements under load (not citable)
+r3-gate: fast timeout attempts in this round hit the 900 s host timeout under shared load (no failure reported in reached output); full gate completed ALL-OK (runtime 21 OK, training 206 OK, bench 55 OK; lab suite completed OK); git diff --check HEAD clean; working tree uncommitted per instruction
+r3-notes: shared-host timings not citable; historical r2 numbers above unchanged

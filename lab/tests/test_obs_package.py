@@ -1,6 +1,6 @@
 """Tests for the long real I0 observation package (p89b)."""
 from __future__ import annotations
-import hashlib, json, tempfile, unittest
+import hashlib, io, json, tempfile, unittest
 from pathlib import Path
 from lab import obs_analyst, obs_export, obs_package, trace
 
@@ -295,6 +295,388 @@ class PackageTest(unittest.TestCase):
             with self.assertRaises(ValueError):
                 obs_package.run_package("test", 1, (0,), out_dir=bad)
             self.assertFalse(bad.exists())
+
+
+class Ob4Test(unittest.TestCase):
+    def test_semantic_signal_known_cases_and_discrepancies(self):
+        audit = obs_analyst.semantic_signal_audit()
+        self.assertTrue(audit["all_match"], audit["cases"])
+        cases = audit["cases"]
+        self.assertEqual(cases["one_bit_mismatch"]["observed"]["prediction_error"],
+                         [0.5])
+        self.assertEqual(cases["one_bit_mismatch"]["observed"][
+            "unmet_predicted_consequence"], [1])
+        self.assertEqual(cases["prediction_after_action"]["observed"][
+            "unmet_predicted_consequence"], [])
+        self.assertEqual(cases["missing_prediction"]["observed"][
+            "prediction_error"], [])
+        self.assertEqual(cases["unavailable_prediction"]["observed"][
+            "prediction_error"], [])
+        discrepancies = " ".join(audit["definitions"]["discrepancies"])
+        self.assertIn("unavailable", discrepancies)
+        self.assertIn("same-tick", discrepancies)
+
+    def test_cross_run_gap_isolation_and_tick_range_selection(self):
+        import io
+        def trace_for(run, prediction, action, result):
+            buffer = io.StringIO()
+            writer = trace.TraceWriter(buffer, run, "val:0", "res", clock=None)
+            item = [0, 0]
+            if prediction is not None:
+                writer.event("prediction", 0, {"item": item, "op": 0,
+                                               "prediction": prediction})
+            if action:
+                writer.event("action", 0, {"item": item, "goal": [1, 0],
+                                           "action": 0, "proposed": 0,
+                                           "forced": False})
+            if result is not None:
+                writer.event("observed", 0, {"item": item, "op": 0,
+                                             "result": result})
+            return trace.read_jsonl(buffer.getvalue().splitlines())
+        first = trace_for("run-a", [1, 0], True, None)
+        second = trace_for("run-b", None, True, [0, 0])
+        signals = obs_analyst._semantic_signal_samples(first + second)
+        self.assertEqual(signals["unmet_predicted_consequence"], [])
+        self.assertEqual(signals["prediction_error"], [])
+
+        records = obs_analyst.synthetic_trace("environment", changed=True, seed=0)
+        raw = "".join(json.dumps(record, sort_keys=True, separators=(",", ":")) + "\n"
+                      for record in records).encode("utf-8")
+        lo, hi = 5, 12
+        files = obs_export.build_package(
+            records, raw_bytes=raw, selection={"run": records[0]["run"],
+                                               "tick_range": [lo, hi]})
+        selected = json.loads(files["selected_evidence.json"])
+        self.assertEqual(selected["selection"]["tick_range"], [lo, hi])
+        self.assertEqual(selected["resolved"]["requested_tick_range"], [lo, hi])
+        self.assertFalse(selected["truncated"])
+        ticks = [record["tick"] for record in selected["resident"]]
+        self.assertTrue(ticks)
+        self.assertEqual(ticks, sorted(ticks))
+        self.assertTrue(all(lo <= tick <= hi for tick in ticks))
+        self.assertTrue(all("event_id" in record for record in selected["resident"]))
+        with self.assertRaises(ValueError):
+            obs_export.build_package(
+                [dict(record, world="val:test") for record in records],
+                raw_bytes=raw, selection={"tick_range": [lo, hi]})
+        with self.assertRaises(ValueError):
+            obs_export.build_package(records, raw_bytes=raw,
+                                     selection={"tick_range": [5]})
+
+    def test_attempt_continuity_no_sampling_and_separate_event_types(self):
+        buffer = io.StringIO()
+        writer = trace.TraceWriter(buffer, "attempt-run", "synthetic:val", "res",
+                                   clock=None)
+        for tick in range(170):
+            writer.event("action", tick, {"action": 0, "attempt_id": "attempt-demo"})
+        records = trace.read_jsonl(buffer.getvalue().splitlines())
+        self.assertTrue(obs_export.verify_attempt_continuity(
+            records, "attempt-demo")["continuous"])
+        gapped = [record for record in records if record["seq"] != 80]
+        continuity = obs_export.verify_attempt_continuity(gapped, "attempt-demo")
+        self.assertFalse(continuity["continuous"])
+        self.assertEqual(continuity["missing_seqs"], 1)
+        raw = "".join(json.dumps(record, sort_keys=True, separators=(",", ":")) + "\n"
+                      for record in records).encode("utf-8")
+        files = obs_export.build_package(
+            records, raw_bytes=raw, selection={"attempt_id": "attempt-demo"})
+        selected = json.loads(files["selected_evidence.json"])
+        self.assertTrue(selected["complete_attempt"])
+        self.assertFalse(selected["sampling"])
+        self.assertFalse(selected["truncated"])
+        self.assertTrue(selected["continuity"]["continuous"])
+        self.assertEqual(selected["source_record_count"], 170)
+        self.assertEqual(selected["record_count"], 170)
+        self.assertEqual(len(selected["resident"]), 170)
+        self.assertGreater(selected["record_count"],
+                           obs_export.DEFAULT_LIMITS["max_records_per_fragment"])
+        with self.assertRaises(ValueError):
+            obs_export.build_package(records, raw_bytes=raw,
+                                     selection={"attempt_id": "attempt-demo",
+                                                "tick_range": [0, 1]})
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            bad = root / "bad"
+            with self.assertRaises(ValueError):
+                obs_export.build_package(
+                    [dict(record, world="synthetic:test") for record in records],
+                    raw_bytes=raw, selection={"attempt_id": "attempt-demo"})
+            buffer = io.StringIO()
+            writer = trace.TraceWriter(buffer, "split-run", "val:0", "res", clock=None)
+            writer.event("observed", 0, {
+                "item": [0, 0], "op": 0, "result": [1, 0],
+                "attempt_id": "attempt-split",
+                "knowledge_updated": True, "context_identity_changed": False,
+                "knowledge_result_before": None,
+                "knowledge_result_after": [1, 0],
+                "context_before": {"kind": "latent", "active": 0, "count": 1,
+                                   "version": 0},
+                "context_after": {"kind": "latent", "active": 0, "count": 1,
+                                  "version": 1}})
+            writer.event("observed", 1, {
+                "item": [0, 1], "op": 0, "result": [1, 0],
+                "attempt_id": "attempt-split",
+                "knowledge_updated": False, "context_identity_changed": True,
+                "context_before": {"kind": "latent", "active": 0, "count": 1,
+                                   "version": 1},
+                "context_after": {"kind": "latent", "active": 1, "count": 2,
+                                  "version": 0}})
+            split_records = trace.read_jsonl(buffer.getvalue().splitlines())
+            split_raw = buffer.getvalue().encode("utf-8")
+            path = root / "split.jsonl"
+            path.write_bytes(split_raw)
+            out = root / "out"
+            self.assertEqual(obs_export.main([
+                "--trace", str(path), "--out", str(out),
+                "--attempt-id", "attempt-split"]), 0)
+            split = json.loads((out / "selected_evidence.json").read_text(
+                encoding="utf-8"))
+            types = [record["type"] for record in split["resident"]]
+            self.assertEqual(types.count("knowledge_update"), 1)
+            self.assertEqual(types.count("context_change"), 1)
+            kinds = {record["type"]: record for record in split["resident"]
+                     if record.get("derived")}
+            self.assertEqual(kinds["knowledge_update"]["parent_event_id"],
+                             kinds["knowledge_update"]["event_id"].rsplit(
+                                 ":knowledge_update", 1)[0])
+            base = next(record for record in split["resident"]
+                        if record["event_id"]
+                        == kinds["context_change"]["parent_event_id"])
+            self.assertEqual(kinds["context_change"]["data"]["context_before"],
+                             base["data"]["context_before"])
+            self.assertFalse(kinds["knowledge_update"]["data"]
+                             .get("context_identity_changed", False))
+            self.assertTrue(split["continuity"]["continuous"])
+
+    def test_attempt_completeness_bounds_duplicates_order_and_derived(self):
+        def make_attempt():
+            buffer = io.StringIO()
+            writer = trace.TraceWriter(buffer, "r3-run", "synthetic:val", "res3",
+                                       clock=None)
+            for index in range(10):
+                writer.event("action", 5 + index, {
+                    "action": index % 2, "attempt_id": "attempt-r3"})
+            return trace.read_jsonl(buffer.getvalue().splitlines())
+        records = make_attempt()
+        bounds = {"first_seq": 0, "last_seq": 9, "first_tick": 5,
+                  "last_tick": 14, "record_count": 10}
+        clean = obs_export.verify_attempt_continuity(
+            records, "attempt-r3", bounds)
+        self.assertTrue(clean["continuous"], clean)
+        self.assertEqual(clean["source_record_count"], 10)
+        self.assertTrue(clean["count_ok"])
+        self.assertTrue(clean["order_ok"])
+        self.assertFalse(clean["duplicates"])
+        self.assertFalse(clean["missing_first"])
+        self.assertFalse(clean["missing_last"])
+        self.assertFalse(clean["missing_middle"])
+        self.assertTrue(clean["derived_ok"])
+        missing_first = obs_export.verify_attempt_continuity(
+            records[1:], "attempt-r3", bounds)
+        self.assertFalse(missing_first["continuous"])
+        self.assertTrue(missing_first["missing_first"])
+        self.assertTrue(missing_first["missing_first_seq"])
+        self.assertTrue(missing_first["missing_first_tick"])
+        self.assertFalse(missing_first["missing_last"])
+        missing_last = obs_export.verify_attempt_continuity(
+            records[:-1], "attempt-r3", bounds)
+        self.assertFalse(missing_last["continuous"])
+        self.assertTrue(missing_last["missing_last"])
+        self.assertTrue(missing_last["missing_last_seq"])
+        self.assertTrue(missing_last["missing_last_tick"])
+        missing_middle = obs_export.verify_attempt_continuity(
+            records[:5] + records[6:], "attempt-r3", bounds)
+        self.assertFalse(missing_middle["continuous"])
+        self.assertTrue(missing_middle["missing_middle"])
+        self.assertFalse(missing_middle["missing_first"])
+        self.assertFalse(missing_middle["missing_last"])
+        self.assertEqual(missing_middle["missing_seqs"], 1)
+        duplicate_record = json.loads(json.dumps(records[5]))
+        duplicated = records[:6] + [duplicate_record] + records[6:]
+        duplicate = obs_export.verify_attempt_continuity(
+            duplicated, "attempt-r3", bounds)
+        self.assertFalse(duplicate["continuous"])
+        self.assertTrue(duplicate["duplicates"])
+        self.assertEqual(duplicate["duplicate_seqs"], [5])
+        self.assertFalse(duplicate["count_ok"])
+        out_of_order = records[:3] + [records[4], records[3]] + records[5:]
+        unordered = obs_export.verify_attempt_continuity(
+            out_of_order, "attempt-r3", bounds)
+        self.assertFalse(unordered["continuous"])
+        self.assertTrue(unordered["incorrect_order"])
+        self.assertFalse(unordered["order_ok"])
+        self.assertTrue(unordered["count_ok"])
+        raw_missing = "".join(
+            json.dumps(record, sort_keys=True, separators=(",", ":")) + "\n"
+            for record in records[1:]).encode("utf-8")
+        files = obs_export.build_package(
+            records[1:], raw_bytes=raw_missing,
+            selection={"attempt_id": "attempt-r3"}, attempt_bounds=bounds)
+        selected = json.loads(files["selected_evidence.json"])
+        self.assertFalse(selected["continuity"]["continuous"])
+        self.assertTrue(selected["continuity"]["missing_first"])
+
+        buffer = io.StringIO()
+        writer = trace.TraceWriter(buffer, "r3-derived", "synthetic:val", "res3",
+                                   clock=None)
+        writer.event("observed", 0, {
+            "item": [0, 0], "op": 0, "result": [1, 0],
+            "attempt_id": "attempt-derived", "knowledge_updated": True,
+            "context_identity_changed": False, "knowledge_result_before": None,
+            "knowledge_result_after": [1, 0]})
+        derived_raw = buffer.getvalue().encode("utf-8")
+        derived_records = trace.read_jsonl(buffer.getvalue().splitlines())
+        derived_bounds = {"first_seq": 0, "last_seq": 0, "first_tick": 0,
+                          "last_tick": 0, "record_count": 1}
+        derived_package = obs_export.build_package(
+            derived_records, raw_bytes=derived_raw,
+            selection={"attempt_id": "attempt-derived"},
+            attempt_bounds=derived_bounds)
+        derived_selected = json.loads(derived_package["selected_evidence.json"])
+        self.assertTrue(derived_selected["continuity"]["continuous"])
+        self.assertEqual(derived_selected["source_record_count"], 1)
+        self.assertEqual(derived_selected["derived_record_count"], 1)
+        self.assertEqual(derived_selected["record_count"], 2)
+        resident = derived_selected["resident"]
+        derived = next(record for record in resident if record.get("derived"))
+        source = next(record for record in resident if not record.get("derived"))
+        self.assertEqual(
+            derived["parent_event_id"], source["event_id"])
+        check_mixed = obs_export.verify_attempt_continuity(
+            resident, "attempt-derived", derived_bounds)
+        self.assertTrue(check_mixed["continuous"])
+        orphan = json.loads(json.dumps(derived))
+        orphan["parent_event_id"] = "missing:0"
+        orphan["event_id"] = "missing:0:knowledge_update"
+        orphan_result = obs_export.verify_attempt_continuity(
+            resident + [orphan], "attempt-derived", derived_bounds)
+        self.assertFalse(orphan_result["continuous"])
+        self.assertFalse(orphan_result["derived_ok"])
+        mismatch = json.loads(json.dumps(derived))
+        mismatch["tick"] = 1
+        mismatch_result = obs_export.verify_attempt_continuity(
+            resident + [mismatch], "attempt-derived", derived_bounds)
+        self.assertFalse(mismatch_result["continuous"])
+        self.assertFalse(mismatch_result["derived_ok"])
+        missing_derived = obs_export.verify_attempt_continuity(
+            [source], "attempt-derived", derived_bounds, derived_expected=True)
+        self.assertFalse(missing_derived["continuous"])
+        self.assertFalse(missing_derived["derived_ok"])
+        source_only = obs_export.verify_attempt_continuity(
+            [source], "attempt-derived", derived_bounds)
+        self.assertTrue(source_only["continuous"])
+
+    def test_i1d_selected_attempt_mechanism_and_package_refuses_test(self):
+        records, raw, rows = obs_package.build_i1d_trace(
+            "val", 1, (0,), ("integrated", "current"))
+        self.assertEqual(trace.validate(records), [])
+        resident = [record for record in records if record["view"] == "resident"]
+        types = {record["type"] for record in resident}
+        self.assertTrue({"observed", "prediction", "action", "hypothesis",
+                         "outcome"} <= types)
+        self.assertTrue(any(record["type"] == "hypothesis"
+                            and record["data"].get("plan") for record in resident))
+        observed_like = [record for record in resident
+                         if record["type"] in ("observed", "outcome")]
+        self.assertTrue(observed_like)
+        self.assertTrue(all("knowledge_updated" in record["data"]
+                            and "context_identity_changed" in record["data"]
+                            and isinstance(record["data"]["knowledge_updated"], bool)
+                            and isinstance(record["data"]["context_identity_changed"], bool)
+                            for record in observed_like))
+        self.assertTrue(any(record["data"].get("knowledge_updated")
+                            for record in observed_like))
+        context_changes = sum(bool(record["data"].get("context_identity_changed"))
+                              for record in observed_like)
+        knowledge_updates = sum(bool(record["data"].get("knowledge_updated"))
+                                for record in observed_like)
+        self.assertTrue(all("rules" not in record["data"] for record in resident))
+        attempts = [attempt for row in rows for attempt in row.get("attempts", [])]
+        self.assertTrue(attempts)
+        failed = [attempt for attempt in attempts if not attempt["solved"]]
+        self.assertTrue(failed)
+        for attempt in attempts:
+            self.assertIn("attempt_id", attempt)
+            self.assertIn("first_seq", attempt)
+            continuity = obs_export.verify_attempt_continuity(
+                records, attempt["attempt_id"])
+            self.assertTrue(continuity["continuous"], attempt)
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            out = root / "package"
+            summary = obs_package.run_i1_package(
+                "val", 1, (0,), ("integrated", "current"), out_dir=out,
+                suite="i1d")
+            self.assertTrue(summary["package"]["deterministic"])
+            self.assertEqual(summary["package"]["files"], 6)
+            self.assertEqual(summary["limits"], obs_package.EXPORT_LIMITS)
+            self.assertEqual((summary["package"]["export_experiences"],
+                              summary["package"]["export_replays"],
+                              summary["package"]["export_updates"]), (0, 0, 0))
+            selected = json.loads((out / "selected_evidence.json").read_text(
+                encoding="utf-8"))
+            self.assertEqual(selected["selection"], summary["selection"])
+            attempt_id = selected["selection"]["attempt_id"]
+            self.assertEqual(attempt_id, summary["selected_attempt"]["attempt_id"])
+            self.assertFalse(summary["selected_attempt"]["solved"])
+            expected = [record for record in records
+                        if record["view"] == "resident"
+                        and record["data"].get("attempt_id") == attempt_id]
+            self.assertEqual(selected["source_record_count"], len(expected))
+            self.assertTrue(selected["complete_attempt"])
+            self.assertFalse(selected["sampling"])
+            self.assertFalse(selected["truncated"])
+            self.assertTrue(selected["continuity"]["continuous"])
+            self.assertEqual(selected["continuity"]["attempt_id"], attempt_id)
+            source_seqs = [record["seq"] for record in expected]
+            selected_source_seqs = [record["seq"] for record in selected["resident"]
+                                    if not record.get("derived")]
+            self.assertEqual(selected_source_seqs, source_seqs)
+            selected_types = {record["type"] for record in selected["resident"]}
+            self.assertTrue({"action", "hypothesis", "outcome"} <= selected_types)
+            self.assertTrue(selected_types <= {
+                "action", "hypothesis", "outcome", "prediction", "observed",
+                "unavailable", "knowledge_update", "context_change"})
+            self.assertTrue(all(record["attempt_id"] == attempt_id
+                                and record["view"] == "resident"
+                                and "rules" not in record["data"]
+                                for record in selected["resident"]))
+            self.assertLessEqual(summary["package"]["total_bytes"],
+                                 obs_package.PACKAGE_LIMITS["max_total_bytes"])
+            bad = root / "bad"
+            self.assertEqual(obs_package.main([
+                "--suite", "i1d", "--split", "test", "--worlds", "1",
+                "--seeds", "0", "--out", str(bad)]), 2)
+            self.assertFalse(bad.exists())
+            with self.assertRaises(ValueError):
+                obs_package.build_i1d_trace("test", 1, (0,), ("integrated",))
+            print("ob4-semantic-audit-start")
+            print(json.dumps(obs_analyst.semantic_signal_audit(), sort_keys=True))
+            print("ob4-semantic-audit-end")
+            compact = {key: summary[key] for key in (
+                "package_version", "split", "worlds", "seeds", "variants",
+                "selection", "sample", "selected_row", "selected_attempt",
+                "continuity", "failed_runs", "package_limits", "trace",
+                "package", "seed_rows", "limits")}
+            print("ob4-i1d-package-start")
+            print(json.dumps(compact, sort_keys=True))
+            print("ob4-i1d-package-end")
+            import atexit
+            marker = {"package": compact, "selected": {
+                "resolved": selected["resolved"],
+                "types": sorted(selected_types),
+                "source_record_count": selected["source_record_count"],
+                "record_count": selected["record_count"],
+                "complete_attempt": selected["complete_attempt"],
+                "sampling": selected["sampling"],
+                "truncated": selected["truncated"],
+                "continuity": selected["continuity"],
+                "event_counts": {"observed_like": len(observed_like),
+                                 "knowledge_updated": knowledge_updates,
+                                 "context_identity_changed": context_changes}},
+                "semantic_audit": obs_analyst.semantic_signal_audit()}
+            atexit.register(lambda: print("OB4RESULT " + json.dumps(
+                marker, sort_keys=True, separators=(",", ":"))))
 
 
 if __name__ == "__main__":
