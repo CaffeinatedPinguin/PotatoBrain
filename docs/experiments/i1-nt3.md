@@ -250,6 +250,15 @@ results:
 
 ## Results on `val` (10 worlds 0..9 x seeds 0,1,2 = 30 world-seeds per scenario)
 
+**r2 note (historical r1 detour6 results):** the `change` fresh arm is a saturation
+ceiling (`B_fresh` 120/120 = 1.000 in all 30 world-seeds, stratum `ceiling` n=30).
+The whole detour6 `change` scenario is therefore ceiling/inconclusive for D1/D2 and
+mechanism claims; the historical tables below are kept for the record and their
+original interpretation is corrected in the r2 addendum at the end of this document
+(only the `steady` no-change control is used for false-change/retention measurements
+that do not rely on the saturated fresh arm). The r2 follow-up re-runs the registered
+harder `detour7` level before any adaptation claim.
+
 Run in `python:3.13.18-slim`: `python -m lab.i1_nt3 --split val --worlds 10
 --seeds 0,1,2 --jobs 2 --level detour6 --commit 6db3af3 --dirty yes --image
 python:3.13.18-slim --out lab/runs/i1-nt3-val.json`. The pre-registered design
@@ -695,7 +704,7 @@ Retention-loss and acquisition summary per mechanism arm per scenario (positive 
 
 | # | Answer |
 |---|---|
-| 0 | What the result shows: on the frozen `detour6` level at 128 B observations, `A_minimal - B_fresh` has median `-0.750` (range `-1.000..-0.500`) on `change`, so D1 negative transfer is replicated; `C_trust`/`D_repeat_update` show median `0.000` gain vs `A_minimal` (ranges `-0.250..0.250`), and `E_early_context` shows median `+0.750` vs `A_minimal` (range `-0.250..1.000`) but median `0.000` vs `B_fresh` (range `-1.000..0.000`). What it does not show: no arm is accepted as self-limiting; the `change` fresh rate is saturated at `1.000` in all 30 world-seeds (stratum `ceiling` n=30), so architecture superiority cannot be claimed from a ceiling stratum; differences `< 0.2` are inconclusive. |
+| 0 | Historical detour6 result: `A_minimal - B_fresh` median `-0.750` (range `-1.000..-0.500`) on `change`, `C_trust`/`D_repeat_update` median `0.000` vs `A_minimal`, `E_early_context` median `+0.750` vs `A_minimal` but `0.000` vs `B_fresh`. What it does not show: the `change` fresh rate is saturated at `1.000` in all 30 world-seeds (stratum `ceiling` n=30), so the whole `change` scenario is ceiling/inconclusive for D1/D2/mechanism claims; the `-0.750` contrast is not called replicated negative transfer and `E_early_context`'s `+0.750` is not an adaptation benefit claim; no arm is accepted as self-limiting; differences `< 0.2` are inconclusive. Only the `steady` no-change control is used for false-change/retention measurements that do not rely on the saturated fresh arm. |
 | 1 | Claim and limits: only this controlled `detour6` family, old I1 skill-A world, existing minimal resident and existing memory mechanisms, 128+64 fixed observations, 4 detour tasks and 8 skill-A assess tasks per world-seed on `val`; no `test`, no new algorithm, no general-intelligence or biological claim; all diagnostic/oracle conditions are marked copies/ceilings, not agents. |
 | 2 | Shortcuts/leakage: agent arms see only `(item, op, result)` observations, planner state and task outcomes; no rules, level/phase/change label, hidden facts, reward-as-curiosity or diagnostic label; B/return streams are generated independently and all 60 rows match ordered SHA-256 across A/C/D/E and B_fresh and the 128+64 budget; `test` is refused by API and CLI. |
 | 3 | Controls: `B_fresh` is the same minimal architecture given the identical B/return streams; `A_minimal` is the strong baseline; `C_trust`, `D_repeat_update`, `E_early_context` are existing mechanisms; `steady` is the no-change control for false switches/decays and retention; diagnostic copy ablations and `diag_ceiling` are marked privileged/oracle; hash/budget checks raise on mismatch. |
@@ -704,13 +713,364 @@ Retention-loss and acquisition summary per mechanism arm per scenario (positive 
 | 6 | Generalization: only new `val` world-seed instances of the frozen `detour6` family plus old held-out skill-A tasks/probes; no tuning on `val`, no `test`, not a new task-family generalization claim. |
 | 7 | Outcomes/uncertainty: all 60 world-seed rows, per-seed medians/ranges, checkpoint curves 0/16/32/64/128, pooled descriptive Wilson intervals (world-correlated, not a significance test), failure/floor/ceiling strata and per-world-seed paired differences are reported; differences `< 0.2` are inconclusive and kept apart from uncertainty. |
 | 8 | Lifelong/cost: one uninterrupted `Resident` per arm carries stages 1,2,5 then B and return A; all diagnostics are deep copies; self-directed acquisition is assessed separately on copies (e.g. `change` `E_early_context` self-final 0.625 vs matched 1.000); experiences/replays/updates/CPU/RSS/state/memory growth reported separately; no skills/SF added. |
-| 9 | Next smallest test: D1 replicated but with a ceiling fresh rate and no arm passing D2+D3+D4; do not add a mechanism. Record a negative/inconclusive mechanism result and run the smallest harder calibrated control where `B_fresh` is not saturated (for example a harder cal6 level such as `detour7` with the same 128+64 protocol, or a lower B observation budget fixed before the run), plus a targeted old-conflict check; keep `test` unused. |
+| 9 | Next smallest test: the detour6 `change` scenario is ceiling/inconclusive (not replicated negative transfer / no adaptation benefit claim), with no arm passing D2+D3+D4; do not add a mechanism. The r2 follow-up below runs the registered harder `detour7` level with the same 128+64 protocol before any adaptation claim; if saturation persists, record the next lower-B/harder control fixed before running; keep `test` unused. |
 
 ### Registered decisions after the run
 
-- **D1 (negative transfer on change):** replicated; `A_minimal - B_fresh` median `-0.750` (range `-1.000..-0.500`) over 30 world-seeds, `<= -0.2`. Flagged: all `change` rows are `ceiling` (fresh = 1.0), so this is a saturated baseline contrast and not a mechanism comparison.
-- **D2 (adaptation benefit):** `C_trust - A_minimal` median `0.000` (range `-0.250..0.250`) and `D_repeat_update - A_minimal` median `0.000` (range `-0.250..0.250`) are below `+0.2`: no benefit. `E_early_context - A_minimal` median `+0.750` (range `-0.250..1.000`) is `>= +0.2`, but `E_early_context - B_fresh` median `0.000` (range `-1.000..0.000`) and fresh is at the ceiling; no superiority over fresh is demonstrated.
-- **D3 (retention constraint):** all three arms show retention loss on `change`: `C_trust` old-task loss at 128 B median `0.500` (probe unchanged loss `0.275`), `D_repeat_update` `0.500` (`0.275`), `E_early_context` `0.625` (`0.566`); at return medians are `0.250` for A/C/D/E (E range includes `1.0`). Thus `E_early_context` fails D3 despite its D2 gain; `C_trust`/`D_repeat_update` also fail D3 on the loss criterion.
-- **D4 (memory growth and no-change control):** final state bytes for `E_early_context` are `44,285` vs baseline `25,724` (change seed 0; ~1.72x, under 2x), contexts 2-3 vs 1 and `log` 285-292 vs baseline 0 (log `> 64` absolute excess and `> 2x` baseline), so memory-growth constraint is violated by the log component; `C_trust` beliefs 262-275 vs baseline 0 (`> 64` excess, also a component-growth violation) and state bytes 29,960-30,555; `D_repeat_update` state bytes 41,274-42,133 (below 2x) with no log/beliefs/pending growth. On the `steady` no-change control, acquisition `false_changes` median is `0.0` for every arm and seed. `E_early_context` nevertheless shows false context changes on seed 2: acquisition `ctxchg`/conflict medians `1.0` (seed 0/1 `0.0`) and model `switches_b=1`, `switches_ret=1`. `C_trust` shows a false trust decay on the unchanged return of seed 2 (`decays_ret=1` median; `decays_b=0`; conflict median `0.5` on seed 2, `0.0` seeds 0/1). `C_trust`/`D_repeat_update` context switches are `0` in `steady`; these are recorded false-change/decay failures on the no-change control.
-- **D5 (marked privileged diagnostics):** `diag_remove_old_conflicting - A_minimal` median `+0.750` (range `0.000..1.000`), `diag_zero_old_knowledge - A_minimal` median `+0.750` (range `0.500..1.000`), `diag_diagnostic_model - A_minimal` median `+0.750` (range `0.500..1.000`); `diag_ceiling` is `1.000` as marked expected ceiling. These are associations on marked privileged copies, never agent arms; non-ceiling `1.0` values (including `B_fresh`, `diag_zero_old_knowledge`) are saturation ceilings requiring a harder control.
-- **D6 (what the result changes):** no arm in C/D/E passes D2 with D3 and D4 satisfied; record a negative/inconclusive mechanism result, do not add a mechanism, and keep the minimal default. Because the `change` fresh rate is saturated at `1.0` (and `cal6` val fresh was 0.467 at 64 observations vs NT3's 128), the next smallest discriminating test is a harder calibrated level/slice with fresh below the ceiling (pre-registered before running), not broad tuning; `test` stays unused.
+- **D1 (negative transfer on change):** ceiling/inconclusive, not replicated; all 30 `change` rows have `B_fresh=1.0` (`ceiling`), so the numeric `A_minimal - B_fresh` median `-0.750` (range `-1.000..-0.500`) cannot be used as a negative-transfer/mechanism result under the registered strata rule.
+- **D2 (adaptation benefit):** ceiling/inconclusive on `change`: `C_trust - A_minimal` and `D_repeat_update - A_minimal` medians are `0.000` (ranges `-0.250..0.250`); `E_early_context - A_minimal` median `+0.750` but `E_early_context - B_fresh` median `0.000` with fresh at the ceiling, so no adaptation benefit or mechanism superiority claim is made.
+- **D3 (retention constraint):** not used on `change` (ceiling/inconclusive per strata rule); the `steady` no-change control is used for retention measurements that do not rely on the saturated fresh arm: old-task loss at 128 B medians A/C/D/E `-0.250/-0.125/-0.188/-0.375`, probe-unchanged loss medians `-0.047/-0.024/-0.023/-0.035` (no `>= 0.2` retention loss in steady; change loss numbers remain historical/descriptive only).
+- **D4 (memory growth and no-change control):** "steady" no-change control shows acquisition `false_changes` median `0.0` for every arm and seed, but `E_early_context` seed 2 has false context changes (acquisition `ctxchg`/conflict medians `1.0`, seeds 0/1 `0.0`; model `switches_b=1`, `switches_ret=1`) and `C_trust` seed 2 has a false return decay (`decays_ret=1`, `decays_b=0`, conflict median `0.5`); `C_trust`/`D_repeat_update` context switches are `0` in steady. In steady JSON, final state bytes E `36,775..40,456` vs A `25,459..25,790` (~1.6x, under 2x), while E `log` 285-292 vs baseline 0 and C `beliefs` 272-275 vs baseline 0 exceed `2x`/`>64` absolute excess, so component-growth D4 fails; D has no log/beliefs/pending growth.
+- **D5 (marked privileged diagnostics):** `diag_remove_old_conflicting`, `diag_zero_old_knowledge` and `diag_diagnostic_model` have median `+0.750` vs `A_minimal` on the saturated `change` slice, and `diag_ceiling` is `1.000` as marked expected ceiling; these are marked privileged copies/ceilings, never agent arms, and the saturated ceiling is not used as superiority evidence.
+- **D6 (what the result changes):** the detour6 `change` scenario is ceiling/inconclusive (not replicated negative transfer, no adaptation claim); no arm in C/D/E passes D2 with D3 and D4 satisfied, so record a negative/inconclusive mechanism result, do not add a mechanism, and keep the minimal default. The r2 follow-up below runs the registered harder `detour7` level before any adaptation claim; if saturation persists, keep `steady`-only false-change/retention evidence and record the next lower-B/harder control fixed before running; `test` stays unused.
+
+## r2 follow-up: detour7 non-ceiling val screening (pre-registered before running)
+
+The detour6 `change` fresh arm is a saturation ceiling (`B_fresh` solved 120/120 =
+1.000 in all 30 world-seeds, stratum `ceiling` n=30), so the detour6 `change` scenario
+is ceiling/inconclusive for D1/D2/mechanism claims and is not used to claim replicated
+negative transfer or adaptation benefit; the detour6 tables above are kept as
+historical results. The smallest next discriminating test is the existing harder
+calibrated `cal6` level `detour7` (registered on train with fresh 0.333 in [0.30,0.80]
+and oracle reachability 1.0 in the existing `cal6` train manifest; it was in-range on
+train but not the frozen `detour6` selection), run with the same protocol, worlds,
+seeds, tasks, streams, arms, budgets and thresholds. No new mechanism, no new
+dependency, no `test`, no tuning on `val`.
+
+### Research validity (before)
+
+| # | Answer |
+|---|---|
+| 0 | Information value: detour6 `change` was saturated at the fresh ceiling (120/120), so it could not separate old-life adaptation from a fresh resident; detour7 is the existing harder cal6 level whose train fresh rate was in the registered non-saturated range (0.333), so this low-compute val run tests whether the same arms separate when the fresh control is below ceiling. |
+| 1 | Claim and limits: only the controlled detour7 family on `val`, same old I1 skill-A world, existing minimal resident/arms/diagnostic copies, 128+64 observations, 4 detour7 tasks and 8 skill-A tasks per world-seed; no `test`, no general intelligence, no new algorithm, no biological claim. |
+| 2 | Shortcuts/leakage: identical observation-only agents and matched B/return SHA-256 streams/budgets as NT3; no rules/phase/change label/hidden facts/reward-as-curiosity; diagnostics only on marked deep copies/ceilings; `test` refused. |
+| 3 | Controls: same matched-stream `B_fresh`, `A_minimal`, existing `C_trust`/`D_repeat_update`/`E_early_context`, `steady` no-change control, marked copy ablations and `diag_ceiling`; ordered stream/budget checks raise on mismatch. |
+| 4 | Discriminating difficulty: detour7 is selected from the existing `cal6` train result (fresh 0.333, not from val); every world-seed is classified floor/ceiling/other by `B_fresh`; if `change` is still saturated (`fresh=1.0` ceiling) the whole change scenario remains inconclusive for D1/D2/mechanism claims and only `steady` no-change control is used for false-change/retention measurements; differences `< 0.2` remain inconclusive. |
+| 5 | Fair comparison: same worlds/seeds/tasks/streams/budgets/components except named existing memory mechanism; experiences, own/delivered, updates, predictions, replays, organism/diagnostic CPU, state bytes/RSS/memory reported separately; shared-host CPU/RSS non-citable. |
+| 6 | Generalization: only val world-seeds of the harder registered detour7 family plus old held-out skill-A tasks/probes; no train re-calibration, no val tuning, no `test`, not a new task-family generalization claim. |
+| 7 | Outcomes/uncertainty: per-world-seed rows, per-seed medians/ranges, checkpoint curves, pooled descriptive Wilson intervals, floor/ceiling/other strata and per-world-seed paired differences from the JSON; differences `< 0.2` inconclusive; failure/timeout/floor/ceiling reported. |
+| 8 | Lifelong/cost: one uninterrupted `Resident` per arm (stages 1,2,5 then B and return A), diagnostics on copies, self-directed acquisition assessed separately; experiences/replays/updates/CPU/RSS/state/memory growth reported separately; no skills/SF added. |
+| 9 | Next smallest test: decide by the pre-registered D1-D6 rules on detour7; if no arm passes D2+D3+D4, record a negative/inconclusive mechanism result and do not add a mechanism; if ceiling persists, keep `steady`-only false-change/retention evidence and record the next harder/lower-B test instead of retuning on val. |
+
+### Registered criteria for the follow-up (fixed before running)
+
+The previously registered D1-D6 thresholds and decision rules above are applied
+unchanged to detour7 (practical threshold 0.2, per-world-seed paired differences,
+fresh-rate floor/ceiling/other strata, retention D3, memory-growth/no-change D4,
+marked privileged D5, D6 decision); no hypothesis, threshold or test block is changed.
+If all detour7 `change` world-seeds are again `ceiling` (`B_fresh=1.0`), the whole
+change scenario is classified ceiling/inconclusive for D1/D2/mechanism claims and only
+the `steady` no-change control is used for false-change/retention measurements that do
+not rely on the saturated fresh arm. Command (val only):
+`python -m lab.i1_nt3 --split val --worlds 10 --seeds 0,1,2 --jobs 2 --level detour7
+--commit 4e50d66 --dirty yes --image python:3.13.18-slim --out
+lab/runs/i1-nt3-detour7-val.json`.
+
+### Results on `val` (detour7 follow-up, 30 world-seeds per scenario)
+
+Run in `python:3.13.18-slim` with the command above (commit `4e50d66`, `dirty=yes`,
+`level=detour7`, `level_calibrated=false` because detour7 is a registered hard cal6
+level, not the frozen detour6 selection). All 60 world-seed rows pass the ordered
+SHA-256 B/return stream checks and the 128+64 observation budget. Raw JSON is
+git-ignored and not committed; tables below were rendered from the JSON report by a
+small probe script. The pre-registered rule fires: **all 30 detour7 `change` rows are
+still `ceiling` (`B_fresh` 120/120 = 1.000; floor 0, other 0)**, so the whole
+`change` scenario remains ceiling/inconclusive for D1/D2/mechanism claims (no
+replicated negative transfer, no adaptation benefit claim). `steady` has ceiling n=20,
+other n=10, floor n=0 and reproduces the historical no-change control. CPU is
+shared-host/parallel and not citable; `peak_rss_kib` is process-level (36,688-37,712
+KiB per row) and not citable.
+
+Condition solved rate at 128 B observations per world-seed.
+| scenario | world | seed | A_minimal | B_fresh | C_trust | D_repeat_update | E_early_context | diag_remove_old_conflicting | diag_zero_old_knowledge | diag_diagnostic_model | diag_ceiling |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| change | 0 | 0 | 0.250 | 1.000 | 0.250 | 0.250 | 1.000 | 1.000 | 1.000 | 1.000 | 1.000 |
+| steady | 0 | 0 | 0.875 | 0.250 | 0.875 | 0.875 | 0.875 | 1.000 | 0.500 | 1.000 | 1.000 |
+| change | 0 | 1 | 0.250 | 1.000 | 0.250 | 0.250 | 0.000 | 1.000 | 1.000 | 1.000 | 1.000 |
+| steady | 0 | 1 | 0.875 | 0.250 | 0.875 | 0.875 | 0.875 | 1.000 | 0.250 | 1.000 | 1.000 |
+| change | 0 | 2 | 0.250 | 1.000 | 0.000 | 0.250 | 1.000 | 1.000 | 1.000 | 1.000 | 1.000 |
+| steady | 0 | 2 | 0.875 | 0.250 | 0.875 | 0.875 | 0.875 | 1.000 | 0.250 | 1.000 | 1.000 |
+| change | 1 | 0 | 0.250 | 1.000 | 0.250 | 0.250 | 0.250 | 1.000 | 1.000 | 1.000 | 1.000 |
+| steady | 1 | 0 | 0.875 | 1.000 | 1.000 | 1.000 | 1.000 | 1.000 | 1.000 | 1.000 | 1.000 |
+| change | 1 | 1 | 0.250 | 1.000 | 0.250 | 0.250 | 0.250 | 1.000 | 1.000 | 1.000 | 1.000 |
+| steady | 1 | 1 | 0.875 | 1.000 | 1.000 | 1.000 | 1.000 | 1.000 | 1.000 | 1.000 | 1.000 |
+| change | 1 | 2 | 0.250 | 1.000 | 0.250 | 0.250 | 0.500 | 1.000 | 1.000 | 1.000 | 1.000 |
+| steady | 1 | 2 | 1.000 | 1.000 | 1.000 | 1.000 | 1.000 | 1.000 | 1.000 | 1.000 | 1.000 |
+| change | 2 | 0 | 0.000 | 1.000 | 0.000 | 0.000 | 1.000 | 1.000 | 1.000 | 1.000 | 1.000 |
+| steady | 2 | 0 | 0.750 | 1.000 | 0.750 | 0.750 | 0.250 | 1.000 | 1.000 | 1.000 | 1.000 |
+| change | 2 | 1 | 0.000 | 1.000 | 0.000 | 0.000 | 1.000 | 1.000 | 1.000 | 1.000 | 1.000 |
+| steady | 2 | 1 | 1.000 | 1.000 | 1.000 | 1.000 | 1.000 | 1.000 | 1.000 | 1.000 | 1.000 |
+| change | 2 | 2 | 0.000 | 1.000 | 0.000 | 0.000 | 0.000 | 1.000 | 1.000 | 1.000 | 1.000 |
+| steady | 2 | 2 | 1.000 | 1.000 | 0.750 | 0.750 | 1.000 | 1.000 | 1.000 | 1.000 | 1.000 |
+| change | 3 | 0 | 0.000 | 1.000 | 0.000 | 0.000 | 1.000 | 1.000 | 1.000 | 1.000 | 1.000 |
+| steady | 3 | 0 | 1.000 | 1.000 | 1.000 | 1.000 | 1.000 | 1.000 | 1.000 | 1.000 | 1.000 |
+| change | 3 | 1 | 0.500 | 1.000 | 0.000 | 0.000 | 0.250 | 1.000 | 1.000 | 1.000 | 1.000 |
+| steady | 3 | 1 | 0.750 | 0.750 | 0.750 | 0.750 | 0.875 | 1.000 | 0.750 | 1.000 | 1.000 |
+| change | 3 | 2 | 0.000 | 1.000 | 0.000 | 0.000 | 1.000 | 1.000 | 1.000 | 1.000 | 1.000 |
+| steady | 3 | 2 | 1.000 | 1.000 | 1.000 | 1.000 | 1.000 | 1.000 | 1.000 | 1.000 | 1.000 |
+| change | 4 | 0 | 0.000 | 1.000 | 0.000 | 0.000 | 0.000 | 1.000 | 1.000 | 1.000 | 1.000 |
+| steady | 4 | 0 | 1.000 | 1.000 | 1.000 | 0.875 | 0.625 | 1.000 | 1.000 | 1.000 | 1.000 |
+| change | 4 | 1 | 0.000 | 1.000 | 0.000 | 0.000 | 1.000 | 1.000 | 1.000 | 1.000 | 1.000 |
+| steady | 4 | 1 | 0.875 | 1.000 | 0.375 | 0.375 | 0.375 | 1.000 | 1.000 | 1.000 | 1.000 |
+| change | 4 | 2 | 0.000 | 1.000 | 0.000 | 0.250 | 1.000 | 1.000 | 1.000 | 1.000 | 1.000 |
+| steady | 4 | 2 | 1.000 | 1.000 | 0.750 | 0.750 | 1.000 | 1.000 | 1.000 | 1.000 | 1.000 |
+| change | 5 | 0 | 0.000 | 1.000 | 0.250 | 0.250 | 1.000 | 1.000 | 1.000 | 1.000 | 1.000 |
+| steady | 5 | 0 | 0.750 | 0.750 | 1.000 | 1.000 | 0.875 | 0.750 | 0.750 | 1.000 | 1.000 |
+| change | 5 | 1 | 0.000 | 1.000 | 0.000 | 0.000 | 1.000 | 1.000 | 1.000 | 1.000 | 1.000 |
+| steady | 5 | 1 | 1.000 | 1.000 | 1.000 | 1.000 | 1.000 | 1.000 | 1.000 | 1.000 | 1.000 |
+| change | 5 | 2 | 0.000 | 1.000 | 0.000 | 0.000 | 0.000 | 1.000 | 1.000 | 1.000 | 1.000 |
+| steady | 5 | 2 | 0.750 | 0.875 | 1.000 | 0.875 | 0.625 | 1.000 | 0.875 | 1.000 | 1.000 |
+| change | 6 | 0 | 0.000 | 1.000 | 0.000 | 0.000 | 1.000 | 1.000 | 1.000 | 1.000 | 1.000 |
+| steady | 6 | 0 | 1.000 | 0.750 | 1.000 | 1.000 | 0.500 | 1.000 | 0.750 | 1.000 | 1.000 |
+| change | 6 | 1 | 0.000 | 1.000 | 0.000 | 0.250 | 1.000 | 1.000 | 1.000 | 1.000 | 1.000 |
+| steady | 6 | 1 | 1.000 | 0.500 | 1.000 | 1.000 | 1.000 | 1.000 | 0.500 | 1.000 | 1.000 |
+| change | 6 | 2 | 0.000 | 1.000 | 0.000 | 0.000 | 1.000 | 1.000 | 1.000 | 1.000 | 1.000 |
+| steady | 6 | 2 | 0.875 | 0.500 | 0.750 | 0.750 | 0.250 | 0.750 | 0.625 | 1.000 | 1.000 |
+| change | 7 | 0 | 0.000 | 1.000 | 0.000 | 0.250 | 1.000 | 1.000 | 1.000 | 1.000 | 1.000 |
+| steady | 7 | 0 | 1.000 | 1.000 | 1.000 | 1.000 | 1.000 | 1.000 | 1.000 | 1.000 | 1.000 |
+| change | 7 | 1 | 0.000 | 1.000 | 0.000 | 0.000 | 0.000 | 1.000 | 1.000 | 1.000 | 1.000 |
+| steady | 7 | 1 | 1.000 | 1.000 | 1.000 | 1.000 | 1.000 | 1.000 | 1.000 | 1.000 | 1.000 |
+| change | 7 | 2 | 0.000 | 1.000 | 0.000 | 0.250 | 1.000 | 1.000 | 1.000 | 1.000 | 1.000 |
+| steady | 7 | 2 | 1.000 | 1.000 | 1.000 | 1.000 | 0.250 | 1.000 | 1.000 | 1.000 | 1.000 |
+| change | 8 | 0 | 0.000 | 1.000 | 0.250 | 0.250 | 1.000 | 1.000 | 1.000 | 1.000 | 1.000 |
+| steady | 8 | 0 | 1.000 | 1.000 | 1.000 | 1.000 | 1.000 | 1.000 | 1.000 | 1.000 | 1.000 |
+| change | 8 | 1 | 0.250 | 1.000 | 0.000 | 0.250 | 1.000 | 1.000 | 1.000 | 1.000 | 1.000 |
+| steady | 8 | 1 | 0.875 | 1.000 | 0.875 | 0.875 | 0.875 | 1.000 | 1.000 | 1.000 | 1.000 |
+| change | 8 | 2 | 0.000 | 1.000 | 0.250 | 0.250 | 1.000 | 1.000 | 1.000 | 1.000 | 1.000 |
+| steady | 8 | 2 | 1.000 | 0.375 | 1.000 | 1.000 | 1.000 | 1.000 | 0.375 | 1.000 | 1.000 |
+| change | 9 | 0 | 0.250 | 1.000 | 0.250 | 0.250 | 1.000 | 1.000 | 1.000 | 1.000 | 1.000 |
+| steady | 9 | 0 | 0.875 | 1.000 | 0.750 | 0.750 | 0.750 | 1.000 | 1.000 | 1.000 | 1.000 |
+| change | 9 | 1 | 0.250 | 1.000 | 0.250 | 0.250 | 1.000 | 1.000 | 1.000 | 1.000 | 1.000 |
+| steady | 9 | 1 | 0.875 | 1.000 | 0.875 | 0.875 | 1.000 | 1.000 | 1.000 | 1.000 | 1.000 |
+| change | 9 | 2 | 0.000 | 1.000 | 0.000 | 0.250 | 1.000 | 1.000 | 1.000 | 1.000 | 1.000 |
+| steady | 9 | 2 | 1.000 | 1.000 | 1.000 | 1.000 | 1.000 | 1.000 | 1.000 | 1.000 | 1.000 |
+
+Per-seed arm behavior, retention, counters and memory (median over worlds).
+| scenario | seed | arm | c0 | c16 | c32 | c64 | c128 | recovery | self_final | old_b | old_128 | old_ret | probe_loss_b | bytes_b..ret | wrong | conf | ctxchg | false | exp | upd | pred | rep | org_cpu | diag_cpu | cpu | state_bytes | contexts | pairs | log | beliefs | pend | peak_rss |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| change | 0 | A_minimal | 0.000 | 0.000 | 0.000 | 0.000 | 0.000 | n/a | 0.000 | 0.812 (0.000..1.000) | 0.250 (0.000..0.625) | 0.500 (0.125..0.625) | 0.239 | 17126..26540 | 46.0 | 5.0 | 0.0 | 0.0 | 287 | 263 | 7474 | 0 | 347028.8 | 628142.4 | 983159.9 | 26540 | 1 | 263 | 0 | 0 | 8 | 37628 |
+| change | 0 | B_fresh | 0.000 | 0.000 | 0.000 | 0.500 | 1.000 | 96 | 1.000 | 0.000 (0.000..0.125) | 0.000 (0.000) | 0.250 (0.000..0.625) | -0.294 | 4429..18583 | 16.5 | 0.0 | 0.0 | 0.0 | 192 | 182 | 0 | 0 | 104196.3 | 351086.4 | 455797.2 | 18583 | 1 | 182 | 0 | 0 | 1 | 37628 |
+| change | 0 | C_trust | 0.000 | 0.000 | 0.000 | 0.000 | 0.125 | n/a | 0.000 | 0.688 (0.250..1.000) | 0.312 (0.000..0.750) | 0.438 (0.125..0.750) | 0.295 | 18522..30767 | 42.5 | 5.0 | 0.0 | 0.0 | 285 | 269 | 8131 | 0 | 353922.7 | 620513.3 | 968370.7 | 30767 | 1 | 264 | 0 | 264 | 0 | 37628 |
+| change | 0 | D_repeat_update | 0.000 | 0.000 | 0.000 | 0.000 | 0.250 | n/a | 0.000 | 0.625 (0.250..1.000) | 0.188 (0.000..0.750) | 0.438 (0.250..0.750) | 0.287 | 22322..42186 | 41.5 | 5.0 | 0.0 | 0.0 | 285 | 273 | 8131 | 0 | 352441.4 | 713160.8 | 1066044.3 | 42186 | 1 | 265 | 0 | 0 | 0 | 37628 |
+| change | 0 | E_early_context | 0.000 | 0.000 | 0.000 | 0.000 | 1.000 | 128 | 0.625 | 0.562 (0.125..1.000) | 0.000 (0.000..0.750) | 0.312 (0.125..1.000) | 0.595 | 22633..45761 | 23.0 | 1.0 | 1.0 | 0.0 | 288 | 282 | 8131 | 0 | 160794.9 | 515084.5 | 676995.9 | 45761 | 3 | 282 | 288 | 0 | 0 | 37628 |
+| change | 1 | A_minimal | 0.000 | 0.000 | 0.000 | 0.000 | 0.125 | 128 | 0.250 | 0.562 (0.000..1.000) | 0.062 (0.000..0.500) | 0.500 (0.125..0.625) | 0.247 | 17273..26767 | 41.0 | 2.0 | 0.0 | 0.0 | 282 | 256 | 8114 | 0 | 334075.4 | 660167.4 | 986014.5 | 26767 | 1 | 256 | 0 | 0 | 10 | 37628 |
+| change | 1 | B_fresh | 0.000 | 0.000 | 0.000 | 0.000 | 1.000 | 128 | 1.000 | 0.000 (0.000) | 0.000 (0.000) | 0.125 (0.000..0.375) | -0.294 | 4471..18572 | 15.5 | 0.0 | 0.0 | 0.0 | 192 | 182 | 0 | 0 | 100971.4 | 294957.7 | 397109.0 | 18572 | 1 | 182 | 0 | 0 | 3 | 37628 |
+| change | 1 | C_trust | 0.000 | 0.000 | 0.000 | 0.000 | 0.000 | n/a | 0.000 | 0.562 (0.250..1.000) | 0.250 (0.000..0.625) | 0.500 (0.125..0.875) | 0.325 | 18479..30814 | 41.0 | 4.0 | 0.0 | 0.0 | 281 | 270 | 9404 | 0 | 339059.7 | 586418.0 | 912013.3 | 30814 | 1 | 258 | 0 | 258 | 0 | 37628 |
+| change | 1 | D_repeat_update | 0.000 | 0.000 | 0.000 | 0.000 | 0.125 | n/a | 0.250 | 0.750 (0.250..1.000) | 0.312 (0.000..0.625) | 0.500 (0.000..0.875) | 0.325 | 22318..42195 | 40.0 | 4.0 | 0.0 | 0.0 | 283 | 274 | 8887 | 0 | 341563.9 | 645087.3 | 990998.5 | 42195 | 1 | 258 | 0 | 0 | 0 | 37628 |
+| change | 1 | E_early_context | 0.000 | 0.000 | 0.000 | 0.000 | 1.000 | 128 | 0.250 | 0.562 (0.000..1.000) | 0.000 (0.000..0.625) | 0.250 (0.000..1.000) | 0.553 | 22611..44943 | 24.0 | 1.0 | 1.0 | 0.0 | 285 | 283 | 9335 | 0 | 148886.6 | 458201.1 | 600640.5 | 44943 | 3 | 283 | 285 | 0 | 0 | 37628 |
+| change | 2 | A_minimal | 0.000 | 0.000 | 0.000 | 0.000 | 0.000 | n/a | 0.625 | 0.750 (0.125..1.000) | 0.250 (0.000..0.625) | 0.500 (0.125..0.625) | 0.298 | 17012..26011 | 40.0 | 4.0 | 0.0 | 0.0 | 277 | 256 | 9217 | 0 | 340846.1 | 641167.0 | 972071.9 | 26011 | 1 | 256 | 0 | 0 | 4 | 37670 |
+| change | 2 | B_fresh | 0.000 | 0.000 | 0.000 | 0.000 | 1.000 | 128 | 1.000 | 0.000 (0.000) | 0.000 (0.000) | 0.125 (0.000..0.375) | -0.294 | 4481..18512 | 15.0 | 0.0 | 0.0 | 0.0 | 192 | 182 | 0 | 0 | 98837.1 | 284158.6 | 386585.0 | 18512 | 1 | 182 | 0 | 0 | 0 | 37670 |
+| change | 2 | C_trust | 0.000 | 0.000 | 0.000 | 0.000 | 0.000 | n/a | 0.000 | 0.625 (0.375..1.000) | 0.250 (0.000..0.500) | 0.438 (0.125..0.875) | 0.279 | 18527..30629 | 40.5 | 4.5 | 0.0 | 0.0 | 286 | 269 | 8425 | 0 | 344416.6 | 646277.0 | 986371.8 | 30629 | 1 | 261 | 0 | 261 | 0 | 37670 |
+| change | 2 | D_repeat_update | 0.000 | 0.000 | 0.000 | 0.000 | 0.250 | n/a | 0.000 | 0.625 (0.375..1.000) | 0.250 (0.000..0.500) | 0.250 (0.125..0.875) | 0.279 | 22358..42062 | 38.0 | 4.0 | 0.0 | 0.0 | 286 | 271 | 8425 | 0 | 344136.5 | 744779.4 | 1055802.0 | 42062 | 1 | 261 | 0 | 0 | 0 | 37670 |
+| change | 2 | E_early_context | 0.000 | 0.000 | 0.000 | 0.000 | 1.000 | 128 | 0.625 | 0.625 (0.125..1.000) | 0.000 (0.000) | 0.250 (0.000..1.000) | 0.628 | 22470..43044 | 25.0 | 1.0 | 1.0 | 0.0 | 292 | 280 | 9092 | 0 | 158317.0 | 424171.3 | 593517.1 | 43044 | 2 | 280 | 292 | 0 | 0 | 37670 |
+| steady | 0 | A_minimal | 0.812 | 0.938 | 0.938 | 0.875 | 0.938 | 0 | 0.938 | 0.812 (0.000..1.000) | 0.938 (0.750..1.000) | 1.000 (0.750..1.000) | -0.012 | 17109..25790 | 5.0 | 0.0 | 0.0 | 0.0 | 287 | 276 | 7474 | 0 | 222650.4 | 286086.5 | 511443.1 | 25790 | 1 | 276 | 0 | 0 | 0 | 37628 |
+| steady | 0 | B_fresh | 0.000 | 0.125 | 0.250 | 0.750 | 1.000 | 64 | 1.000 | 0.000 (0.000..0.125) | 1.000 (0.250..1.000) | 1.000 (1.000) | -1.000 | 4429..18386 | 18.5 | 0.0 | 0.0 | 0.0 | 192 | 191 | 0 | 0 | 80039.5 | 304540.7 | 384188.1 | 18386 | 1 | 191 | 0 | 0 | 0 | 37628 |
+| steady | 0 | C_trust | 0.688 | 0.812 | 0.938 | 1.000 | 1.000 | 0 | 1.000 | 0.688 (0.250..1.000) | 1.000 (0.750..1.000) | 1.000 (0.750..1.000) | -0.011 | 18504..30580 | 5.0 | 0.0 | 0.0 | 0.0 | 285 | 276 | 8131 | 0 | 222830.9 | 311687.2 | 547483.4 | 30580 | 1 | 275 | 0 | 275 | 0 | 37628 |
+| steady | 0 | D_repeat_update | 0.625 | 0.812 | 0.875 | 1.000 | 1.000 | 0 | 1.000 | 0.625 (0.250..1.000) | 1.000 (0.750..1.000) | 1.000 (0.750..1.000) | -0.011 | 22322..42554 | 5.0 | 0.0 | 0.0 | 0.0 | 285 | 277 | 8131 | 0 | 227427.9 | 440840.5 | 663019.4 | 42554 | 1 | 276 | 0 | 0 | 0 | 37628 |
+| steady | 0 | E_early_context | 0.562 | 0.750 | 0.750 | 0.938 | 0.875 | 0 | 1.000 | 0.562 (0.125..1.000) | 0.875 (0.250..1.000) | 1.000 (0.125..1.000) | -0.011 | 22595..36775 | 7.5 | 0.0 | 0.0 | 0.0 | 288 | 280 | 8131 | 0 | 208321.9 | 408970.0 | 608585.0 | 36775 | 1 | 279 | 288 | 0 | 0 | 37628 |
+| steady | 1 | A_minimal | 0.562 | 0.875 | 0.875 | 0.875 | 0.875 | 0 | 1.000 | 0.562 (0.000..1.000) | 0.875 (0.750..1.000) | 1.000 (0.750..1.000) | -0.048 | 17273..25759 | 6.0 | 0.0 | 0.0 | 0.0 | 282 | 267 | 8114 | 0 | 214122.9 | 319911.6 | 540938.1 | 25759 | 1 | 267 | 0 | 0 | 0 | 37628 |
+| steady | 1 | B_fresh | 0.000 | 0.062 | 0.312 | 0.625 | 1.000 | 64 | 1.000 | 0.000 (0.000) | 1.000 (0.250..1.000) | 1.000 (1.000) | -1.000 | 4471..18331 | 17.5 | 0.0 | 0.0 | 0.0 | 192 | 192 | 0 | 0 | 82821.4 | 265180.5 | 347901.5 | 18331 | 1 | 192 | 0 | 0 | 0 | 37628 |
+| steady | 1 | C_trust | 0.562 | 0.875 | 0.812 | 0.938 | 0.938 | 0 | 1.000 | 0.562 (0.250..1.000) | 0.938 (0.375..1.000) | 1.000 (0.625..1.000) | -0.012 | 18502..30504 | 4.5 | 0.0 | 0.0 | 0.0 | 281 | 273 | 9404 | 0 | 219227.7 | 336490.9 | 540194.3 | 30504 | 1 | 273 | 0 | 273 | 0 | 37628 |
+| steady | 1 | D_repeat_update | 0.750 | 0.875 | 0.875 | 0.938 | 0.938 | 0 | 1.000 | 0.750 (0.250..1.000) | 0.938 (0.375..1.000) | 1.000 (0.625..1.000) | 0.000 | 22318..42222 | 4.0 | 0.0 | 0.0 | 0.0 | 283 | 275 | 8887 | 0 | 220049.0 | 377869.1 | 608902.1 | 42222 | 1 | 274 | 0 | 0 | 0 | 37628 |
+| steady | 1 | E_early_context | 0.562 | 0.750 | 0.812 | 1.000 | 1.000 | 0 | 1.000 | 0.562 (0.000..1.000) | 1.000 (0.375..1.000) | 1.000 (0.250..1.000) | -0.023 | 22601..37072 | 8.5 | 0.0 | 0.0 | 0.0 | 285 | 278 | 9335 | 0 | 196220.6 | 366647.6 | 529458.1 | 37072 | 1 | 277 | 285 | 0 | 0 | 37628 |
+| steady | 2 | A_minimal | 0.750 | 0.812 | 0.875 | 0.938 | 1.000 | 0 | 0.875 | 0.750 (0.125..1.000) | 1.000 (0.750..1.000) | 1.000 (0.750..1.000) | -0.048 | 16983..25459 | 6.0 | 0.0 | 0.0 | 0.0 | 277 | 267 | 9217 | 0 | 232648.5 | 282593.9 | 502247.9 | 25459 | 1 | 267 | 0 | 0 | 1 | 37670 |
+| steady | 2 | B_fresh | 0.000 | 0.062 | 0.312 | 0.438 | 1.000 | 64 | 1.000 | 0.000 (0.000) | 1.000 (0.250..1.000) | 1.000 (0.375..1.000) | -1.000 | 4481..18344 | 19.5 | 0.0 | 0.0 | 0.0 | 192 | 190 | 0 | 0 | 79920.4 | 306041.4 | 381475.5 | 18344 | 1 | 190 | 0 | 0 | 0 | 37670 |
+| steady | 2 | C_trust | 0.625 | 0.875 | 0.875 | 1.000 | 1.000 | 0 | 0.938 | 0.625 (0.375..1.000) | 1.000 (0.750..1.000) | 1.000 (0.625..1.000) | -0.047 | 18517..30344 | 4.0 | 0.5 | 0.0 | 0.0 | 286 | 273 | 8425 | 0 | 223981.0 | 293775.1 | 518573.4 | 30344 | 1 | 272 | 0 | 272 | 0 | 37670 |
+| steady | 2 | D_repeat_update | 0.625 | 0.750 | 0.875 | 1.000 | 0.938 | 0 | 0.938 | 0.625 (0.375..1.000) | 0.938 (0.750..1.000) | 1.000 (0.625..1.000) | -0.047 | 22396..42188 | 3.5 | 0.0 | 0.0 | 0.0 | 286 | 273 | 8425 | 0 | 231942.0 | 385264.3 | 620917.0 | 42188 | 1 | 272 | 0 | 0 | 0 | 37670 |
+| steady | 2 | E_early_context | 0.625 | 0.625 | 0.625 | 0.750 | 1.000 | 0 | 0.938 | 0.625 (0.125..1.000) | 1.000 (0.250..1.000) | 1.000 (0.250..1.000) | -0.060 | 22451..40456 | 15.5 | 1.0 | 1.0 | 0.0 | 292 | 278 | 9092 | 0 | 178233.7 | 369515.5 | 550639.4 | 40456 | 2 | 278 | 292 | 0 | 0 | 37670 |
+
+Model counters total and B/return deltas per seed per arm (median over worlds).
+| scenario | seed | arm | switches | creates | evictions | rejected | decays | changes | switches_b | switches_ret | creates_b | creates_ret | evictions_b | evictions_ret | rejected_b | rejected_ret | decays_b | decays_ret | changes_b | changes_ret |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| change | 0 | A_minimal | 0 | 0 | 0 | 8 | 0 | 0 | 0 | 0 | 0 | 5 | 0 | 0 | 0 | 0 | 0 | 8 | 0 | 0 |
+| change | 0 | B_fresh | 0 | 0 | 0 | 1 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 2 | 0 | 0 |
+| change | 0 | C_trust | 0 | 0 | 0 | 2 | 6 | 0 | 0 | 0 | 0 | 1 | 4 | 0 | 0 | 0 | 0 | 2 | 6 | 0 |
+| change | 0 | D_repeat_update | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 |
+| change | 0 | E_early_context | 2 | 0 | 0 | 0 | 0 | 0 | 1 | 0 | 0 | 0 | 0 | 0 | 2 | 0 | 0 | 0 | 0 | 0 |
+| change | 1 | A_minimal | 0 | 0 | 0 | 10 | 0 | 0 | 0 | 0 | 0 | 2 | 0 | 0 | 0 | 0 | 0 | 10 | 0 | 0 |
+| change | 1 | B_fresh | 0 | 0 | 0 | 3 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 3 | 0 | 0 |
+| change | 1 | C_trust | 0 | 0 | 0 | 2 | 7 | 0 | 0 | 0 | 0 | 1 | 4 | 0 | 0 | 0 | 0 | 2 | 7 | 0 |
+| change | 1 | D_repeat_update | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 |
+| change | 1 | E_early_context | 2 | 0 | 0 | 0 | 0 | 0 | 1 | 0 | 0 | 0 | 0 | 0 | 2 | 0 | 0 | 0 | 0 | 0 |
+| change | 2 | A_minimal | 0 | 0 | 0 | 5 | 0 | 0 | 0 | 0 | 0 | 4 | 0 | 0 | 0 | 0 | 0 | 5 | 0 | 0 |
+| change | 2 | B_fresh | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 |
+| change | 2 | C_trust | 0 | 0 | 0 | 2 | 4 | 0 | 0 | 0 | 0 | 2 | 2 | 0 | 0 | 0 | 0 | 2 | 4 | 0 |
+| change | 2 | D_repeat_update | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 |
+| change | 2 | E_early_context | 2 | 0 | 0 | 0 | 0 | 0 | 1 | 0 | 0 | 0 | 0 | 0 | 2 | 0 | 0 | 0 | 0 | 0 |
+| steady | 0 | A_minimal | 0 | 0 | 0 | 1 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 |
+| steady | 0 | B_fresh | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 |
+| steady | 0 | C_trust | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 |
+| steady | 0 | D_repeat_update | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 |
+| steady | 0 | E_early_context | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 |
+| steady | 1 | A_minimal | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 |
+| steady | 1 | B_fresh | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 |
+| steady | 1 | C_trust | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 |
+| steady | 1 | D_repeat_update | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 |
+| steady | 1 | E_early_context | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 |
+| steady | 2 | A_minimal | 0 | 0 | 0 | 1 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 1 | 0 | 0 |
+| steady | 2 | B_fresh | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 |
+| steady | 2 | C_trust | 0 | 0 | 0 | 0 | 1 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 1 | 0 |
+| steady | 2 | D_repeat_update | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 |
+| steady | 2 | E_early_context | 1 | 0 | 0 | 0 | 0 | 0 | 1 | 0 | 0 | 0 | 0 | 0 | 1 | 0 | 0 | 0 | 0 | 0 |
+
+Overall paired summaries per scenario over all world-seeds (median and min..max; differences < 0.2 inconclusive).
+| scenario | pair | solved_median | solved_range | retention_median | retention_range |
+| --- | --- | --- | --- | --- | --- |
+| change | B_fresh-A | 1.000 | 0.500..1.000 | -0.250 | -0.625..0.000 |
+| change | C_trust-A | 0.000 | -0.500..0.250 | 0.000 | -0.250..0.500 |
+| change | D_repeat_update-A | 0.000 | -0.500..0.250 | 0.000 | -0.250..0.500 |
+| change | E_early_context-A | 1.000 | -0.250..1.000 | -0.250 | -0.625..0.500 |
+| change | diag_remove_old_conflicting-A | 1.000 | 0.500..1.000 | -0.250 | -0.625..0.000 |
+| change | diag_zero_old_knowledge-A | 1.000 | 0.500..1.000 | -0.250 | -0.625..0.000 |
+| change | diag_diagnostic_model-A | 1.000 | 0.500..1.000 | -0.250 | -0.625..0.000 |
+| change | diag_ceiling-A | 1.000 | 0.500..1.000 | -0.250 | -0.625..0.000 |
+| change | C_trust-fresh | -1.000 | -1.000..-0.750 | - | - |
+| change | D_repeat_update-fresh | -0.750 | -1.000..-0.750 | - | - |
+| change | E_early_context-fresh | 0.000 | -1.000..0.000 | - | - |
+| steady | B_fresh-A | 0.000 | -0.625..0.250 | 0.000 | -0.625..0.250 |
+| steady | C_trust-A | 0.000 | -0.500..0.250 | 0.000 | -0.500..0.250 |
+| steady | D_repeat_update-A | 0.000 | -0.500..0.250 | 0.000 | -0.500..0.250 |
+| steady | E_early_context-A | 0.000 | -0.750..0.125 | 0.000 | -0.750..0.125 |
+| steady | diag_remove_old_conflicting-A | 0.000 | -0.125..0.250 | 0.000 | -0.125..0.250 |
+| steady | diag_zero_old_knowledge-A | 0.000 | -0.625..0.250 | 0.000 | -0.625..0.250 |
+| steady | diag_diagnostic_model-A | 0.000 | 0.000..0.250 | 0.000 | 0.000..0.250 |
+| steady | diag_ceiling-A | 0.000 | 0.000..0.250 | 0.000 | 0.000..0.250 |
+| steady | C_trust-fresh | 0.000 | -0.625..0.625 | - | - |
+| steady | D_repeat_update-fresh | 0.000 | -0.625..0.625 | - | - |
+| steady | E_early_context-fresh | 0.000 | -0.750..0.625 | - | - |
+
+Paired differences by fresh-rate stratum (fresh=0 floor, fresh=1 ceiling, 0<fresh<1 other) per scenario (median and min..max; empty strata omitted).
+| scenario | stratum | n | pair | solved_median | solved_range |
+| --- | --- | --- | --- | --- | --- |
+| change | ceiling | 30 | B_fresh-A | 1.000 | 0.500..1.000 |
+| change | ceiling | 30 | C_trust-A | 0.000 | -0.500..0.250 |
+| change | ceiling | 30 | D_repeat_update-A | 0.000 | -0.500..0.250 |
+| change | ceiling | 30 | E_early_context-A | 1.000 | -0.250..1.000 |
+| change | ceiling | 30 | diag_remove_old_conflicting-A | 1.000 | 0.500..1.000 |
+| change | ceiling | 30 | diag_zero_old_knowledge-A | 1.000 | 0.500..1.000 |
+| change | ceiling | 30 | diag_diagnostic_model-A | 1.000 | 0.500..1.000 |
+| change | ceiling | 30 | diag_ceiling-A | 1.000 | 0.500..1.000 |
+| change | ceiling | 30 | C_trust-fresh | -1.000 | -1.000..-0.750 |
+| change | ceiling | 30 | D_repeat_update-fresh | -0.750 | -1.000..-0.750 |
+| change | ceiling | 30 | E_early_context-fresh | 0.000 | -1.000..0.000 |
+| steady | ceiling | 20 | B_fresh-A | 0.000 | 0.000..0.250 |
+| steady | ceiling | 20 | C_trust-A | 0.000 | -0.500..0.125 |
+| steady | ceiling | 20 | D_repeat_update-A | 0.000 | -0.500..0.125 |
+| steady | ceiling | 20 | E_early_context-A | 0.000 | -0.750..0.125 |
+| steady | ceiling | 20 | diag_remove_old_conflicting-A | 0.000 | 0.000..0.250 |
+| steady | ceiling | 20 | diag_zero_old_knowledge-A | 0.000 | 0.000..0.250 |
+| steady | ceiling | 20 | diag_diagnostic_model-A | 0.000 | 0.000..0.250 |
+| steady | ceiling | 20 | diag_ceiling-A | 0.000 | 0.000..0.250 |
+| steady | ceiling | 20 | C_trust-fresh | 0.000 | -0.625..0.000 |
+| steady | ceiling | 20 | D_repeat_update-fresh | 0.000 | -0.625..0.000 |
+| steady | ceiling | 20 | E_early_context-fresh | 0.000 | -0.750..0.000 |
+| steady | other | 10 | B_fresh-A | -0.438 | -0.625..0.125 |
+| steady | other | 10 | C_trust-A | 0.000 | -0.125..0.250 |
+| steady | other | 10 | D_repeat_update-A | 0.000 | -0.125..0.250 |
+| steady | other | 10 | E_early_context-A | 0.000 | -0.625..0.125 |
+| steady | other | 10 | diag_remove_old_conflicting-A | 0.062 | -0.125..0.250 |
+| steady | other | 10 | diag_zero_old_knowledge-A | -0.312 | -0.625..0.125 |
+| steady | other | 10 | diag_diagnostic_model-A | 0.125 | 0.000..0.250 |
+| steady | other | 10 | diag_ceiling-A | 0.125 | 0.000..0.250 |
+| steady | other | 10 | C_trust-fresh | 0.375 | 0.000..0.625 |
+| steady | other | 10 | D_repeat_update-fresh | 0.375 | 0.000..0.625 |
+| steady | other | 10 | E_early_context-fresh | 0.312 | -0.250..0.625 |
+
+Retention-loss and acquisition summary per mechanism arm per scenario (positive loss = drop from pre-B).
+| scenario | arm | old_loss_b | old_loss_return | probe_loss_b | wrong_median | conflict_median | false_median | recovery_median |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| change | A_minimal | 0.000..1.000 | -0.375..0.750 | -0.045..0.450 | 41.000 | 4.000 | 0.000 | 128.000 |
+| change | C_trust | 0.125..1.000 | -0.375..0.750 | 0.125..0.525 | 41.000 | 4.500 | 0.000 | - |
+| change | D_repeat_update | 0.125..0.750 | -0.375..0.750 | 0.125..0.525 | 40.000 | 4.000 | 0.000 | - |
+| change | E_early_context | 0.000..1.000 | -0.625..0.875 | -0.023..0.786 | 24.000 | 1.000 | 0.000 | 128.000 |
+| steady | A_minimal | -0.875..0.125 | -1.000..0.125 | -0.750..0.067 | 6.000 | 0.000 | 0.000 | 0.000 |
+| steady | C_trust | -0.750..0.125 | -0.750..0.125 | -0.182..0.050 | 4.500 | 0.000 | 0.000 | 0.000 |
+| steady | D_repeat_update | -0.750..0.125 | -0.750..0.125 | -0.182..0.050 | 4.000 | 0.000 | 0.000 | 0.000 |
+| steady | E_early_context | -0.875..0.750 | -0.875..0.625 | -0.568..0.561 | 8.500 | 0.000 | 0.000 | 0.000 |
+
+### Research validity (after detour7 follow-up)
+
+| # | Answer |
+|---|---|
+| 0 | What the result shows: the detour7 rerun still has all 30 `change` world-seeds at `B_fresh=1.0` (`ceiling` n=30; floor 0, other 0), so the pre-registered saturation rule fires again: the whole `change` scenario is ceiling/inconclusive for D1/D2/mechanism claims and no replicated negative transfer or adaptation benefit is claimed. The `steady` no-change control is the only retained false-change/retention evidence: acquisition `false_changes` median 0.0 all arms/seeds, E seed2 false context switch (`ctxchg`/conflict 1.0, `switches_b=1`), C seed2 false return decay (`decays_ret=1`, `decays_b=0`, conflict 0.5); no arm is accepted as self-limiting. |
+| 1 | Claim and limits: only detour7 family on `val`, old I1 skill-A world, existing minimal resident/arms/diagnostic copies, 128+64 observations, 4 detour7 tasks and 8 skill-A tasks per world-seed; no `test`, no new algorithm, no general-intelligence/biological claim; marked diagnostics are copies/ceilings, not agents. |
+| 2 | Shortcuts/leakage: observations only, matched B/return SHA-256 streams/budgets passed on all 60 rows; no rules/phase/change label/hidden facts/reward-as-curiosity; diagnostics only on marked copies; `test` refused. |
+| 3 | Controls: matched-stream `B_fresh`, `A_minimal`, existing C/D/E, `steady` no-change control, marked copy ablations and `diag_ceiling`; stream/budget checks raise on mismatch. |
+| 4 | Discriminating difficulty: detour7 was chosen from existing `cal6` train (fresh 0.333, in range; not from val), but at 128 B observations it is still a saturation ceiling on `change` (`B_fresh` 120/120 = 1.000); therefore D1/D2/mechanism comparison is inconclusive, not negative or positive; `steady` has ceiling n=20/other n=10 and no floor; differences <0.2 inconclusive. |
+| 5 | Fair comparison: same worlds/seeds/tasks/streams/budgets/components except named existing memory mechanism; experiences, own/delivered, updates, predictions, replays, organism/diagnostic CPU, state bytes/RSS/memory reported apart; CPU/RSS shared-host and not citable. |
+| 6 | Generalization: only val world-seeds of registered detour7 family plus old held-out skill-A tasks/probes; no train re-calibration, no val tuning, no `test`, not a new task-family generalization claim. |
+| 7 | Outcomes/uncertainty: all 60 world-seed rows, per-seed medians/ranges, checkpoint curves, pooled Wilson intervals, floor/ceiling/other strata, per-world-seed paired differences and failures reported from JSON; differences <0.2 inconclusive. |
+| 8 | Lifelong/cost: one uninterrupted `Resident` per arm, diagnostics on copies, self-directed acquisition separately, experiences/replays/updates/CPU/RSS/state/memory growth reported separately; no skills/SF added. |
+| 9 | Next smallest test: since detour7 at 128 observations is still ceiling, do not add a mechanism or claim D1/D2; the next pre-registered test is the smallest lower-B-budget slice (e.g. lower B observations fixed before running) or a harder level where `B_fresh` is below ceiling; keep `steady`-only false-change/retention evidence and keep `test` unused. |
+
+### Detour7 decisions under the pre-registered rules
+
+- **D1/D2:** ceiling/inconclusive on `change`; `B_fresh` is `1.000` in all 30 world-seeds (ceiling n=30). Numeric `A_minimal - B_fresh` median `-1.000` (range `-1.000..-0.500`) and `E_early_context - A_minimal` median `+1.000` (range `-0.250..1.000`, with `E - fresh` median `0.000`) are not called replicated negative transfer or adaptation benefit.
+- **D3 (retention):** only `steady` no-change control used; old-task loss medians A/C/D/E `-0.250/-0.125/-0.188/-0.375`, probe-unchanged loss medians `-0.047/-0.024/-0.023/-0.035` (no `>= 0.2` retention loss in steady); change retention numbers are historical/inconclusive for mechanism claims.
+- **D4 (memory/no-change):** `steady` acquisition `false_changes` median `0.0` all arms/seeds; E seed2 false context switch (`ctxchg`/conflict `1.0`, `switches_b=1`) and C seed2 false return decay (`decays_ret=1`, `decays_b=0`, conflict `0.5`); C/D context switches `0`; E `log` 285-292 and C `beliefs` 272-275 exceed `2x`/`>64` component-growth bound, D has no log/beliefs/pending growth.
+- **D5 (marked diagnostics):** `diag_remove_old_conflicting`, `diag_zero_old_knowledge`, `diag_diagnostic_model` medians `+1.000` vs `A_minimal` on saturated `change`; `diag_ceiling` `1.000` expected; marked privileged copies/ceilings, never agents and not superiority evidence.
+- **D6:** no arm passes D2+D3+D4; record negative/inconclusive mechanism result, do not add a mechanism, keep minimal default; detour7 still ceiling at 128 B observations, so the next smallest pre-registered test is a lower-B-budget/harder non-ceiling slice; `test` stays unused.
+
+Paired differences vs A_minimal and vs B_fresh per world-seed.
+| scenario | world | seed | B_fresh-A | C_trust-A | D_repeat_update-A | E_early_context-A | diag_remove_old_conflicting-A | diag_zero_old_knowledge-A | diag_diagnostic_model-A | diag_ceiling-A | C_trust-fresh | D_repeat_update-fresh | E_early_context-fresh |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| change | 0 | 0 | 0.750 | 0.000 | 0.000 | 0.750 | 0.750 | 0.750 | 0.750 | 0.750 | -0.750 | -0.750 | 0.000 |
+| steady | 0 | 0 | -0.625 | 0.000 | 0.000 | 0.000 | 0.125 | -0.375 | 0.125 | 0.125 | 0.625 | 0.625 | 0.625 |
+| change | 0 | 1 | 0.750 | 0.000 | 0.000 | -0.250 | 0.750 | 0.750 | 0.750 | 0.750 | -0.750 | -0.750 | -1.000 |
+| steady | 0 | 1 | -0.625 | 0.000 | 0.000 | 0.000 | 0.125 | -0.625 | 0.125 | 0.125 | 0.625 | 0.625 | 0.625 |
+| change | 0 | 2 | 0.750 | -0.250 | 0.000 | 0.750 | 0.750 | 0.750 | 0.750 | 0.750 | -1.000 | -0.750 | 0.000 |
+| steady | 0 | 2 | -0.625 | 0.000 | 0.000 | 0.000 | 0.125 | -0.625 | 0.125 | 0.125 | 0.625 | 0.625 | 0.625 |
+| change | 1 | 0 | 0.750 | 0.000 | 0.000 | 0.000 | 0.750 | 0.750 | 0.750 | 0.750 | -0.750 | -0.750 | -0.750 |
+| steady | 1 | 0 | 0.125 | 0.125 | 0.125 | 0.125 | 0.125 | 0.125 | 0.125 | 0.125 | 0.000 | 0.000 | 0.000 |
+| change | 1 | 1 | 0.750 | 0.000 | 0.000 | 0.000 | 0.750 | 0.750 | 0.750 | 0.750 | -0.750 | -0.750 | -0.750 |
+| steady | 1 | 1 | 0.125 | 0.125 | 0.125 | 0.125 | 0.125 | 0.125 | 0.125 | 0.125 | 0.000 | 0.000 | 0.000 |
+| change | 1 | 2 | 0.750 | 0.000 | 0.000 | 0.250 | 0.750 | 0.750 | 0.750 | 0.750 | -0.750 | -0.750 | -0.500 |
+| steady | 1 | 2 | 0.000 | 0.000 | 0.000 | 0.000 | 0.000 | 0.000 | 0.000 | 0.000 | 0.000 | 0.000 | 0.000 |
+| change | 2 | 0 | 1.000 | 0.000 | 0.000 | 1.000 | 1.000 | 1.000 | 1.000 | 1.000 | -1.000 | -1.000 | 0.000 |
+| steady | 2 | 0 | 0.250 | 0.000 | 0.000 | -0.500 | 0.250 | 0.250 | 0.250 | 0.250 | -0.250 | -0.250 | -0.750 |
+| change | 2 | 1 | 1.000 | 0.000 | 0.000 | 1.000 | 1.000 | 1.000 | 1.000 | 1.000 | -1.000 | -1.000 | 0.000 |
+| steady | 2 | 1 | 0.000 | 0.000 | 0.000 | 0.000 | 0.000 | 0.000 | 0.000 | 0.000 | 0.000 | 0.000 | 0.000 |
+| change | 2 | 2 | 1.000 | 0.000 | 0.000 | 0.000 | 1.000 | 1.000 | 1.000 | 1.000 | -1.000 | -1.000 | -1.000 |
+| steady | 2 | 2 | 0.000 | -0.250 | -0.250 | 0.000 | 0.000 | 0.000 | 0.000 | 0.000 | -0.250 | -0.250 | 0.000 |
+| change | 3 | 0 | 1.000 | 0.000 | 0.000 | 1.000 | 1.000 | 1.000 | 1.000 | 1.000 | -1.000 | -1.000 | 0.000 |
+| steady | 3 | 0 | 0.000 | 0.000 | 0.000 | 0.000 | 0.000 | 0.000 | 0.000 | 0.000 | 0.000 | 0.000 | 0.000 |
+| change | 3 | 1 | 0.500 | -0.500 | -0.500 | -0.250 | 0.500 | 0.500 | 0.500 | 0.500 | -1.000 | -1.000 | -0.750 |
+| steady | 3 | 1 | 0.000 | 0.000 | 0.000 | 0.125 | 0.250 | 0.000 | 0.250 | 0.250 | 0.000 | 0.000 | 0.125 |
+| change | 3 | 2 | 1.000 | 0.000 | 0.000 | 1.000 | 1.000 | 1.000 | 1.000 | 1.000 | -1.000 | -1.000 | 0.000 |
+| steady | 3 | 2 | 0.000 | 0.000 | 0.000 | 0.000 | 0.000 | 0.000 | 0.000 | 0.000 | 0.000 | 0.000 | 0.000 |
+| change | 4 | 0 | 1.000 | 0.000 | 0.000 | 0.000 | 1.000 | 1.000 | 1.000 | 1.000 | -1.000 | -1.000 | -1.000 |
+| steady | 4 | 0 | 0.000 | 0.000 | -0.125 | -0.375 | 0.000 | 0.000 | 0.000 | 0.000 | 0.000 | -0.125 | -0.375 |
+| change | 4 | 1 | 1.000 | 0.000 | 0.000 | 1.000 | 1.000 | 1.000 | 1.000 | 1.000 | -1.000 | -1.000 | 0.000 |
+| steady | 4 | 1 | 0.125 | -0.500 | -0.500 | -0.500 | 0.125 | 0.125 | 0.125 | 0.125 | -0.625 | -0.625 | -0.625 |
+| change | 4 | 2 | 1.000 | 0.000 | 0.250 | 1.000 | 1.000 | 1.000 | 1.000 | 1.000 | -1.000 | -0.750 | 0.000 |
+| steady | 4 | 2 | 0.000 | -0.250 | -0.250 | 0.000 | 0.000 | 0.000 | 0.000 | 0.000 | -0.250 | -0.250 | 0.000 |
+| change | 5 | 0 | 1.000 | 0.250 | 0.250 | 1.000 | 1.000 | 1.000 | 1.000 | 1.000 | -0.750 | -0.750 | 0.000 |
+| steady | 5 | 0 | 0.000 | 0.250 | 0.250 | 0.125 | 0.000 | 0.000 | 0.250 | 0.250 | 0.250 | 0.250 | 0.125 |
+| change | 5 | 1 | 1.000 | 0.000 | 0.000 | 1.000 | 1.000 | 1.000 | 1.000 | 1.000 | -1.000 | -1.000 | 0.000 |
+| steady | 5 | 1 | 0.000 | 0.000 | 0.000 | 0.000 | 0.000 | 0.000 | 0.000 | 0.000 | 0.000 | 0.000 | 0.000 |
+| change | 5 | 2 | 1.000 | 0.000 | 0.000 | 0.000 | 1.000 | 1.000 | 1.000 | 1.000 | -1.000 | -1.000 | -1.000 |
+| steady | 5 | 2 | 0.125 | 0.250 | 0.125 | -0.125 | 0.250 | 0.125 | 0.250 | 0.250 | 0.125 | 0.000 | -0.250 |
+| change | 6 | 0 | 1.000 | 0.000 | 0.000 | 1.000 | 1.000 | 1.000 | 1.000 | 1.000 | -1.000 | -1.000 | 0.000 |
+| steady | 6 | 0 | -0.250 | 0.000 | 0.000 | -0.500 | 0.000 | -0.250 | 0.000 | 0.000 | 0.250 | 0.250 | -0.250 |
+| change | 6 | 1 | 1.000 | 0.000 | 0.250 | 1.000 | 1.000 | 1.000 | 1.000 | 1.000 | -1.000 | -0.750 | 0.000 |
+| steady | 6 | 1 | -0.500 | 0.000 | 0.000 | 0.000 | 0.000 | -0.500 | 0.000 | 0.000 | 0.500 | 0.500 | 0.500 |
+| change | 6 | 2 | 1.000 | 0.000 | 0.000 | 1.000 | 1.000 | 1.000 | 1.000 | 1.000 | -1.000 | -1.000 | 0.000 |
+| steady | 6 | 2 | -0.375 | -0.125 | -0.125 | -0.625 | -0.125 | -0.250 | 0.125 | 0.125 | 0.250 | 0.250 | -0.250 |
+| change | 7 | 0 | 1.000 | 0.000 | 0.250 | 1.000 | 1.000 | 1.000 | 1.000 | 1.000 | -1.000 | -0.750 | 0.000 |
+| steady | 7 | 0 | 0.000 | 0.000 | 0.000 | 0.000 | 0.000 | 0.000 | 0.000 | 0.000 | 0.000 | 0.000 | 0.000 |
+| change | 7 | 1 | 1.000 | 0.000 | 0.000 | 0.000 | 1.000 | 1.000 | 1.000 | 1.000 | -1.000 | -1.000 | -1.000 |
+| steady | 7 | 1 | 0.000 | 0.000 | 0.000 | 0.000 | 0.000 | 0.000 | 0.000 | 0.000 | 0.000 | 0.000 | 0.000 |
+| change | 7 | 2 | 1.000 | 0.000 | 0.250 | 1.000 | 1.000 | 1.000 | 1.000 | 1.000 | -1.000 | -0.750 | 0.000 |
+| steady | 7 | 2 | 0.000 | 0.000 | 0.000 | -0.750 | 0.000 | 0.000 | 0.000 | 0.000 | 0.000 | 0.000 | -0.750 |
+| change | 8 | 0 | 1.000 | 0.250 | 0.250 | 1.000 | 1.000 | 1.000 | 1.000 | 1.000 | -0.750 | -0.750 | 0.000 |
+| steady | 8 | 0 | 0.000 | 0.000 | 0.000 | 0.000 | 0.000 | 0.000 | 0.000 | 0.000 | 0.000 | 0.000 | 0.000 |
+| change | 8 | 1 | 0.750 | -0.250 | 0.000 | 0.750 | 0.750 | 0.750 | 0.750 | 0.750 | -1.000 | -0.750 | 0.000 |
+| steady | 8 | 1 | 0.125 | 0.000 | 0.000 | 0.000 | 0.125 | 0.125 | 0.125 | 0.125 | -0.125 | -0.125 | -0.125 |
+| change | 8 | 2 | 1.000 | 0.250 | 0.250 | 1.000 | 1.000 | 1.000 | 1.000 | 1.000 | -0.750 | -0.750 | 0.000 |
+| steady | 8 | 2 | -0.625 | 0.000 | 0.000 | 0.000 | 0.000 | -0.625 | 0.000 | 0.000 | 0.625 | 0.625 | 0.625 |
+| change | 9 | 0 | 0.750 | 0.000 | 0.000 | 0.750 | 0.750 | 0.750 | 0.750 | 0.750 | -0.750 | -0.750 | 0.000 |
+| steady | 9 | 0 | 0.125 | -0.125 | -0.125 | -0.125 | 0.125 | 0.125 | 0.125 | 0.125 | -0.250 | -0.250 | -0.250 |
+| change | 9 | 1 | 0.750 | 0.000 | 0.000 | 0.750 | 0.750 | 0.750 | 0.750 | 0.750 | -0.750 | -0.750 | 0.000 |
+| steady | 9 | 1 | 0.125 | 0.000 | 0.000 | 0.125 | 0.125 | 0.125 | 0.125 | 0.125 | -0.125 | -0.125 | 0.000 |
+| change | 9 | 2 | 1.000 | 0.000 | 0.250 | 1.000 | 1.000 | 1.000 | 1.000 | 1.000 | -1.000 | -0.750 | 0.000 |
+| steady | 9 | 2 | 0.000 | 0.000 | 0.000 | 0.000 | 0.000 | 0.000 | 0.000 | 0.000 | 0.000 | 0.000 | 0.000 |

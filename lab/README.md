@@ -519,9 +519,14 @@ checks raise on mismatch; checkpoints 0/16/32/64/128, recovery, retention/forget
 false changes, acquisition counters, self-directed-acquisition copies, separate
 experiences/own/delivered/updates/predictions/replays/CPU/state bytes/memory, fresh-rate
 floor/ceiling/other strata and per-world-seed paired differences are reported;
-`render_report` renders tables from the JSON and `test` is refused. CLI:
+`render_report` renders tables from the JSON and `test` is refused. The r2 follow-up
+corrects the saturated detour6 `change` ceiling to ceiling/inconclusive (only the
+`steady` no-change control is used for false-change/retention measurements not relying
+on the saturated fresh arm) and reruns the registered harder `detour7` level with the
+same protocol (still ceiling on `change`, inconclusive). CLI:
 `python -m lab.i1_nt3 --split val --worlds 10 --seeds 0,1,2 --jobs 2 --level detour6
---out lab/runs/i1-nt3-val.json`. See
+--out lab/runs/i1-nt3-val.json` (or `--level detour7 --out
+lab/runs/i1-nt3-detour7-val.json`). See
 [i1-nt3.md](../docs/experiments/i1-nt3.md) and manifest
 [i1-nt3-manifest.txt](../docs/results/i1-nt3-manifest.txt).
 
