@@ -3,7 +3,9 @@
 `val` measurement protocol, not a capability experiment and not citable for the target platform.
 No resident algorithm, threshold of an earlier experiment or registered hypothesis is changed.
 Raw JSON stays in git-ignored `lab/runs/`; commit, image, command, hardware and seeds are in
-[perf-life-ref-manifest.txt](../results/perf-life-ref-manifest.txt).
+[perf-life-ref-manifest.txt](../results/perf-life-ref-manifest.txt). All reported numbers are
+reference results on the development container/host; see "Reference results vs Dell Wyse 5070
+measurements (separated)" at the end: no Wyse 5070 measurement exists yet.
 
 ## Design
 
@@ -718,3 +720,603 @@ under-counts; the corrected resident CPU is dominated by the shared SF manager (
   Wyse 5070 data, the tree is dirty (`commit local`), no P1-P6 adequacy or capability claim, and
   I1d shared-tick population >1 remains unmeasured/not extrapolated. Differences < 0.2 remain
   uninterpreted.
+
+## pf4: actual I1d population in shared world ticks, CPU split, save/restore, life growth (new section)
+
+**r2 correction:** the pf4 r1 tables below are kept unchanged as historical results. Review #176
+found two critical issues: r1 did not route `skill_i0._needs_phase` ticks through the shared clock,
+so those 4*NEEDS_TICKS ticks were counted in `real_ticks` without being gated, and r1 called the
+shared-loop sample sum whole-process CPU. Both are fixed in the code; the corrected pf4 r2 run and
+numbers are in the "pf4 r2 follow-up" section at the end; r1 is superseded on those two points.
+
+New `val` cost pilot; all pf1-pf3 results above are unchanged. Its command and per-seed manifest
+are in [perf-life-population-manifest.txt](../results/perf-life-population-manifest.txt). No
+resident algorithm, registered hypothesis, existing command or P1-P6 proposal was changed; no
+external literature was read for this measurement protocol (repo files named here are the only
+sources); `test` is refused by the script and CLI.
+
+### Design and decisions registered before the pf4 run
+
+Question: what does an **actual I1d population** cost when N=1, 4 and 16 residents live in one
+**really shared outer tick loop** (not sequential whole-life replays and not I1d extrapolated from
+I0), how is CPU split between organisms, world transitions, diagnostics and state save/restore,
+how do memory, RSS, save/restore and **load peaks** scale, and does one uninterrupted resident's
+state grow across 1x, 2x and 4x lives? Difference from existing experiments: pf3 r2 above measured
+I1d only as single-resident rows and explicitly left I1d multi-resident shared ticks open; it also
+did not separate world/diagnostics CPU, did not measure restore, and had no 1x/2x/4x life-growth
+checkpoints. [i1-integration.md](i1-integration.md) is the ability protocol for I1d;
+[research-validity.md](research-validity.md) is the methodology checklist;
+[practical-limits.md](../specs/practical-limits.md) holds provisional budgets.
+
+Single mechanism: none added to a resident. Reused code only: the actual `integrated` I1d resident
+and its existing stage 1-6 life through `_I1DRunner` (latent-cause model, per-cause SF manager, gap
+VOI, selective skills; no parallel algorithm), `i0` as the strong current-solution control on the
+same world/seed, and the existing pickle save/restore format. The shared population runner starts
+one process with N existing resident stage lives in worker threads and a coordinator that releases
+one existing life tick-loop step per active resident per outer tick (task/VOI/needs/acquisition/C
+episodes); process/sample CPU is measured between arrivals of the last active resident, while
+per-resident clocks use thread CPU. No oracle or privileged field is used in a resident and this is
+a cost protocol only (`privileged: []`, `ceiling_oracle: null`, no capability/ceiling arm).
+
+Decisions that the results can change (fixed before the run): (a) if measured I1d process CPU per
+resident tick or RSS at N=16 grows beyond 1.5x N=1 (P6 proposal) or a measured population exceeds
+the 50% hardware-relative limit, the protocol decides which component (organism, world,
+diagnostics, save/restore or sync overhead) to profile/re-measure before any Wyse capacity claim;
+(b) if state at 4x life grows nonlinearly or save/restore becomes dominant relative to the loop, it
+decides to investigate retention/pruning/save strategy rather than raising budgets; (c) otherwise
+the measured rows, explicit assumptions and the recorded Wyse command are ready for the owner's
+clean, quiet Wyse run. P1-P6 remain proposals, not requirements. Timings on a shared/loaded host
+are marked non-citable reference only; dirty-tree results are not final proof. Differences < 0.2
+are not interpreted.
+
+### Research validity (pf4 before)
+
+| # | Answer |
+|---|---|
+| 0 | Value: directly closes the open I1d shared-population gap, separates organism/world/diagnostics/save CPU, measures save+restore, RSS/load peaks/population scaling and 1x/2x/4x life-state growth; one small reference run, no tuning sweep. |
+| 1 | Claim limited to these measured I1d populations, stage life, world 0, `val`, recorded host/image/commit; not Wyse adequacy, not learning quality, not an architecture ranking. |
+| 2 | No oracle/privileged field in a resident; no task labels or hidden warning flags; timing shortcut avoided by isolated worker per row/population, per-thread clocks, separated categories and per-seed rows; `test` refused. |
+| 3 | Strong control is current I0 (`i0`) on the same world/seed/clock; P1-P6 and priors unchanged; resident-controller copies/fresh controls are evaluator diagnostics only on copies, never mutate the measured resident. |
+| 4 | No capability score or ceiling; cost only; shared/loaded-host timings marked non-citable; no threshold inferred from this host; P1-P6 proposals. |
+| 5 | Same world 0, protocol, image and one worker at a time; experiences/replays/updates/predictions, organism/world/diagnostics/save/restore CPU, memory and state reported separately. |
+| 6 | Held out: target Wyse 5070 hardware and clean commit via owner run; no new task families. |
+| 7 | Per-seed rows, explicit failures/refusals, JSON hash and manifest; hardware/loadavg/uptime and shared-tick settings recorded; peaks (p95/p99/max) reported with means. |
+| 8 | Lifelong costs: one uninterrupted I1d resident at 1x/2x/4x stage cycles, state bytes and save/restore, no reset; population 1/4/16 in one shared tick loop; other configs not extrapolated. |
+| 9 | Next smallest test: owner runs the clean quiet Wyse command below; if a measured population exceeds 50% or P6 fails, profile the component with the largest separated CPU and rerun only that population. |
+
+### Command for the owner on the Dell Wyse 5070
+
+Run from a clean checkout with no other jobs; `--life-growth` checkpoints are on by default.
+
+```sh
+docker run --rm --network none -e PYTHONDONTWRITEBYTECODE=1 -v "$PWD:/w" -w /w \
+  python:3.13.18-slim python -m lab.perf_life --split val \
+  --configs i0,i1d --scale-config i1d --ticks 2000 --seeds 0,1,2 --populations 1,4,16 \
+  --tick-rate 10 --machine wyse-5070 --commit "$(git rev-parse HEAD)" --dirty no \
+  --image python:3.13.18-slim --out lab/runs/perf-life-pf4-wyse.json
+```
+
+Render the machine x configuration, population-load and world tables from the recorded JSON only:
+
+```sh
+python -c "import json,sys; from lab.perf_life import render_comparison, render_world_costs; \
+r=json.load(open(sys.argv[1])); print(render_comparison([r])); print(render_world_costs(r)); \
+print(json.dumps(r['population_costs'], indent=2))" lab/runs/perf-life-pf4-wyse.json
+```
+
+Wyse result format (fill from JSON; per-seed rows stay in `rows`, scaling rows in `scaling` with
+organism/world/diagnostics/save/restore CPU, state bytes, RSS/load peaks, and `life_growth`):
+
+| machine | hardware | commit | config | ticks | CPU mean/p95/p99/max us | peak RSS MiB | state MiB | ticks/s |
+|---|---|---|---|---|---|---|---|---|
+| wyse-5070 | _from manifest/hardware_ | _from manifest_ | i0 / i1d | _from summary_ | _from summary_ | _from summary_ | _from summary_ | _from summary_ |
+
+| population | process CPU s/s | % all cores | % 50% limit | organism % | world % | diagnostics % | RSS peak MiB | state B/res | save+restore ms/res | wall s/res | load p99/max us |
+|---|---|---|---|---|---|---|---|---|---|---|---|
+| 1 / 4 / 16 | _from population_costs/scaling_ | _from rows_ | _from rows_ | _from rows_ | _from rows_ | _from rows_ | _from rows_ | _from rows_ | _from rows_ | _from rows_ | _from rows_ |
+
+### Results on `val` (2026-12-16, reference; shared loaded host, NON-CITABLE)
+
+Run in the `python:3.13.18-slim` gate container (`--network none`), commit `ead967c`, `dirty: yes`
+(uncommitted pf4 worktree), JSON summarized from the in-memory report via a small extraction script
+with sha256 `18a95f1d53ddd1868abb6bcb080a67161c010d011a41b5e41e345dd1ee3ff5bd`; raw JSON is
+git-ignored and not archived. Hardware from `/proc`: Intel(R) Xeon(R) CPU E5-1650 v2 @ 3.50GHz,
+12 logical / 6 physical cores, MemTotal 32 824 900 KiB (~31.3 GiB host view). Manifest: Python
+3.13.18, platform `Linux-6.12.121+deb13-amd64-x86_64-with-glibc2.41`, uptime before `417710.05` s /
+after `417859.28` s, loadavg before `8.82 9.53 11.67 13/775 17`, after `6.80 8.50 10.97 5/739 50`
+(shared/loaded host, so all timings below are non-citable reference only), sequential workers,
+shared-tick population true, `privileged: []`, no oracle. World tick: one `skill.World.apply`
+transition per tick measured 0.683 us mean over 2000 ticks and is marked
+`full_world_simulation_cost: false` (lower bound, NOT full future world cost).
+
+Per-seed rows (`rows`; `ticks` = real simulated ticks, `samples` = timing samples, `ops` = counted
+internal ops; CPU mean/p95/p99/max us per sample; resident/organism, world, diagnostics and process
+CPU in ms; `state` saved bytes, save/restore CPU in ms; RSS peak KiB/delta KiB):
+
+| config | seed | ticks | samples | ops | exp | repl | upd | pred | CPU mean/p95/p99/max us | organism | world | diag | process ms | state B | save/restore ms | RSS peak/delta KiB | ticks/s |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| i0 | 0 | 2000 | 2000 | 88812 | 1536 | 0 | 181 | 87095 | 1318.2/5762.9/6538.1/7341.4 | 2558.65 | 8.44 | 98.56 | 3331.29 | 245396 | 70.06/67.75 | 36100/104 | 750.2 |
+| i0 | 1 | 2000 | 2000 | 89583 | 1570 | 0 | 195 | 87818 | 1158.3/5897.8/6518.0/8851.5 | 2245.17 | 7.94 | 81.69 | 2768.41 | 251884 | 72.06/63.11 | 36288/44 | 856.6 |
+| i0 | 2 | 2000 | 2000 | 87123 | 1560 | 0 | 207 | 85356 | 717.7/3113.5/3925.5/7387.9 | 1388.14 | 5.41 | 58.91 | 1786.92 | 253604 | 36.79/35.62 | 35504/0 | 1376.9 |
+| i1d | 0 | 828 | 977 | 15003 | 370 | 0 | 314 | 14319 | 1576.5/785.4/1399.9/496679.8 | 603.95 | 741.80 | 1420.46 | 2902.11 | 1264989 | 15.08/17.89 | 43260/7104 | 299.3 |
+| i1d | 1 | 804 | 939 | 10073 | 460 | 0 | 405 | 9208 | 1707.8/1428.7/2304.5/549416.6 | 606.78 | 783.02 | 1539.29 | 3032.61 | 655313 | 9.00/9.02 | 39140/3140 | 274.5 |
+| i1d | 2 | 815 | 969 | 12402 | 517 | 0 | 439 | 11446 | 1544.2/760.8/1372.9/445709.6 | 612.73 | 691.99 | 1372.21 | 2799.27 | 1273533 | 14.45/19.30 | 42384/6396 | 304.4 |
+
+Per-seed `i1d` counters: model updates 281/375/406, VOI updates 33/30/33, SF builds 3/3/3, SF
+reuses 2/3/2, SF cells 106496/53248/106496, skill library 3/9/8, skill uses 7/12/10, latent causes
+2/1/2, memory contexts 2/1/2, observations 275/363/383, lived 850/940/997; `replays` 0. `i0`
+counters above are delivered observations/updates/predictions with 0 replays. `state_restore_ok` is
+true for every row; save/restore timing includes writing/reading the existing state file. The
+large `i1d` single-sample max (~446-549 ms) is the existing stage-level control/outlier work in a
+sampled step (reported, not hidden); the mean/p95/p99 columns are separate.
+
+Population scaling in one shared outer tick loop (`scaling`, config `i1d`, measured directly, never
+extrapolated from I0; one shared tick sample per round; real ticks differ by seed and are listed):
+
+| population | shared ticks | real ticks/resident | total ticks | exp | repl | upd | pred | load mean/p95/p99/max us | process ms | loop ms | organism ms | world ms | diag ms | state B total/res | save/restore ms total | RSS peak KiB | delta/res KiB | setup ms | wall s | ticks/s |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| 1 | 865 | 828 | 828 | 370 | 0 | 314 | 14319 | 3699.0/1892.6/15220.6/917668.4 | 3367.47 | 3199.67 | 636.43 | 808.35 | 1754.89 | 1264989/1264989 | 26.93/30.25 | 53248 | 17188 | 85.08 | 3.194 | 259.3 |
+| 4 | 877 | 818 median (828,804,815,822) | 3269 | 1732 | 0 | 1487 | 47955 | 18610.7/14346.8/604473.7/4237117.8 | 16875.72 | 16321.55 | 4036.52 | 3703.10 | 8581.93 | 3841343/960335 | 78.05/84.42 | 74404 | 9569 | 357.48 | 16.162 | 202.3 |
+| 16 | 949 | 825 median (16 lives 804-870) | 13227 | 6389 | 0 | 5496 | 258087 | 71113.1/333302.1/751079.6/20972817.1 | 69740.77 | 67486.35 | 19890.72 | 14178.57 | 33417.06 | 15320600/957537 | 291.86/413.30 | 168312 | 8270 | 1454.66 | 66.243 | 199.7 |
+
+Separated CPU per resident real tick (`organism/world/diagnostics/process` us) is N=1
+769/976/2119/3864, N=4 1235/1133/2625/4993, N=16 1504/1072/2526/5102. Thus whole-process CPU per
+resident tick at N=16 is 1.32x N=1 (within the proposed 1.5x P6 factor), while the organism-only
+component is 1.96x (thread/GIL/sync overhead under CPython and the shared gate; reported separately,
+not hidden). Peak RSS per resident at N=16 is 10.3 MiB (delta 8.1 MiB/resident; the N=1 delta
+includes one-time imports in the isolated worker). Save/restore per resident is ~18-30 ms for a
+~0.9-1.3 MB pickle state; state bytes per resident at N=4/16 are ~0.96 MB. Load p99/max include
+long evaluator/diagnostic sections and barrier waits between shared rounds, not a steady per-tick
+bound; max grows with N because all residents wait for the slowest active round.
+
+Life growth on one uninterrupted `i1d` resident (no reset; repeated existing stage cycles, 1x/2x/4x
+lengths; cumulative ticks/counters/CPU, state save/restore, RSS peak/delta):
+
+| seed | length x | ticks | exp | repl | upd | pred | lived | model upd | SF builds/reuses/cells | skill lib/uses | latent/ctx/obs | state B | save/restore ms | cum organism/world/diag ms | RSS peak/delta KiB |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| 0 | 1 | 828 | 370 | 0 | 314 | 14319 | 850 | 281 | 3/2/106496 | 3/7 | 2/2/275 | 1264989 | 26.04/29.38 | 1090.8/1145.3/2279.8 | 52908/16532 |
+| 0 | 2 | 1637 | 707 | 0 | 573 | 19611 | 1667 | 542 | 5/6/106496 | 5/7 | 2/2/388 | 1271339 | 26.41/29.46 | 1540.5/2295.5/4297.6 | 54916/18540 |
+| 0 | 4 | 3294 | 1672 | 0 | 1422 | 39195 | 3592 | 1391 | 10/13/159744 | 7/9 | 3/3/908 | 1922378 | 20.72/28.37 | 2288.3/4036.7/7508.0 | 66104/29728 |
+| 1 | 1 | 804 | 460 | 0 | 405 | 9208 | 940 | 375 | 3/3/53248 | 9/12 | 1/1/363 | 655313 | 9.03/8.84 | 506.9/676.7/1255.0 | 42796/7472 |
+| 1 | 2 | 1631 | 885 | 0 | 788 | 18703 | 1845 | 757 | 6/6/106496 | 12/22 | 2/2/722 | 1295487 | 15.76/19.31 | 892.9/1369.0/2507.6 | 54664/19340 |
+| 1 | 4 | 3254 | 1759 | 0 | 1532 | 30889 | 3679 | 1502 | 11/13/159744 | 14/29 | 3/3/1190 | 1943314 | 22.24/27.84 | 1473.8/2727.1/5151.6 | 65676/30352 |
+| 2 | 1 | 815 | 517 | 0 | 439 | 11446 | 997 | 406 | 3/2/106496 | 8/10 | 2/2/383 | 1273533 | 14.63/17.92 | 571.8/640.1/1255.8 | 52672/16484 |
+| 2 | 2 | 1649 | 1117 | 0 | 1009 | 28050 | 2077 | 979 | 6/6/106496 | 15/29 | 2/2/882 | 1311070 | 14.73/17.58 | 1533.5/1283.7/2712.2 | 55176/18988 |
+| 2 | 4 | 3278 | 2666 | 0 | 2332 | 55202 | 4586 | 2302 | 10/14/106496 | 21/68 | 2/2/1059 | 1328156 | 14.34/17.42 | 2114.4/2575.1/5230.2 | 55280/19092 |
+
+All `state_restore_ok` flags are true. State grows from 1x to 4x by 1.52x/2.97x/1.04x across seeds
+(655 KB-1.94 MB absolute) while experiences grow ~3.8-5.2x; restore cost stays ~8-29 ms (pickle
+size modest), and RSS delta grows only modestly after the first cycle. No reset or replay occurred
+(`replays=0`).
+
+Whole-simulation limits (`world_costs` and `population_costs` from the same JSON; tick rate 10 Hz,
+12 logical cores read here, one logical core = 1 CPU-s per clock second; world term is a
+single-transition lower bound, NOT full world cost; population_costs uses actual measured
+shared-loop rows, not a linear I0 formula; P1-P6 proposals):
+
+| config | residents | process CPU s/s | % one core | % all cores | fraction of 50% limit | measured? |
+|---|---|---|---|---|---|---|
+| i0 | 1/4/16 | 0.011/0.045/0.180 | 1.1/4.5/18.0 | 0.1/0.4/1.5 | 0.002/0.007/0.030 | row + I0 scaling |
+| i1d | 1 | 0.0386 | 3.864 | 0.322 | 0.0064 | yes, shared row |
+| i1d | 4 | 0.1997 | 19.971 | 1.664 | 0.0333 | yes, shared row |
+| i1d | 16 | 0.8163 | 81.635 | 6.803 | 0.1361 | yes, shared row |
+
+Per-category `population_costs` for i1d: organism all-core % 0.064/0.412/2.005, world
+0.081/0.378/1.429, diagnostics 0.177/0.875/3.369 for N=1/4/16 (all <=50% limit; fractions of the
+50% hard limit are process 0.0064/0.0333/0.1361). The world_cost fit table (host-relative reference
+only, not a Wyse capacity claim): i0 30/40/50% all-core fits 320/427/534 residents, i1d 478/638/798
+residents (single-transition world lower bound, linear formula). These numbers are reference
+arithmetic on a loaded 12-core host, **not Wyse 5070 measurements**.
+
+### Research validity (pf4 after)
+
+- **What it shows:** the protocol measures actual I1d populations N=1/4/16 in one shared outer tick
+  loop (no sequential whole-life replay, no I1d extrapolation from I0), splits organism, world,
+  diagnostics, save/restore and whole-process CPU, measures memory/RSS, save/restore bytes+time,
+  load peaks and 1x/2x/4x uninterrupted-life state growth. At N=16 whole-process CPU per resident
+  tick is 1.32x N=1 (organism-only 1.96x, explaining where sync/thread overhead sits), RSS is
+  10.3 MiB/resident peak (8.1 MiB delta/resident), and state grows sublinearly in experiences
+  (1.04-2.97x bytes for ~4-5x experiences) with ~8-29 ms restore.
+- **What it does not show:** this host is **not** the Dell Wyse 5070, the host was loaded and the
+  tree dirty (`commit ead967c`, `dirty=yes`), so timings are non-citable reference only; no P1-P6
+  adequacy, no architecture/capability choice, no claim beyond the measured populations. The shared
+  loop uses CPython threads/GIL and a coordinator gate, so its 1.96x organism factor is an
+  implementation/host measurement, not an intrinsic resident scaling law; load max is stage/
+  diagnostic/barrier inflated, not a universal stall bound; world cost remains one transition per
+  tick lower bound. Differences < 0.2 are not interpreted.
+- **Open risks / next test:** loaded shared host and dirty tree limit citation; next smallest test
+  is the owner's clean quiet Wyse run with the recorded Docker command (and per-component profile
+  only if a population fails the 50% limit or P6); re-run with `dirty=no` before treating numbers
+  as final proof.
+
+## pf4 r2 follow-up: NEEDS ticks in the shared clock, whole-process vs shared-loop CPU (new run)
+
+Review #176 critical fixes; all earlier pf1-pf4 r1 results above are retained unchanged as
+historical. No resident algorithm, registered hypothesis, P1-P6 proposal or command changed; no
+external literature read; `test` still refused.
+
+### Fixes registered before the r2 run
+
+1. **NEEDS ticks gated:** `skill_i0._needs_phase` uses `skill_i0.time`; the shared population
+   runner now installs the same `_LifeTimeProxy` on both `lab.i1_life.time` and
+   `lab.skill_i0.time`, so all 4*NEEDS_TICKS (4*120=480) needs ticks per resident pass through the
+   same shared tick gate/thread clock and are restored after the run. `gated_tick_calls_by_function`
+   is reported per population (per resident `_needs_phase` gated calls = 960: 480 ticks x two
+   existing timing points in `_needs_phase`). Only because they are now gated do needs ticks remain
+   in `real_ticks`.
+2. **CPU label fixed:** `population_cost_load.categories.process` now uses the measured real
+   whole-process CPU (`process_cpu_total_ms`: setup + shared loop + final save/restore);
+   `categories.shared_loop` uses the shared-loop sample sum (`shared_loop_cpu_ms_total` /
+   `loop_process_cpu_ms_total`); `organism`, `world`, `diagnostics` are measured inside the loop and
+   are separate. Both are shown and named explicitly.
+3. Decisions fixed before this rerun: if gating changes the shared-loop ticks/CPU materially or
+   reveals the shared-loop vs whole-process gap, the new JSON values replace the r1 pf4 numbers in
+   the corrected tables; if P6 (process CPU per resident tick at N=16 <=1.5x N=1) or the 50% limit
+   fails, profile the separated component before any Wyse capacity claim; otherwise the command and
+   reference tables are ready for the owner's clean quiet Wyse run. Non-citable on this shared
+   loaded host; dirty tree not final proof.
+
+### Research validity (pf4 r2 before)
+
+| # | Answer |
+|---|---|
+| 0 | Value: corrects the two r1 protocol defects (ungated needs ticks and conflated CPU label) and repeats only the affected I1d population/row/growth val measurement; no new mechanism. |
+| 1 | Claim limited to these measured I1d populations, stage life, world 0, `val`, recorded host/image/commit; not Wyse adequacy, learning quality or architecture ranking. |
+| 2 | No oracle/privileged field in a resident; no task labels; `skill_i0._needs_phase` now shares the same gate/thread clock; `test` refused. |
+| 3 | Strong control current I0 (`i0`) on same world/seed/clock; P1-P6 and priors unchanged; evaluator controls/copies remain diagnostics only. |
+| 4 | No capability score/ceiling; shared/loaded-host timings non-citable; no threshold inferred from this host. |
+| 5 | Same world 0, protocol, image and one worker at a time; experiences/replays/updates/predictions and CPU categories/memory/state separated. |
+| 6 | Held out: Wyse 5070 clean run via owner; no new task families. |
+| 7 | Per-seed rows, JSON hash, manifest, loadavg/uptime and gated-call counts recorded. |
+| 8 | Lifelong costs: one uninterrupted I1d resident at 1x/2x/4x, shared-tick populations 1/4/16; other configs not extrapolated. |
+| 9 | Next smallest test: owner's clean quiet Wyse command below; profile separated components only if a limit/P6 fails. |
+
+### Results on `val` r2 (2026-12-16, reference; shared heavily loaded host, NON-CITABLE)
+
+Run in `python:3.13.18-slim` gate container (`--network none`), commit `3d4b4b1`, `dirty: yes`
+(uncommitted r2 fixes), same command/settings as pf4 r1: configs `i0,i1d`, scale_config `i1d`,
+ticks 2000, seeds 0,1,2, populations 1,4,16, tick rate 10 Hz, life growth 1x/2x/4x. JSON summarized
+via a small extraction script from the in-memory report; sha256
+`915d67bf88d9b57bfc5e8fb91a8ed8b5db680b4ffa99ad006ea54ac26fa6cf90`; raw JSON git-ignored/not
+archived. Hardware `/proc`: Intel(R) Xeon(R) CPU E5-1650 v2 @ 3.50GHz, 12 logical / 6 physical
+cores, MemTotal 32 824 900 KiB (~31.3 GiB). Python 3.13.18, platform
+`Linux-6.12.121+deb13-amd64-x86_64-with-glibc2.41`; uptime before `422704.15` s / after `422927.14`
+s; loadavg before `11.74 9.55 6.26 12/1184 16`, after `24.14 15.88 9.40 30/1421 49` (shared/very
+loaded host: all timings non-citable reference only). World tick: 0.628 us mean per single
+`World.apply` transition (2000 ticks), `full_world_simulation_cost: false` (lower bound).
+
+Per-seed rows (`rows`; CPU mean/p95/p99/max us per sample; organism/world/diagnostics/process ms;
+state B, save/restore ms, RSS peak/delta KiB, ticks/s):
+
+| config | seed | ticks | samples | ops | exp | repl | upd | pred | CPU mean/p95/p99/max us | organism | world | diag | process ms | state B | save/restore ms | RSS peak/delta KiB | ticks/s |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| i0 | 0 | 2000 | 2000 | 88812 | 1536 | 0 | 181 | 87095 | 1204.8/5772.9/6389.4/7900.7 | 2332.57 | 8.40 | 98.80 | 3063.48 | 245396 | 46.65/47.83 | 36140/44 | 816.1 |
+| i0 | 1 | 2000 | 2000 | 89583 | 1570 | 0 | 195 | 87818 | 1036.8/5210.0/6236.3/8556.3 | 2003.53 | 7.79 | 91.54 | 2767.50 | 251884 | 53.36/72.37 | 35508/8 | 942.6 |
+| i0 | 2 | 2000 | 2000 | 87123 | 1560 | 0 | 207 | 85356 | 1356.0/5948.3/7153.0/7900.7 | 2627.74 | 9.26 | 105.53 | 3417.33 | 253604 | 72.34/71.91 | 36088/104 | 726.0 |
+| i1d | 0 | 828 | 977 | 15003 | 370 | 0 | 314 | 14319 | 2405.7/1627.8/2614.9/772619.9 | 937.31 | 1058.88 | 2178.34 | 4391.42 | 1264989 | 24.99/28.43 | 43296/7224 | 197.8 |
+| i1d | 1 | 804 | 939 | 10073 | 460 | 0 | 405 | 9208 | 2355.5/1498.2/2277.1/618382.0 | 869.63 | 1112.38 | 2122.53 | 4304.79 | 655313 | 15.00/15.24 | 39364/3796 | 195.7 |
+| i1d | 2 | 815 | 969 | 12402 | 517 | 0 | 439 | 11446 | 2345.5/1634.5/2885.3/628206.7 | 895.55 | 1040.62 | 2204.72 | 4308.25 | 1273533 | 24.53/28.18 | 42420/6972 | 196.5 |
+
+Per-seed i1d counters unchanged in structure: model updates 281/375/406, VOI updates 33/30/33, SF
+builds 3/3/3, SF reuses 2/3/2, SF cells 106496/53248/106496, skill library 3/9/8, skill uses
+7/12/10, latent causes 2/1/2, memory contexts 2/1/2, observations 275/363/383, lived 850/940/997;
+replays 0; all `state_restore_ok=true`. Summary table from `render_comparison` (medians): i0
+ticks 2000, CPU 1204.84/5772.94/6389.41/7900.74 us, organism 2332.57 ms, sample 2409.68 ms,
+process 3063.48 ms, RSS 35.2 MiB, state 0.24 MiB, save 53.36 ms, 816.1 ticks/s; i1d ticks 815,
+CPU 2355.55/1627.82/2614.89/628206.74 us, organism 895.55 ms, sample 2272.83 ms, process
+4308.25 ms, RSS 41.4 MiB, state 1.21 MiB, save 24.53 ms, 196.5 ticks/s.
+
+Shared-tick population r2 (`scaling`, config i1d, needs ticks now gated through same clock):
+shared_ticks 1825/1837/1909 (includes 960 gated `_needs_phase` calls per resident: 480 needs ticks
+at two timing points each), total real ticks 828/3269/13227, real ticks/resident [828]/
+[828,804,815,822]/[828,804,815,822,833,819,847,835,816,827,819,830,833,823,870,806].
+
+| pop | shared ticks | total ticks | exp | repl | upd | pred | load mean/p95/p99/max us | process ms | shared-loop ms | organism ms | world ms | diag ms | state B total/res | save/restore ms total | RSS peak KiB | delta/res KiB | wall s | ticks/s |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| 1 | 1825 | 828 | 370 | 0 | 314 | 14319 | 2407.2/1748.6/4714.8/999689.7 | 4618.36 | 4393.10 | 936.26 | 1069.41 | 2387.44 | 1264989/1264989 | 27.28/29.70 | 53492 | 17508 | 4.421 | 187.3 |
+| 4 | 1837 | 3269 | 1732 | 0 | 1487 | 47955 | 10480.0/7727.9/160171.1/3015382.9 | 20128.33 | 19251.72 | 4266.08 | 4692.56 | 10293.07 | 3841343/960335 | 80.69/86.13 | 74104 | 9514 | 20.102 | 162.6 |
+| 16 | 1909 | 13227 | 6389 | 0 | 5496 | 258087 | 47393.7/79205.9/693194.0/20263372.8 | 93886.56 | 90474.48 | 26005.58 | 19293.87 | 45175.04 | 15320600/957537 | 315.21/448.40 | 168240 | 8260 | 102.921 | 128.5 |
+
+Gated tick calls by function at pop1/4/16 (aggregated): `_needs_phase` 960/3840/15360 (all four
+`_sf_stage` calls per resident), `_c_episode` 478/1935/7867, `_play_task_source` 163/603/2479,
+`_run_voi` 112/443/1776, `_self_acquire` 32/128/512, `_stage1` 16/64/256, `_stage6` 64/256/1024;
+setup ms 138.57/664.16/2536.86. `shared_loop_cpu_ms_total` is the shared-loop sample sum; whole
+process `process_cpu_total_ms` includes setup + shared loop + state save/restore (hence larger:
+N=1 4618.36 vs 4393.10). Separated CPU per resident real tick (organism/world/diagnostics/process
+us): N=1 1131/1292/2883/5578, N=4 1305/1435/3149/6157 (for N=4 total ticks 3269: organism per
+tick 4266.08ms*1000/3269=1305.0), N=16 1966/1459/3415/7098. Whole-process CPU per resident tick
+at N=16 is 1.27x N=1 (within P6 1.5x); organism-only is 1.74x (sync/thread/GIL overhead reported
+separately). Peak RSS per resident at N=16 is 10.27 MiB (delta 8.07 MiB/resident; N=1 delta
+includes worker imports); state per resident ~0.96 MB at N=4/16; save/restore per resident ~15-30
+ms (N=16 save 19.70 / restore 28.02 ms). Load p99/max include diagnostic/evaluator sections and
+barrier waits, not a steady tick bound.
+
+Life growth r2 (one uninterrupted i1d resident, no reset, 1x/2x/4x):
+
+| seed | x | ticks | exp | upd | pred | lived | model upd | SF builds/reuses/cells | skill lib/uses | latent/ctx/obs | state B | save/restore ms | cum organism/world/diag ms | RSS peak/delta KiB |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| 0 | 1 | 828 | 370 | 314 | 14319 | 850 | 281 | 3/2/106496 | 3/7 | 2/2/275 | 1264989 | 29.16/30.81 | 1141.3/1167.1/2394.4 | 52988/17260 |
+| 0 | 2 | 1637 | 707 | 573 | 19611 | 1667 | 542 | 5/6/106496 | 5/7 | 2/2/388 | 1271339 | 28.60/30.33 | 1604.5/2339.4/4501.6 | 55056/19328 |
+| 0 | 4 | 3294 | 1672 | 1422 | 39195 | 3592 | 1391 | 10/13/159744 | 7/9 | 3/3/908 | 1922378 | 41.52/48.50 | 2805.1/4688.8/9109.1 | 66144/30416 |
+| 1 | 1 | 804 | 460 | 405 | 9208 | 940 | 375 | 3/3/53248 | 9/12 | 1/1/363 | 655313 | 15.77/15.69 | 919.5/1181.8/2255.0 | 42924/6972 |
+| 1 | 2 | 1631 | 885 | 788 | 18703 | 1845 | 757 | 6/6/106496 | 12/22 | 2/2/722 | 1295487 | 27.95/33.89 | 1669.4/2354.9/4491.6 | 54680/18728 |
+| 1 | 4 | 3254 | 1759 | 1532 | 30889 | 3679 | 1502 | 11/13/159744 | 14/29 | 3/3/1190 | 1943314 | 42.45/48.58 | 2771.7/4716.0/9276.6 | 65776/29824 |
+| 2 | 1 | 815 | 517 | 439 | 11446 | 997 | 406 | 3/2/106496 | 8/10 | 2/2/383 | 1273533 | 30.14/32.97 | 1130.4/1153.7/2368.1 | 52688/16524 |
+| 2 | 2 | 1649 | 1117 | 1009 | 28050 | 2077 | 979 | 6/6/106496 | 15/29 | 2/2/882 | 1311070 | 28.99/30.25 | 3142.8/2347.8/5264.8 | 55244/19080 |
+| 2 | 4 | 3278 | 2666 | 2332 | 55202 | 4586 | 2302 | 10/14/106496 | 21/68 | 2/2/1059 | 1328156 | 27.63/29.51 | 4279.6/4757.7/10148.2 | 55388/19224 |
+
+State bytes growth 1x->4x unchanged: 1.52x/2.97x/1.04x; replays 0; all restore ok; RSS delta
+grows modestly after first cycle.
+
+Whole-simulation limits r2 (`population_costs`: `process` = real whole process CPU including
+setup+loop+save/restore; `shared_loop` = shared-loop sample sum; both use measured total real
+ticks; tick rate 10 Hz, 12 logical cores; not extrapolated; assumptions in JSON):
+
+| category (i1d) | N=1 all-core % / one-core % / fraction of 50% limit | N=4 | N=16 |
+|---|---|---|---|
+| process | 0.465 / 5.578 / 0.0093 | 2.052 / 24.629 / 0.0410 | 9.464 / 113.570 / 0.1893 |
+| shared_loop | 0.442 / 5.306 / 0.0088 | 1.963 / 23.557 / 0.0393 | 9.120 / 109.442 / 0.1824 |
+| organism | 0.094 / 1.131 | 0.435 / 5.220 | 2.621 / 31.458 |
+| world | 0.108 / 1.292 | 0.478 / 5.742 | 1.945 / 23.339 |
+| diagnostics | 0.240 / 2.883 | 1.050 / 12.595 | 4.554 / 54.646 |
+
+All measured i1d populations are within the 50% hard limit and the 30-40% mean-target ceiling on
+this 12-core host reference (process fractions of 50% limit 0.0093/0.0410/0.1893). World-cost fit
+table from same JSON (host-relative single-transition lower-bound formula, not Wyse capacity):
+i0 30/40/50% all-core fits 308/411/514 residents, i1d 327/436/546; world_cost rows i0 N=1/4/16
+CPU s/s 0.012/0.047/0.187 (1.2/4.7/18.7% one core; 0.1/0.4/1.6% all cores), i1d
+0.011/0.044/0.176 (1.1/4.4/17.6% one core; 0.1/0.4/1.5% all cores). These remain reference
+arithmetic on a loaded 12-core host, **not Wyse 5070 measurements**.
+
+### Research validity (pf4 r2 after)
+
+- **What it shows:** r2 fixes both r1 review defects: `_needs_phase` needs ticks are passed through
+  the same shared tick proxy/gate (`gated_tick_calls_by_function["_needs_phase"]` =
+  960/3840/15360, i.e. 480 needs ticks per resident) and the whole-process CPU label is now the
+  measured real process CPU, with shared-loop CPU reported separately. On this loaded reference
+  run, N=16 whole-process CPU per resident tick is 1.27x N=1 (P6 process criterion) and 18.9% of
+  the 50% limit; organism-only grows 1.74x; RSS peak/resident 10.27 MiB (delta 8.07 MiB); state
+  ~0.96 MB/res with ~20-28 ms save/restore; 1x->4x state bytes grow 1.04-2.97x for ~4-5x
+  experiences with sublinear RSS after first cycle.
+- **What it does not show:** not Wyse 5070 data; host heavily loaded (loadavg up to 24.14) and tree
+  dirty (`3d4b4b1`, dirty=yes), so timings are non-citable reference only; no P1-P6 adequacy,
+  capability/architecture choice, or extrapolation beyond measured N=1/4/16. Shared loop uses
+  CPython threads/GIL, so organism ratio and barrier-inflated p99/max are implementation/host
+  measurements; world term remains single-transition lower bound; differences < 0.2 not
+  interpreted.
+- **Open risks / next test:** loaded host and dirty tree limit citation; owner's clean quiet Wyse
+  command above is the next smallest test; profile separated components only if a population exceeds
+  50% or P6 fails; re-run with `dirty=no` before final proof.
+
+## Merge of #168 and #176: combined reference rerun (new section)
+
+This section records the merge resolution of PF4 (#176) with main after #168/#178 and one new `val`
+reference rerun of the combined code. All earlier pf1-pf4 numbers (including pf3 r3 and pf4 r1/r2)
+are retained unchanged as historical results; their meaning and limits are not rewritten. No
+resident algorithm, registered hypothesis, threshold or existing command was changed; `test` is
+refused by the script and CLI.
+
+### Merge decisions (fixed before the rerun)
+
+1. `_I1DRunner.run` keeps both sides of the conflict: it wraps `("transition", "voi", "acquirer")`
+   with one resident timer and `("sf",)` with a separate SF timer (`sf_cpu_ns`), and passes the
+   injected `clock` argument to both wrapper groups. `resident_cpu_ns` is the sum of both timers, so
+   I1d resident-only CPU includes the resident SF manager (from #168) and the shared-tick population
+   still uses thread CPU/tick gating (from #176). `_measure_row` keeps `sf_cpu_ms` together with
+   `run_cpu_ms`, `organism_cpu_ms`, `world_cpu_ms` and `diagnostics_cpu_ms`; there are no duplicate
+   fields or functions.
+2. `world_cost` continues to use `resident_cpu_us_per_real_tick` (resident-only CPU divided by real
+   simulated ticks, not samples), process/resident/sample CPU stay separate, `skill_i0._needs_phase`
+   ticks stay gated through the shared clock (r2 fix), I1d populations N=1/4/16 are measured
+   directly in one shared outer tick loop, and `population_cost_load` labels real whole-process CPU
+   (`process`) separately from the shared-loop sample sum (`shared_loop`). `test` (and `train`) is
+   refused and writes no output.
+3. Decisions: the merge is accepted if the existing regression suite and the new mechanism tests
+   pass, the rerun JSON shows `sf_cpu_ms > 0` inside `resident_cpu_ms`, `run_cpu_ms` equals
+   organism + world + diagnostics, needs gating counts are `960/3840/15360` for N=1/4/16, and all
+   measured populations remain within the 50 % hard limit under the recorded host arithmetic. If
+   any failed, the affected component would be profiled before any Wyse capacity claim; otherwise
+   the corrected tables remain reference-only input for the owner's clean quiet Wyse run. P1-P6
+   remain proposals; timings on this shared host with a dirty tree are non-citable reference only;
+   differences < 0.2 are not interpreted.
+
+### Research validity (merge rerun before)
+
+| # | Answer |
+|---|---|
+| 0 | Value: verifies that the merged code keeps both review-corrected CPU/world-tick/needs-gating mechanisms and measures the combined I1d row and N=1/4/16 shared population once; no new cognitive mechanism, no tuning sweep. |
+| 1 | Claim limited to these existing configurations (`i0`, `i1d`), world 0, `val`, recorded ticks, this development container/host/image/commit; not Wyse 5070 adequacy, learning quality or architecture ranking. |
+| 2 | No oracle/privileged field in a resident (`privileged: []`, `ceiling_oracle: null`); no task labels; timing shortcuts avoided by isolated worker process per row, separate setup/save/tick fields, per-seed rows and explicit unmeasured population flags; `test` refused. |
+| 3 | Strong control is the current I0 (`i0`) on the same world/seed/clock; `i1d` is the existing integrated composition; no capability/ceiling arm is needed for a cost protocol (marked ceiling: none). |
+| 4 | No capability score, ceiling or floor; cost only; shared-host timings are marked non-citable reference; no threshold is inferred from this host; P1-P6 stay proposals. |
+| 5 | Same world 0, seed/ticks protocol, Docker image and one worker process at a time; experiences/replays/updates/predictions, organism/world/diagnostics/run/sample/process/save/restore CPU, memory and state are reported separately. |
+| 6 | Held out: target Dell Wyse 5070 hardware and clean commit via the owner run; no new task families and no generalization claim. |
+| 7 | Per-seed rows, explicit refusals, JSON manifest/hash, hardware, loadavg/uptime before/after, gated-call counts and peak/mean fields recorded. |
+| 8 | Lifelong costs: uninterrupted I0 and fixed I1d stage lives, 1x/2x/4x life-growth checkpoints without reset, shared-tick population 1/4/16; other configs are not extrapolated from I0. |
+| 9 | Next smallest test: owner runs the recorded clean, quiet Wyse 5070 command below; re-measure/profile only if a population exceeds 50 % or P6 fails, and run the 10 000-tick state-size check if P5 is near a limit. |
+
+### Results on `val` (merge rerun, 2026-12-17, reference; shared host, dirty tree, NON-CITABLE)
+
+Executed inside the `python:3.13.18-slim` fast-gate container (`--network none`) through
+`perf_life.evaluate` with `configs=("i0", "i1d")`, `scale_config="i1d"`, `ticks=2000`,
+`seeds=(0,1,2)`, `populations=(1,4,16)`, `tick_rate=10.0`, `life_growth=True`,
+`machine="dev-container"`, `commit="6f4c129"`, `dirty="yes"`,
+`image="python:3.13.18-slim"`, using the same settings as the PF4 command below. The JSON was written
+to `/tmp/perf-life-merge.json` inside the read-only container and summarized from that file by a
+small extraction script; raw JSON is not archived. JSON sha256
+`fb0d9681acdfc719e2320c6f9fd86f32cb38920b048b9c31ac7d25c63e248dfc`. Manifest: Python 3.13.18,
+platform `Linux-6.12.121+deb13-amd64-x86_64-with-glibc2.41`; hardware read from the container's
+`/proc`: Intel(R) Xeon(R) CPU E5-1650 v2 @ 3.50GHz, 12 logical / 6 physical cores, MemTotal
+32 824 900 KiB (~31.3 GiB host view) — development-container reference hardware, **not** Wyse
+hardware. Loadavg before `2.43 2.26 2.08 5/579 991`, after `2.34 2.30 2.11 2/556 1024`; uptime
+before `477683.54` s / after `477795.28` s; measurement sequential, shared-tick population true,
+`privileged: []`, `ceiling_oracle: null`, `resident_algorithm_changes: false`. Because the machine is
+a shared development host and the tree is dirty (`commit 6f4c129`, `dirty=yes`), every timing below
+is **non-citable reference only** and not a Wyse 5070 measurement. World tick (single `World.apply`
+transition lower bound, not full world cost): 0.354 us mean over 2000 ticks
+(`world_tick_cpu_us_total=707.069`).
+
+Per-seed rows (`ticks` = real simulated ticks, `samples` = timing samples, `ops` = counted internal
+operations; CPU mean/p95/p99/max us per sample; `res` = resident-only CPU including SF, `sf` =
+resident SF manager part, `sample` = sample sum, `process` = whole process CPU, `run` = CPU around the
+run call, `org/world/diag` = separated run categories; `save/restore` ms; RSS peak/delta KiB):
+
+| config | seed | ticks | samples | ops | exp | repl | upd | pred | CPU mean/p95/p99/max us | res | sf | sample | process | run | org/world/diag ms | res us/tick | save/restore ms | state B | RSS peak/delta KiB | ticks/s |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| i0 | 0 | 2000 | 2000 | 88812 | 1536 | 0 | 181 | 87095 | 654.2/2833.4/3200.2/3380.8 | 1265.94 | 0.00 | 1308.40 | 1657.50 | 1324.46 | 1265.94/4.94/53.57 | 632.97 | 34.60/31.65 | 245396 | 40944/64 | 1509.96 |
+| i0 | 1 | 2000 | 2000 | 89583 | 1570 | 0 | 195 | 87818 | 642.7/2773.9/3040.9/4029.0 | 1242.73 | 0.00 | 1285.41 | 1630.94 | 1301.52 | 1242.73/5.05/53.74 | 621.36 | 35.65/33.04 | 251884 | 40832/0 | 1536.62 |
+| i0 | 2 | 2000 | 2000 | 87123 | 1560 | 0 | 207 | 85356 | 669.2/2908.6/3565.2/3619.6 | 1295.73 | 0.00 | 1338.41 | 1691.42 | 1354.53 | 1295.73/4.96/53.84 | 647.87 | 34.95/34.00 | 253604 | 40960/64 | 1476.47 |
+| i1d | 0 | 828 | 977 | 15003 | 370 | 0 | 314 | 14319 | 1380.8/739.3/1214.1/425778.7 | 532.74 | 427.00 | 1349.07 | 2586.75 | 2472.47 | 532.74/664.16/1275.57 | 643.40 | 13.00/16.92 | 1264989 | 46436/5308 | 334.87 |
+| i1d | 1 | 804 | 939 | 10073 | 460 | 0 | 405 | 9208 | 1293.3/739.3/1120.6/332784.4 | 428.80 | 347.05 | 1214.37 | 2388.20 | 2287.51 | 428.80/653.82/1204.90 | 533.33 | 7.06/8.77 | 655313 | 42192/1292 | 351.46 |
+| i1d | 2 | 815 | 969 | 12402 | 517 | 0 | 439 | 11446 | 1425.6/741.5/1335.5/399210.7 | 558.99 | 456.07 | 1381.39 | 2665.04 | 2549.04 | 558.99/669.85/1320.21 | 685.87 | 12.99/17.29 | 1273533 | 45692/4816 | 319.72 |
+
+The merged SF accounting is active (`sf_cpu_ms` = 427.00/347.05/456.07 ms for i1d seeds
+0/1/2, part of `resident_cpu_ms`; `i0` has 0). `run_cpu_ms` equals `organism_cpu_ms +
+world_cpu_ms + diagnostics_cpu_ms` for every row. `i1d` counters: model updates 281/375/406, VOI
+updates 33/30/33, SF builds 3/3/3, SF reuses 2/3/2, SF cells 106496/53248/106496, skill library
+3/9/8, skill uses 7/12/10, latent causes 2/1/2, memory contexts 2/1/2, observations 275/363/383,
+lived 850/940/997, replays 0. `i0` counters remain delivered experiences/updates/predictions with 0
+replays. All rows have `state_restore_ok=true`. Save/restore timings include writing/reading the
+existing state files; the large i1d single-sample max (~333-426 ms) is the existing stage-level
+outlier in a sampled step, visible separately from the mean/p95/p99.
+
+Shared-tick population (`scaling`, config `i1d`, measured directly in one shared outer tick loop;
+one sample per shared tick; NEEDS ticks gated by the same proxy/clock):
+
+| pop | shared ticks | real ticks/resident | total ticks | exp | repl | upd | pred | load mean/p95/p99/max us | process ms | shared-loop ms | organism ms | world ms | diag ms | state B total/res | save/restore ms total | RSS peak KiB | delta/res KiB | setup ms | wall s | ticks/s |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| 1 | 1825 | [828] | 828 | 370 | 0 | 314 | 14319 | 1410.4/1038.3/4701.2/593815.8 | 2701.32 | 2573.90 | 547.56 | 645.53 | 1380.81 | 1264989/1264989 | 12.99/17.13 | 56652 | 15772 | 79.96 | 2.566 | 322.7 |
+| 4 | 1837 | 828,804,815,822 | 3269 | 1732 | 0 | 1487 | 47955 | 5729.9/5344.6/82553.5/1616452.2 | 10958.84 | 10525.80 | 2140.84 | 2619.80 | 5765.16 | 3841343/960335 | 40.94/49.36 | 77052 | 9029 | 317.52 | 10.382 | 314.9 |
+| 16 | 1909 | 16 lives 804-870 | 13227 | 6389 | 0 | 5496 | 258087 | 25284.3/38604.1/359359.3/10216504.3 | 49950.98 | 48267.64 | 13093.75 | 10472.38 | 24701.51 | 15320600/957537 | 154.07/183.94 | 169432 | 8023 | 1287.06 | 47.257 | 279.9 |
+
+Gated tick calls by function at N=1/4/16: `_needs_phase` 960/3840/15360 (480 gated needs ticks per
+resident at two timing points), `_c_episode` 478/1935/7867, `_play_task_source` 163/603/2479,
+`_run_voi` 112/443/1776, `_self_acquire` 32/128/512, `_stage1` 16/64/256, `_stage6` 64/256/1024.
+Separated CPU per resident real tick (organism/world/diagnostics/process us) is N=1
+661/780/1668/3262, N=4 655/801/1764/3352, N=16 990/792/1868/3776: process per resident tick at
+N=16 is 1.16x N=1 (within the proposed 1.5x P6 factor), while organism-only is 1.50x (thread/GIL/sync
+overhead under CPython and the shared gate, reported separately). Peak RSS per resident at N=16 is
+10.3 MiB overall (delta 7.8 MiB/resident; N=1 delta includes worker imports).
+
+Whole-simulation load from the same JSON (`population_costs`, tick rate 10 Hz, 12 logical cores read
+here; `process` = real whole-process CPU including setup+loop+save/restore, `shared_loop` = shared-loop
+sample sum; measured total real ticks; not extrapolated; host-relative reference only, not Wyse):
+
+| category (i1d) | N=1 all-core % / one-core % / fraction of 50% limit | N=4 | N=16 |
+|---|---|---|---|
+| process | 0.272 / 3.262 / 0.00544 | 1.117 / 13.409 / 0.02235 | 5.035 / 60.423 / 0.10071 |
+| shared_loop | 0.259 / 3.109 / 0.00518 | 1.073 / 12.880 / 0.02147 | 4.866 / 58.387 / 0.09731 |
+| organism | 0.055 / 0.661 | 0.218 / 2.620 | 1.320 / 15.839 |
+| world | 0.065 / 0.780 | 0.267 / 3.206 | 1.056 / 12.668 |
+| diagnostics | 0.139 / 1.668 | 0.588 / 7.054 | 2.490 / 29.880 |
+
+World-cost fit from the same JSON (host-relative single-transition lower-bound formula; P1-P6
+proposals; not a Wyse capacity claim): `i0` has measured population `[1]` only (N=4/16 flagged
+`population_measured=false`, no extrapolation) with resident CPU 632.97 us/real tick and
+30/40/50 % all-core fits 568/758/947 (one-core 47/63/78); `i1d` has measured `[1,4,16]` with
+resident CPU 643.40 us/real tick, N=1/4/16 CPU s/s clock 0.006438/0.025740/0.102948 (0.054/0.214/0.858 %
+all cores; fractions of 50 % limit 0.00107/0.00429/0.01716) and 30/40/50 % all-core fits
+559/746/932 (one-core 46/62/77). All measured populations are within the 50 % hard limit on this
+12-core reference host; the numbers remain reference arithmetic on a shared development container,
+**not Wyse 5070 measurements**.
+
+Life growth on one uninterrupted `i1d` resident (no reset; repeated existing stage cycles at 1x/2x/4x):
+
+| seed | x | ticks | exp | upd | pred | lived | state B | save/restore ms | cum organism/world/diag ms | RSS peak/delta KiB |
+|---|---|---|---|---|---|---|---|---|---|---|
+| 0 | 1 | 828 | 370 | 314 | 14319 | 850 | 1264989 | 13.31/16.58 | 539.5/664.8/1280.6 | 65868/17540 |
+| 0 | 2 | 1637 | 707 | 573 | 19611 | 1667 | 1271339 | 13.11/15.92 | 760.2/1338.7/2429.8 | 67356/19028 |
+| 0 | 4 | 3294 | 1672 | 1422 | 39195 | 3592 | 1922378 | 19.75/26.82 | 1341.2/2678.6/4915.4 | 76900/28572 |
+| 1 | 1 | 804 | 460 | 405 | 9208 | 940 | 655313 | 7.00/9.07 | 434.5/654.4/1205.2 | 46440/5428 |
+| 1 | 2 | 1631 | 885 | 788 | 18703 | 1845 | 1295487 | 13.10/18.24 | 798.6/1311.1/2403.9 | 56232/15220 |
+| 1 | 4 | 3254 | 1759 | 1532 | 30889 | 3679 | 1943314 | 20.28/26.95 | 1344.3/2624.3/4940.8 | 66536/25524 |
+| 2 | 1 | 815 | 517 | 439 | 11446 | 997 | 1273533 | 12.86/17.24 | 555.1/674.7/1326.4 | 55832/14776 |
+| 2 | 2 | 1649 | 1117 | 1009 | 28050 | 2077 | 1311070 | 13.92/16.42 | 1499.2/1343.4/2870.1 | 57476/16420 |
+| 2 | 4 | 3278 | 2666 | 2332 | 55202 | 4586 | 1328156 | 14.09/15.92 | 2083.2/2688.1/5468.6 | 57672/16616 |
+
+All checkpoints have `state_restore_ok=true` and `replays=0`; state bytes grow 1.52x/2.97x/1.04x
+from 1x to 4x across seeds 0/1/2, matching the deterministic state sizes of the historical runs.
+
+### Research validity (merge rerun after)
+
+- **What it shows:** on this shared development container, the merged code keeps both sides of the
+  conflict working together: I1d `resident_cpu_ms` includes the SF manager (`sf_cpu_ms` 347-456 ms of
+  resident 429-559 ms) while `clock` injection still reaches both component groups in shared ticks;
+  per-row CPU splits (`run = organism + world + diagnostics`, separate process/sample/resident) are
+  coherent; `skill_i0._needs_phase` totals are gated (`960/3840/15360`); shared-tick I1d populations
+  N=1/4/16 run directly (no extrapolation) with whole-process and shared-loop labels separate, and
+  all measured populations are within the 50 % hard limit on the recorded 12-core host reference;
+  1x/2x/4x state growth is unchanged from the historical deterministic sizes.
+- **What it does not show:** it is **not** a Dell Wyse 5070 measurement (different CPU and host
+  `/proc` view), the host is shared and the tree is dirty (`commit 6f4c129`, `dirty=yes`), so all
+  timings are non-citable reference only; no P1-P6 adequacy, architecture or capability conclusion
+  is drawn; no capability ceiling/floor is measured (cost protocol only, `ceiling_oracle: null`);
+  the shared loop uses CPython threads/GIL and a barrier, so scaling ratios are implementation/host
+  measurements; the world term is one transition per tick lower bound; differences < 0.2 are not
+  interpreted. The earlier r3/r2 numbers remain historical reference and are not superseded as
+  measurements of Wyse.
+- **Open risks / next test:** shared-host load, dirty tree and single dev container limit citation;
+  the next smallest test is the owner's clean quiet Wyse command below with `dirty=no`, plus a
+  10 000-tick state-size run if P5 is near a limit; profile a separated component only if a measured
+  population exceeds 50 % or P6 fails.
+
+## Reference results vs Dell Wyse 5070 measurements (separated)
+
+All measured results anywhere above (pf1, pf2, pf3 r1-r3, pf4 r1-r2 and the merge rerun) are
+**reference measurements on the development container / development host**: the hardware shown in
+those manifests is the development machine read from `/proc` inside the container (for example
+Intel Xeon E5-1650 v2, 12 logical / 6 physical cores, ~31.3 GiB host view), the host is shared and
+the worktree is usually dirty. They are reference only, non-citable for the target and **must not
+be read as Dell Wyse 5070 measurements or Wyse hardware parameters**. The Wyse target computer is
+the owner's separate machine (Dell Wyse 5070); no Wyse measurement has been recorded in this
+repository yet.
+
+### Wyse measurements (none recorded yet)
+
+Place for the owner's clean, quiet Wyse 5070 run: record the JSON manifest fields (commit/dirty,
+image, Python/platform, Wyse hardware read from `/proc/cpuinfo` and `/proc/meminfo`, loadavg and
+uptime before/after, JSON sha256), then fill the tables below from that JSON only (never from
+memory and never using development-host hardware). Per-seed rows remain in the JSON `rows`,
+population rows in `scaling`, growth checkpoints in `life_growth`.
+
+Owner command for the combined PF4 + merge code (run from a clean checkout with no other jobs):
+
+```sh
+DIRTY=no   # require `git status --porcelain` to be empty
+docker run --rm --network none -e PYTHONDONTWRITEBYTECODE=1 -v "$PWD:/w" -w /w \
+  python:3.13.18-slim python -m lab.perf_life --split val \
+  --configs i0,i1d --scale-config i1d --ticks 2000 --seeds 0,1,2 --populations 1,4,16 \
+  --tick-rate 10 --machine wyse-5070 --commit "$(git rev-parse HEAD)" --dirty "$DIRTY" \
+  --image python:3.13.18-slim --out lab/runs/perf-life-pf4-wyse.json
+```
+
+Render the tables from the recorded JSON only:
+
+```sh
+python -c "import json,sys; from lab.perf_life import render_comparison, render_world_costs; \
+r=json.load(open(sys.argv[1])); print(render_comparison([r])); print(render_world_costs(r)); \
+print(json.dumps(r['population_costs'], indent=2))" lab/runs/perf-life-pf4-wyse.json
+```
+
+Wyse measurement tables to fill from that JSON (blank cells are the place for Wyse values; no Wyse
+values exist yet):
+
+| machine | hardware (Wyse model; cores; GiB) | commit/dirty | config | ticks | samples | ops | CPU mean/p95/p99/max us | resident CPU ms | sample CPU ms | process CPU ms | peak RSS MiB | state MiB | save ms | ticks/s |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| wyse-5070 | _from Wyse JSON manifest/hardware_ | _from Wyse JSON_ | i0 / i1d |  |  |  |  |  |  |  |  |  |  |  |
+
+| population (i1d) | shared ticks | total ticks | process CPU s/s | process % all cores | shared-loop ms | organism ms | world ms | diagnostics ms | state B/resident | save/restore ms total | RSS peak MiB | delta/resident MiB | wall s | ticks/s |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| 1 |  |  |  |  |  |  |  |  |  |  |  |  |  |  |
+| 4 |  |  |  |  |  |  |  |  |  |  |  |  |  |  |
+| 16 |  |  |  |  |  |  |  |  |  |  |  |  |  |  |
+
+| per-seed row (i1d) | ticks | samples | ops | exp | repl | upd | pred | resident/sf/sample/process ms | res us/tick | save/restore ms | state B | RSS peak/delta KiB |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| seed 0 / 1 / 2 |  |  |  |  |  |  |  |  |  |  |  |  |
+
+| life growth (i1d) | x | ticks | exp | upd | pred | state B | save/restore ms | cum organism/world/diag ms | RSS peak/delta KiB |
+|---|---|---|---|---|---|---|---|---|---|
+| seed 0 / 1 / 2 | 1 / 2 / 4 |  |  |  |  |  |  |  |  |
+
+The owner accepts or rejects P1-P6 after this clean Wyse run; no threshold is changed here.

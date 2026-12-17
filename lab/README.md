@@ -354,6 +354,25 @@ extreme host load and is non-citable). See the pf3 r3 follow-up in
 [perf-life.md](../docs/experiments/perf-life.md) and
 [perf-life-i1d-manifest.txt](../docs/results/perf-life-i1d-manifest.txt).
 
+pf4 measures the actual I1d population N=1,4,16 in one really shared outer tick loop (no
+sequential whole-life replay, no I1d extrapolation from I0), separates organism, world,
+diagnostics, save/restore and whole-process CPU, reports state save/restore bytes+time,
+memory/RSS and load peaks, and adds 1x/2x/4x uninterrupted-life state-growth checkpoints for one
+resident. `--scale-config i1d` selects the shared population config; the owner's Docker command,
+result format and machine x configuration table are in the pf4 section of
+[perf-life.md](../docs/experiments/perf-life.md); per-seed manifest is
+[perf-life-population-manifest.txt](../docs/results/perf-life-population-manifest.txt). Timings
+from a shared host are not citable and not a Wyse 5070 proof; `test` is refused. The r2 follow-up
+routes `skill_i0._needs_phase` ticks through the same shared tick proxy/clock as `i1_life` and
+reports `population_cost_load.categories.process` from real whole-process CPU with `shared_loop`
+reported separately (r1 numbers kept historical in [perf-life.md](../docs/experiments/perf-life.md)).
+The merge of #168 and #176 keeps both updates: I1d `resident_cpu_ms` includes the resident SF
+manager (`sf_cpu_ms`/`sf_cpu_ns`), the injected shared-tick clock reaches both component groups and
+rows keep `sf_cpu_ms` plus `run_cpu_ms`/`organism_cpu_ms`/`world_cpu_ms`/`diagnostics_cpu_ms`; the
+merged reference rerun and the separate Wyse placeholder/command are in the new sections of
+[perf-life.md](../docs/experiments/perf-life.md) and
+[perf-life-merge-manifest.txt](../docs/results/perf-life-merge-manifest.txt).
+
 The I1c continuation suite (`--suite i1c`, `lab.i1_life.evaluate_i1c`/`render_report_i1c`) runs one
 self-acquired `Resident` through stages 1-6: unchanged frozen stage 4, stage 5 partial `CHANGED=2`
 adaptation (`target_tasks`, unchanged/changed held-out probes, recovery experiences, fresh control
@@ -450,6 +469,25 @@ citable) and `render_report_diag` renders all tables from the JSON. CLI:
 lab/runs/i1-transfer-diag-val.json`. See
 [i1-transfer-diagnosis.md](../docs/experiments/i1-transfer-diagnosis.md) and manifest
 [i1-transfer-diag-manifest.txt](../docs/results/i1-transfer-diag-manifest.txt).
+`lab.i1_nt2` is the NT2 calibrated stage-6 negative-transfer diagnosis (`val` only, `test`
+refused; thin runner/analysis over the existing I1e builders, cal6 frozen `detour6` level
+and NT1 copy helpers): it runs the I1e `minimal`, `with_skills` and `minimal_extra` life
+variants through stages 1, 2, 5 and calibrated stage 6 (64 `gap_voi` observations, chunks
+16/32/64), measures before/after solved rates, recovery curve/experiences, earlier-skill
+retention, wrong predictions/conflicts, planner/skill usage and separate
+experiences/updates/predictions/replays/CPU/state, and compares deep-copy diagnostic
+ablations `remove_old_conflicting` (privileged diagnostic/oracle), `zero_old_knowledge`,
+marked `diagnostic_model` and marked `ceiling`; ordered SHA-256
+task/verification/full/stage-6 streams and budgets are checked and mismatches raise.
+Rows report required vs informational stream/budget flags per world-seed, organism CPU
+separately from diagnostic-copy CPU, paired `vs_fresh`/`vs_minimal` differences per
+world-seed with `floor`/`ceiling`/`other` strata; copy ablations replace only `agent.model`
+and a serialization test verifies all other state is identical. `--jobs N` parallelises
+worlds (shared-host timing not citable), `render_report` renders tables from the JSON and
+`test` is refused by API and CLI. CLI: `python -m lab.i1_nt2 --split val --worlds 5 --seeds 0,1,2 --jobs 2 --level
+detour6 --out lab/runs/i1-nt2-val.json`. See
+[i1-nt2.md](../docs/experiments/i1-nt2.md) and manifest
+[i1-nt2-manifest.txt](../docs/results/i1-nt2-manifest.txt).
 
 ## Save/resume and sensor schema (SAVE-1)
 `lab.skill_save` wraps an `I0Agent` from outside (`Resident(agent, env, needs, task)`): `save`
