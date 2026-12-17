@@ -202,25 +202,27 @@ conditions; `zero_old_knowledge` is a diagnostic copy only.
 
 ### Condition solved rate per world-seed (4 frozen partial tasks)
 
-Stratum: `floor` fresh=0, `ceiling` fresh=1, `other` 0<fresh<1.
+Stratum: `floor` fresh=0, `ceiling` fresh=1, `other` 0<fresh<1. Floor and
+ceiling rows are flagged `(inconclusive)` for D1 causal support; only the 10
+`other` rows are causal D1 evidence (ceiling row 0/1 is explicitly excluded).
 
-| world | seed | stratum | fresh | exp_min | minimal_extra | with_skills | remove_conflict | zero_old | diag_model | ceiling |
-|---|---|---|---|---|---|---|---|---|---|---|
+| world | seed | stratum | fresh (agent) | exp_min (agent) | minimal_extra (agent) | with_skills (agent) | remove_conflict (privileged/oracle) | zero_old (diagnostic) | diag_model (privileged/oracle) | ceiling (privileged/oracle) |
+|---|---|---|---|---|---|---|---|---|---|---|---|
 | 0 | 0 | other | 0.500 | 0.000 | 0.000 | 0.000 | 0.000 | 0.500 | 1.000 | 1.000 |
-| 0 | 1 | ceiling | 1.000 | 0.500 | 0.500 | 0.500 | 0.500 | 1.000 | 1.000 | 1.000 |
-| 0 | 2 | floor | 0.000 | 0.000 | 0.000 | 0.000 | 0.000 | 0.000 | 1.000 | 1.000 |
+| 0 | 1 | ceiling (inconclusive) | 1.000 | 0.500 | 0.500 | 0.500 | 0.500 | 1.000 | 1.000 | 1.000 |
+| 0 | 2 | floor (inconclusive) | 0.000 | 0.000 | 0.000 | 0.000 | 0.000 | 0.000 | 1.000 | 1.000 |
 | 1 | 0 | other | 0.500 | 0.000 | 0.000 | 0.000 | 0.000 | 0.500 | 1.000 | 1.000 |
-| 1 | 1 | ceiling | 1.000 | 1.000 | 1.000 | 1.000 | 1.000 | 1.000 | 1.000 | 1.000 |
+| 1 | 1 | ceiling (inconclusive) | 1.000 | 1.000 | 1.000 | 1.000 | 1.000 | 1.000 | 1.000 | 1.000 |
 | 1 | 2 | other | 0.500 | 0.250 | 0.250 | 0.250 | 0.500 | 0.500 | 1.000 | 1.000 |
 | 2 | 0 | other | 0.500 | 0.000 | 0.000 | 0.000 | 0.000 | 0.500 | 1.000 | 1.000 |
-| 2 | 1 | floor | 0.000 | 0.000 | 0.000 | 0.000 | 1.000 | 0.000 | 1.000 | 1.000 |
+| 2 | 1 | floor (inconclusive) | 0.000 | 0.000 | 0.000 | 0.000 | 1.000 | 0.000 | 1.000 | 1.000 |
 | 2 | 2 | other | 0.500 | 0.250 | 0.250 | 0.250 | 0.500 | 0.500 | 1.000 | 1.000 |
 | 3 | 0 | other | 0.500 | 0.250 | 0.250 | 0.250 | 0.500 | 0.500 | 1.000 | 1.000 |
 | 3 | 1 | other | 0.500 | 0.250 | 0.250 | 0.250 | 0.500 | 0.500 | 1.000 | 1.000 |
 | 3 | 2 | other | 0.500 | 0.000 | 0.000 | 0.000 | 0.500 | 0.500 | 1.000 | 1.000 |
 | 4 | 0 | other | 0.500 | 0.250 | 0.250 | 0.250 | 0.500 | 0.500 | 1.000 | 1.000 |
 | 4 | 1 | other | 0.500 | 0.000 | 0.000 | 0.000 | 0.000 | 0.500 | 1.000 | 1.000 |
-| 4 | 2 | floor | 0.000 | 0.000 | 0.000 | 0.000 | 0.000 | 0.000 | 1.000 | 1.000 |
+| 4 | 2 | floor (inconclusive) | 0.000 | 0.000 | 0.000 | 0.000 | 0.000 | 0.000 | 1.000 | 1.000 |
 
 Pooled over all 60 tasks: fresh 28/60 = 0.467, experienced minimal 11/60 =
 0.183, minimal_extra 11/60 = 0.183, with_skills 11/60 = 0.183,
@@ -231,25 +233,27 @@ diagnostic_model 60/60 = 1.000, ceiling 60/60 = 1.000.
 
 `em-f` = experienced_minimal - fresh; `me-em` = minimal_extra - experienced_minimal;
 `ws-me` = with_skills - minimal_extra; `ws-em` = with_skills - experienced_minimal;
-`roc-em`, `zok-em`, `dm-em` = the marked diagnostics minus experienced_minimal.
+`roc-em` (privileged/oracle), `zok-em` (diagnostic copy), `dm-em`
+(privileged/oracle) = the marked diagnostics minus experienced_minimal; floor
+and ceiling strata are `(inconclusive)` for D1 causal support.
 
-| world | seed | stratum | em-f | me-em | ws-me | ws-em | roc-em | zok-em | dm-em |
+| world | seed | stratum | em-f | me-em | ws-me | ws-em | roc-em (privileged/oracle) | zok-em (diagnostic) | dm-em (privileged/oracle) |
 |---|---|---|---|---|---|---|---|---|---|
 | 0 | 0 | other | -0.500 | 0.000 | 0.000 | 0.000 | 0.000 | 0.500 | 1.000 |
-| 0 | 1 | ceiling | -0.500 | 0.000 | 0.000 | 0.000 | 0.000 | 0.500 | 0.500 |
-| 0 | 2 | floor | 0.000 | 0.000 | 0.000 | 0.000 | 0.000 | 0.000 | 1.000 |
+| 0 | 1 | ceiling (inconclusive) | -0.500 | 0.000 | 0.000 | 0.000 | 0.000 | 0.500 | 0.500 |
+| 0 | 2 | floor (inconclusive) | 0.000 | 0.000 | 0.000 | 0.000 | 0.000 | 0.000 | 1.000 |
 | 1 | 0 | other | -0.500 | 0.000 | 0.000 | 0.000 | 0.000 | 0.500 | 1.000 |
-| 1 | 1 | ceiling | 0.000 | 0.000 | 0.000 | 0.000 | 0.000 | 0.000 | 0.000 |
+| 1 | 1 | ceiling (inconclusive) | 0.000 | 0.000 | 0.000 | 0.000 | 0.000 | 0.000 | 0.000 |
 | 1 | 2 | other | -0.250 | 0.000 | 0.000 | 0.000 | 0.250 | 0.250 | 0.750 |
 | 2 | 0 | other | -0.500 | 0.000 | 0.000 | 0.000 | 0.000 | 0.500 | 1.000 |
-| 2 | 1 | floor | 0.000 | 0.000 | 0.000 | 0.000 | 1.000 | 0.000 | 1.000 |
+| 2 | 1 | floor (inconclusive) | 0.000 | 0.000 | 0.000 | 0.000 | 1.000 | 0.000 | 1.000 |
 | 2 | 2 | other | -0.250 | 0.000 | 0.000 | 0.000 | 0.250 | 0.250 | 0.750 |
 | 3 | 0 | other | -0.250 | 0.000 | 0.000 | 0.000 | 0.250 | 0.250 | 0.750 |
 | 3 | 1 | other | -0.250 | 0.000 | 0.000 | 0.000 | 0.250 | 0.250 | 0.750 |
 | 3 | 2 | other | -0.500 | 0.000 | 0.000 | 0.000 | 0.500 | 0.500 | 1.000 |
 | 4 | 0 | other | -0.250 | 0.000 | 0.000 | 0.000 | 0.250 | 0.250 | 0.750 |
 | 4 | 1 | other | -0.500 | 0.000 | 0.000 | 0.000 | 0.000 | 0.500 | 1.000 |
-| 4 | 2 | floor | 0.000 | 0.000 | 0.000 | 0.000 | 0.000 | 0.000 | 1.000 |
+| 4 | 2 | floor (inconclusive) | 0.000 | 0.000 | 0.000 | 0.000 | 0.000 | 0.000 | 1.000 |
 
 ### Minimal-resident adaptation, recovery and retention per world-seed
 
@@ -286,36 +290,36 @@ changed probe accuracy ranges are 0.093..0.814 and 0.000..0.750 after stage 6.
 
 ### Per-seed condition medians and per-world ranges (5 worlds per seed)
 
-| seed | condition | solved med | solved range | path med | path range | conflicts med | conflicts range | nodes med | nodes range | skill uses med | diag cpu med |
+| seed | condition (privileged/oracle if marked) | solved med | solved range | path med | path range | conflicts med | conflicts range | nodes med | nodes range | skill uses med | diag cpu med |
 |---|---|---|---|---|---|---|---|---|---|---|---|
 | 0 | fresh | 0.500 | 0.500 | 0.500 | 0.500 | 0 | 0 | 110.0 | 42..324 | 0.0 | 9149.3 |
 | 0 | experienced_minimal | 0.000 | 0.000..0.250 | 0.250 | 0.000..0.500 | 0 | 0..70 | 176.0 | 12..510 | 0.0 | 14752.4 |
 | 0 | minimal_extra | 0.000 | 0.000..0.250 | 0.250 | 0.000..0.500 | 0 | 0..110 | 176.0 | 12..686 | 0.0 | 14695.5 |
 | 0 | with_skills | 0.000 | 0.000..0.250 | 0.250 | 0.000..0.500 | 0 | 0..110 | 290.0 | 44..684 | 0.0 | 19782.7 |
-| 0 | remove_old_conflicting | 0.000 | 0.000..0.500 | 0.500 | 0.000..0.500 | 0 | 0 | 176.0 | 12..396 | 0.0 | 13605.3 |
-| 0 | zero_old_knowledge | 0.500 | 0.500 | 0.500 | 0.500 | 0 | 0 | 160.0 | 42..370 | 0.0 | 11839.5 |
-| 0 | diagnostic_model | 1.000 | 1.000 | 1.000 | 1.000 | 0 | 0 | 36.0 | 34..38 | 0.0 | 989.7 |
-| 0 | ceiling | 1.000 | 1.000 | 1.000 | 1.000 | 0 | 0 | 36.0 | 34..38 | 0.0 | 953.5 |
+| 0 | remove_old_conflicting (privileged/oracle) | 0.000 | 0.000..0.500 | 0.500 | 0.000..0.500 | 0 | 0 | 176.0 | 12..396 | 0.0 | 13605.3 |
+| 0 | zero_old_knowledge (diagnostic) | 0.500 | 0.500 | 0.500 | 0.500 | 0 | 0 | 160.0 | 42..370 | 0.0 | 11839.5 |
+| 0 | diagnostic_model (privileged/oracle) | 1.000 | 1.000 | 1.000 | 1.000 | 0 | 0 | 36.0 | 34..38 | 0.0 | 989.7 |
+| 0 | ceiling (privileged/oracle) | 1.000 | 1.000 | 1.000 | 1.000 | 0 | 0 | 36.0 | 34..38 | 0.0 | 953.5 |
 | 1 | fresh | 0.500 | 0.000..1.000 | 0.500 | 0.500..1.000 | 0 | 0 | 206.0 | 36..370 | 0.0 | 12923.6 |
 | 1 | experienced_minimal | 0.250 | 0.000..1.000 | 0.250 | 0.000..1.000 | 0 | 0..65 | 160.0 | 36..631 | 0.0 | 13561.7 |
 | 1 | minimal_extra | 0.250 | 0.000..1.000 | 0.250 | 0.000..1.000 | 0 | 0..94 | 160.0 | 36..843 | 0.0 | 13918.8 |
 | 1 | with_skills | 0.250 | 0.000..1.000 | 0.250 | 0.000..1.000 | 0 | 0..94 | 232.0 | 74..880 | 6.0 | 17254.0 |
-| 1 | remove_old_conflicting | 0.500 | 0.000..1.000 | 1.000 | 0.000..1.000 | 0 | 0 | 78.0 | 36..186 | 0.0 | 10326.1 |
-| 1 | zero_old_knowledge | 0.500 | 0.000..1.000 | 0.500 | 0.500..1.000 | 0 | 0 | 78.0 | 36..288 | 0.0 | 7641.5 |
-| 1 | diagnostic_model | 1.000 | 1.000 | 1.000 | 1.000 | 0 | 0 | 36.0 | 34..38 | 0.0 | 982.8 |
-| 1 | ceiling | 1.000 | 1.000 | 1.000 | 1.000 | 0 | 0 | 36.0 | 34..38 | 0.0 | 947.1 |
+| 1 | remove_old_conflicting (privileged/oracle) | 0.500 | 0.000..1.000 | 1.000 | 0.000..1.000 | 0 | 0 | 78.0 | 36..186 | 0.0 | 10326.1 |
+| 1 | zero_old_knowledge (diagnostic) | 0.500 | 0.000..1.000 | 0.500 | 0.500..1.000 | 0 | 0 | 78.0 | 36..288 | 0.0 | 7641.5 |
+| 1 | diagnostic_model (privileged/oracle) | 1.000 | 1.000 | 1.000 | 1.000 | 0 | 0 | 36.0 | 34..38 | 0.0 | 982.8 |
+| 1 | ceiling (privileged/oracle) | 1.000 | 1.000 | 1.000 | 1.000 | 0 | 0 | 36.0 | 34..38 | 0.0 | 947.1 |
 | 2 | fresh | 0.500 | 0.000..0.500 | 0.500 | 0.500..1.000 | 0 | 0 | 100.0 | 56..292 | 0.0 | 8574.5 |
 | 2 | experienced_minimal | 0.000 | 0.000..0.250 | 0.250 | 0.000..0.500 | 62 | 0..70 | 485.0 | 125..624 | 0.0 | 44264.9 |
 | 2 | minimal_extra | 0.000 | 0.000..0.250 | 0.250 | 0.000..0.500 | 70 | 0..99 | 262.0 | 125..624 | 0.0 | 35335.6 |
 | 2 | with_skills | 0.000 | 0.000..0.250 | 0.250 | 0.000..0.500 | 70 | 0..99 | 342.0 | 125..700 | 6.0 | 39703.7 |
-| 2 | remove_old_conflicting | 0.500 | 0.000..0.500 | 0.500 | 0.500..0.750 | 0 | 0 | 166.0 | 40..394 | 0.0 | 13581.0 |
-| 2 | zero_old_knowledge | 0.500 | 0.000..0.500 | 0.500 | 0.500..1.000 | 0 | 0 | 100.0 | 56..394 | 0.0 | 8607.9 |
-| 2 | diagnostic_model | 1.000 | 1.000 | 1.000 | 1.000 | 0 | 0 | 36.0 | 34..38 | 0.0 | 988.0 |
-| 2 | ceiling | 1.000 | 1.000 | 1.000 | 1.000 | 0 | 0 | 36.0 | 34..38 | 0.0 | 950.7 |
+| 2 | remove_old_conflicting (privileged/oracle) | 0.500 | 0.000..0.500 | 0.500 | 0.500..0.750 | 0 | 0 | 166.0 | 40..394 | 0.0 | 13581.0 |
+| 2 | zero_old_knowledge (diagnostic) | 0.500 | 0.000..0.500 | 0.500 | 0.500..1.000 | 0 | 0 | 100.0 | 56..394 | 0.0 | 8607.9 |
+| 2 | diagnostic_model (privileged/oracle) | 1.000 | 1.000 | 1.000 | 1.000 | 0 | 0 | 36.0 | 34..38 | 0.0 | 988.0 |
+| 2 | ceiling (privileged/oracle) | 1.000 | 1.000 | 1.000 | 1.000 | 0 | 0 | 36.0 | 34..38 | 0.0 | 950.7 |
 
 ### Per-seed paired effects (median and range over 5 worlds)
 
-| seed | em-f | me-em | ws-me | ws-em | roc-em | zok-em | dm-em |
+| seed | em-f | me-em | ws-me | ws-em | roc-em (privileged/oracle) | zok-em (diagnostic) | dm-em (privileged/oracle) |
 |---|---|---|---|---|---|---|---|
 | 0 | -0.500 (-0.500..-0.250) | 0.000 (0.000) | 0.000 (0.000) | 0.000 (0.000) | 0.000 (0.000..0.250) | 0.500 (0.250..0.500) | 1.000 (0.750..1.000) |
 | 1 | -0.250 (-0.500..0.000) | 0.000 (0.000) | 0.000 (0.000) | 0.000 (0.000) | 0.000 (0.000..1.000) | 0.250 (0.000..0.500) | 0.750 (0.000..1.000) |
@@ -323,7 +327,7 @@ changed probe accuracy ranges are 0.093..0.814 and 0.000..0.750 after stage 6.
 
 ### Per-seed paired effects by stratum (n = worlds in stratum)
 
-| seed | stratum | n | em-f | me-f | ws-f | roc-f | zok-f | dm-f |
+| seed | stratum | n | em-f | me-f | ws-f | roc-f (privileged/oracle) | zok-f (diagnostic) | dm-f (privileged/oracle) |
 |---|---|---|---|---|---|---|---|---|
 | 0 | other | 5 | -0.500 (-0.500..-0.250) | -0.500 (-0.500..-0.250) | -0.500 (-0.500..-0.250) | -0.500 (-0.500..0.000) | 0.000 (0.000) | 0.500 (0.500) |
 | 0 | floor | 0 | n/a | n/a | n/a | n/a | n/a | n/a |
@@ -336,8 +340,9 @@ changed probe accuracy ranges are 0.093..0.814 and 0.000..0.750 after stage 6.
 | 2 | other | 3 | -0.250 (-0.500..-0.250) | -0.250 (-0.500..-0.250) | -0.250 (-0.500..-0.250) | 0.000 (0.000) | 0.000 (0.000) | 0.500 (0.500) |
 
 Per-seed paired effects vs experienced minimal by stratum (same keys as above,
-baseline = experienced_minimal; `fresh-em`, `me-em`, `ws-em`, `roc-em`,
-`zok-em`, `dm-em`): seed 0 other n=5: fresh 0.500 (0.250..0.500), me/ws 0.000,
+baseline = experienced_minimal; `fresh-em`, `me-em`, `ws-em`,
+`roc-em` (privileged/oracle), `zok-em` (diagnostic), `dm-em` (privileged/oracle)):
+seed 0 other n=5: fresh 0.500 (0.250..0.500), me/ws 0.000,
 roc 0.000 (0.000..0.250), zok 0.500 (0.250..0.500), dm 1.000 (0.750..1.000);
 seed 1 floor n=1: fresh/me/ws/zok 0.000, roc/dm 1.000; ceiling n=2: fresh
 0.250 (0.000..0.500), me/ws/roc 0.000, zok/dm 0.250 (0.000..0.500); other n=2:
@@ -371,24 +376,28 @@ diagnostic skill uses median is 0 (seed 0) or 6 (seeds 1,2).
 - **Negative transfer is replicated on the partial family on non-floor worlds.**
   Fresh solves 28/60 tasks (0.467; 10 `other` rows at 0.500, 2 `ceiling` rows
   at 1.000, 3 `floor` rows at 0.000). Experienced minimal solves 11/60 (0.183)
-  and is worse on all 10 `other` rows (5 at -0.500, 5 at -0.250; all <= -0.2)
-  and on ceiling row 0/1 (-0.500), tied on ceiling row 1/1 (both 1.000) and on
-  all 3 floor rows (both 0.000). Pooled difference is -0.283; per-seed median
-  `em-f` is -0.500 / -0.250 / -0.250. By D1 negative transfer is supported on
-  the 10 other rows and one ceiling row, not on floor rows or 1/1.
+  and is worse on all 10 `other` rows (5 at -0.500, 5 at -0.250; all <= -0.2).
+  Ceiling row 0/1 also shows -0.500, but it is flagged `(inconclusive)` for D1
+  causal support and reported separately; ceiling row 1/1 (both 1.000) and all
+  3 floor rows (both 0.000) are ties/inconclusive. Pooled difference is -0.283;
+  per-seed median `em-f` is -0.500 / -0.250 / -0.250. By D1 negative transfer
+  is supported only on the 10 `other` rows; floor and ceiling rows (including
+  0/1) are not used as causal D1 evidence.
 - **Removing old conflicting exact entries is associated with partial recovery
   in this privileged diagnostic configuration.** `remove_old_conflicting`
   solves 22/60 (0.367); paired gain `roc-em` is >= +0.2 on 7/15 rows (0.25 on
   five rows, 0.50 on 3/2, 1.00 on floor row 2/1) and 0 on the other 8 rows;
   per-seed medians 0.000 / 0.000 / 0.250, ranges 0.000..0.250, 0.000..1.000,
   0.000..0.500. It matches fresh on 6 `other` rows but not on 4 `other` rows
-  (0/0, 1/0, 2/0, 4/1) or ceiling 0/1, so by D4 it is associated with recovery
+  (0/0, 1/0, 2/0, 4/1) or ceiling 0/1 (ceilings inconclusive for D1), so by D4
+  it is associated with recovery
   but not sufficient on all rows. This condition is privileged/oracle and not
   an agent arm.
 - **Zeroing old knowledge matches fresh exactly on every world-seed.**
   `zero_old_knowledge` solves 28/60 (0.467), `zok-fresh` is 0.000 on all 15
-  rows, and `zok-em` is +0.25/+0.50 on all 10 other rows and ceiling 0/1,
-  0 on floor rows and ceiling 1/1; per-seed medians 0.500 / 0.250 / 0.250.
+  rows, and `zok-em` is +0.25/+0.50 on all 10 other rows and ceiling 0/1
+  (ceilings inconclusive for D1), 0 on floor rows and ceiling 1/1; per-seed
+  medians 0.500 / 0.250 / 0.250.
   By D5 replacing the prior model state is associated with recovery here.
 - **Skills and extra verification experiences show no measured contribution.**
   `with_skills - minimal_extra` is exactly 0.000 on every row and
@@ -428,8 +437,26 @@ diagnostic skill uses median is 0 (seed 0) or 6 (seeds 1,2).
 
 | # | Check against the recorded run |
 |---|---|
-| 0-1 | New knowledge: on frozen CAL7 `partial`, negative transfer replicates on all 10 `other` rows (em-f -0.25/-0.50) and ceiling 0/1 (-0.50), while floor rows and ceiling 1/1 are ties; pooled fresh 0.467 vs minimal 0.183. `with_skills - minimal_extra` and `minimal_extra - minimal` are exactly 0 everywhere; `remove_old_conflicting` recovers partially (7/15 rows >= +0.2), `zero_old_knowledge` matches fresh exactly, and marked `diagnostic_model`/`ceiling` solve 1.000. Scope is this controlled partial family on `val`; no `test`, no general-intelligence claim. |
+| 0-1 | New knowledge: on frozen CAL7 `partial`, negative transfer replicates on all 10 `other` rows (em-f -0.25/-0.50; ceiling row 0/1 also shows -0.50 but is flagged inconclusive for D1 causal support, while floor rows and ceiling 1/1 are ties/inconclusive); pooled fresh 0.467 vs minimal 0.183. `with_skills - minimal_extra` and `minimal_extra - minimal` are exactly 0 everywhere; `remove_old_conflicting` (privileged/oracle) recovers partially (7/15 rows >= +0.2), `zero_old_knowledge` (diagnostic) matches fresh exactly, and marked `diagnostic_model`/`ceiling` (privileged/oracle) solve 1.000. Scope is this controlled partial family on `val`; no `test`, no general-intelligence claim. |
 | 2-3 | Leakage/controls: agent arms see only observations/planner state/task outcomes; fresh gets the same 64 observations; minimal_extra gets the exact cached verification stream without active skills; only marked diagnostic copies/ceiling use truth; all 15 required stream/budget hash checks match and mismatch raises; `test` refused by API and CLI; mechanism tests execute real partial tasks/adapters/conditions and check metadata/refusal. |
 | 4-5 | Difficulty/fairness: partial fresh is non-saturated (10 other rows at 0.500, 2 ceiling, 3 floor); floor/ceiling/other reported separately; same worlds/seeds/tasks/streams/budgets; experiences/updates/predictions/replays/CPU/state/memory separate; differences <0.2 inconclusive; shared-host CPU not citable. |
 | 6-8 | Generalization/uncertainty/lifelong: held-out stage slices and frozen CAL7 partial tasks; 5x3x4 small sample, per-world/seed rows and per-seed medians/ranges, no CI; one uninterrupted Resident per life variant, diagnostics on copies; delivered=0/replays=0 and hash equality recorded. |
-| 9 | Next smallest test: keep skills optional and do not add mechanisms; the partial family removes detour6's floor collapse and shows negative transfer on non-floor rows, so the smallest discriminating next step is one targeted old-conflict/memory-update change (only after a written question) on the partial family, or a larger world sample for tighter per-world uncertainty; `test` stays unused. |
+| 9 | Next smallest test: keep skills optional and do not add mechanisms; the partial family removes detour6's floor collapse and shows negative transfer on the 10 `other` rows (floor/ceiling inconclusive), so the smallest discriminating next step is one targeted old-conflict/memory-update change (only after a written question) on the partial family, or a larger world sample for tighter per-world uncertainty; `test` stays unused. |
+
+## r2 review follow-up (feedback #189; same run JSON, numbers unchanged)
+
+No code, test or experiment change was made in r2; all numbers/tables are the
+same single `val` JSON run recorded above (base commit
+`4cf639c48cfe45c9e953d607392e22c126428fee`, dirty yes). These corrections are
+labels/interpretation only, with old numbers preserved as historical:
+
+- **D1 causal support:** floor and ceiling rows (including ceiling row 0/1,
+  fresh=1.000, em-f=-0.500) are flagged `(inconclusive)` in the tables and are
+  not used as causal D1 support; only the 10 `other` rows support D1 negative
+  transfer (em-f -0.25/-0.50). Raw per-row numbers remain in the tables.
+- **Privileged/oracle labels:** `remove_old_conflicting`, `diagnostic_model`
+  and `ceiling` are marked `(privileged/oracle)` in every condition/paired
+  table header/cell and in the manifest; `zero_old_knowledge` is marked
+  `(diagnostic)`; agent arms are marked `(agent)`.
+- Registered criteria and pre-run decisions above are unchanged; `test` was
+  never used and remains refused.
