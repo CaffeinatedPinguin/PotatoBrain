@@ -436,6 +436,20 @@ closest to 0.5 tie by level order; otherwise closest-to-0.5 `best` with `calibra
 JSON; `test` is refused by API and CLI. See
 [i1-calibration.md](../docs/experiments/i1-calibration.md) and manifest
 [i1-calibration-manifest.txt](../docs/results/i1-calibration-manifest.txt).
+`lab.i1_transfer_diag` is the NT1 negative-transfer diagnostic (`val` only, `test` refused): it
+runs the existing minimal `current` resident through stages 1, 2, 5 and reproduces stage-6
+self-acquisition (64 detour observations), then compares the experienced state with fresh
+(same observations), fresh_zero floor, and deep-copy ablations `remove_old_conflicting`,
+`zero_context`, `full_budget` (16 -> 256 nodes) and marked `diagnostic_model` (`TrueRules`,
+same limited planner; diagnostic/privileged, not agent). It reports per-world/seed solved
+rates, true-path prediction stats, before/after state and conflict counts, first acquisition
+and frozen-task divergence ticks, paired cause gains/ranking, failure labels and separate
+transition counters/CPU/state bytes; `--jobs N` parallelises worlds (shared-host timings not
+citable) and `render_report_diag` renders all tables from the JSON. CLI:
+`python -m lab.i1_transfer_diag --split val --worlds 5 --seeds 0,1,2 --jobs 2 --out
+lab/runs/i1-transfer-diag-val.json`. See
+[i1-transfer-diagnosis.md](../docs/experiments/i1-transfer-diagnosis.md) and manifest
+[i1-transfer-diag-manifest.txt](../docs/results/i1-transfer-diag-manifest.txt).
 
 ## Save/resume and sensor schema (SAVE-1)
 `lab.skill_save` wraps an `I0Agent` from outside (`Resident(agent, env, needs, task)`): `save`
