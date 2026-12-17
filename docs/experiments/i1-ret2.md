@@ -207,8 +207,10 @@ RET1). Shared-host CPU was measured with `--jobs 2` under shared load and is **n
 
 ### Per-seed summary (medians and min..max over 8 worlds)
 
-Metric columns are identical for seeds 0, 1 and 2 (per-seed counter ranges are in the
-manifest/JSON); `ret` is the return index inside the scenario. `start` = return-A
+Historical r1 table below showed seed-0 rows only and wrongly said the metric columns
+were identical for seeds 0, 1 and 2; per-seed `start_task` and counter ranges vary and
+the corrected all-seed table and paired `return_start_task` analysis are in the r2
+addendum at the end. `ret` is the return index inside the scenario. `start` = return-A
 checkpoint 0 (all 8 A rules unseen since return) probe accuracy / frozen task;
 `rec` = first checkpoint with A probe accuracy >= 0.8; `rec_base` = first within 0.2 of
 baseline; `early_auc`/`auc` = AUC over 0..16 / 0..128; `u4`/`s4` = A-rule probe accuracy
@@ -237,7 +239,8 @@ experienced-minus-fresh end accuracy; `end` = return-A end probe accuracy / task
 
 ### Unseen vs re-observed A rules and paired differences
 
-Per-seed unseen/re-observed medians at checkpoints 0/1/2/4/8 (seed 0/1/2 identical):
+Per-seed unseen/re-observed medians at checkpoints 0/1/2/4/8 (seed-0 rows shown; all
+three seeds are in the manifest r1 table and r2 render):
 
 | scenario | ret | arm | u0 | u1 | u2 | u4 | u8 | s1 | s2 | s4 | s8 |
 |---|---|---|---|---|---|---|---|---|---|---|---|
@@ -336,3 +339,56 @@ in the JSON (`cpu_us` roughly 0.35-2.2e6 us per row under load) and is not citab
 | 4-5 | Difficulty/fairness: fresh strata floor 8 / other 16 / ceiling 0; end task success 0.25 median and all-or-nothing, so task ranking is inconclusive; fine early checkpoints are non-saturated; same worlds/seeds/streams/checkpoints/tasks/budgets; experiences, updates, predictions, replays, memory and CPU reported separately; differences < 0.2 kept inconclusive; shared-host CPU not citable. |
 | 6-8 | Generalization/uncertainty/lifelong: held-out probe pairs disjoint from base pairs and held-out depth-4 tasks; per-world-seed raw rows with per-seed medians/ranges and strata; no CI claimed; one uninterrupted agent per life/scenario, fresh twins separate, no resets; replay/log/counter costs show the current-context memory cost. |
 | 9 | Next smallest test: record one written context-selection/switch-timing question at early return checkpoints (why both contextual arms choose wrong context at checkpoint 0..early fine points, and why `minimal` differs from `current` by +0.389 wrong share in A_B_C_A) before changing code; do not add a mechanism and stop broad tuning on this benchmark. If a calibrated harder/noisy context family is tried, keep the same registered interface and criteria; `test` stays unused. |
+
+## r2 addendum: all-seed reporting and paired `return_start_task`
+
+Review #188 found that the seed-0 r1 table hid per-seed variation and that registered D1's
+`return_start_task` was missing from `PAIRED_METRICS`/paired tables. Only the analysis
+was extended: `return_start_task` is now in `PAIRED_METRICS` and the rendered paired
+table. The touched `val` rerun used the same registered command/settings, commit
+`036fe73ede46490808f490367e06426ce9a8660d`, dirty `yes` (worker did not commit),
+`python:3.13.18-slim`; new canonical report SHA-256 is
+`4ae39fb1e1c8b026f0530036988211ec79b0046e45540d5962ceb13721ed388f`. All r1 results above
+remain historical; no agent, stream, scenario, checkpoint or threshold changed, and the
+all-seed render and paired table are appended to
+[i1-ret2-manifest.txt](../results/i1-ret2-manifest.txt).
+
+Corrected per-seed `start_task` (return-A checkpoint 0 frozen task success median over 8
+worlds), seeds 0 / 1 / 2: `A_B_A` minimal `.250/.250/.250`, current
+`.250/.125/.125`, overwrite `.250/.125/.125`; `A_B_C_A` minimal `0/0/0`, current
+`.250/.250/.250`, overwrite `.250/.250/.250`; `A_B_repeat` return 0 same as `A_B_A`;
+return 1 minimal `.250/.125/.250`, current `.250/.125/.125`, overwrite `.250/.125/.125`;
+`ceiling` is `1.000` for every seed. Per-seed counter ranges also vary (e.g. `state_bytes`
+for `A_B_A` minimal seed 0 `16410..16533`, seed 1 `16538..16661`, seed 2 `16530..16653`;
+CPU ranges vary too and remain non-citable). Other summary metric medians/ranges are
+unchanged across seeds in this rerun; full per-seed rows are in the manifest addendum.
+
+Paired `return_start_task` (median, min..max over worlds, seed 0 / 1 / 2):
+
+| scenario | ret | pair | stratum | seed 0 | seed 1 | seed 2 |
+|---|---|---|---|---|---|---|
+| A_B_A | 0 | minimal_minus_overwrite | all | 0.000 (0.000) | 0.000 (0.000..0.250) | 0.000 (0.000..0.250) |
+| A_B_A | 0 | minimal_minus_overwrite | floor | 0.000 (0.000) | 0.000 (0.000) | 0.125 (0.000..0.250) |
+| A_B_A | 0 | current_minus_overwrite | all | 0.000 (0.000) | 0.000 (0.000) | 0.000 (0.000) |
+| A_B_A | 0 | minimal_minus_current | all | 0.000 (0.000) | 0.000 (0.000..0.250) | 0.000 (0.000..0.250) |
+| A_B_C_A | 0 | minimal_minus_overwrite | all | -0.125 (-0.250..0.000) | 0.000 (-0.250..0.000) | -0.125 (-0.250..0.000) |
+| A_B_C_A | 0 | minimal_minus_overwrite | floor | 0.000 (-0.250..0.000) | 0.000 (-0.250..0.000) | -0.125 (-0.250..0.000) |
+| A_B_C_A | 0 | minimal_minus_overwrite | other | -0.250 (-0.250..0.000) | 0.000 (-0.250..0.000) | -0.125 (-0.250..0.000) |
+| A_B_C_A | 0 | current_minus_overwrite | all/floor/other | 0.000 (0.000) | 0.000 (0.000) | 0.000 (0.000) |
+| A_B_C_A | 0 | minimal_minus_current | all | -0.125 (-0.250..0.000) | 0.000 (-0.250..0.000) | -0.125 (-0.250..0.000) |
+| A_B_repeat | 0 | same as A_B_A | all | 0.000 (0.000) | 0.000 (0.000..0.250) | 0.000 (0.000..0.250) |
+| A_B_repeat | 1 | minimal_minus_overwrite | all | 0.000 (0.000) | 0.000 (0.000) | 0.000 (0.000..0.250) |
+| A_B_repeat | 1 | current_minus_overwrite | all | 0.000 (0.000) | 0.000 (0.000) | 0.000 (0.000) |
+
+`minimal_minus_ceiling` `return_start_task` is `-0.750` (`-1.000..-0.500`) in `A_B_A`
+and `-1.000` (`-1.000..-0.750`) in `A_B_C_A` (marked oracle ceiling), with the
+all-strata cells in the manifest addendum.
+
+D1 re-evaluation with the now-paired task-start metric: accuracy start remains within
+0.2 for all arms, while `current_minus_overwrite` task-start is exactly `0.000`; `minimal`
+shows no positive task-start advantage, and in `A_B_C_A` `minimal_minus_overwrite` and
+`minimal_minus_current` are negative (seed-0 other-stratum median `-0.250`, world range
+`-0.250..0.000`). Because task success is all-or-nothing per world (0/0.25/0.5/1, floor
+strata have zero task success) these task differences are sparse and inconclusive under
+the registered 0.2 rule; they do not change the negative D1 result (contextual memory was
+not shown advantageous), and the registered D1/D2/D6 criteria remain unchanged.

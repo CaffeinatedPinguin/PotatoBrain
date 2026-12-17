@@ -150,6 +150,9 @@ class Ret2Test(unittest.TestCase):
         self.assertIn("minimal_minus_overwrite", names)
         self.assertIn("minimal_minus_ceiling", names)
         self.assertGreaterEqual(len(report["ret2"]["paired_rows"]), 2)
+        self.assertIn("return_start_task", ret2.PAIRED_METRICS)
+        for paired in report["ret2"]["paired_rows"]:
+            self.assertIn("return_start_task", paired["metrics"])
         strata = report["strata_rows"][0]["stratum"]
         block = report["ret2"]["paired_summary"][0]
         self.assertEqual(report["rows"][0]["stratum"], strata)
@@ -170,6 +173,7 @@ class Ret2Test(unittest.TestCase):
             self.assertIn(key, summary["memory"])
         markdown = ret2.render_report(report)
         self.assertIn("Per-seed return summary", markdown)
+        self.assertIn("start_task", markdown)
         self.assertIn("oracle=yes", markdown)
         self.assertIn("minimal", markdown)
         self.assertIn("A_B_A", markdown)

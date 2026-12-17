@@ -46,7 +46,8 @@ SUMMARY_METRICS = (
     "final_task_success",
 )
 PAIRED_METRICS = (
-    "return_start_accuracy", "recovery_experiences", "recovery_to_baseline_experiences",
+    "return_start_accuracy", "return_start_task", "recovery_experiences",
+    "recovery_to_baseline_experiences",
     "early_auc", "learning_auc", "unseen_accuracy_0", "unseen_accuracy_4",
     "seen_accuracy_4", "unseen_minus_seen_4", "forgetting_accuracy",
     "forgetting_task", "wrong_context_share", "intervening_interference_accuracy",
@@ -424,9 +425,9 @@ def render_report(report, include_curves=True):
     lines += ["", "Per-seed paired differences by fresh stratum (left minus right; "
               "median (min..max), n worlds; differences < 0.2 inconclusive).",
               md(["seed", "scenario", "ret", "pair", "stratum", "n", "start",
-                  "early_auc", "auc", "unseen4", "seen4", "wrong", "forget",
-                  "interf", "end", "end_task"]),
-              md(["---"] * 16)]
+                  "start_task", "early_auc", "auc", "unseen4", "seen4", "wrong",
+                  "forget", "interf", "end", "end_task"]),
+              md(["---"] * 17)]
     for entry in ret2["paired_summary"]:
         for stratum in ("all",) + STRATA:
             block = entry["all"] if stratum == "all" else entry["by_stratum"][stratum]
@@ -438,6 +439,8 @@ def render_report(report, include_curves=True):
                 entry["pair"], stratum, block["n"],
                 f"{f(m['return_start_accuracy']['median'])} "
                 f"({span(m['return_start_accuracy'])})",
+                f"{f(m['return_start_task']['median'])} "
+                f"({span(m['return_start_task'])})",
                 f(m["early_auc"]["median"]), f(m["learning_auc"]["median"]),
                 f(m["unseen_accuracy_4"]["median"]), f(m["seen_accuracy_4"]["median"]),
                 f(m["wrong_context_share"]["median"]),
