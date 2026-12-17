@@ -504,6 +504,17 @@ reachable tasks, oracle 1.0, at least 25% world-seed rows with fresh strictly in
 `val`; `render_report` renders tables from JSON and the CLI exposes `calibrate`/`verify`/
 `screen`/`diagnose`. See [i1-calibration-partial.md](../docs/experiments/i1-calibration-partial.md)
 and manifest [i1-calibration-partial-manifest.txt](../docs/results/i1-calibration-partial-manifest.txt).
+`lab.i1_nt2b` is the NT2b negative-transfer diagnosis on the frozen CAL7 `partial` family
+(`val` only, `test` refused): it reuses `lab.i1_nt2` unchanged through a small adapter
+(`partial.task_world`/`tasks_for_level`) and runs the same I1e `minimal`, `with_skills` and
+`minimal_extra` life variants through stages 1, 2, 5 and stage 6 with 64 `gap_voi` observations,
+same-observation fresh control, copy ablations `remove_old_conflicting` (privileged
+diagnostic/oracle), `zero_old_knowledge`, marked `diagnostic_model` and marked `ceiling`, with
+ordered SHA-256 stream/budget checks, per-world paired differences and `floor`/`ceiling`/`other`
+strata; `render_report` prepends NT2b calibration metadata to the reused NT2 tables. CLI:
+`python -m lab.i1_nt2b --split val --worlds 5 --seeds 0,1,2 --jobs 2 --out
+lab/runs/i1-nt2b-val.json`. See [i1-nt2b.md](../docs/experiments/i1-nt2b.md) and manifest
+[i1-nt2b-manifest.txt](../docs/results/i1-nt2b-manifest.txt).
 
 ## Save/resume and sensor schema (SAVE-1)
 `lab.skill_save` wraps an `I0Agent` from outside (`Resident(agent, env, needs, task)`): `save`
