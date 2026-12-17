@@ -100,7 +100,7 @@ components that learns transition observations during C, not only a frozen fresh
 | 1 | Claim: only this controlled 8-bit transition + VOI + needs-SF + interaction-C family on `val`; diagnostic is not an agent, ceiling is marked; no claim about `test`, general intelligence or new algorithms. |
 | 2 | Shortcuts/leakage: resident sees observations, task reward and its own counters; no rules, changed list, stage label, hidden object or cause label; probes/tasks/C slices are held out and disjoint; diagnosis uses evaluator-only ground truth after attempts are recorded; `test` refused; only marked `ceiling`/`diagnostic_model` use `TrueRules`. |
 | 3 | Controls: `current` strong control, fresh-learning delivered/discover during C, `both_independent`, random-free planner checks, marked `ceiling`, marked diagnostic `diagnostic_correct_model` with correct model and limited planner; shared-memory mechanism tests assert the same model object and SF cause/version reuse. |
-| 4 | Discriminating difficulty: ceiling solves all; `current`/`integrated` are between floor and ceiling; stage 5 has unchanged/changed probes and both thresholds 0.8; stage 6 compares after-life with fresh/scratch/ceiling; C interaction is balanced hidden/flip; differences < 0.2 are inconclusive even when numerically positive. |
+| 4 | Discriminating difficulty: the marked ceiling policy reaches 1.000 on its own row, while the `ceiling` variant's other interaction-C policies are 0.875 (self-discovered/diagnostic) and 0.125 (fresh-learning), so not all ceiling rows are 1.0; `current`/`integrated` are between floor and ceiling; stage 5 has unchanged/changed probes and both thresholds 0.8; stage 6 compares after-life with fresh/scratch/ceiling; C interaction is balanced hidden/flip; differences < 0.2 are inconclusive even when numerically positive. |
 | 5 | Fair comparison: same worlds, seeds, streams, task/episode slices, action/tick/node budgets and stage settings for all variants; diagnostic differs only by the true model and is marked; experiences, updates, predictions, replays, CPU, state bytes, SF tables/options and memory reported apart; parallel-host CPU is not citable. |
 | 6 | Generalization: held-out stage-1 pairs/tasks/episodes, disjoint C slices, changed-world target tasks/probes and new detour task family; only `val`, never `test`. |
 | 7 | Outcomes/uncertainty: per-world/seed raw JSON rows and per-seed medians plus per-world ranges; 5 worlds, 8 C tasks and 4 detour tasks are small and flagged; recovery `n/a` when unreached; differences < 0.2 inconclusive; no statistical interval is claimed. |
@@ -402,7 +402,8 @@ recovery experiences, `sf_chg`/`sf_det` shared-life SF alive score.
   0.833/0.867/0.867 both; stage-4 self-discovery 0.500/0.250/0.375 vs 0.250/0.125/0.250 (per-seed
   gains +0.25/+0.125/+0.25; median gain +0.125 < 0.2 -> inconclusive); stage5 unchanged
   0.933/0.925/0.911 vs 0.900/0.860/0.884, changed 0.667/0.600/0.600 vs 0.500/0.750/0.400; stage6
-  after-life 0.250 on all seeds vs current 1.000/0.250/0.250, fresh 1.000/1.000/1.000. Any
+  after-life 0.250 on all seeds vs current 1.000/0.250/0.250, integrated fresh detour
+  1.000/1.000/1.000. Any
   difference < 0.2 (including integrated-vs-no_sf/no_skills) is inconclusive or negative.
 - **Ablations.** `no_sf` has identical stage 1-6 metrics to `integrated` (SF policy changes no
   transition decisions here; SF alive scores 0.017/0.025/0.017 etc are low for both). SF decisions
@@ -435,9 +436,10 @@ recovery experiences, `sf_chg`/`sf_det` shared-life SF alive score.
   wrong_hypothesis (8-11 of 20 failed/attempted on integrated; 20/20 success for diagnostic and
   ceiling) with small budget counts; stage 5 by wrong_hypothesis plus budget/context cases (current
   also has no_knowledge 2 and wrong_context 3 on seed 1); stage 6 after-life has no_knowledge
-  (integrated 9/12/6 and budget 1/4/0; current 3/1/6 plus wrong_hypothesis 4/6/9; `no_gap_voi`
-  12/12/9 no_knowledge), while fresh stage-6 is 20/20 success for integrated/no_sf/no_skills and
-  16/0/12 for diagnostic (its fresh component lacks latent context) and 20/20 ceiling. The
+  (integrated 9/12/6 and budget 1/4/0; current no_knowledge 0/1/0, wrong_hypothesis 2/0/6 and
+  budget 2/6/8; `no_gap_voi` 12/12/9 no_knowledge), while fresh stage-6 success is 20/20/16 for
+  integrated/no_sf (also 20/20/16 for current/no_gap_voi), 20/20/20 for no_skills and ceiling,
+  and 16/0/12 for diagnostic (its fresh component lacks latent context). The
   alternative-path column `alt_known` is nonzero (e.g. integrated stage6 0/1/4, stage5 5/5/10),
   so missing shortest-path knowledge is not equated with no alternative plan; labels are
   heuristics. `wrong_plan_execution` is 0 in these rows (no matching failures observed).
@@ -461,7 +463,7 @@ recovery experiences, `sf_chg`/`sf_det` shared-life SF alive score.
 |---|---|
 | 0-1 | New knowledge: one shared-memory life (latent cause -> versioned SF tables, gap VOI, selective skills) with per-attempt diagnostics, ablations, and a marked diagnostic correct-model/limited-planner comparison. It shows mechanical SF/VOI/skill interplay and that the main C-interaction bottleneck is planning/execution plus early wrong mapping hypothesis, not lack of final stored mapping; stage-6 after-life remains negative/inconclusive. Scope is this controlled family on `val`; no `test`, no general intelligence claim. |
 | 2-3 | Leakage/controls: resident sees observations/task reward only; diagnosis uses evaluator-only ground truth after attempts and reports alternative-path check; `current`, fresh-learning delivered/discover, `both_independent`, marked `ceiling`, marked `diagnostic_model`, and ablations `no_sf/no_skills/no_gap_voi`; mechanism tests assert shared model object, SF policy vs fallback counts, selective invalidation, one shared node budget (sum <= budget), and test refusal. |
-| 4-5 | Difficulty/fairness: ceiling 1.0, floor weak, diagnostic/ceiling marked; same worlds/seeds/slices/budgets; experiences/updates/replays/SF/skill nodes/CPU/state/memory separate; differences < 0.2 called inconclusive; shared/parallel-host CPU not citable. |
+| 4-5 | Difficulty/fairness: marked ceiling policy 1.000 and ceiling stage-6 1.000, but the `ceiling` variant's interaction-C medians are 0.875 (`int_disc/int_diag`) and 0.125 (`int_fresh`); floor weak, diagnostic/ceiling marked; same worlds/seeds/slices/budgets; experiences/updates/replays/SF/skill nodes/CPU/state/memory separate; differences < 0.2 called inconclusive; shared/parallel-host CPU not citable. |
 | 6-8 | Generalization/uncertainty/lifelong: held-out pairs/tasks/episodes, disjoint C and detour slices; per-world/seed JSON rows and per-world ranges; one Resident through stages 1-6 plus needs/SF stage; continuity `yes` 105/105; SF tables/option library in same object; 5x3x7 pilot small and flagged. |
 | 9 | Next smallest test: keep the same diagnostic labels with alternative-path/shortest-path split; test mapping feedback/choice ordering and a fair shared planning budget or stronger planner on the same C slice; if SF/skills still have zero contribution, do not attach more mechanisms; stage 5/6 need larger budgets/worlds before any positive claim. |
 
@@ -556,7 +558,7 @@ only earlier knowledge differs; stage-6 fresh receives the same 64 new detour ob
 | 1 | Claim: only this controlled 8-bit transition + VOI + needs/SF + option + interaction-C/detour family on `val`; diagnostic is not an agent and ceiling is marked; no claim about `test`, general intelligence or new algorithms. Negative/inconclusive outcomes are valid. |
 | 2 | Shortcuts/leakage: resident sees observations, task reward and its own counters only; no rules, changed list, stage label, hidden object or cause label; probes/tasks/C slices are disjoint; `selective_update` starts from a real task state and its travel/test actions are real `env.apply` observations (no synthetic initiation-state shortcut); diagnostics use evaluator-only truth after attempts; `test` refused; only marked `ceiling`/`diagnostic_model` use `TrueRules`. |
 | 3 | Controls: same-architecture fresh builder per agent variant (matched classes/config/budgets, checked signature), `current` strong control, `with_sf`/`with_skills`/`no_gap_voi` ablations on the minimal default, marked `diagnostic_model` with correct model + limited planner, marked `ceiling`; stale/fallback SF decisions counted separately from SF decisions; mechanism tests check budget/fallback/reachable-update/fresh-matching/refusal. |
-| 4 | Discriminating difficulty: ceiling solves all; interaction C is between floor and ceiling in I1d; stage-5 changed accuracy and stage-6 after-life are below targets while fresh detour is at the ceiling, so stage 6 is treated as a diagnostic of prior-knowledge transfer, not a new positive claim; differences < 0.2 are inconclusive even when numerically positive; per-world min..max ranges show spread. |
+| 4 | Discriminating difficulty: the marked ceiling policy reaches 1.000, but the `ceiling` variant's interaction-C policies are 0.875 (self-discovered/diagnostic) and 0.125 (fresh-learning), and stage-6 fresh median is 1.000 with per-world exceptions; interaction C is between floor and ceiling in I1d; stage-5 changed accuracy and stage-6 after-life are below targets while fresh detour median is at the ceiling, so stage 6 is treated as a diagnostic of prior-knowledge transfer, not a new positive claim; differences < 0.2 are inconclusive even when numerically positive; per-world min..max ranges show spread. |
 | 5 | Fair comparison: same worlds, seeds, streams, task slices, action/tick/node budgets and stage settings; fresh uses the identical architecture builder/config/budget and matched new observations; skill-verification observations are included in stage-5 and matched fresh totals; SF decisions vs fallback and per-tick SF+plan nodes are separate; experiences, updates, predictions, replays, CPU, state bytes and memory are reported apart; shared/parallel-host CPU is not citable. |
 | 6 | Generalization: held-out stage-1 pairs/tasks/episodes, disjoint C slices, changed-world target tasks/probes and a new detour task family; only `val`, never `test`. |
 | 7 | Outcomes/uncertainty: per-world/seed raw JSON rows and per-seed medians plus per-world min..max ranges; 3 worlds, 8 C tasks and 4 detour tasks are small and flagged; no statistical interval is claimed; failing the 0.2 practical threshold is reported separately from statistical uncertainty (ranges). |
@@ -802,10 +804,14 @@ unreachable skips.
   0.375..0.500 vs 0.125..0.250), so a prior-life advantage for `minimal` is **not** claimed. For
   `no_gap_voi` (10/24, 8/24, 10/24 vs fresh 3/24, 5/24, 4/24) and `current` (10/24, 8/24, 12/24
   vs 2/24, 3/24, 4/24) the median gains are +0.25 (0.375 vs 0.125), with overlapping ranges on
-  one seed; these are the only >= 0.2 prior-life directions. Stage-6 fresh is at the ceiling
-  (1.000 in every row): `minimal`/`no_gap_voi`/`current` after-life 0.250 is below fresh and is
-  a recorded negative, `with_sf` matches `minimal`, `with_skills` and diagnostic/ceiling tie
-  fresh at 1.000 (inconclusive at ceiling, not a new positive claim). Stage-5 fresh controls
+  one seed; these are the only >= 0.2 prior-life directions. Stage-6 fresh median is 1.000, but
+  not every row is at the ceiling: per-world ranges reach 0.000..1.000 for `no_gap_voi` seed 1
+  and `current` seed 2, and 0.000 for `diagnostic_model` seed 1 (its seeds 0/2 are
+  0.000..1.000), while `ceiling` is 1.000. Against those medians `minimal`/`no_gap_voi`/
+  `current` after-life 0.250 is below fresh and is a recorded negative; `with_sf` matches
+  `minimal`; `with_skills` fresh ranges are 1.000 and its median ties fresh at 1.000;
+  `diagnostic_model` median also ties fresh at 1.000 but has the fresh exceptions above
+  (inconclusive near ceiling, not a new positive claim). Stage-5 fresh controls
   received the exact same task and verification observations (`fresh5_exp == s5_exp`,
   `fresh5_own == s5_own` in every row); no distributional interval is claimed beyond per-world
   ranges.
@@ -867,9 +873,9 @@ unreachable skips.
 
 | # | Check against the recorded runs |
 |---|---|
-| 0-1 | New knowledge from 63 `val` lives: same-architecture fresh controls isolate prior-life knowledge (default `minimal` interaction-C median gain +0.125 < 0.2 inconclusive; `no_gap_voi`/`current` +0.25 direction; stage-6 fresh 1.000 ceiling exposes a negative after-life transfer except `with_skills` tie), budgeted SF never becomes ready under the shared 16-node budget while fallback/SF counters stay separate, public reachable `selective_update` counts all verification experiences and gives them to matched fresh controls, wrong-hypothesis attempts separate knowledge/plan/feedback (fresh vs experienced vs `diagnostic_model`), and the ablation keeps SF/skills off the minimal default. Scope is this controlled family on `val`; no `test`, no general-intelligence claim. |
+| 0-1 | New knowledge from 63 `val` lives: same-architecture fresh controls isolate prior-life knowledge (default `minimal` interaction-C median gain +0.125 < 0.2 inconclusive; `no_gap_voi`/`current` +0.25 direction; stage-6 fresh median 1.000, with per-world 0.000..1.000 exceptions for `no_gap_voi` seed 1 and `current` seed 2 and 0.000 for `diagnostic_model` seed 1, exposes a negative after-life transfer except `with_skills` tie), budgeted SF never becomes ready under the shared 16-node budget while fallback/SF counters stay separate, public reachable `selective_update` counts all verification experiences and gives them to matched fresh controls, wrong-hypothesis attempts separate knowledge/plan/feedback (fresh vs experienced vs `diagnostic_model`), and the ablation keeps SF/skills off the minimal default. Scope is this controlled family on `val`; no `test`, no general-intelligence claim. |
 | 2-3 | Leakage/controls: resident sees observations/task reward only; `selective_update` uses real task starts and real `env.apply` actions with unreachable skips counted (tests patch out legacy `reverify_options`); resident checks have no rules; `test` refused; `current`, matched same-architecture fresh builders, `with_sf`/`with_skills`/`no_gap_voi` ablations, marked `diagnostic_model` and marked `ceiling`; per-tick combined SF+plan nodes <= 16 and `diagnostic_sync_calls=0` tested; mechanism tests assert architecture equality, fallback/SF separation, reachable accounting and `test` refusal. |
-| 4-5 | Difficulty/fairness: ceiling 1.000, interaction C between floor and ceiling, stage-6 fresh at ceiling so the stage-6 after-life result is treated as a diagnostic; same worlds/seeds/slices/budgets and identical architecture signatures; fresh totals include matched stage-5 verification observations; experiences, updates, predictions, replays, CPU, state bytes and memory separate per stage and fresh; differences < 0.2 called inconclusive; parallel-host CPU not citable. |
+| 4-5 | Difficulty/fairness: marked ceiling policy 1.000 and ceiling stage-6 1.000, while the `ceiling` variant's interaction-C medians are 0.875 (`int_disc/int_diag`) and 0.125 (`int_fresh`); interaction C is between floor and ceiling; stage-6 fresh median is 1.000 with per-world 0.000..1.000 exceptions (`no_gap_voi` seed 1, `current` seed 2) and 0.000 for `diagnostic_model` seed 1, so the stage-6 after-life result is treated as a diagnostic; same worlds/seeds/slices/budgets and identical architecture signatures; fresh totals include matched stage-5 verification observations; experiences, updates, predictions, replays, CPU, state bytes and memory separate per stage and fresh; differences < 0.2 called inconclusive; parallel-host CPU not citable. |
 | 6-8 | Generalization/uncertainty/lifelong: held-out pairs/tasks/episodes, disjoint C and detour slices; per-world/seed JSON rows, per-seed medians and per-world min..max ranges (3 worlds, 8 C tasks and 4 detour tasks are small and flagged, no statistical interval claimed); one `Resident` through stages 1-6 plus SF/selective-update stages without reset, continuity `yes` on all 63 lives; replays 0. |
 | 9 | Next smallest test: if gap VOI is to be removed, run a larger-world comparison of `minimal` vs `no_gap_voi` on the same primary measures (both have no demonstrated loss/gain here); if `with_skills` stage-6 detour gain is pursued, test `with_skills` vs a matched extra-experience control that receives the same verification observations without options so the gain is attributed to options vs extra experience; if wrong-hypothesis attempts persist with feedback available as in `diagnostic_model`, test earlier/cheaper feedback or the `MappingLearner` hypothesis update on the same C slice; do not add new memory/planning mechanisms on this pilot. |
 
@@ -908,9 +914,12 @@ mechanism. Shortcuts/leakage: matched control gets real env observations only, s
 same pre-verification model and has no oracle/privileged data; diagnostics stay marked; `test`
 refused. Controls: recent `current`, fresh same-architecture controls, matched no-skills
 extra-experience control, marked `diagnostic_model`, marked `ceiling`. Difficulty/fairness:
-ceiling 1.0, interaction-C between floor/ceiling, stage-6 fresh at ceiling; identical streams
-hash-checked; same worlds/seeds/budgets; experiences, actions, ticks, updates, replays, CPU and
-memory reported apart; differences < 0.2 inconclusive; shared-host CPU non-citable.
+marked ceiling policy and ceiling stage-6 1.000 (ceiling interaction-C other policies 0.875/0.125),
+interaction-C between floor/ceiling, stage-6 fresh median 1.0 but with per-world 0.000..1.000
+exceptions (`no_gap_voi` seed 1, `current` seed 2) and 0.000 for `diagnostic_model` seed 1;
+identical streams hash-checked; same worlds/seeds/budgets; experiences, actions, ticks, updates,
+replays, CPU and memory reported apart; differences < 0.2 inconclusive; shared-host CPU
+non-citable.
 Uncertainty: 3 worlds x seeds 0,1,2, per-seed medians and min..max ranges, small pilot flagged.
 Lifelong/cost: one resident life plus matched control snapshot; continuity checked. Next test:
 if matched no-skills control matches `with_skills` stage-6 detour, attribute the gain to extra
@@ -987,8 +996,10 @@ Matched extra-experience control without skills (`with_skills` rows; other varia
   `with_skills` `det_after` `0.5/1.0/1.0` (difference `0.0 < 0.2` on every seed). By the
   pre-registered r2 rule this attributes the `with_skills` stage-6 detour improvement over
   `minimal` to the additional counted experiences, **not** to skill usage; `with_skills` remains
-  an option, not default, and no new mechanism is added. Fresh detour rate is still 1.000 in all
-  rows (ceiling), so this is not a prior-life positive claim.
+  an option, not default, and no new mechanism is added. Fresh detour median is still 1.000, but
+  not in all rows: the I1e per-world tables include 0.000..1.000 for `no_gap_voi` seed 1 and
+  `current` seed 2 and 0.000 for `diagnostic_model` seed 1 (selected `with_skills` fresh rows are
+  1.000), so this is not a prior-life positive claim.
 - **Review fix 5: observation streams are verified identical by ordered SHA-256 hash.** Stage-5
   experienced vs fresh combined streams, stage-6 experienced vs fresh streams, and verification
   and detour streams experienced vs matched no-skills control all have
@@ -1005,9 +1016,9 @@ Matched extra-experience control without skills (`with_skills` rows; other varia
 |---|---|
 | 0-1 | New knowledge: verification checkpoints are now after verification with before/after pairs, verification actions/ticks counted, matched no-skills control with identical verification+detour streams shows the `with_skills` stage-6 detour gain is explained by extra experiences (difference 0.0 per seed < 0.2), and fresh/control observation hashes match on all 63 lives. Scope is this controlled `val` family; no `test`, no new mechanism, historical results unchanged. |
 | 2-3 | Leakage/controls: matched no-skills control starts from the same pre-verification model with `skills_library=0`, real env observations only, no oracle; stream hashes verify identical fresh/control streams and raise on mismatch; `current`, fresh same-architecture, marked diagnostic/ceiling, ablation controls remain; mechanism + refusal tests cover recomputation, accounting, hash checks and matched control. |
-| 4-5 | Difficulty/fairness: same worlds/seeds/slices/budgets; ceiling 1.0, stage-6 fresh 1.0 ceiling, interaction C between floor/ceiling; verification experiences/actions/ticks and matched extra experiences included in both sides; differences <0.2 inconclusive; parallel-host CPU non-citable; no distributional interval beyond per-world ranges. |
+| 4-5 | Difficulty/fairness: same worlds/seeds/slices/budgets; marked ceiling policy/stage-6 1.000, while the `ceiling` variant's interaction-C medians are 0.875 (`int_disc/int_diag`) and 0.125 (`int_fresh`); stage-6 fresh median 1.000 with per-world exceptions (`no_gap_voi` seed 1, `current` seed 2 0.000..1.000; `diagnostic_model` seed 1 0.000); interaction C between floor/ceiling; verification experiences/actions/ticks and matched extra experiences included in both sides; differences <0.2 inconclusive; parallel-host CPU non-citable; no distributional interval beyond per-world ranges. |
 | 6-8 | Generalization/uncertainty/lifelong: held-out pairs/tasks/slices; per-world/seed JSON rows, per-seed medians and ranges (3 worlds, small pilot flagged); one resident life plus pre-verification deep-copy control, continuity yes all 63 lives, replays 0, state/CPU reported separately. |
-| 9 | Next smallest test: if skills usage is pursued after extra experiences are matched, test skills with a matched experience-budget control on a harder non-ceiling stage-6 task family; if verification checkpoint effect matters, test a universe where verification observations actually change probe accuracy; do not add new mechanisms on this pilot. |
+| 9 | Next smallest test: if skills usage is pursued after extra experiences are matched, test skills with a matched experience-budget control on a harder stage-6 task family whose fresh detour median is below 1.0; if verification checkpoint effect matters, test a universe where verification observations actually change probe accuracy; do not add new mechanisms on this pilot. |
 
 ## I1e r3 methodological follow-up (review fixes; `val`, not citable; r1/r2 sections above are historical)
 
@@ -1163,7 +1174,9 @@ world/seed pairs show task/control-full/base-stage6/control-stage6 matches = yes
 - **The literal minimal + identical-verification-observations control gives the same result as
   `with_skills`.** `minimal_extra` has the minimal architecture signature, no skills library
   (`skills=None`, `selective_skills` absent), receives the exact cached `with_skills`
-  verification stream, and matches `with_skills` on every reported post-verification measure:
+  verification stream, and matches `with_skills` on reported post-verification outcomes,
+  experience/update counters and stream hashes (active verification CPU and skills-library
+  presence still differ):
   stage-5 changed accuracy `0.6/0.6/0.6`, recovery `18/20/91`, stage-6 detour `0.5/1.0/1.0`,
   verification experiences/actions/ticks/observations/updates, and full/stage-6 stream hashes
   (all per-seed differences `0.0 < 0.2`). Both are above `minimal` on stage-6 detour
@@ -1178,9 +1191,11 @@ world/seed pairs show task/control-full/base-stage6/control-stage6 matches = yes
   equalities, the no-skills minimal control and `test` refusal. Limits: 3-world `val` pilot only
   (small spread; per-world ranges in JSON/manifest), controlled 8-bit task family, marked
   diagnostic/ceiling rows, shared-host CPU non-citable, no `test` split and no general claim.
-  Next smallest test: if active-skill contribution is still sought, use a non-ceiling stage-6
-  family where skills can change plan choices despite matched experience budgets; do not add new
-  mechanisms on this pilot.
+  Next smallest test: if active-skill contribution is still sought, use a stage-6 task family
+  whose fresh detour median is below the 1.0 ceiling (these tables still have fresh detour
+  medians 1.000, with per-world 0.000..1.000 exceptions for `no_gap_voi` seed 1 and `current`
+  seed 2) where skills can change plan choices despite matched experience budgets; do not add
+  new mechanisms on this pilot.
 
 ## Research validity (after, r3)
 
@@ -1189,5 +1204,5 @@ world/seed pairs show task/control-full/base-stage6/control-stage6 matches = yes
 | 0-1 | New knowledge: symmetric stage-5 fresh/experienced checkpoints and separate before/after tables; all verification actions/ticks/observations/updates/CPU accounted; `minimal_extra` (minimal architecture, identical verification stream, no skills) equals `with_skills` per seed (difference 0.0 < 0.2), confirming extra counted experiences explain the detour gain; all hashes match on 72 lives. No `test`, no new mechanism, historical results untouched. |
 | 2-3 | Leakage/controls: `minimal_extra` has `skills=None`, `selective_skills` absent, no oracle; receives exact cached stream only; `with_skills` library disabled during stage-5 task plays to equalize pre-verification streams; ordered SHA-256 hashes and runtime raises verify stream/order/budget equality; r2 inline no-skills deepcopy control retained as second check; marked diagnostic/ceiling and fresh same-architecture controls remain. |
 | 4-5 | Difficulty/fairness: same worlds/seeds/slices/task and verification budgets, hash-checked; all verification spending and CPU reported separately for active/fresh/control and in totals; differences <0.2 inconclusive; per-world/seed JSON, per-seed medians and ranges, shared-host CPU non-citable. |
-| 6-8 | Generalization/uncertainty/lifelong: held-out pairs/tasks/probe sets, 3 worlds x seeds 0,1,2, 8 variants incl. ceiling 1.0 marked diagnostic model; small pilot spread flagged; continuity yes all 72 lives, delivered=0, replays=0; state/CPU reported separately per row. |
-| 9 | Next smallest test: only if active-skill contribution matters, test a non-ceiling stage-6 task family where skills can change plans under matched experience budgets; otherwise no new mechanism on this pilot. |
+| 6-8 | Generalization/uncertainty/lifelong: held-out pairs/tasks/probe sets, 3 worlds x seeds 0,1,2, 8 variants incl. marked diagnostic model and ceiling (ceiling interaction-C medians 0.875, stage-6 1.000); small pilot spread flagged; continuity yes all 72 lives, delivered=0, replays=0; state/CPU reported separately per row. |
+| 9 | Next smallest test: only if active-skill contribution matters, test a stage-6 task family where the fresh detour median is below 1.0 and skills can change plans under matched experience budgets; otherwise no new mechanism on this pilot. |
