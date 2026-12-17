@@ -817,11 +817,25 @@ separate experiences/updates/replays/CPU/memory. Results and the new manifest ar
 signal<->change mapping, per-world before/after diffs, changed vs disjoint change-free control
 worlds, parallel world workers, `val` only) and keeps PELT offline without further tuning;
 `lab.obs_package --suite i1-stage6 --sample` writes a small event-selected package with
-`selected_evidence.json` into `docs/results/obs-package-sample/`, and `--suite i1d` is a prepared
-generator/instruction that clearly reports when PR #161's I1d code/results are not present in
-this base. Results/tables are in [screening-obs-calibration.md](../docs/experiments/screening-obs-calibration.md)
-and [obs-package.md](../docs/experiments/obs-package.md), hashes in
-[obs-pelt-manifest.txt](../docs/results/obs-pelt-manifest.txt).
+`selected_evidence.json` into `docs/results/obs-package-sample/`, and `--suite i1d` traces real
+I1d stage-6 lives with plan/action/result and memory/context fields. The ob4 follow-up adds
+`semantic_signal_audit()` known-case checks for `prediction_error` and
+`unmet_predicted_consequence`, scopes semantic extraction per run and breaks pairings across
+sequence gaps; `--tick-range`/`--tick-start`/`--tick-end` (and selection `tick_range`) bound
+selected evidence without raising global limits. The ob4 r2 follow-up makes the default
+`--suite i1d` package export one complete failed task attempt (`selection.attempt_id`, all
+records with `attempt_id` in `(tick, seq)` order, no sampling/truncation, verified
+`continuity` seq/tick gaps, 128 KiB complete-attempt cap) and splits `knowledge_update` from
+`context_change` event types in selected evidence. The r3 follow-up makes
+`verify_attempt_continuity()` check completeness against independent attempt bounds
+(first/last seq/tick and expected source count), detecting missing first/last/middle records,
+duplicates and wrong order, and checks derived events against their source parents without
+counting them as source records. Detector tuning (CUSUM/PELT) stays paused.
+Results/tables are in [screening-obs-calibration.md](../docs/experiments/screening-obs-calibration.md),
+[obs-signals.md](../docs/experiments/obs-signals.md) and
+[obs-package.md](../docs/experiments/obs-package.md), hashes in
+[obs-pelt-manifest.txt](../docs/results/obs-pelt-manifest.txt) and
+[obs-i1d-package-manifest.txt](../docs/results/obs-i1d-package-manifest.txt).
 ## Observation export (#89)
 
 `lab.obs_export` writes a deterministic read-only package for human or external-AI analysis:
@@ -831,9 +845,10 @@ section, separated resident/evaluator views and explicit `unavailable`/gaps), `m
 (versions, command, seed, input hashes) and `questions.md`. Command:
 `python -m lab.obs_export --trace TRACE.jsonl --out DIR`; optional `--alerts FILE` (labelled as
 caller-provided/unverified), `--results FILE`, `--seed N`, and `--event-id RUN:SEQ`, `--run RUN`,
-`--resident ID` to add a bounded `selected_evidence.json` with the context window around a
-selected event/run/resident and identifiers without raising the global limits; `--pilot` prints
-pilot JSON. It runs the OBS-005 analyst over resident-only events, omits resident snapshots,
+`--resident ID`, `--tick-range START:END` (`--tick-start`/`--tick-end`) to add a bounded
+`selected_evidence.json` with the context window around a selected event/run/resident/tick range
+and identifiers without raising the global limits; `--pilot` prints pilot JSON. It runs the
+OBS-005 analyst over resident-only events, omits resident snapshots,
 redacts path/e-mail strings and keys, bounds the whole evidence file plus metrics/report/results
 lists and refuses `test` splits before creating output. See
 [obs-export.md](../docs/experiments/obs-export.md),
