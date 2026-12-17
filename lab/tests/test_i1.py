@@ -1120,6 +1120,9 @@ class I1eTest(unittest.TestCase):
                              fresh.transition.predict(item, op))
         minimal = _i1e_resident("minimal", env, 0)
         self.assertFalse(minimal.use_sf or minimal.use_skills)
+        minimal_extra = _i1e_resident("minimal_extra", env, 0)
+        self.assertEqual(_i1e_signature(minimal_extra), _i1e_signature(minimal))
+        self.assertFalse(minimal_extra.use_sf or minimal_extra.use_skills)
         with_sf = _i1e_resident("with_sf", env, 0)
         self.assertTrue(with_sf.use_sf and not with_sf.use_skills)
         with_skills = _i1e_resident("with_skills", env, 0)
@@ -1256,7 +1259,7 @@ class I1eTest(unittest.TestCase):
         def post_tasks(agent, changed, tasks):
             agent.stats["lived"] += 1
             _observe_source(agent, item, op, result, "own")
-            return {"observations": [(item, op, result)]}
+            return {"observations": [(item, op, result)], "verification_cpu_us": 2.5}
 
         fake = {"solved": False, "ticks": 0, "actions": 0, "experiences": 0,
                 "first_drop": None}
@@ -1273,6 +1276,11 @@ class I1eTest(unittest.TestCase):
         self.assertEqual(out["verification_experiences"], 1)
         self.assertEqual(out["verification_actions"], 1)
         self.assertEqual(out["verification_ticks"], 1)
+        self.assertEqual(out["verification_observations"], 1)
+        self.assertGreaterEqual(out["verification_updates"], 1)
+        self.assertEqual(out["verification_cpu_us"], 2.5)
+        self.assertGreaterEqual(out["cpu_us"],
+                                out["cpu_us_before_verification"] + 2.5)
         self.assertEqual(out["experiences"], 1)
         self.assertEqual(out["actions"], 1)
         self.assertEqual(out["ticks"], 1)
@@ -1289,15 +1297,27 @@ class I1eTest(unittest.TestCase):
                          out["fresh_changed_accuracy"])
         self.assertEqual(out["fresh_experiences"], 1)
         self.assertEqual(out["fresh_own"], 1)
+        for suffix in ("before", "after"):
+            checkpoint = out[f"checkpoint_{suffix}"]
+            fresh_checkpoint = out[f"fresh_checkpoint_{suffix}"]
+            self.assertEqual(set(checkpoint), set(fresh_checkpoint))
+            for key in ("task", "experiences", "actions", "ticks",
+                        "observations", "updates", "unchanged_accuracy",
+                        "changed_accuracy"):
+                self.assertEqual(checkpoint[key], fresh_checkpoint[key])
+        self.assertEqual(out["task_stream_hash"], out["fresh_task_stream_hash"])
+        self.assertEqual(out["verification_stream_hash"],
+                         out["fresh_verification_stream_hash"])
+        self.assertEqual(out["full_stream_hash"], out["observation_hash_fresh"])
 
     def test_evaluate_i1e_report_mechanisms_and_test_refusal(self):
         from lab.skill_needs import TICKS as NEEDS_TICKS
         report = evaluate_i1e("val", worlds=1, seeds=(0,),
                               variants=("minimal", "with_sf", "with_skills",
-                                        "diagnostic_model", "ceiling"),
+                                        "minimal_extra", "diagnostic_model", "ceiling"),
                               workers=1)
-        self.assertEqual(len(report["rows"]), 5)
-        self.assertEqual(len(report["summary"]), 5)
+        self.assertEqual(len(report["rows"]), 6)
+        self.assertEqual(len(report["summary"]), 6)
         rows = {row["variant"]: row for row in report["rows"]}
         for row in report["rows"]:
             self.assertTrue(row["continuity"]["ok"])
@@ -1319,6 +1339,44 @@ class I1eTest(unittest.TestCase):
                              row["stage5"]["verification_experiences"])
             self.assertEqual(row["stage5"]["verification_ticks"],
                              row["stage5"]["verification_experiences"])
+            self.assertEqual(row["stage5"]["verification_observations"],
+                             row["stage5"]["verification_experiences"])
+            self.assertEqual(row["stage5"]["verification_own"],
+                             row["stage5"]["verification_experiences"])
+            self.assertEqual(
+                row["stage5"]["updates_after_verification"],
+                row["stage5"]["updates_before_verification"]
+                + row["stage5"]["verification_updates"])
+            self.assertEqual(
+                row["stage5"]["observations_after_verification"],
+                row["stage5"]["observations_before_verification"]
+                + row["stage5"]["verification_observations"])
+            self.assertGreaterEqual(row["stage5"]["verification_cpu_us"], 0.0)
+            self.assertEqual(row["verification_cpu_us"],
+                             row["stage5"]["verification_cpu_us"])
+            self.assertAlmostEqual(
+                row["verification_cpu_total"],
+                row["verification_cpu_us"] + row["verification_fresh_cpu_us"]
+                + row["verification_control_cpu_us"])
+            for suffix in ("before", "after"):
+                checkpoint = row["stage5"][f"checkpoint_{suffix}"]
+                fresh_checkpoint = row["stage5"][f"fresh_checkpoint_{suffix}"]
+                self.assertEqual(set(checkpoint), set(fresh_checkpoint))
+                for key in ("task", "experiences", "actions", "ticks",
+                            "observations"):
+                    self.assertEqual(checkpoint[key], fresh_checkpoint[key])
+                self.assertTrue(
+                    fresh_checkpoint["unchanged_accuracy"] is None
+                    or 0.0 <= fresh_checkpoint["unchanged_accuracy"] <= 1.0)
+                self.assertTrue(
+                    fresh_checkpoint["changed_accuracy"] is None
+                    or 0.0 <= fresh_checkpoint["changed_accuracy"] <= 1.0)
+            self.assertEqual(row["stage5"]["task_stream_hash"],
+                             row["stage5"]["fresh_task_stream_hash"])
+            self.assertEqual(row["stage5"]["verification_stream_hash"],
+                             row["stage5"]["fresh_verification_stream_hash"])
+            self.assertEqual(row["stage5"]["full_stream_hash"],
+                             row["stage5"]["observation_hash_fresh"])
             self.assertTrue(row["stage5"]["observation_hash_match"])
             self.assertTrue(row["stage6"]["observation_hash_match"])
             self.assertEqual(len(row["stage5"]["observation_hash_experienced"]), 64)
@@ -1365,6 +1423,9 @@ class I1eTest(unittest.TestCase):
                          with_skills["stage5"]["verification_experiences"])
         self.assertTrue(matched5["observation_hash_match"])
         self.assertTrue(matched5["stream_hash_match"])
+        self.assertEqual(matched5["verification_observations"],
+                         with_skills["stage5"]["verification_experiences"])
+        self.assertEqual(matched5["verification_updates"], matched5["updates"])
         self.assertEqual(matched5["changed_accuracy_before_verification"],
                          with_skills["stage5"]["changed_accuracy_before_verification"])
         self.assertEqual(matched5["changed_accuracy_after_verification"],
@@ -1380,6 +1441,28 @@ class I1eTest(unittest.TestCase):
         for other in (minimal, with_sf):
             self.assertNotIn("matched_extra_control", other["stage5"])
             self.assertNotIn("matched_control", other["stage6"])
+        minimal_extra = rows["minimal_extra"]
+        self.assertEqual(minimal_extra["architecture"], minimal["architecture"])
+        self.assertIsNone(minimal_extra["skills"])
+        self.assertNotIn("selective_skills", minimal_extra["components"])
+        for name in ("with_sf", "with_skills", "minimal_extra"):
+            self.assertEqual(rows[name]["stage5"]["task_stream_hash"],
+                             minimal["stage5"]["task_stream_hash"])
+            for key in ("actions_before_verification", "ticks_before_verification",
+                        "experiences_before_verification"):
+                self.assertEqual(rows[name]["stage5"][key], minimal["stage5"][key])
+        self.assertEqual(with_skills["stage5"]["verification_stream_hash"],
+                         minimal_extra["stage5"]["verification_stream_hash"])
+        self.assertEqual(with_skills["stage5"]["full_stream_hash"],
+                         minimal_extra["stage5"]["full_stream_hash"])
+        for key in ("verification_observations", "verification_updates",
+                    "verification_actions", "verification_ticks",
+                    "verification_experiences", "experiences", "actions", "ticks"):
+            self.assertEqual(with_skills["stage5"][key], minimal_extra["stage5"][key])
+        self.assertEqual(with_skills["stage6"]["observation_hash_experienced"],
+                         minimal_extra["stage6"]["observation_hash_experienced"])
+        self.assertEqual(minimal["stage6"]["observation_hash_experienced"],
+                         with_sf["stage6"]["observation_hash_experienced"])
         self.assertGreater(minimal["sf"]["initial"]["fallback_decisions"], 0)
         self.assertEqual(minimal["sf"]["initial"]["sf_decisions"], 0)
         diagnostic = rows["diagnostic_model"]
@@ -1397,7 +1480,9 @@ class I1eTest(unittest.TestCase):
                        "feedback_obs", "Per-world ranges", "Budgeted SF",
                        "Effective summary", "int_exp", "sk_ver_exp",
                        "Verification before/after checkpoint accounting",
-                       "Matched extra-experience control without skills"):
+                       "Verification counters and CPU costs",
+                       "Matched extra-experience control without skills",
+                       "Compared variants: identical observation order and budgets"):
             self.assertIn(marker, text)
         with self.assertRaises(ValueError):
             evaluate_i1e("test", 1, seeds=(0,))
@@ -1437,7 +1522,9 @@ class I1ePilotTest(unittest.TestCase):
                            "feedback_obs", "Per-world ranges", "Budgeted SF",
                            "Effective summary", "sk_ver_exp",
                            "Verification before/after checkpoint accounting",
-                           "Matched extra-experience control without skills"):
+                           "Verification counters and CPU costs",
+                           "Matched extra-experience control without skills",
+                           "Compared variants: identical observation order and budgets"):
                 self.assertIn(marker, text)
             self.assertTrue(all(row["continuity"]["ok"] for row in report["rows"]))
             self.assertTrue(all(row["stage5"]["observation_hash_match"]
@@ -1462,6 +1549,48 @@ class I1ePilotTest(unittest.TestCase):
                                 for row in report["rows"]))
             self.assertTrue(all(row["architecture"] == row["fresh_architecture"]
                                 for row in report["rows"]))
+            for row in report["rows"]:
+                for suffix in ("before", "after"):
+                    checkpoint = row["stage5"][f"checkpoint_{suffix}"]
+                    fresh_checkpoint = row["stage5"][f"fresh_checkpoint_{suffix}"]
+                    self.assertEqual(set(checkpoint), set(fresh_checkpoint))
+                    for key in ("task", "experiences", "actions", "ticks",
+                                "observations"):
+                        self.assertEqual(checkpoint[key], fresh_checkpoint[key])
+                    self.assertTrue(
+                        fresh_checkpoint["unchanged_accuracy"] is None
+                        or 0.0 <= fresh_checkpoint["unchanged_accuracy"] <= 1.0)
+                    self.assertTrue(
+                        fresh_checkpoint["changed_accuracy"] is None
+                        or 0.0 <= fresh_checkpoint["changed_accuracy"] <= 1.0)
+                self.assertEqual(row["stage5"]["verification_observations"],
+                                 row["stage5"]["verification_experiences"])
+                self.assertGreaterEqual(row["stage5"]["verification_cpu_us"], 0.0)
+            by = {(row["world"], row["seed"], row["variant"]): row
+                  for row in report["rows"]}
+            for world in range(3):
+                for seed in report["seeds"]:
+                    base = by[(world, seed, "minimal")]
+                    control = by[(world, seed, "with_skills")]
+                    extra = by[(world, seed, "minimal_extra")]
+                    self.assertEqual(by[(world, seed, "with_sf")]["stage5"]
+                                     ["task_stream_hash"],
+                                     base["stage5"]["task_stream_hash"])
+                    self.assertEqual(control["stage5"]["task_stream_hash"],
+                                     base["stage5"]["task_stream_hash"])
+                    self.assertEqual(extra["stage5"]["task_stream_hash"],
+                                     base["stage5"]["task_stream_hash"])
+                    self.assertEqual(extra["stage5"]["full_stream_hash"],
+                                     control["stage5"]["full_stream_hash"])
+                    self.assertEqual(extra["stage5"]["verification_stream_hash"],
+                                     control["stage5"]["verification_stream_hash"])
+                    self.assertEqual(extra["stage6"]["observation_hash_experienced"],
+                                     control["stage6"]["observation_hash_experienced"])
+                    self.assertEqual(by[(world, seed, "with_sf")]["stage6"]
+                                     ["observation_hash_experienced"],
+                                     base["stage6"]["observation_hash_experienced"])
+                    self.assertIsNone(extra["skills"])
+                    self.assertNotIn("selective_skills", extra["components"])
             ceiling = [row for row in report["rows"] if row["variant"] == "ceiling"]
             self.assertTrue(all(row["stage6"]["after_solved_rate"] == 1.0
                                 for row in ceiling))
