@@ -488,6 +488,22 @@ worlds (shared-host timing not citable), `render_report` renders tables from the
 detour6 --out lab/runs/i1-nt2-val.json`. See
 [i1-nt2.md](../docs/experiments/i1-nt2.md) and manifest
 [i1-nt2-manifest.txt](../docs/results/i1-nt2-manifest.txt).
+`lab.i1_calibration_partial` (CAL7) is the new partial-credit task-family module (`train`
+calibration and `val` verification; `test` refused): it diagnoses the unchanged `detour6`
+all-or-nothing result structurally and per-task (`diagnose_detour6`: shared required path ops
+and fired rules, all-or-nothing fraction and pairwise task agreement), and defines the
+`partial` family from the existing `composition_world`: both depth-4 gadgets start ready at the
+existing `_spare_items` starts outside composition practice, each task asks for one gadget's
+forced chain, and `tasks_for_level(split, index, count=NEW_TASKS)` returns a balanced
+gadget-alternating prefix. `task_world`/`tasks_for_level` are the simple NT3/RET1 interface;
+`task_gadget` is evaluator-only. Fresh is the existing default `Resident` with 64 self-chosen
+observations, `scratch` is the zero-experience floor and the marked evaluation-only
+`I0Agent(TrueRules)` is the oracle ceiling. The registered train criterion (complete family,
+reachable tasks, oracle 1.0, at least 25% world-seed rows with fresh strictly inside
+(0.2,0.8), mean within-world task std >= 0.10) freezes the fixed parameters and is verified on
+`val`; `render_report` renders tables from JSON and the CLI exposes `calibrate`/`verify`/
+`screen`/`diagnose`. See [i1-calibration-partial.md](../docs/experiments/i1-calibration-partial.md)
+and manifest [i1-calibration-partial-manifest.txt](../docs/results/i1-calibration-partial-manifest.txt).
 
 ## Save/resume and sensor schema (SAVE-1)
 `lab.skill_save` wraps an `I0Agent` from outside (`Resident(agent, env, needs, task)`): `save`
@@ -1011,6 +1027,38 @@ heuristics and marked `oracle` on held-out context/context_change families, sepa
 pre-life/val experiences, updates, replays, CPU and 32/64-byte state; `test` is refused. See
 [screening-meta-future.md](../docs/experiments/screening-meta-future.md) and
 [meta-future-val-manifest.txt](../docs/results/skill/meta-future-val-manifest.txt).
+
+## RET1 retention benchmark (NT3 reusable)
+`lab.i1_retention` measures the existing I1 memory mechanisms on identical delivered streams
+through scenarios A_A, A_B_A, A_B_C_A and A_B_repeat with checkpoints 0/16/32/64/128
+observations per phase, arms `minimal` (default LatentModel), `current` (TrackedContext strong
+control), `overwrite` (ModelAgent) and marked privileged `ceiling` (TrueRules, not an agent).
+`run(scenario, arm, world=0, seed=0, split="val", checkpoints=...)` returns per-phase
+checkpoints (probe accuracy on every scenario environment, task success, context choice with
+base-pair accuracy, contexts/causes/switches/swaps), same-stream fresh twin curves, counters,
+memory/state bytes and derived forgetting/recovery/interference/relearning metrics;
+`evaluate(...)` adds per-seed summaries, fresh strata (floor/ceiling/other), paired
+differences per world-seed/stratum and `render_report`. CLI:
+`python -m lab.i1_retention --split val --worlds 8 --seeds 0,1,2 --jobs 2 --out lab/runs/ret1-val.json`;
+`test` is refused by API and CLI. Results and limits are in
+[i1-retention.md](../docs/experiments/i1-retention.md), manifest
+[i1-retention-manifest.txt](../docs/results/i1-retention-manifest.txt).
+## Memory growth of the current resident (MEM1)
+
+`lab.mem_growth` runs one uninterrupted I1e resident (`minimal` default, `current`
+`TrackedContext` strong control and marked privileged true-rules `ceiling`) through
+existing `perf_life._I1DRunner` stage cycles at 1x/4x/16x in stable, cyclic and variable
+worlds on `val`, reusing `long_life` persistent/planning byte helpers and `perf_life`
+state save/restore/RSS/CPU helpers. Checkpoints report per-structure entries (contexts,
+log, model pairs/pending, cache, plans, harness stage log, skills, VOI), persistent vs
+temporary planning bytes, full state bytes, save/restore and prediction cost, RSS vs
+Python object size, per-tick CPU samples and counters (experiences, delivered/own,
+updates, replays, predictions) separately; growth slopes per 1000 experiences classify
+bounded/sublinear/linear with per-world intervals. No resident algorithm or shared
+runtime is changed; 64x is a documented cost decision; timings on a shared host are not
+citable; `test` is refused by API and CLI. Results and before/after validity are in
+[mem-growth.md](../docs/experiments/mem-growth.md) and manifest
+[mem-growth-manifest.txt](../docs/results/mem-growth-manifest.txt).
 
 ## Tests
 
