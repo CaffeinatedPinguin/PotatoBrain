@@ -1012,6 +1012,22 @@ pre-life/val experiences, updates, replays, CPU and 32/64-byte state; `test` is 
 [screening-meta-future.md](../docs/experiments/screening-meta-future.md) and
 [meta-future-val-manifest.txt](../docs/results/skill/meta-future-val-manifest.txt).
 
+## RET1 retention benchmark (NT3 reusable)
+`lab.i1_retention` measures the existing I1 memory mechanisms on identical delivered streams
+through scenarios A_A, A_B_A, A_B_C_A and A_B_repeat with checkpoints 0/16/32/64/128
+observations per phase, arms `minimal` (default LatentModel), `current` (TrackedContext strong
+control), `overwrite` (ModelAgent) and marked privileged `ceiling` (TrueRules, not an agent).
+`run(scenario, arm, world=0, seed=0, split="val", checkpoints=...)` returns per-phase
+checkpoints (probe accuracy on every scenario environment, task success, context choice with
+base-pair accuracy, contexts/causes/switches/swaps), same-stream fresh twin curves, counters,
+memory/state bytes and derived forgetting/recovery/interference/relearning metrics;
+`evaluate(...)` adds per-seed summaries, fresh strata (floor/ceiling/other), paired
+differences per world-seed/stratum and `render_report`. CLI:
+`python -m lab.i1_retention --split val --worlds 8 --seeds 0,1,2 --jobs 2 --out lab/runs/ret1-val.json`;
+`test` is refused by API and CLI. Results and limits are in
+[i1-retention.md](../docs/experiments/i1-retention.md), manifest
+[i1-retention-manifest.txt](../docs/results/i1-retention-manifest.txt).
+
 ## Tests
 
 ```sh
