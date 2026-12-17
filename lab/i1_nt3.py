@@ -45,6 +45,7 @@ CONDITIONS = ARM_CONDITIONS + DIAGNOSTIC_CONDITIONS
 CHUNKS = (16, 32, 64, 128)
 B_OBS = 128
 RETURN_OBS = 64
+STRATA = ("floor", "ceiling", "other")
 UNKNOWN = "unknown"
 
 
@@ -452,9 +453,11 @@ def _run_world(split, index, seeds, level):
             for dname in DIAGNOSTIC_CONDITIONS:
                 conditions[dname] = {**diagnostics[dname],
                                      "diagnostic_cpu_us": diagnostics[dname]["eval_cpu_us"]}
+            fresh_rate = conditions["B_fresh"]["solved_rate"]
             rows.append({
                 "world": index, "seed": seed, "scenario": scenario, "level": level,
                 "target_tasks": len(target_tasks), "tasks": len(target_tasks),
+                "fresh_rate": fresh_rate, "stratum": _stratum(fresh_rate),
                 "stream_hash": stream_hash, "return_hash": return_hash,
                 "peak_rss_kib": i1_life._peak_rss_kib(),
                 "conditions": conditions, "life": life, "diagnostics": diagnostics,
@@ -468,6 +471,26 @@ def _stat(values):
         return {"median": None, "min": None, "max": None, "n": 0}
     return {"median": _median(present), "min": min(present), "max": max(present),
             "n": len(present)}
+
+
+def _stratum(fresh_rate):
+    if fresh_rate is None:
+        return "other"
+    if fresh_rate <= 0.0:
+        return "floor"
+    if fresh_rate >= 1.0:
+        return "ceiling"
+    return "other"
+
+
+def _strata_block(subset):
+    out = {}
+    for stratum in STRATA:
+        group = [row for row in subset
+                 if _stratum(row["conditions"]["B_fresh"]["solved_rate"]) == stratum]
+        out[stratum] = {"n": len(group),
+                        "paired": _paired_block(group) if group else {}}
+    return out
 
 
 def _paired_block(subset):
@@ -597,6 +620,7 @@ def _summarize(rows, seeds):
                 "scenario": scenario, "seed": seed, "runs": len(group),
                 "conditions": conditions, "arms": arms,
                 "paired": _paired_block(group),
+                "strata": _strata_block(group),
             })
     pooled = {}
     for scenario in SCENARIOS:
@@ -673,6 +697,10 @@ def evaluate(split="val", worlds=10, seeds=(0, 1, 2), workers=1, level=LEVEL,
         "rows": rows, "summary": summary, "pooled": pooled, "overall": overall,
         "overall_by_scenario": {
             scenario: _paired_block([row for row in rows
+                                     if row["scenario"] == scenario])
+            for scenario in SCENARIOS},
+        "strata_by_scenario": {
+            scenario: _strata_block([row for row in rows
                                      if row["scenario"] == scenario])
             for scenario in SCENARIOS},
     }
@@ -782,32 +810,9 @@ def render_report(report):
                 _stat([a["false_changes"] for a in acq])["median"],
                 _int_or_na(_stat(rec)["median"]),
                 _f(_stat(self_vals)["median"])]))
-    lines += ["", "Paired differences vs A_minimal and vs B_fresh per world-seed.",
-              _md(["scenario", "world", "seed"]
-                  + [f"{name}-A" for name in CONDITIONS if name != "A_minimal"]
-                  + [f"{name}-fresh" for name in ARM_CONDITIONS
-                     if name not in ("A_minimal", "B_fresh")]),
-              _md(["---"] * (3 + len([n for n in CONDITIONS if n != "A_minimal"])
-                             + len([n for n in ARM_CONDITIONS
-                                    if n not in ("A_minimal", "B_fresh")])))]
-    for row in report["rows"]:
-        base = row["conditions"]
-        cells = [row["scenario"], row["world"], row["seed"]]
-        for name in CONDITIONS:
-            if name == "A_minimal":
-                continue
-            diff = (base[name]["solved_rate"] - base["A_minimal"]["solved_rate"]
-                    if base[name]["solved_rate"] is not None
-                    and base["A_minimal"]["solved_rate"] is not None else None)
-            cells.append(_f(diff))
-        for name in ARM_CONDITIONS:
-            if name in ("A_minimal", "B_fresh"):
-                continue
-            diff = (base[name]["solved_rate"] - base["B_fresh"]["solved_rate"]
-                    if base[name]["solved_rate"] is not None
-                    and base["B_fresh"]["solved_rate"] is not None else None)
-            cells.append(_f(diff))
-        lines.append(_md(cells))
+    lines += ["", "Paired differences are summarized per scenario and per "
+              "fresh-rate stratum below; per-world differences follow from the "
+              "condition table above and are stored in the JSON rows."]
     lines += ["", "Pooled condition rates with descriptive Wilson 95% intervals "
               "(world-correlated, not a significance test).",
               _md(["scenario", "condition", "solved", "tasks", "rate", "wilson95",
@@ -898,6 +903,33 @@ def render_report(report):
             solved = overall.get(key, {})
             lines.append(_md([scenario, f"{name}-fresh", _f(solved.get("median")),
                               _span(solved), "-", "-"]))
+    lines += ["", "Paired differences by fresh-rate stratum (fresh=0 floor, fresh=1 "
+              "ceiling, 0<fresh<1 other) per scenario (median and min..max; empty "
+              "strata omitted).",
+              _md(["scenario", "stratum", "n", "pair", "solved_median",
+                   "solved_range"]),
+              _md(["---"] * 6)]
+    for scenario in SCENARIOS:
+        strata = (report.get("strata_by_scenario") or {}).get(scenario, {})
+        for stratum in STRATA:
+            block = strata.get(stratum, {})
+            if not block.get("n"):
+                continue
+            paired = block.get("paired", {})
+            for name in CONDITIONS:
+                if name == "A_minimal":
+                    continue
+                key = f"{name}_minus_A"
+                solved = paired.get(key, {})
+                lines.append(_md([scenario, stratum, block["n"], f"{name}-A",
+                                  _f(solved.get("median")), _span(solved)]))
+            for name in ARM_CONDITIONS:
+                if name in ("A_minimal", "B_fresh"):
+                    continue
+                key = f"{name}_minus_fresh"
+                solved = paired.get(key, {})
+                lines.append(_md([scenario, stratum, block["n"], f"{name}-fresh",
+                                  _f(solved.get("median")), _span(solved)]))
     lines += ["", "Retention-loss and acquisition summary per mechanism arm per "
               "scenario (positive loss = drop from pre-B).",
               _md(["scenario", "arm", "old_loss_b", "old_loss_return",

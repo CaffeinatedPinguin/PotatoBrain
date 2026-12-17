@@ -177,6 +177,14 @@ results:
   and descriptive pooled Wilson 95% intervals over tasks (world-correlated, not a
   significance claim). Failure to reach the 0.2 practical threshold is kept apart from
   statistical uncertainty (wide intervals/spreads are reported as uncertainty).
+- **Fresh-rate strata and paired differences**: every world-seed is classified by
+  its `B_fresh` solved rate at 128 B observations in that scenario into `floor`
+  (`fresh = 0`), `ceiling` (`fresh = 1`) or `other` (`0 < fresh < 1`), and paired
+  differences (`condition - A_minimal`, `arm - B_fresh`, retention difference) are
+  reported per world-seed, per seed, per scenario and per stratum with `n`, median
+  and min..max range. Floor and ceiling rows are flagged as inconclusive for
+  architecture comparison; in particular a `1.0` fresh rate is a saturation ceiling
+  that requires a harder control and cannot be used to claim mechanism superiority.
 - **D1 (negative transfer on change)**: if baseline `A_minimal - B_fresh` paired
   median/per-world is `<= -0.2` at 128 B observations, negative transfer is replicated
   on this frozen level; if `> -0.2` (including ties/contentious/floor) it is
@@ -239,3 +247,20 @@ results:
 | 7 | Outcomes/uncertainty: per-world-seed rows, per-seed medians and per-world min..max ranges, descriptive pooled Wilson intervals over tasks, checkpoint curves, failures/floor/ceiling flagged; failure to meet the 0.2 practical threshold is kept apart from statistical uncertainty; no CI/p-value claim. |
 | 8 | Lifelong/cost: one uninterrupted `Resident` per arm carries stages 1,2,5 then B and return A; all diagnostics are copies; self-directed acquisition is assessed separately on copies; experiences/replays/updates/CPU/RSS/state/memory growth and diagnostic CPU reported separately; no skills/SF added. |
 | 9 | Next smallest test: decided by D1-D6 above - integrate a passing existing mechanism only in a follow-up with owner approval, reject a tradeoff, or record a negative result and either keep the minimal default (no new mechanism) or target the smallest discriminating calibrated slice/old-conflict question if floor/ceiling made the contrast inconclusive; `test` stays unused. |
+
+## Results on `val` (10 worlds 0..9 x seeds 0,1,2 = 30 world-seeds per scenario)
+
+Run in `python:3.13.18-slim`: `python -m lab.i1_nt3 --split val --worlds 10
+--seeds 0,1,2 --jobs 4 --level detour6 --commit e92b44a --dirty yes --image
+python:3.13.18-slim --out lab/runs/i1-nt3-val.json`. The pre-registered design
+and criteria were committed as `e92b44a` before this screening; the strata
+clarification and reporting edits are on the working tree (`dirty=yes`; the
+worker harness does not commit). Raw JSON is git-ignored and not committed;
+tables below are rendered from the JSON report by `lab.i1_nt3.render_report`.
+All 30 world-seeds pass the ordered SHA-256 B/return stream checks across
+A/C/D/E and B_fresh and the 128+64 observation budget. `test` was never used.
+CPU is shared-host/parallel and not citable; `peak_rss_kib` is process-level
+(61,972-62,032 KiB per row). Settings and command are in
+[i1-nt3-manifest.txt](../results/i1-nt3-manifest.txt).
+
+### Condition solved rate at 128 B observations per world-seed

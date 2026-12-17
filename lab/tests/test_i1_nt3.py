@@ -144,6 +144,13 @@ class NT3MechanismTest(unittest.TestCase):
             self.assertEqual(len(own["acquisition"]["stream_hash"]), 64)
             self.assertEqual(own["acquisition"]["experiences"], 2)
 
+    def test_fresh_strata_classification(self):
+        self.assertEqual(nt3._stratum(0.0), "floor")
+        self.assertEqual(nt3._stratum(1.0), "ceiling")
+        self.assertEqual(nt3._stratum(0.25), "other")
+        self.assertEqual(nt3._stratum(None), "other")
+        self.assertEqual(nt3.STRATA, ("floor", "ceiling", "other"))
+
     def test_condition_metadata_marks_diagnostics_and_oracles(self):
         for name in nt3.AGENT_CONDITIONS:
             meta = nt3._meta(name)
@@ -180,10 +187,17 @@ class NT3MechanismTest(unittest.TestCase):
                 row["life"]["A_minimal"]["protocol"]["checkpoints"][-1]["experiences"], 2)
             self.assertFalse(nt3._meta("diag_ceiling")["agent"])
             self.assertTrue(nt3._meta("diag_ceiling")["oracle"])
+            self.assertEqual(
+                row["stratum"],
+                nt3._stratum(row["conditions"]["B_fresh"]["solved_rate"]))
             for name in nt3.MECHANISM_ARMS:
                 self.assertIn(name, row["life"])
                 self.assertIn("prior", row["life"][name])
                 self.assertIn("self_acquisition", row["life"][name])
+        for scenario in nt3.SCENARIOS:
+            strata = report["strata_by_scenario"][scenario]
+            self.assertEqual(set(strata), set(nt3.STRATA))
+            self.assertEqual(sum(block["n"] for block in strata.values()), 1)
         text = nt3.render_report(report)
         self.assertNotIn("pending", text)
         for marker in ("diag_remove_old_conflicting agent=no diagnostic=yes "
@@ -193,7 +207,7 @@ class NT3MechanismTest(unittest.TestCase):
                        "Retention, memory and acquisition per seed per arm",
                        "Per-seed experienced/updates/prediction/replay/CPU",
                        "Overall paired summaries per scenario",
-                       "Paired differences vs A_minimal",
+                       "Paired differences by fresh-rate stratum",
                        "descriptive Wilson 95% intervals",
                        "self_final", "oracle"):
             self.assertIn(marker, text)
