@@ -333,6 +333,27 @@ save covers the partial/full SF budget job. See the pf2 section of
 [perf-life.md](../docs/experiments/perf-life.md) and
 [perf-life-ref2-manifest.txt](../docs/results/perf-life-ref2-manifest.txt).
 
+pf3 extends the same `val` cost protocol without changing earlier results or algorithms: adds
+the actual integrated I1d configuration (`i1d`, per-cause SF `_SFManager`, gap VOI and skills
+through the existing I1d stage functions), makes `i0_sf` re-observe practice pairs in a changed
+world mid-life so model updates, SF invalidation/update nodes and a refreshed budget job are
+measured during life, separates real simulated ticks, timing samples and internal operations,
+reports real process CPU with the non-sample difference, state save CPU/wall/bytes, p99/max and
+RSS, runs population scaling in one shared tick loop (outer tick, inner residents) with
+per-resident state save, and marks the single `World.apply` world term as a lower bound (not
+full world cost) with explicit 30-40 % mean / 50 % hard whole-simulation limits relative to
+declared logical cores (hardware-relative assumptions; P1-P6 proposals). A single-transition
+world term is not a full future world cost. The pf3 r2 follow-up (same file) separates process,
+resident-only and sample CPU columns, makes `world_cost` use resident-only CPU per real simulated
+tick (not sample count/sample mean), adds a sample-count != tick-count regression test, and
+flags I1d (and other non-scaling configs) multi-resident shared-tick population as not measured
+rather than extrapolating it from I0; r1 numbers remain historical. The pf3 r3 follow-up wraps `resident.sf` (`_SFManager
+_prune/bundle`) in the I1d resident-only timer (`sf_cpu_ms`), reruns only touched i1d `val`
+rows and corrects its resident CPU/fits (r2 i1d values kept historical; r3 was measured under
+extreme host load and is non-citable). See the pf3 r3 follow-up in
+[perf-life.md](../docs/experiments/perf-life.md) and
+[perf-life-i1d-manifest.txt](../docs/results/perf-life-i1d-manifest.txt).
+
 The I1c continuation suite (`--suite i1c`, `lab.i1_life.evaluate_i1c`/`render_report_i1c`) runs one
 self-acquired `Resident` through stages 1-6: unchanged frozen stage 4, stage 5 partial `CHANGED=2`
 adaptation (`target_tasks`, unchanged/changed held-out probes, recovery experiences, fresh control
