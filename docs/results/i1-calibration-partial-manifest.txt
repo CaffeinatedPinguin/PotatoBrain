@@ -1,0 +1,54 @@
+# CAL7 partial-credit family and detour6 all-or-nothing diagnosis (not citable timings)
+commit: c257bfa70aeebd5870f927e9b126a37aac39df5f (base worktree; dirty: yes, task changes present); image: python:3.13.18-slim; python: 3.13.18; shared host, CPU timings not citable
+command: python -m lab.i1_calibration_partial --mode screen --train-worlds 8 --val-worlds 5 --seeds 0,1,2 --commit c257bfa70aeebd5870f927e9b126a37aac39df5f --dirty yes --image python:3.13.18-slim --out lab/runs/cal7-screen.json
+container command: docker run --rm --network none -e PYTHONDONTWRITEBYTECODE=1 -v "$PWD:/w" -w /w python:3.13.18-slim python -m lab.i1_calibration_partial --mode screen --train-worlds 8 --val-worlds 5 --seeds 0,1,2 --commit c257bfa70aeebd5870f927e9b126a37aac39df5f --dirty yes --image python:3.13.18-slim --out lab/runs/cal7-screen.json
+run note: executed in the gate python:3.13.18-slim read-only container via a temporary unittest probe that called lab.i1_calibration_partial.screen, serialized the returned dict to JSON, parsed it back and rendered the tables with lab.i1_calibration_partial.render_report; numbers copied from that rendered output (raw JSON stays git-ignored and is not committed)
+settings: partial family = existing composition_world two independent depth-4 gadgets, starts = existing composition _spare_items (outside composition practice), balanced tasks_for_level count=4 (2 per gadget), depth=4; NEW_LEARN=64 via existing SelfAcquirer/_self_acquire; NEW_TASKS=4; fresh default components ("context","voi") via existing Resident; frozen evaluation via existing _play_task sequential snapshot; scratch=zero-experience floor; oracle=marked evaluation-only I0Agent(TrueRules) ceiling; test refused by API/CLI; detour6 diagnostic uses unchanged existing i1_calibration tasks and per-task frozen outcomes
+criterion: complete partial family (4 tasks every row), all tasks reachable, oracle rate 1.0; intermediate world-seed fraction (fresh strictly in (0.2,0.8)) >= 0.25 and mean within-world task std >= 0.10; frozen on train, verified on val with same criterion
+train calibration: calibrated=true; intermediate_fraction=17/24=0.7083333333333334; mean_within_std=0.3541666666666667; mean_within_spread=0.7083333333333334; frozen={family: partial_gadgets, depth: 4, gadgets: 2, tasks_per_gadget: 2, tasks: 4, new_learn: 64, components: [context, voi]}
+train summary: runs=24 tasks=96 solved=46 fresh=0.4791666666666667 wilson95=0.381974..0.577962 min=0.0 max=1.0 oracle=1.0 scratch=0.0 complete=yes all_reachable=yes all_or_nothing_fraction=0.291667 mean_within_std=0.354167; per_seed={0:12/32=0.375,1:20/32=0.625,2:14/32=0.4375}; per_world={0:4/12=0.333,1:4/12=0.333,2:4/12=0.333,3:6/12=0.5,4:8/12=0.667,5:8/12=0.667,6:4/12=0.333,7:8/12=0.667}
+train partial raw rows (seed world tasks solved fresh outcomes gadgets upd cpu_us acquire_cpu_us state_bytes obs; all exp=64 own=64 del=0 pred=0 rep=0 contexts=1):
+0 0 4 0 0.000 [0,0,0,0] [0,1,0,1] 61 17021.0 1580.6 15505 61
+0 1 4 0 0.000 [0,0,0,0] [0,1,0,1] 64 19327.3 1389.2 15616 64
+0 2 4 0 0.000 [0,0,0,0] [0,1,0,1] 62 28545.9 1479.0 15508 62
+0 3 4 2 0.500 [0,1,0,1] [0,1,0,1] 64 15874.2 1392.8 15752 64
+0 4 4 2 0.500 [1,0,1,0] [0,1,0,1] 64 18089.8 1396.3 15667 64
+0 5 4 4 1.000 [1,1,1,1] [0,1,0,1] 64 9887.7 1403.4 15871 64
+0 6 4 2 0.500 [0,1,0,1] [0,1,0,1] 64 16085.2 1400.9 15650 64
+0 7 4 2 0.500 [0,1,0,1] [0,1,0,1] 63 26267.5 1449.6 15647 63
+1 0 4 2 0.500 [1,0,1,0] [0,1,0,1] 64 10613.9 1465.4 15793 64
+1 1 4 2 0.500 [0,1,0,1] [0,1,0,1] 64 17078.6 1390.2 15776 64
+1 2 4 2 0.500 [1,0,1,0] [0,1,0,1] 63 15099.1 1429.0 15688 63
+1 3 4 2 0.500 [1,0,1,0] [0,1,0,1] 62 15960.5 1478.8 15668 62
+1 4 4 4 1.000 [1,1,1,1] [0,1,0,1] 64 10087.6 1388.1 15844 64
+1 5 4 2 0.500 [0,1,0,1] [0,1,0,1] 64 21861.7 1412.7 15776 64
+1 6 4 2 0.500 [1,0,1,0] [0,1,0,1] 64 14834.8 1394.5 15827 64
+1 7 4 4 1.000 [1,1,1,1] [0,1,0,1] 64 9801.9 1389.5 15776 64
+2 0 4 2 0.500 [0,1,0,1] [0,1,0,1] 62 22119.8 1482.3 15783 62
+2 1 4 2 0.500 [0,1,0,1] [0,1,0,1] 64 11890.5 1387.0 15789 64
+2 2 4 2 0.500 [0,1,0,1] [0,1,0,1] 64 13255.7 1386.4 15823 64
+2 3 4 2 0.500 [0,1,0,1] [0,1,0,1] 63 11697.0 1436.1 15718 63
+2 4 4 2 0.500 [1,0,1,0] [0,1,0,1] 61 20246.0 1529.2 15712 61
+2 5 4 2 0.500 [0,1,0,1] [0,1,0,1] 63 18664.9 1451.8 15786 63
+2 6 4 0 0.000 [0,0,0,0] [0,1,0,1] 63 28267.1 1451.4 15718 63
+2 7 4 2 0.500 [1,0,1,0] [0,1,0,1] 62 14091.2 1483.2 15732 62
+val decision: calibrated_on_train=true verified_on_val=true intermediate_fraction=11/15=0.7333333333333333 mean_within_std=0.36220084679281467 fresh_rate=0.5166666666666667 oracle_rate=1.0 scratch_rate=0.0
+val summary: runs=15 tasks=60 solved=31 fresh=0.5166666666666667 wilson95=0.393078..0.638250 min=0.0 max=1.0 oracle=1.0 scratch=0.0 complete=yes all_reachable=yes all_or_nothing_fraction=0.266667; per_seed={0:13/20=0.65,1:12/20=0.6,2:6/20=0.3}; per_world={0:4/12=0.333,1:10/12=0.833,2:6/12=0.5,3:6/12=0.5,4:5/12=0.417}
+val partial raw rows (seed world tasks solved fresh outcomes gadgets upd cpu_us acquire_cpu_us state_bytes obs; all exp=64 own=64 del=0 pred=0 rep=0 contexts=1):
+0 0 4 2 0.500 [0,1,0,1] [0,1,0,1] 64 11506.0 1401.7 15769 64
+0 1 4 4 1.000 [1,1,1,1] [0,1,0,1] 64 9972.0 1395.1 15752 64
+0 2 4 2 0.500 [0,1,0,1] [0,1,0,1] 64 11669.7 1392.5 15752 64
+0 3 4 2 0.500 [0,1,0,1] [0,1,0,1] 61 15990.3 1525.6 15522 61
+0 4 4 3 0.750 [0,1,1,1] [0,1,0,1] 63 24537.4 1441.2 15562 63
+1 0 4 2 0.500 [1,0,1,0] [0,1,0,1] 64 17986.5 1391.0 15708 64
+1 1 4 4 1.000 [1,1,1,1] [0,1,0,1] 64 10232.3 1397.7 15878 64
+1 2 4 2 0.500 [1,0,1,0] [0,1,0,1] 64 11349.2 1403.7 15725 64
+1 3 4 2 0.500 [0,1,0,1] [0,1,0,1] 63 17642.8 1442.2 15773 63
+1 4 4 2 0.500 [1,0,1,0] [0,1,0,1] 61 18181.7 2757.8 15716 61
+2 0 4 0 0.000 [0,0,0,0] [0,1,0,1] 63 20442.5 1445.6 15871 63
+2 1 4 2 0.500 [1,0,1,0] [0,1,0,1] 63 10713.3 1436.9 15854 63
+2 2 4 2 0.500 [1,0,1,0] [0,1,0,1] 61 17615.6 1514.9 15610 61
+2 3 4 2 0.500 [0,1,0,1] [0,1,0,1] 63 27274.6 1431.5 15888 63
+2 4 4 0 0.000 [0,0,0,0] [0,1,0,1] 62 20692.9 1492.4 15766 62
+detour6 diagnostic summary (unchanged existing detour6 tasks): train runs=24 tasks=96 solved=64 fresh=0.6666666666666666 all_or_nothing_fraction=1.0 pairwise_agreement=1.0 shared_path_ops=1.0 shared_rule_set=1.0 per_seed={0:28/32,1:24/32,2:12/32}; val runs=15 tasks=60 solved=28 fresh=0.4666666666666667 all_or_nothing_fraction=1.0 pairwise_agreement=1.0 shared_path_ops=1.0 shared_rule_set=1.0 per_seed={0:12/20,1:8/20,2:8/20}; all rows exp=64 own=64 delivered=0 replays=0; diagnostic train updates 59..64, val 39..64, state bytes 14545..15872; shared rule_ops per world train [0,1,2,3,6,7],[0,3,4,5,6,7],[1,2,3,4,5,7],[0,1,2,3,4,5],[0,2,3,5,6,7],[0,1,2,3,4,7],[0,1,2,4,6,7],[0,1,3,4,5,6]; val [0,1,2,3,5,6],[0,1,2,3,5,7],[0,1,2,3,4,6],[0,1,2,3,5,6],[0,1,2,3,4,5]; two train failure rows (world 5 seeds 0,1) have path_known all true/wrong 0 yet solved 0, all other failure rows show path_wrong 1 or 3 on the shortest path
+output: docs/experiments/i1-calibration-partial.md; raw JSON is git-ignored and not committed

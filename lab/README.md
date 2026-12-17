@@ -488,6 +488,22 @@ worlds (shared-host timing not citable), `render_report` renders tables from the
 detour6 --out lab/runs/i1-nt2-val.json`. See
 [i1-nt2.md](../docs/experiments/i1-nt2.md) and manifest
 [i1-nt2-manifest.txt](../docs/results/i1-nt2-manifest.txt).
+`lab.i1_calibration_partial` (CAL7) is the new partial-credit task-family module (`train`
+calibration and `val` verification; `test` refused): it diagnoses the unchanged `detour6`
+all-or-nothing result structurally and per-task (`diagnose_detour6`: shared required path ops
+and fired rules, all-or-nothing fraction and pairwise task agreement), and defines the
+`partial` family from the existing `composition_world`: both depth-4 gadgets start ready at the
+existing `_spare_items` starts outside composition practice, each task asks for one gadget's
+forced chain, and `tasks_for_level(split, index, count=NEW_TASKS)` returns a balanced
+gadget-alternating prefix. `task_world`/`tasks_for_level` are the simple NT3/RET1 interface;
+`task_gadget` is evaluator-only. Fresh is the existing default `Resident` with 64 self-chosen
+observations, `scratch` is the zero-experience floor and the marked evaluation-only
+`I0Agent(TrueRules)` is the oracle ceiling. The registered train criterion (complete family,
+reachable tasks, oracle 1.0, at least 25% world-seed rows with fresh strictly inside
+(0.2,0.8), mean within-world task std >= 0.10) freezes the fixed parameters and is verified on
+`val`; `render_report` renders tables from JSON and the CLI exposes `calibrate`/`verify`/
+`screen`/`diagnose`. See [i1-calibration-partial.md](../docs/experiments/i1-calibration-partial.md)
+and manifest [i1-calibration-partial-manifest.txt](../docs/results/i1-calibration-partial-manifest.txt).
 
 ## Save/resume and sensor schema (SAVE-1)
 `lab.skill_save` wraps an `I0Agent` from outside (`Resident(agent, env, needs, task)`): `save`
