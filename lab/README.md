@@ -1012,6 +1012,23 @@ pre-life/val experiences, updates, replays, CPU and 32/64-byte state; `test` is 
 [screening-meta-future.md](../docs/experiments/screening-meta-future.md) and
 [meta-future-val-manifest.txt](../docs/results/skill/meta-future-val-manifest.txt).
 
+## Memory growth of the current resident (MEM1)
+
+`lab.mem_growth` runs one uninterrupted I1e resident (`minimal` default, `current`
+`TrackedContext` strong control and marked privileged true-rules `ceiling`) through
+existing `perf_life._I1DRunner` stage cycles at 1x/4x/16x in stable, cyclic and variable
+worlds on `val`, reusing `long_life` persistent/planning byte helpers and `perf_life`
+state save/restore/RSS/CPU helpers. Checkpoints report per-structure entries (contexts,
+log, model pairs/pending, cache, plans, harness stage log, skills, VOI), persistent vs
+temporary planning bytes, full state bytes, save/restore and prediction cost, RSS vs
+Python object size, per-tick CPU samples and counters (experiences, delivered/own,
+updates, replays, predictions) separately; growth slopes per 1000 experiences classify
+bounded/sublinear/linear with per-world intervals. No resident algorithm or shared
+runtime is changed; 64x is a documented cost decision; timings on a shared host are not
+citable; `test` is refused by API and CLI. Results and before/after validity are in
+[mem-growth.md](../docs/experiments/mem-growth.md) and manifest
+[mem-growth-manifest.txt](../docs/results/mem-growth-manifest.txt).
+
 ## Tests
 
 ```sh
