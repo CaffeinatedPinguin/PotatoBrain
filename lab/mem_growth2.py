@@ -44,18 +44,22 @@ TASK_FIELDS = ("knowledge_accuracy", "stage2_solved_rate", "stage3_success",
                "stage4_success", "stage5_unchanged", "stage5_changed",
                "stage6_after", "stage6_fresh")
 EXTRA_FIELDS = ("organism_state_bytes", "benchmark_state_bytes", "evictions",
-                "max_cause_pairs")
+                "max_cause_pairs", "organism_python_bytes",
+                "benchmark_python_bytes", "world_state_bytes")
 METRICS = mem_growth.SLOPE_FIELDS + EXTRA_FIELDS
 REPORT_FIELDS = (
-    "organism_state_bytes", "benchmark_state_bytes", "state_bytes",
-    "persistent_bytes", "planning_bytes", "contexts", "log", "model_entries",
-    "model_pending", "cache", "plan_entries", "stage_log", "experiences",
-    "updates", "replays", "max_cause_pairs", "cpu_resident_us_per_tick",
-    "predict_cpu_us_mean", "rss_current_kib", "python_current_bytes")
-STAB_FIELDS = ("organism_state_bytes", "persistent_bytes", "model_entries",
-               "contexts", "max_cause_pairs", "planning_bytes",
+    "organism_state_bytes", "benchmark_state_bytes", "world_state_bytes",
+    "state_bytes", "persistent_bytes", "planning_bytes", "contexts", "log",
+    "model_entries", "model_pending", "cache", "plan_entries", "stage_log",
+    "experiences", "updates", "replays", "max_cause_pairs",
+    "cpu_resident_us_per_tick", "predict_cpu_us_mean", "rss_current_kib",
+    "python_current_bytes", "organism_python_bytes", "benchmark_python_bytes")
+STAB_FIELDS = ("organism_state_bytes", "benchmark_state_bytes",
+               "persistent_bytes", "model_entries", "contexts",
+               "max_cause_pairs", "planning_bytes",
                "cpu_resident_us_per_tick", "predict_cpu_us_mean",
-               "rss_current_kib", "python_current_bytes")
+               "rss_current_kib", "organism_python_bytes",
+               "benchmark_python_bytes")
 UNKNOWN = "unknown"
 
 
@@ -121,6 +125,117 @@ def _cycle_rates(stages):
     }
 
 
+def _rng_state(obj):
+    rng = getattr(obj, "rng", None)
+    return rng.getstate() if rng is not None and hasattr(rng, "getstate") else None
+
+
+def _model_state(model):
+    """Explicit organism model state: learned structures/counters, no world or caches."""
+    if model is None:
+        return None
+    name = type(model).__name__
+    if name == "TrueRules":
+        return {"type": name}  # privileged oracle; its env is world state, not organism
+    if hasattr(model, "causes"):
+        causes = [{"model": _model_state(cause.model), "weight": int(cause.weight),
+                   "last": int(cause.last), "cid": int(cause.cid),
+                   "version": int(cause.version)}
+                  for cause in model.causes]
+        return {"type": name, "seed": int(getattr(model, "_seed", 0)),
+                "alpha": float(getattr(model, "alpha", 0.0)),
+                "noise_prior": float(getattr(model, "noise_prior", 0.0)),
+                "odds": float(getattr(model, "odds", 0.0)),
+                "min_evidence": int(getattr(model, "min_evidence", 0)),
+                "capacity": int(getattr(model, "capacity", 0)),
+                "weight_cap": getattr(model, "weight_cap", None),
+                "active": int(getattr(model, "active", 0)),
+                "pending": dict(getattr(model, "pending", {})),
+                "tick": int(getattr(model, "tick", 0)),
+                "creates": int(getattr(model, "creates", 0)),
+                "switches": int(getattr(model, "switches", 0)),
+                "evictions": int(getattr(model, "evictions", 0)),
+                "rejected": int(getattr(model, "rejected", 0)),
+                "_next_id": int(getattr(model, "_next_id", 0)),
+                "causes": causes}
+    if hasattr(model, "models"):
+        return {"type": name,
+                "models": [_model_state(member) for member in model.models],
+                "log": list(getattr(model, "log", ())),
+                "histories": [list(h) for h in getattr(model, "histories", ())],
+                "starts": list(getattr(model, "starts", ())),
+                "current": int(getattr(model, "current", 0))}
+    if hasattr(model, "_results"):
+        state = {"type": name,
+                 "confidence": int(getattr(model, "confidence", 0) or 0),
+                 "results": getattr(model, "_results", {}),
+                 "flips": getattr(model, "_flips", {}),
+                 "trees": getattr(model, "_trees", {}),
+                 "dirty": sorted(getattr(model, "_dirty", ())),
+                 "width": int(getattr(model, "_width", 0) or 0),
+                 "schema": getattr(model, "_schema", None)}
+        for extra in ("beliefs", "tick", "decays", "rejected"):
+            if hasattr(model, extra):
+                value = getattr(model, extra)
+                state[extra] = dict(value) if extra == "beliefs" else int(value)
+        return state
+    return {"type": name}
+
+
+def _voi_state(voi):
+    if voi is None:
+        return None
+    state = {"type": type(voi).__name__}
+    if getattr(voi, "privileged", False):
+        return state  # exclude privileged hidden-episode truth
+    if hasattr(voi, "counts"):
+        state["counts"] = copy.deepcopy(voi.counts)
+    if hasattr(voi, "updates"):
+        state["updates"] = int(voi.updates)
+    rng = getattr(voi, "_random", None)
+    if rng is not None and hasattr(rng, "getstate"):
+        state["rng"] = rng.getstate()
+    return state
+
+
+def _organism_snapshot(resident):
+    """Explicit organism-only snapshot (world, harness, diagnostics and caches excluded)."""
+    return {"model": _model_state(getattr(resident.transition, "model", None)),
+            "voi": _voi_state(resident.voi),
+            "transition_rng": _rng_state(resident.transition),
+            "acquirer_rng": _rng_state(resident.acquirer)}
+
+
+def _voi_python_state(voi):
+    if voi is None:
+        return None
+    state = {"type": type(voi).__name__}
+    if getattr(voi, "privileged", False):
+        return state
+    if hasattr(voi, "counts"):
+        state["counts"] = voi.counts
+    if hasattr(voi, "updates"):
+        state["updates"] = int(voi.updates)
+    rng = getattr(voi, "_random", None)
+    if rng is not None:
+        state["rng"] = rng
+    return state
+
+
+def _organism_python_view(resident):
+    """Python-object view without RNG state tuples or new diagnostic copies."""
+    return {"model": _model_state(getattr(resident.transition, "model", None)),
+            "voi": _voi_python_state(resident.voi),
+            "transition_rng": getattr(resident.transition, "rng", None),
+            "acquirer_rng": getattr(resident.acquirer, "rng", None)}
+
+
+def _organism_measure(resident):
+    snapshot = _organism_snapshot(resident)
+    python_view = _organism_python_view(resident)
+    return len(pickle.dumps(snapshot)), mem_growth._python_bytes(python_view)
+
+
 def _cause_fields(resident, record):
     model = getattr(resident.transition, "model", None)
     causes = list(getattr(model, "causes", ()) or ())
@@ -146,17 +261,19 @@ def _cause_fields(resident, record):
 
 
 def _extra_checkpoint(resident, record):
-    stages = resident.stages
-    try:
-        resident.stages = []
-        organism_bytes = len(pickle.dumps(resident))
-    finally:
-        resident.stages = stages
+    organism_bytes, organism_python = _organism_measure(resident)
     state_bytes = record.get("state_bytes")
     record["organism_state_bytes"] = organism_bytes
+    record["organism_python_bytes"] = organism_python
     record["benchmark_state_bytes"] = (state_bytes - organism_bytes
                                        if isinstance(state_bytes, int) else None)
-    record["benchmark_fields"] = ["stage_log"]
+    full_python = record.get("python_current_bytes")
+    record["benchmark_python_bytes"] = (full_python - organism_python
+                                        if isinstance(full_python, int) else None)
+    record["world_state_bytes"] = mem_growth._pickle_size(resident.env)
+    record["organism_fields"] = ["model", "voi", "transition_rng", "acquirer_rng"]
+    record["benchmark_fields"] = ["world_env", "harness_and_diagnostics", "stages",
+                                  "privileged_hidden"]
     return _cause_fields(resident, record)
 
 
@@ -165,20 +282,16 @@ def _light_checkpoint(resident, cycle, ticks, baseline_rss, cycle_cpu_ms,
     """Cheap per-cycle trace record; full save/predict probes only at checkpoints."""
     structures = mem_growth._structures(resident)
     model = getattr(resident.transition, "model", None)
-    stages = resident.stages
-    try:
-        resident.stages = []
-        organism_bytes = len(pickle.dumps(resident))
-    finally:
-        resident.stages = stages
+    organism_bytes, organism_python = _organism_measure(resident)
     record = {
         "cycle": cycle, "ticks": ticks, "cycle_ticks": real_ticks,
         "cycle_cpu_ms": cycle_cpu_ms, "resident_cpu_ms": resident_cpu_ms,
         "cpu_resident_us_per_tick": (resident_cpu_ms * 1000.0 / real_ticks
                                      if real_ticks else None),
         "state_bytes": None, "organism_state_bytes": organism_bytes,
-        "benchmark_state_bytes": None, "persistent_bytes":
-            mem_growth.long_life._model_bytes(model),
+        "organism_python_bytes": organism_python, "benchmark_state_bytes": None,
+        "benchmark_python_bytes": None, "world_state_bytes": None,
+        "persistent_bytes": mem_growth.long_life._model_bytes(model),
         "planning_bytes": mem_growth.long_life._planning_bytes(resident.transition),
         "rss_current_kib": perf_life._rss()["rss_current_kib"],
         "python_current_bytes": None, "predict_cpu_us_mean": None,
@@ -318,9 +431,10 @@ def _run_one(job):
     trace_keys = ("cycle", "ticks", "experiences", "updates", "replays", "contexts",
                   "log", "model_entries", "model_pending", "cache", "plan_entries",
                   "stage_log", "organism_state_bytes", "benchmark_state_bytes",
-                  "persistent_bytes", "planning_bytes", "max_cause_pairs", "evictions",
-                  "cpu_resident_us_per_tick", "predict_cpu_us_mean",
-                  "rss_current_kib", "python_current_bytes")
+                  "world_state_bytes", "persistent_bytes", "planning_bytes",
+                  "max_cause_pairs", "evictions", "cpu_resident_us_per_tick",
+                  "predict_cpu_us_mean", "rss_current_kib", "python_current_bytes",
+                  "organism_python_bytes", "benchmark_python_bytes")
     trace = [{key: entry.get(key) for key in trace_keys} for entry in traces]
     slopes = mem_growth._slopes(traces, METRICS)
     final = traces[-1]
@@ -447,10 +561,16 @@ def _summarize(rows, regimes, variants, lengths):
                 s1 = _world_stat([value["slope_first"] for value in per_world.values()])
                 st = _world_stat([value["slope_tail"] for value in per_world.values()])
                 ratios = _world_stat([value["ratio"] for value in per_world.values()])
+                world_verdicts = {}
+                for value in per_world.values():
+                    verdict = value["verdict"]
+                    world_verdicts[verdict] = world_verdicts.get(verdict, 0) + 1
                 stabilization[metric] = {
-                    "slope_first": s1, "slope_tail": st, "ratio": ratios,
-                    "verdict": _stab_verdict(st["median"] if st else None,
-                                             ratios["median"] if ratios else None),
+                    "slope_first": s1, "slope_tail": st,
+                    "ratio": (ratios if len(world_verdicts) == 1 else None),
+                    "verdict": _stab_summary_verdict(
+                        [value["verdict"] for value in per_world.values()]),
+                    "world_verdicts": world_verdicts,
                     "per_world": per_world}
             summary.append({
                 "regime": regime, "variant": variant, "runs": len(group),
@@ -483,12 +603,37 @@ def _summarize(rows, regimes, variants, lengths):
     return summary
 
 
-def _stab_verdict(slope_tail, ratio):
+def _stab_ratio(slope_first, slope_tail):
+    """Ratio of tail to early slope, defined only for a positive early slope."""
+    if slope_tail is None or slope_first is None or slope_first <= 0:
+        return None
+    return slope_tail / slope_first
+
+
+def _stab_verdict(slope_first, slope_tail):
     if slope_tail is None:
         return "unmeasured"
     if slope_tail <= 0:
         return "stabilized"
-    return "slowing" if ratio is not None and ratio < 0.5 else "not_stabilized"
+    if slope_first is None or slope_first <= 0:
+        return "not_stabilized"
+    return "slowing" if slope_tail / slope_first < 0.5 else "not_stabilized"
+
+
+def _stab_summary_verdict(verdicts):
+    """Aggregate per-world verdicts without mixing ratios across worlds."""
+    counts = {}
+    for verdict in verdicts:
+        counts[verdict] = counts.get(verdict, 0) + 1
+    if not counts or set(counts) == {"unmeasured"}:
+        return "unmeasured"
+    if "not_stabilized" in counts:
+        return "not_stabilized"
+    if "unmeasured" in counts:
+        return "unmeasured"
+    if "slowing" in counts:
+        return "slowing"
+    return "stabilized"
 
 
 def _tail_from_trace(trace, metric, cycles):
@@ -504,11 +649,10 @@ def _tail_from_trace(trace, metric, cycles):
     tail = [(x, y) for cycle, x, y in points if cycle > half]
     slope_first = mem_growth._ols(first) if len(first) >= 2 else None
     slope_tail = mem_growth._ols(tail) if len(tail) >= 2 else None
-    ratio = (slope_tail / slope_first
-             if slope_first not in (None, 0) and slope_first > 0
-             and slope_tail is not None else None)
+    ratio = _stab_ratio(slope_first, slope_tail)
     return {"slope_first": slope_first, "slope_tail": slope_tail, "ratio": ratio,
-            "verdict": _stab_verdict(slope_tail, ratio)}
+            "ratio_defined": ratio is not None,
+            "verdict": _stab_verdict(slope_first, slope_tail)}
 
 
 def evaluate(split, worlds=DEFAULT_WORLDS, control_worlds=CONTROL_WORLDS,
@@ -563,13 +707,24 @@ def evaluate(split, worlds=DEFAULT_WORLDS, control_worlds=CONTROL_WORLDS,
             "tail": "last half cycles > cycles//2",
             "degradation_rule": "task trend early cycles <=4 vs last 4; "
                                 "delta <= -0.2 degraded, >= 0.2 improved, else inconclusive",
-            "stabilization_rule": "tail slope per 1000 experiences <= 0 stabilized; "
-                                  "positive tail with tail/early slope < 0.5 slowing; "
-                                  "otherwise not_stabilized",
+            "stabilization_rule": "per world tail slope per 1000 experiences <=0 "
+                                  "stabilized; positive tail with early slope <=0 or "
+                                  "missing -> not_stabilized (ratio undefined); positive "
+                                  "tail and early slope >0: ratio=tail/early, <0.5 "
+                                  "slowing else not_stabilized; summary verdict from "
+                                  "per-world verdicts (any not_stabilized -> "
+                                  "not_stabilized; all stabilized -> stabilized; "
+                                  "slowing+stabilized -> slowing)",
             "eviction_policy": "existing LatentCauseAgent: evict minimum (last, index) "
                                "among non-active causes; traced externally",
-            "organism_scope": "organism_state_bytes excludes resident.stages (harness "
-                              "bookkeeping); benchmark_state_bytes reports the difference",
+            "organism_scope": "organism_state_bytes is an explicit snapshot of model "
+                              "learned state/counters, VOI learned state/counters/RNG, "
+                              "transition RNG and acquirer RNG only; excluded and reported "
+                              "separately: world env (world_state_bytes), stages/harness, "
+                              "transition.stats/diagnostic fields, planning caches, "
+                              "privileged hidden truth; benchmark_state_bytes = full "
+                              "state_bytes - organism; benchmark_python_bytes = full "
+                              "python_current_bytes - organism_python_bytes",
             "cpu_note": "timings on shared host are non-citable"},
         "manifest": {"commit": commit, "dirty": dirty, "image": image,
                      "python": platform.python_version(),
@@ -622,10 +777,10 @@ def render_report(report):
              f"regimes={report['regimes']} variants={report['variants']} "
              f"lengths={report['life_lengths']} cycles={report['cycles']}"]
     lines += [
-        "| regime | variant | world | x | org B | bench B | persist B | plan B | ctx | "
-        "log | model | max pair | evict | exp | upd | repl | resid us/tick | "
-        "predict us | restore |",
-        "|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|"]
+        "| regime | variant | world | x | org B | bench B | world B | persist B | plan B | "
+        "ctx | log | model | max pair | evict | exp | upd | repl | resid us/tick | "
+        "predict us | org py | bench py | restore |",
+        "|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|"]
     for row in report["rows"]:
         for length in report["life_lengths"]:
             entry = row["checkpoints"].get(str(length))
@@ -636,6 +791,7 @@ def render_report(report):
                 f"| {row['regime']} | {row['variant']} | {row['world']} | {length}x | "
                 f"{_fmt(entry['organism_state_bytes'])} | "
                 f"{_fmt(entry['benchmark_state_bytes'])} | "
+                f"{_fmt(entry.get('world_state_bytes'))} | "
                 f"{_fmt(entry['persistent_bytes'])} | {_fmt(entry['planning_bytes'])} | "
                 f"{_fmt(entry['contexts'])} | {_fmt(entry['log'])} | "
                 f"{_fmt(entry['model_entries'])} | {_fmt(entry['max_cause_pairs'])} | "
@@ -643,14 +799,18 @@ def render_report(report):
                 f"{_fmt(entry['updates'])} | {_fmt(entry['replays'])} | "
                 f"{_fmt(entry['cpu_resident_us_per_tick'])} | "
                 f"{_fmt(entry['predict_cpu_us_mean'], 2)} | "
+                f"{_fmt(entry.get('organism_python_bytes'))} | "
+                f"{_fmt(entry.get('benchmark_python_bytes'))} | "
                 f"{_fmt(bool(restore.get('restore_ok')))} |")
     lines += ["", "| regime | variant | final metric | median [min..max] |", "|---|---|---|---|"]
     for entry in report["summary"]:
-        for metric in ("organism_state_bytes", "benchmark_state_bytes", "state_bytes",
-                       "persistent_bytes", "planning_bytes", "contexts", "log",
-                       "model_entries", "max_cause_pairs", "planning_bytes",
-                       "cpu_resident_us_per_tick", "predict_cpu_us_mean",
-                       "rss_current_kib", "python_current_bytes"):
+        for metric in ("organism_state_bytes", "benchmark_state_bytes",
+                       "world_state_bytes", "state_bytes", "persistent_bytes",
+                       "planning_bytes", "contexts", "log", "model_entries",
+                       "max_cause_pairs", "cpu_resident_us_per_tick",
+                       "predict_cpu_us_mean", "rss_current_kib",
+                       "python_current_bytes", "organism_python_bytes",
+                       "benchmark_python_bytes"):
             lines.append(f"| {entry['regime']} | {entry['variant']} | {metric} | "
                          f"{_interval(entry['final'].get(metric))} |")
     lines += ["", "| regime | variant | task field | early | late | delta | verdict |",
@@ -663,14 +823,15 @@ def render_report(report):
                 f"{_interval(item['early'], 3)} | {_interval(item['late'], 3)} | "
                 f"{_interval(item['delta'], 3)} | {item['verdict']} |")
     lines += ["", "| regime | variant | stab metric | slope first | slope tail | "
-              "ratio | verdict |", "|---|---|---|---|---|---|---|"]
+              "ratio | verdict | world verdicts |", "|---|---|---|---|---|---|---|---|"]
     for entry in report["summary"]:
         for metric in STAB_FIELDS:
             item = entry["stabilization"][metric]
             lines.append(
                 f"| {entry['regime']} | {entry['variant']} | {metric} | "
                 f"{_interval(item['slope_first'], 3)} | {_interval(item['slope_tail'], 3)} | "
-                f"{_interval(item['ratio'], 2)} | {item['verdict']} |")
+                f"{_interval(item['ratio'], 2)} | {item['verdict']} | "
+                f"{json.dumps(item.get('world_verdicts', {}), sort_keys=True)} |")
     lines += ["", "| regime | variant | limits/evictions | restore | last task rates |",
               "|---|---|---|---|---|"]
     for entry in report["summary"]:
@@ -713,25 +874,31 @@ def render_manifest(report, command, json_sha256):
         "8-bit world table); total pair limit 8192; pair limit is not a code eviction cap.",
         "Registered rules: eviction policy = existing LatentCauseAgent minimum "
         "(last, index) among non-active causes; task early = cycles <=4, late = last 4, "
-        "delta <= -0.2 degraded / >=0.2 improved / else inconclusive; stabilization = "
-        "tail half slope per 1000 experiences <=0 stabilized, positive tail/early ratio "
-        "<0.5 slowing else not_stabilized; organism_state_bytes excludes resident.stages; "
-        "benchmark_state_bytes reports it separately. 128x skipped by cost decision "
-        "(64x already 512 stage cycles).",
+        "delta <= -0.2 degraded / >=0.2 improved / else inconclusive; stabilization per "
+        "world: tail slope <=0 stabilized; positive tail with early slope <=0 or missing "
+        "not_stabilized (ratio None); positive early/tail ratio <0.5 slowing else "
+        "not_stabilized; summary from per-world verdicts; organism state explicit snapshot "
+        "(model learned state/counters, VOI state/counters/RNG, transition/acquirer RNG); "
+        "world env, stages/harness, diagnostics/caches and privileged truth excluded and "
+        "reported in benchmark_state_bytes/benchmark_python_bytes/world_state_bytes; 128x "
+        "skipped by cost decision (64x already 256 stage cycles).",
         f"Settings: {json.dumps(report['settings'], sort_keys=True)}",
-        "Per-world final rows (organism/bench/state/persist/plan bytes, contexts/log/model/"
-        "max_pairs/evictions, experiences/updates/replays, resident us/tick, predict us, "
-        "ctx_limit/rule_limit, restore_ok, last task field medians from rates trace):",
+        "Per-world final rows (organism/bench/world/state/persist/plan bytes, org/bench "
+        "python bytes, contexts/log/model/max_pairs/evictions, experiences/updates/replays, "
+        "resident us/tick, predict us, ctx_limit/rule_limit, restore_ok):",
     ]
     for row in report["rows"]:
         last = row["checkpoints"][str(report["cycles"])]
         restore = last.get("restore_check") or {}
-        rates = row["task_rates"]
         lines.append(
             f"row {row['regime']} {row['variant']} world={row['world']} seed={row['seed']} "
             f"ticks={row['ticks']} org={_fmt(last['organism_state_bytes'])} "
-            f"bench={_fmt(last['benchmark_state_bytes'])} state={_fmt(last['state_bytes'])} "
+            f"bench={_fmt(last['benchmark_state_bytes'])} "
+            f"world={_fmt(last.get('world_state_bytes'))} "
+            f"state={_fmt(last['state_bytes'])} "
             f"persist={_fmt(last['persistent_bytes'])} plan={_fmt(last['planning_bytes'])} "
+            f"org_py={_fmt(last.get('organism_python_bytes'))} "
+            f"bench_py={_fmt(last.get('benchmark_python_bytes'))} "
             f"ctx={_fmt(last['contexts'])} log={_fmt(last['log'])} "
             f"model={_fmt(last['model_entries'])} maxpair={_fmt(last['max_cause_pairs'])} "
             f"evict={row['evictions']} exp={row['experiences']} upd={row['updates']} "
@@ -740,15 +907,15 @@ def render_manifest(report, command, json_sha256):
             f"ctx_limit={_fmt(row['context_limit_reached'])} "
             f"rule_limit={_fmt(row['rule_limit_reached'])} "
             f"restore_ok={_fmt(bool(restore.get('restore_ok')))} "
-            f"restore_all_ok={_fmt(row['restore_all_ok'])} "
-            f"task_rates={json.dumps(rates, sort_keys=True)}")
+            f"restore_all_ok={_fmt(row['restore_all_ok'])}")
     lines.append("Summary medians/verdicts:")
     for entry in report["summary"]:
         final = {metric: entry["final"][metric]["median"]
                  if entry["final"].get(metric) else None
                  for metric in ("organism_state_bytes", "benchmark_state_bytes",
-                                "state_bytes", "persistent_bytes", "contexts",
-                                "log", "model_entries", "max_cause_pairs")}
+                                "world_state_bytes", "state_bytes", "persistent_bytes",
+                                "contexts", "log", "model_entries", "max_cause_pairs",
+                                "organism_python_bytes", "benchmark_python_bytes")}
         stab = {metric: entry["stabilization"][metric]["verdict"]
                 for metric in STAB_FIELDS}
         trend = {field: entry["task_trends"][field]["verdict"] for field in TASK_FIELDS}

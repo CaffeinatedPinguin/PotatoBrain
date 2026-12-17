@@ -72,13 +72,25 @@ one task rollout on copies, never changing the resident), plus the existing `per
 save/restore `restore_ok`.
 
 Measurements separated per checkpoint/trace:
-- Organism vs benchmark: `organism_state_bytes` is the resident pickle with
-  `resident.stages` temporarily excluded; `benchmark_state_bytes` is the difference
-  (harness `stage_log` bookkeeping), reported separately and never counted in organism
-  size. Existing MEM1 fields (`state_bytes`, `persistent_bytes`, `planning_bytes`,
-  `contexts`, `log`, `model_entries`, `model_pending`, `cache`, `plan_entries`,
-  `stage_log`, experiences/delivered/own/updates/replays/predictions, RSS, Python object
-  size, CPU and prediction probe) are kept.
+- Organism vs benchmark (round 2, #190 fix): `organism_state_bytes` is an explicit
+  organism-only snapshot serialized by pickle: learned model state/counters
+  (`_model_state`: latent-cause causes/weights/pairs, context logs/models, or feature
+  model results/flips/trees), learned VOI state (`counts`, `updates`, RNG state; a
+  marked privileged VOI keeps only its class name so hidden episode truth is excluded),
+  transition RNG state and acquirer RNG state. Excluded and reported separately:
+  resident world env (`world_state_bytes`), `resident.stages` harness log,
+  `resident.name`/`seed`/`components`, `transition.stats` and diagnostic fields
+  (`last_*`, invalidations, planning caches), temporary Thinker/search state
+  (`planning_bytes` itself), and privileged hidden truth. `benchmark_state_bytes =
+  state_bytes - organism_state_bytes` covers all excluded world/harness/diagnostic bytes;
+  `organism_python_bytes` is `sys.getsizeof` traversal of the same explicit organism
+  view, `benchmark_python_bytes = python_current_bytes - organism_python_bytes`, and
+  `python_current_bytes` remains the full resident Python size (including stages).
+  Existing MEM1 fields (`state_bytes`, `persistent_bytes`, `planning_bytes`, `contexts`,
+  `log`, `model_entries`, `model_pending`, `cache`, `plan_entries`, `stage_log`,
+  experiences/delivered/own/updates/replays/predictions, RSS, Python object size, CPU
+  and prediction probe) are kept. (Round 1 reported `organism_state_bytes` excluding only
+  `resident.stages`; those numbers are kept below as historical and are superseded.)
 - Capacity/eviction: per-cause detail (cid, weight, last, version, pair count),
   `cause_capacity`, `context_limit_reached`, `max_cause_pairs`, `rule_limit_reached`,
   cumulative evictions, and an evaluate-only temporary observer on
@@ -92,10 +104,17 @@ Measurements separated per checkpoint/trace:
   (retention under partial rule change), `stage6_after`/`stage6_fresh` (new detour vs
   fresh). Early median cycles <=4 vs late median last 4; delta <= -0.2 degraded, >= 0.2
   improved, otherwise inconclusive (0.2 rule).
-- Stabilization: per metric, first half (cycles <= cycles//2) vs tail half (cycles >
-  cycles//2) OLS slope per 1000 experiences over all cycle trace points; tail slope <= 0
-  -> `stabilized`, positive tail with tail/early ratio < 0.5 -> `slowing`, else
-  `not_stabilized`. Timings on the shared host are non-citable.
+- Stabilization (round 2, #190 fix): per world, first half (cycles <= cycles//2) vs tail
+  half (cycles > cycles//2) OLS slope per 1000 experiences over all cycle trace points;
+  tail slope <= 0 -> `stabilized`; positive tail with early slope <= 0 or missing ->
+  `not_stabilized` (ratio undefined, never negative for positive tail); positive early
+  and tail -> signed ratio `tail/early`, ratio < 0.5 -> `slowing`, else `not_stabilized`.
+  The summary verdict is aggregated from per-world verdicts (any `not_stabilized` ->
+  `not_stabilized`; all `stabilized` -> `stabilized`; `slowing` plus stabilized ->
+  `slowing`; any unmeasured with no not-stabilized -> `unmeasured`); a cross-world ratio
+  median is reported only when all worlds share one verdict (else null). Round 1's
+  cross-world median ratio verdicts are historical and were inconsistent with the code.
+  Timings on the shared host are non-citable.
 
 Registered before the successful run (val only, never `test`; seed 0; regime variable;
 variants minimal, current, ceiling; lengths 1,4,16,64; jobs 2; minimal worlds 0-1,
@@ -138,7 +157,11 @@ gate budget; no full matrix extension without a new written question.
 | 8 | Lifelong residents and cost: one persistent `Resident` across 64 uninterrupted stage cycles without reset; organism vs benchmark state separated; persistent model vs temporary planning bytes split; save/restore state/action hash and CPU/wall reported; CPU and RSS/Python size separated; 128x deferred by cost decision. |
 | 9 | Next experiment: only if an eviction-policy deviation, restore mismatch, positive non-slowing late organism/state growth or a >0.2 task degradation at 64x appears, run one targeted capacity/eviction or degradation follow-up on the named structure/regime; otherwise record the slowing 64x result for the default and move to capability/composition questions rather than another memory screen. |
 
-## Results on `val`
+## Results on `val` (round 1, historical; superseded by the round 2 #190 fix)
+
+This section preserves the round-1 numbers and claims as historical; its
+`organism_state_bytes` excluded only `resident.stages` and its stabilization summary
+aggregated cross-world median ratios. The corrected rerun is in the next section.
 
 Run 2026-12-17 on `val`, commit `4cf639c48cfe45c9e953d607392e22c126428fee`, `dirty: yes`
 (worktree screening, not final proof), image `python:3.13.18-slim`, minimal worlds 0-1,
@@ -319,13 +342,170 @@ state is not part of the resident.
   screening and spend compute on capability/composition questions. 128x and a full
   cyclic+variable 64x matrix are not run without a new written question.
 
-## Research validity (after)
+## Research validity (after, round 1 historical)
 
 | # | Answer |
 |---|---|
-| 0-1 | New knowledge: at 64x variable life the default minimal reaches the 4-cause cap and uses its existing non-active LRU eviction (89/89 matches) with ages 449-859 ticks; the finite 2048-pair/cause table is NOT reached (max 309, total 785); task deltas stay within +/-0.2 (no degradation claim); learned state/persistent/organism memory is sublinear and slowing (persistent slope ratio 0.01, tail ratios 0.01-0.18) but not strictly flat; contexts stabilize at cap, CPU/tick tail stabilizes (247.5 us, non-citable), predict ~7.5 us; benchmark stage_log grows linearly and is excluded from organism size; all 16 restore state/action hash checks match. Limits: toy I1 family, `val` worlds 0-1 (controls world 0), seed 0, variable regime, 64 cycles (~54k ticks/resident), no seed variance, no cyclic/stable 64x or `test` claim. |
+| 0-1 | (Historical round 1; superseded by the round 2 after-review fix and results below.) |
 | 2-3 | Resident boundary held: no oracle/privileged field in minimal/current; eviction observer and restore probes evaluator-only; ceiling marked privileged and excluded from agent variants, env rebound evaluator-only; current strong control with uncapped contexts/log grows linearly (72 contexts, 10238 log, 1.25 MB state) validating detection; ceiling task rates 1.0 with 0 updates and 0 learned structures; same worlds/cycles/runner/probes for variants. |
 | 4-5 | Target is capacity/eviction/restore, not capability score; task scores are diagnostics; stage6 fresh is 1.0 (ceiling/saturated) so after-vs-fresh is confounded and not interpreted as capability loss; minimal task trends inconclusive within 0.2; experiences/updates/replays/predictions/persistent/planning/state/organism/benchmark/RSS/Python/CPU reported separately per checkpoint; timings non-citable on shared host. |
 | 6-7 | Held out only world indices 0-1 in variable regime (controls world 0); one deterministic seed 0 so seed variance not measured; per-world/per-seed rows with early/late per-world values and tail ratios recorded; all restore hashes matched; no pending; 0.2 rule applied to task rates only; `test` refused by API and CLI. |
 | 8 | One uninterrupted `Resident` across 64 cycles without reset; persistent model vs temporary planning (175 B) split; organism vs benchmark (stage_log 384 entries, 1949 B minimal, 815 B ceiling) split; save/restore state/action hash and time/bytes reported; RSS/Python separately; 128x deferred by cost decision. |
 | 9 | Next experiment: only if strict plateau or >0.2 task degradation becomes the question, run one bounded 64x capacity/eviction or retention follow-up on the named structure; otherwise stop memory screening and move to capability/composition questions. |
+
+## Round 2 fix (#190): explicit organism snapshot, separated Python bytes and stabilization semantics
+
+Corrections after review: (a) `organism_state_bytes` is now an explicit organism-only
+snapshot (model learned state/counters, VOI state/counters/RNG, transition and acquirer
+RNG) excluding resident world env (`world_state_bytes`), `resident.stages`, metadata,
+`transition.stats`/diagnostic fields and planning caches; `benchmark_state_bytes =
+state_bytes - organism_state_bytes` reports all excluded bytes;
+`organism_python_bytes` / `benchmark_python_bytes` separate Python object size similarly
+from the full `python_current_bytes`; `organism_fields`/`benchmark_fields` record scope.
+(b) stabilization ratio is defined only when early slope > 0; positive tail with
+early slope <= 0 is explicitly `not_stabilized` (ratio null), and the summary verdict is
+aggregated from per-world verdicts (cross-world ratio reported only when all worlds
+share one verdict, else null). Registered thresholds/decisions did not change; round 1
+results above remain historical.
+
+## Results on `val` (round 2, #190 fix rerun)
+
+Run 2026-12-17 on `val`, base commit `4cf639c48cfe45c9e953d607392e22c126428fee`,
+`dirty: yes`, image `python:3.13.18-slim`, variable regime, minimal worlds 0-1, controls
+world 0, seed 0, lengths 1/4/16/64, jobs 2; equivalent command:
+`python -m lab.mem_growth2 --split val --worlds 2 --control-worlds 1 --seeds 0 --regimes variable --variants minimal,current,ceiling --lengths 1,4,16,64 --jobs 2 --commit 4cf639c48cfe45c9e953d607392e22c126428fee --dirty yes --image python:3.13.18-slim --out lab/runs/mem-growth2-val.json`.
+Report JSON 600673 bytes, sha256
+`23d35b87b2bd90cb9815bd9882b8e185049d8d7b3f2bbb4d259a2db6e78ec733`, wall 324.57 s
+(shared-host load; timings non-citable). Raw JSON is ignored/not archived.
+
+### Per-world rows at 1x/4x/16x/64x (round 2)
+
+`world` is excluded world env bytes (constant 653); `orgpy`/`benchpy` are separated
+Python object bytes; full `py` is `python_current_bytes`; `plan` is 175 B everywhere.
+
+| variant | world | x | ticks | org | bench | world | state | persist | orgpy | benchpy | py | ctx | log | model | maxpair | evict | exp | upd | repl | cpu | pred | RSS | restore |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| minimal | 0 | 1 | 841 | 17580 | 11221 | 653 | 28801 | 15713 | 58367 | 63335 | 121702 | 1 | 0 | 138 | 138 | 0 | 629 | 171 | 0 | 277.0 | 13.21 | 39884 | yes |
+| minimal | 0 | 4 | 3368 | 37664 | 37314 | 653 | 74978 | 61629 | 214451 | 189655 | 404106 | 4 | 0 | 539 | 253 | 0 | 2546 | 690 | 0 | 286.7 | 6.55 | 39888 | yes |
+| minimal | 0 | 16 | 13654 | 38627 | 37178 | 653 | 75805 | 62229 | 219587 | 190523 | 410110 | 4 | 0 | 539 | 202 | 7 | 10166 | 2837 | 0 | 227.5 | 6.29 | 41140 | yes |
+| minimal | 0 | 64 | 54574 | 39874 | 41849 | 653 | 81723 | 66831 | 226259 | 216311 | 442570 | 4 | 0 | 576 | 188 | 45 | 40695 | 11189 | 0 | 217.7 | 7.10 | 41952 | yes |
+| minimal | 1 | 1 | 820 | 17622 | 10270 | 653 | 27892 | 14804 | 60151 | 58051 | 118202 | 1 | 0 | 135 | 135 | 0 | 651 | 178 | 0 | 153.0 | 14.35 | 39628 | yes |
+| minimal | 1 | 4 | 3450 | 38281 | 28091 | 653 | 66372 | 53131 | 220547 | 167611 | 388158 | 3 | 0 | 517 | 324 | 0 | 2524 | 688 | 0 | 534.6 | 6.12 | 39632 | yes |
+| minimal | 1 | 16 | 13511 | 31447 | 35289 | 653 | 66736 | 53433 | 159471 | 167963 | 327434 | 4 | 0 | 405 | 253 | 10 | 10214 | 2872 | 0 | 314.1 | 5.73 | 41212 | yes |
+| minimal | 1 | 64 | 54485 | 50869 | 44707 | 653 | 95576 | 80130 | 319711 | 259095 | 578806 | 4 | 0 | 785 | 309 | 44 | 40800 | 11284 | 0 | 496.2 | 8.02 | 41336 | yes |
+| current | 0 | 1 | 832 | 20262 | 21836 | 653 | 42098 | 28743 | 83989 | 110022 | 194011 | 2 | 165 | 155 | 0 | 0 | 645 | 188 | 0 | 532.1 | 14.75 | 39636 | yes |
+| current | 0 | 4 | 3383 | 50657 | 68038 | 653 | 118695 | 104389 | 294765 | 376966 | 671731 | 7 | 641 | 609 | 0 | 0 | 2561 | 760 | 0 | 293.5 | 6.60 | 39704 | yes |
+| current | 0 | 16 | 13676 | 174245 | 190682 | 653 | 364927 | 349673 | 1172765 | 1132898 | 2305663 | 20 | 2558 | 2378 | 0 | 0 | 10238 | 3023 | 299 | 156.2 | 6.77 | 40752 | yes |
+| current | 0 | 64 | 54184 | 651990 | 603197 | 653 | 1255187 | 1238631 | 4577861 | 3212498 | 7790359 | 72 | 10238 | 8975 | 0 | 0 | 40958 | 11830 | 7649 | 209.5 | 6.58 | 48416 | yes |
+| ceiling | 0 | 1 | 715 | 7583 | 1497 | 653 | 9080 | 313 | 6683 | 9837 | 16520 | 0 | 0 | 0 | 0 | 0 | 624 | 0 | 0 | 11.4 | 1.37 | 39580 | yes |
+| ceiling | 0 | 4 | 2857 | 7584 | 1534 | 653 | 9118 | 313 | 6683 | 9485 | 16168 | 0 | 0 | 0 | 0 | 0 | 2496 | 0 | 0 | 10.7 | 1.33 | 39580 | yes |
+| ceiling | 0 | 16 | 11408 | 7560 | 1680 | 653 | 9240 | 313 | 6683 | 9909 | 16592 | 0 | 0 | 0 | 0 | 0 | 9984 | 0 | 0 | 11.7 | 1.36 | 39644 | yes |
+| ceiling | 0 | 64 | 45592 | 7540 | 2256 | 653 | 9796 | 313 | 6683 | 12197 | 18880 | 0 | 0 | 0 | 0 | 0 | 39936 | 0 | 0 | 14.2 | 1.60 | 39644 | yes |
+
+### 64x summary (round 2)
+
+| variant | org B | bench B | world B | state B | persist B | plan B | ctx | log | model | maxpair | evict | orgpy B | benchpy B | py B | cpu us/tick | pred us | RSS KiB |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| minimal (2 worlds) | 45371.5 [39874..50869] | 43278 [41849..44707] | 653 | 88649.5 [81723..95576] | 73480.5 [66831..80130] | 175 | 4 | 0 | 680.5 [576..785] | 248.5 [188..309] | 89 total | 272985 [226259..319711] | 237703 [216311..259095] | 510688 [442570..578806] | 357.0 [217.7..496.2] | 7.6 [7.1..8.0] | 41644 [41336..41952] |
+| current (world 0) | 651990 | 603197 | 653 | 1255187 | 1238631 | 175 | 72 | 10238 | 8975 | 0 | 0 | 4577861 | 3212498 | 7790359 | 209.5 | 6.58 | 48416 |
+| ceiling (world 0) | 7540 | 2256 | 653 | 9796 | 313 | 175 | 0 | 0 | 0 | 0 | 0 | 6683 | 12197 | 18880 | 14.2 | 1.60 | 39644 |
+
+Growth verdicts (second/first slope per 1000 experiences, ratio): minimal
+`organism_state_bytes` 10809.87/55.31/0.00 `unbounded_sublinear` (worlds bounded 1,
+sublinear 1); `organism_python_bytes` 83654.02/595.41/0.01 sublinear (bounded 1,
+sublinear 1); `benchmark_state_bytes` 11563.03/281.22/0.03 sublinear (2);
+`benchmark_python_bytes` 62194.51/1734.00/0.03 sublinear (2); `state_bytes`
+22316.37/530.14/0.03 sublinear (2); `persistent_bytes` 22028.94/100.28/0.01 sublinear
+(bounded 1, sublinear 1); `model_entries` 207.44/1.10/0.01 sublinear (bounded 1,
+sublinear 1); `contexts` 1.27/0.00/0.00 sublinear (bounded 1, sublinear 1);
+`max_cause_pairs` 79.92/0.50/-0.00 sublinear (bounded 1, sublinear 1);
+`stage_log` 9.50/9.42/0.99 linear (2); `log`/`cache`/`plan_entries` bounded 0;
+`world_state_bytes` constant 653 bounded; `cpu_resident_us_per_tick`
+66.24/3.60/0.03 sublinear (linear 1, sublinear 1; timings non-citable);
+`predict_cpu_us_mean` flat ~7.6 us (median slope -3.94/0.04);
+`rss_current_kib` 1.90/38.93/20.55 linear (2, noisy quantized);
+`python_current_bytes` 145722.93/3606.34/0.02 sublinear (2).
+Current: organism 15844.76/15646.18/0.99 linear; organism_python
+109960.53/111570.03/1.01 linear; benchmark 24113.78/13762.75/0.57 linear;
+benchmark_python 139323.59/72152.29/0.52 linear; state 39977.56/29374.21/0.73 linear;
+persistent 39609.76/29238.00/0.74 linear; model 236.04/216.91/0.92 linear; contexts
+2.67/1.66/0.62 linear; log 247.33/250.16/1.01 linear. Ceiling: organism bounded
+0.48/-0.26/-0.53; organism_python bounded 0/0; persistent/contexts/log/model bounded
+(constant 313/0/0/0); benchmark 19.76/19.27/0.97 linear; benchmark_python linear
+(-188.03/73.84); state 20.30/18.88/0.93 linear; stage_log 9.62/9.62/1.00 linear.
+
+### Stabilization per world (round 2)
+
+| variant | metric | summary verdict | world verdicts / tail slope / ratio |
+|---|---|---|---|
+| minimal | organism_state_bytes | not_stabilized | w0 stabilized tail -196.63 ratio -0.92; w1 not_stabilized tail 329.70 ratio 0.57 |
+| minimal | benchmark_state_bytes | slowing | w0 stabilized tail -5.43 ratio -0.01; w1 slowing tail 159.93 ratio 0.13 |
+| minimal | persistent_bytes | slowing | w0 stabilized tail -238.29 ratio -0.34; w1 slowing tail 445.94 ratio 0.37 |
+| minimal | model_entries | slowing | w0 stabilized tail -3.36 ratio -0.76; w1 slowing tail 5.58 ratio 0.50 |
+| minimal | contexts | stabilized | w0 stabilized 0/0; w1 stabilized 0/0 |
+| minimal | max_cause_pairs | not_stabilized | w0 stabilized tail -2.04 ratio -0.49; w1 not_stabilized tail 2.81 ratio 1.21 |
+| minimal | planning_bytes | not_stabilized (numeric; exact constant 175 B) | w0/w1 ratio n/a tail 0.00 |
+| minimal | cpu_resident_us_per_tick | not_stabilized | w0 n/a tail 2.12; w1 ratio 4.65 tail 17.83 (timings non-citable) |
+| minimal | predict_cpu_us_mean | not_stabilized | w0 stabilized n/a tail -0.01; w1 n/a tail 0.13 (flat ~7.6 us) |
+| minimal | rss_current_kib | slowing | w0 ratio 0.04 tail 4.45; w1 ratio 0.00 tail 0.43 |
+| minimal | organism_python_bytes | not_stabilized | w0 stabilized ratio -0.71 tail -1604.51; w1 not_stabilized ratio 0.75 tail 3259.40 |
+| minimal | benchmark_python_bytes | not_stabilized | w0 stabilized ratio -0.31 tail -896.44; w1 not_stabilized ratio 0.51 tail 2969.83 |
+| current | organism_state_bytes | not_stabilized | w0 ratio 1.01 tail 15787.24 |
+| current | benchmark_state_bytes | not_stabilized | w0 ratio 0.92 tail 13872.18 |
+| current | persistent_bytes | not_stabilized | w0 ratio 0.95 tail 29206.38 |
+| current | model_entries | not_stabilized | w0 ratio 0.98 tail 216.54 |
+| current | contexts | not_stabilized | w0 ratio 0.97 tail 1.67 |
+| current | organism_python_bytes | not_stabilized | w0 ratio 1.02 tail 113360.83 |
+| current | benchmark_python_bytes | not_stabilized | w0 ratio 0.81 tail 68981.57 |
+| current | max_cause_pairs/planning/predict | stabilized | w0 zero/flat |
+| ceiling | organism_state_bytes | stabilized | w0 tail -0.56 |
+| ceiling | organism_python_bytes | stabilized | w0 tail 0.00 |
+| ceiling | persistent/contexts/model/maxpair/planning/rss | stabilized | w0 tail 0.00 |
+| ceiling | benchmark_state_bytes/benchmark_python_bytes | not_stabilized | w0 tail 19.23 / 72.92 |
+
+Round 2 stabilization conclusion: after fixing ratio/verdict semantics, the default's
+`organism_state_bytes`, `max_cause_pairs`, `planning_bytes` (numeric only), CPU/tick,
+predict, `organism_python_bytes` and `benchmark_python_bytes` are **not** uniformly
+stabilized: world 0 is stabilized (negative tail) while world 1 remains positive
+(not_stabilized or slowing). `persistent_bytes`, `model_entries`, `benchmark_state_bytes`
+and RSS are `slowing` (worlds stabilized 1 + slowing 1; cross-world ratio null);
+`contexts` is stabilized at cap 4 in both worlds. Minimal growth remains sublinear
+overall (first-to-second slopes 0.00-0.03) but no blanket "slowing/all ratios 0.01-0.18"
+claim is made; CPU/tick under shared load is not citable and not claimed stable.
+
+### Limits, eviction, tasks and restore (round 2, unchanged mechanics)
+
+The capacity/eviction/task/restore mechanics are deterministic and match round 1:
+minimal reaches cap 4 in both worlds (45/44 evictions), 89/89 evictions match the
+existing minimum `(last,index)` non-active LRU policy, first events identical (world0
+cycles 5/7/9/13 cids 0/1/2/4; world1 cycles 6/7/8/10 cids 0/1/2/3); pair limit NOT
+reached (max 309/cause vs 2048, total 785 vs 8192); task trends unchanged (minimal all
+8 fields inconclusive: knowledge 0.344->0.484, stage2 0.062->0.188, stage3 0.875->0.950,
+stage4 0.000->0.094, stage5_unchanged 0.825->0.687, stage5_changed 0.424->0.254,
+stage6_after 0.188->0.188, stage6_fresh 1.000->1.000; current stage5_unchanged
+0.604->0.826 improved, all other current/ceiling fields inconclusive 1.0->1.0); all 16
+restore checks state+action hashes match, per-cycle restore_ok true. Round-2 64x hash
+prefixes (state/action): minimal w0 `a7e9eff1600e`/`3c2df95fb211`, w1
+`411a69c89e90`/`f9432770984c`; current `4b1887e1c56f`/`d4fc10be5edc`; ceiling
+`9cc385036387`/`124d8e66fe0b`.
+
+Decisions changed by round 2: (1) organism/benchmark split now excludes world env
+(653 B constant), stages, transition stats/diagnostics/caches and privileges, and
+reports excluded state/python bytes separately; minimal 64x organism 45371.5 [39874..
+50869] vs benchmark 43278 [41849..44707], organism_python 272985 vs benchmark_python
+237703; ceiling organism 7540 bounded while state 9796 grows via benchmark; current
+organism 651990 and benchmark 603197 both linear. (2) stabilization claims corrected:
+valid per-world rule gives contexts stabilized, persistent/model/benchmark/RSS slowing,
+organism/maxpair/CPU/predict/pythons not_stabilized (mixed or non-positive early slope,
+ratio null); no blanket slowing claim. (3) limits/eviction/tasks/restore unchanged.
+
+## Research validity (after, round 2)
+
+| # | Answer |
+|---|---|
+| 0-1 | New knowledge (round 2 corrected): at 64x variable life minimal reaches cap 4 and uses existing non-active LRU (89/89, ages 449-859); pair table not reached (max 309/cause, 785 total vs 2048/8192); task deltas within +/-0.2 (no degradation claim); organism snapshot (explicit model/VOI/RNG) and benchmark/world/env/stages/diagnostics split: 64x minimal organism 45371.5 B [39874..50869] and benchmark 43278 B [41849..44707], org_py 272985 B vs bench_py 237703 B; growth sublinear overall (organism slopes 10809.87/55.31/0.00; python 83654/595/0.01) but tail verdicts mixed: contexts stabilized, persistent/model/benchmark/RSS slowing, organism/maxpair/CPU/predict/pythons not_stabilized; all 16 restore hash checks match. Limits: toy I1, val worlds 0-1 (controls 0), seed 0, variable regime, 64 cycles (~54k ticks/resident), no seed variance/cyclic/stable 64x/`test` claim. |
+| 2-3 | Resident boundary held: no oracle/privileged field in minimal/current; privileged hidden VOI truth excluded from organism snapshot; world env separated; observer/restore probes evaluator-only; ceiling marked privileged and excluded from agent variants; current strong control linearly grows organism 651990, benchmark 603197, contexts 72, log 10238, state 1.25 MB; ceiling task rates 1.0, updates 0, learned structures 0; same worlds/cycles/runner/probes. |
+| 4-5 | Target is capacity/eviction/restore and measurement, not capability; stage6 fresh 1.0 saturation stays inconclusive; minimal task trends inconclusive within 0.2; experiences/updates/replays/predictions/persistent/planning/state/organism/benchmark/world/RSS/Python/CPU reported separately per checkpoint; timings under shared host non-citable. |
+| 6-7 | Held out only variable world indices 0-1 (controls 0); seed 0 only so no seed variance; per-world rows/early-late/tail values and intervals recorded; all restore hashes matched; no pending; 0.2 rule only for task rates; `test` refused by API/CLI. |
+| 8 | One uninterrupted Resident across 64 cycles; persistent model vs temporary planning (175 B) split; organism explicit snapshot vs world env (653 B)/stages/harness/diagnostics/caches split for both pickle bytes and Python object bytes; save/restore state/action hashes and time/bytes; RSS/Python separated; 128x deferred by cost decision. |
+| 9 | Next experiment: only if a strict plateau of organism/persistent bytes or >0.2 task degradation is the question, run one bounded 64x follow-up; otherwise stop memory screening (round-2 mixed stabilization does not justify mechanism changes) and move to capability/composition questions. |

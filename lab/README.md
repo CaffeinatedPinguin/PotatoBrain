@@ -1072,8 +1072,10 @@ records evicted cause id/index/weight/last touch/pairs/age and checks the existi
 `(last,index)` non-active LRU policy, per-cycle task effectiveness/retention trends
 (stage1/2/3/4/5/6 early vs late, 0.2 threshold), late-half stabilization slopes for
 memory/state/CPU, full-resident save/restore checks with canonical state hash and action
-hash at each length, and a separate organism-vs-benchmark size split
-(`organism_state_bytes` excludes `resident.stages`; `benchmark_state_bytes` reports it).
+hash at each length, and an explicit organism-vs-benchmark split: `organism_state_bytes`
+is pickle size of learned model/VOI state and RNG only; `benchmark_state_bytes` reports
+excluded world env (`world_state_bytes`), stages, transition stats/diagnostics/caches and
+privileged truth, with separated `organism_python_bytes`/`benchmark_python_bytes`.
 No resident algorithm or shared runtime is changed; timings on a shared host are not
 citable; 128x is a documented cost decision; `test` is refused by API and CLI. Results and
 before/after validity are in [mem-growth2.md](../docs/experiments/mem-growth2.md) and

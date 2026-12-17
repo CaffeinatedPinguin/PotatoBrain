@@ -53,27 +53,63 @@ class MemGrowth2Test(unittest.TestCase):
         self.assertEqual(trace2.events[0]["evicted_cid"], 1)
         self.assertTrue(trace2.events[0]["lru_expected"])
 
-    def test_organism_size_excludes_benchmark_stage_bookkeeping(self):
+    def test_organism_size_excludes_world_harness_and_diagnostics(self):
         resident = i1_life._i1e_resident("minimal", self.env, 0)
         resident.stages = ["stage1", "stage2"]
-        first = {"state_bytes": len(pickle.dumps(resident))}
+        first = {"state_bytes": len(pickle.dumps(resident)),
+                 "python_current_bytes": mem_growth._python_bytes(resident)}
         mem_growth2._extra_checkpoint(resident, first)
         self.assertGreater(first["organism_state_bytes"], 0)
+        self.assertGreater(first["organism_python_bytes"], 0)
         self.assertGreaterEqual(first["benchmark_state_bytes"], 0)
         self.assertEqual(first["benchmark_state_bytes"],
                          first["state_bytes"] - first["organism_state_bytes"])
+        self.assertEqual(first["benchmark_python_bytes"],
+                         first["python_current_bytes"] - first["organism_python_bytes"])
+        self.assertGreaterEqual(first["benchmark_python_bytes"], 0)
+        self.assertGreater(first["world_state_bytes"], 0)
+        self.assertIn("world_env", first["benchmark_fields"])
+        self.assertIn("model", first["organism_fields"])
         self.assertEqual(first["cause_capacity"], 4)
         self.assertEqual(first["max_cause_pairs"], 0)
         self.assertFalse(first["context_limit_reached"])
         self.assertFalse(first["rule_limit_reached"])
+        # Harness/world/diagnostic changes must not enter organism size.
         resident.stages = ["stage1", "stage2", "stage3", "stage4", "stage5"]
-        second = {"state_bytes": len(pickle.dumps(resident))}
+        resident.name = "renamed"
+        resident.seed = 99
+        resident.env = i1_env.world("val", 1)
+        resident.transition.stats["lived"] = 999999
+        resident.transition.last_path = "new"
+        resident.transition.last_nodes = 999
+        resident.transition.invalidations = 42
+        resident.voi.train_ns = 123456789
+        second = {"state_bytes": len(pickle.dumps(resident)),
+                  "python_current_bytes": mem_growth._python_bytes(resident)}
         mem_growth2._extra_checkpoint(resident, second)
         self.assertEqual(second["organism_state_bytes"],
                          first["organism_state_bytes"])
-        self.assertGreater(second["benchmark_state_bytes"],
-                           first["benchmark_state_bytes"])
+        self.assertEqual(second["organism_python_bytes"],
+                         first["organism_python_bytes"])
+        self.assertNotEqual(second["benchmark_state_bytes"],
+                            first["benchmark_state_bytes"])
         self.assertEqual(len(resident.stages), 5)
+        # Learned model/VOI state must enter the organism snapshot.
+        learner = i1_life._i1e_resident("minimal", self.env, 0)
+        before = mem_growth2._organism_snapshot(learner)
+        item, op = i1_env.heldout_pairs("val", 0, 1)[0]
+        learner.transition.observe(item, op, self.env.apply(item, op))
+        after_model = mem_growth2._organism_snapshot(learner)
+        self.assertNotEqual(before["model"], after_model["model"])
+        learner.voi.counts[0][0] += 3
+        learner.voi.counts[0][1] += 4
+        after_voi = mem_growth2._organism_snapshot(learner)
+        self.assertEqual(after_voi["voi"]["counts"][0], [3, 4])
+        ceiling = i1_life._i1e_resident("ceiling", self.env, 0)
+        ceiling.voi._hidden = 1
+        ceil_snapshot = mem_growth2._organism_snapshot(ceiling)
+        self.assertEqual(ceil_snapshot["voi"], {"type": "PrivilegedVoiAgent"})
+        self.assertEqual(ceil_snapshot["model"], {"type": "TrueRules"})
 
     def test_restore_state_and_action_hashes_match_and_change_with_state(self):
         resident = i1_life._i1e_resident("minimal", self.env, 0)
@@ -132,6 +168,37 @@ class MemGrowth2Test(unittest.TestCase):
                          "not_stabilized")
         self.assertEqual(mem_growth2._tail_from_trace(slowing, "x", 64)["verdict"],
                          "slowing")
+        # Non-positive early slope cannot yield slowing; ratio is undefined there.
+        falling = []
+        falling_stable = []
+        for cycle in range(1, 65):
+            experiences = 100 * cycle
+            if cycle <= 32:
+                y_fall = 100.0 - 2.0 * cycle
+                y_rise = 10.0 + 0.5 * cycle
+            else:
+                y_fall = 36.0 + 3.0 * (cycle - 32)
+                y_rise = 26.0 - 0.5 * (cycle - 32)
+            falling.append({"cycle": cycle, "experiences": experiences, "x": y_fall})
+            falling_stable.append({"cycle": cycle, "experiences": experiences,
+                                   "x": y_rise})
+        neg = mem_growth2._tail_from_trace(falling, "x", 64)
+        self.assertIsNone(neg["ratio"])
+        self.assertEqual(neg["verdict"], "not_stabilized")
+        pos_stable = mem_growth2._tail_from_trace(falling_stable, "x", 64)
+        self.assertLess(pos_stable["ratio"], 0.0)
+        self.assertEqual(pos_stable["verdict"], "stabilized")
+        self.assertEqual(
+            mem_growth2._stab_summary_verdict(["stabilized", "not_stabilized"]),
+            "not_stabilized")
+        self.assertEqual(
+            mem_growth2._stab_summary_verdict(["stabilized", "slowing"]), "slowing")
+        self.assertEqual(
+            mem_growth2._stab_summary_verdict(["stabilized", "stabilized"]),
+            "stabilized")
+        self.assertEqual(
+            mem_growth2._stab_summary_verdict(["unmeasured", "stabilized"]),
+            "unmeasured")
 
     def test_short_long_life_run_reports_mechanism_fields_and_restore(self):
         row = mem_growth2._run_one(("val", "cyclic", 0, 0, "minimal", 1, (1, 2)))
@@ -147,8 +214,11 @@ class MemGrowth2Test(unittest.TestCase):
             self.assertTrue(check["restore_ok"])
         final = row["checkpoints"]["2"]
         self.assertGreater(final["organism_state_bytes"], 0)
+        self.assertGreater(final["organism_python_bytes"], 0)
         self.assertEqual(final["benchmark_state_bytes"],
                          final["state_bytes"] - final["organism_state_bytes"])
+        self.assertEqual(final["benchmark_python_bytes"],
+                         final["python_current_bytes"] - final["organism_python_bytes"])
         self.assertGreaterEqual(final["stage_log"], 0)
         self.assertIn("max_cause_pairs", final)
         self.assertIn("evictions", final)
