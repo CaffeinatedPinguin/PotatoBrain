@@ -16,6 +16,7 @@ import platform
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 from pathlib import Path
 from statistics import median
@@ -158,9 +159,10 @@ def _cpu_stats(samples_ns):
 class _ResidentTimer:
     """Time calls on the resident's own components; deep-copied controls stay untimed."""
 
-    def __init__(self, target, total_ns):
+    def __init__(self, target, total_ns, clock=None):
         object.__setattr__(self, "_target", target)
         object.__setattr__(self, "_total_ns", total_ns)
+        object.__setattr__(self, "_clock", clock or time.process_time_ns)
 
     def __getattr__(self, name):
         target = object.__getattribute__(self, "_target")
@@ -168,19 +170,20 @@ class _ResidentTimer:
         if not callable(value):
             return value
         total = object.__getattribute__(self, "_total_ns")
+        clock = object.__getattribute__(self, "_clock")
 
         def timed(*args, **kwargs):
-            started = time.process_time_ns()
+            started = clock()
             try:
                 return value(*args, **kwargs)
             finally:
-                total[0] += time.process_time_ns() - started
+                total[0] += clock() - started
 
         timed.__name__ = getattr(value, "__name__", name)
         return timed
 
     def __setattr__(self, name, value):
-        if name in ("_target", "_total_ns"):
+        if name in ("_target", "_total_ns", "_clock"):
             object.__setattr__(self, name, value)
         else:
             setattr(object.__getattribute__(self, "_target"), name, value)
@@ -190,20 +193,225 @@ class _ResidentTimer:
         return copy.deepcopy(object.__getattribute__(self, "_target"), memo)
 
 
-def _wrap_resident(resident, names, total_ns):
+def _wrap_resident(resident, names, total_ns, clock=None):
     originals = {}
     for name in names:
         if hasattr(resident, name):
             original = getattr(resident, name)
             if original is not None:
                 originals[name] = original
-                setattr(resident, name, _ResidentTimer(original, total_ns))
+                setattr(resident, name, _ResidentTimer(original, total_ns, clock))
     return originals
 
 
 def _restore_resident(resident, originals):
     for name, original in originals.items():
         setattr(resident, name, original)
+
+
+class _WorldTimer:
+    """Time world/session transitions separately from resident components.
+
+    The wrapped methods are re-entrant: an outer session step that calls a world
+    transition is counted once as world/simulation time.  Worker threads of the
+    shared-tick population get per-thread totals when ``shared`` is set.
+    """
+
+    METHODS = (("lab.skill", "World", "apply"),
+               ("lab.e5a_voi", "Session", "step"),
+               ("lab.e5a", "Session", "step"),
+               ("lab.i1_env", "CompositeSession", "step"),
+               ("lab.i1_env", "InteractionSession", "step"))
+
+    def __init__(self, clock=None, shared=False):
+        self.clock = clock or time.process_time_ns
+        self.shared = shared
+        self.totals = {}
+        self._local = threading.local()
+        self._originals = []
+
+    def _wrap(self, original):
+        timer = self
+
+        def wrapped(*args, **kwargs):
+            depth = getattr(timer._local, "depth", 0)
+            if depth == 0:
+                started = timer.clock()
+            timer._local.depth = depth + 1
+            try:
+                return original(*args, **kwargs)
+            finally:
+                timer._local.depth -= 1
+                if depth == 0:
+                    elapsed = timer.clock() - started
+                    key = threading.get_ident() if timer.shared else "main"
+                    timer.totals[key] = timer.totals.get(key, 0) + elapsed
+
+        return wrapped
+
+    def __enter__(self):
+        import importlib
+        for module_name, class_name, method in self.METHODS:
+            try:
+                cls = getattr(importlib.import_module(module_name), class_name)
+            except (ImportError, AttributeError):
+                continue
+            original = cls.__dict__.get(method)
+            if original is None:
+                continue
+            self._originals.append((cls, method, original))
+            setattr(cls, method, self._wrap(original))
+        return self
+
+    def __exit__(self, exc_type, exc, tb):
+        for cls, method, original in reversed(self._originals):
+            setattr(cls, method, original)
+        self._originals = []
+        return False
+
+    def total_ns(self):
+        return int(sum(self.totals.values()))
+
+
+_TICK_LOOP_FUNCS = frozenset((
+    "_play_task_source", "_run_voi", "_needs_phase", "_self_acquire",
+    "_c_episode", "_stage1", "_stage6"))
+
+
+class _SharedTicks:
+    """Gate one existing resident life step per active worker per outer tick.
+
+    ``_I1DRunner`` reuses the stage functions of ``lab.i1_life`` and
+    ``lab.skill_i0`` unchanged.  A thread-local proxy on both modules' ``time``
+    detects the existing life tick loops (task ticks, VOI episodes, needs ticks
+    in ``skill_i0._needs_phase``, acquisition, C episodes) and gates the
+    start/end pair of each loop iteration.  Evaluator-only probe/checkpoint
+    calls do not advance the shared tick; their CPU is still measured and
+    classified as diagnostics.  The coordinator measures real process CPU
+    between the moments the last active resident arrives, giving one sample per
+    shared tick.  ``clock(caller=None)`` gates every call (used by tests).
+    """
+
+    def __init__(self):
+        self.lock = threading.Lock()
+        self.cond = threading.Condition(self.lock)
+        self.registered = set()
+        self.active = set()
+        self.arrived = set()
+        self.worker_ids = set()
+        self.calls = {}
+        self.gated_calls = {}
+        self.round = 0
+
+    def register(self):
+        ident = threading.get_ident()
+        with self.cond:
+            self.registered.add(ident)
+            self.active.add(ident)
+            self.worker_ids.add(ident)
+            self.cond.notify_all()
+
+    def finish(self):
+        ident = threading.get_ident()
+        with self.cond:
+            self.active.discard(ident)
+            self.arrived.discard(ident)
+            self.worker_ids.discard(ident)
+            self.cond.notify_all()
+
+    def gate(self):
+        ident = threading.get_ident()
+        with self.cond:
+            self.arrived.add(ident)
+            self.cond.notify_all()
+            my_round = self.round
+            while self.round == my_round and ident in self.active:
+                self.cond.wait()
+
+    def clock(self, caller=None):
+        ident = threading.get_ident()
+        worker = False
+        gate = False
+        with self.cond:
+            if ident in self.worker_ids:
+                worker = True
+                if caller is None or caller in _TICK_LOOP_FUNCS:
+                    number = self.calls.get(ident, 0) + 1
+                    self.calls[ident] = number
+                    if number % 2 == 1:
+                        self.arrived.add(ident)
+                        self.cond.notify_all()
+                        my_round = self.round
+                        while self.round == my_round and ident in self.active:
+                            self.cond.wait()
+                        gate = True
+                        key = caller or "all"
+                        self.gated_calls[key] = self.gated_calls.get(key, 0) + 1
+        if worker:
+            return time.thread_time_ns()
+        return time.process_time_ns()
+
+    def execute(self, targets):
+        errors = []
+        count = len(targets)
+
+        def run_one(index):
+            self.register()
+            try:
+                targets[index]()
+            except BaseException as error:  # propagated to the caller below
+                errors.append(error)
+            finally:
+                self.finish()
+
+        threads = [threading.Thread(target=run_one, args=(index,), daemon=True)
+                   for index in range(count)]
+        wall_start = time.perf_counter()
+        for thread in threads:
+            thread.start()
+        samples = []
+        with self.cond:
+            while len(self.registered) < count:
+                self.cond.wait()
+            while self.active and not self.active <= self.arrived:
+                self.cond.wait()
+            previous = time.process_time_ns()
+            self.arrived.clear()
+            self.round += 1
+            self.cond.notify_all()
+            while True:
+                while self.active and not self.active <= self.arrived:
+                    self.cond.wait()
+                now = time.process_time_ns()
+                samples.append(max(0, now - previous))
+                previous = now
+                if not self.active:
+                    break
+                self.arrived.clear()
+                self.round += 1
+                self.cond.notify_all()
+        for thread in threads:
+            thread.join()
+        wall_s = time.perf_counter() - wall_start
+        if errors:
+            raise errors[0]
+        return samples, wall_s
+
+
+class _LifeTimeProxy:
+    """Replace ``i1_life.time`` and ``skill_i0.time`` with thread CPU and the tick gate."""
+
+    def __init__(self, coordinator):
+        self.coordinator = coordinator
+
+    def process_time_ns(self):
+        caller = sys._getframe(1).f_code.co_name
+        if caller in _TICK_LOOP_FUNCS:
+            return self.coordinator.clock(caller)
+        return time.thread_time_ns()
+
+    def __getattr__(self, name):
+        return getattr(time, name)
 
 
 class _I0Runner:
@@ -402,11 +610,11 @@ class _I1Runner:
         self.resident_cpu_ns = 0
         self.setup_cpu_ns = time.process_time_ns() - started
 
-    def run(self):
+    def run(self, clock=None):
         samples = []
         r, env = self.resident, self.env
         timer = [0]
-        originals = _wrap_resident(r, ("transition", "voi", "acquirer"), timer)
+        originals = _wrap_resident(r, ("transition", "voi", "acquirer"), timer, clock)
         try:
             self.stages = {
                 "stage1": i1_life._stage1(
@@ -508,14 +716,20 @@ class _I1DRunner:
         self.sf_cpu_ns = 0
         self.setup_cpu_ns = time.process_time_ns() - started
 
-    def run(self):
+    def run(self, clock=None):
         from lab.skill_needs import TICKS as NEEDS_TICKS
         samples = []
         r = self.resident
         st, sf = self.stages, self.sf
+<<<<<<< ours
         timer, sf_timer = [0], [0]
         originals = _wrap_resident(r, ("transition", "voi", "acquirer"), timer)
         originals.update(_wrap_resident(r, ("sf",), sf_timer))
+=======
+        timer = [0]
+        originals = _wrap_resident(r, ("transition", "voi", "acquirer", "sf"), timer,
+                                   clock)
+>>>>>>> theirs
         try:
             st["stage1"] = i1_life._stage1(
                 r, self.env, self.stream, self.heldout, learn=True,
@@ -639,14 +853,29 @@ def _save_state_bytes_i1d(resident):
             data = pickle.dumps(resident)
             path.write_bytes(data)
             size = path.stat().st_size
+            save_cpu_ms = (time.process_time_ns() - started) / 1e6
+            save_wall_s = time.perf_counter() - wall
+            restore_started = time.process_time_ns()
+            restore_wall = time.perf_counter()
+            restored = pickle.loads(path.read_bytes())
+            restore_cpu_ms = (time.process_time_ns() - restore_started) / 1e6
+            restore_wall_s = time.perf_counter() - restore_wall
+            restore_ok = hasattr(restored, "transition") and hasattr(restored, "voi")
+            del restored
         return {"state_size_bytes": int(size),
-                "state_save_cpu_ms": (time.process_time_ns() - started) / 1e6,
-                "state_save_wall_s": time.perf_counter() - wall,
+                "state_save_cpu_ms": save_cpu_ms,
+                "state_save_wall_s": save_wall_s,
+                "state_restore_cpu_ms": restore_cpu_ms,
+                "state_restore_wall_s": restore_wall_s,
+                "state_restore_ok": bool(restore_ok),
                 "state_scope": "full_i1d_resident_pickle"}
     except Exception as error:
         return {"state_size_bytes": None,
                 "state_save_cpu_ms": (time.process_time_ns() - started) / 1e6,
                 "state_save_wall_s": time.perf_counter() - wall,
+                "state_restore_cpu_ms": 0.0,
+                "state_restore_wall_s": 0.0,
+                "state_restore_ok": False,
                 "state_scope": f"unavailable ({type(error).__name__})"}
 
 
@@ -690,13 +919,28 @@ def _save_state_bytes_i1(resident, env):
             wrapper = Resident(resident.transition, env.rules, needs=resident.voi)
             save(path, wrapper)
             size = path.stat().st_size
-        return {"state_size_bytes": int(size), "state_save_cpu_ms":
-                (time.process_time_ns() - started) / 1e6,
-                "state_save_wall_s": time.perf_counter() - wall,
+            save_cpu_ms = (time.process_time_ns() - started) / 1e6
+            save_wall_s = time.perf_counter() - wall
+            restore_started = time.process_time_ns()
+            restore_wall = time.perf_counter()
+            from lab import skill_save
+            restored = skill_save.load(path)
+            restore_cpu_ms = (time.process_time_ns() - restore_started) / 1e6
+            restore_wall_s = time.perf_counter() - restore_wall
+            restore_ok = bool(restored is not None)
+        return {"state_size_bytes": int(size),
+                "state_save_cpu_ms": save_cpu_ms,
+                "state_save_wall_s": save_wall_s,
+                "state_restore_cpu_ms": restore_cpu_ms,
+                "state_restore_wall_s": restore_wall_s,
+                "state_restore_ok": restore_ok,
                 "state_scope": "full_i1_components_via_skill_save_tags"}
     except Exception as error:
         return {"state_size_bytes": None, "state_save_cpu_ms": 0.0,
                 "state_save_wall_s": 0.0,
+                "state_restore_cpu_ms": 0.0,
+                "state_restore_wall_s": 0.0,
+                "state_restore_ok": False,
                 "state_scope": f"unavailable ({type(error).__name__})"}
     finally:
         for name in missing:
@@ -704,15 +948,26 @@ def _save_state_bytes_i1(resident, env):
 
 
 def _save_state_bytes(resident, scope):
+    from lab import skill_save
     started = time.process_time_ns()
     wall = time.perf_counter()
     with tempfile.TemporaryDirectory() as directory:
         path = Path(directory) / "resident.json"
         save(path, resident)
         size = path.stat().st_size
+        save_cpu_ms = (time.process_time_ns() - started) / 1e6
+        save_wall_s = time.perf_counter() - wall
+        restore_started = time.process_time_ns()
+        restore_wall = time.perf_counter()
+        restored = skill_save.load(path)
+        restore_cpu_ms = (time.process_time_ns() - restore_started) / 1e6
+        restore_wall_s = time.perf_counter() - restore_wall
     return {"state_size_bytes": int(size),
-            "state_save_cpu_ms": (time.process_time_ns() - started) / 1e6,
-            "state_save_wall_s": time.perf_counter() - wall,
+            "state_save_cpu_ms": save_cpu_ms,
+            "state_save_wall_s": save_wall_s,
+            "state_restore_cpu_ms": restore_cpu_ms,
+            "state_restore_wall_s": restore_wall_s,
+            "state_restore_ok": bool(restored is not None),
             "state_scope": scope}
 
 
@@ -747,7 +1002,9 @@ def _row_metrics(row):
         "state_size_bytes", "experiences", "replays", "updates", "predictions", "lived",
         "life_experiences", "model_updates", "life_model_updates", "sf_invalidations",
         "sf_builds", "sf_reuses", "sf_knowledge_changes", "state_save_cpu_ms",
-        "state_save_wall_s")}
+        "state_save_wall_s", "state_restore_cpu_ms", "state_restore_wall_s",
+        "state_restore_ok", "run_cpu_ms", "organism_cpu_ms", "world_cpu_ms",
+        "diagnostics_cpu_ms")}
 
 
 def _measure_row(config, split, seed, ticks):
@@ -756,7 +1013,12 @@ def _measure_row(config, split, seed, ticks):
     baseline = _rss()["rss_current_kib"]
     runner = _make_runner(config, split, 0, seed, ticks)
     wall_start = time.perf_counter()
-    samples = runner.run()
+    run_start = time.process_time_ns()
+    world_timer = _WorldTimer()
+    with world_timer:
+        samples = runner.run()
+    run_cpu_ms = (time.process_time_ns() - run_start) / 1e6
+    world_ms = world_timer.total_ns() / 1e6
     wall_s = time.perf_counter() - wall_start
     rss_after = _rss()
     state = runner.state_bytes()
@@ -786,7 +1048,14 @@ def _measure_row(config, split, seed, ticks):
         "sample_cpu_ms": sample_ms,
         "resident_cpu_ms": resident_ms,
         "resident_cpu_ns": resident_ns,
+<<<<<<< ours
         "sf_cpu_ms": int(getattr(runner, "sf_cpu_ns", 0)) / 1e6,
+=======
+        "run_cpu_ms": run_cpu_ms,
+        "organism_cpu_ms": resident_ms,
+        "world_cpu_ms": world_ms,
+        "diagnostics_cpu_ms": max(0.0, run_cpu_ms - resident_ms - world_ms),
+>>>>>>> theirs
         "process_cpu_total_ms": process_ms,
         "process_cpu_ms": process_ms,
         "cpu_total_ms": process_ms,
@@ -822,8 +1091,312 @@ def _measure_row(config, split, seed, ticks):
     return row
 
 
+_COUNT_SUM_KEYS = (
+    "experiences", "replays", "updates", "predictions", "lived", "delivered", "own",
+    "model_updates", "voi_updates", "sf_builds", "sf_reuses", "sf_switches",
+    "sf_prunes", "sf_knowledge_changes", "sf_consequence_builds", "sf_cells",
+    "skill_library", "skill_uses", "memory_contexts", "memory_observations",
+    "latent_causes", "latent_switches", "internal_ops")
+
+
+def _measure_scaling_i1d(config, split, seed, ticks, population):
+    """I1d population in one shared tick loop over the existing stage life.
+
+    Each resident runs its unchanged ``_I1DRunner`` stage life in a worker
+    thread; the shared coordinator releases one existing life-loop step per
+    active resident per outer tick.  Organism CPU is timed on the original
+    resident components (per-thread CPU), world CPU on world/session steps,
+    diagnostics is the remaining measured loop CPU, and save/restore are
+    measured separately per resident.
+    """
+    process_start = time.process_time_ns()
+    reset_ok = _reset_peak()
+    baseline = _rss()["rss_current_kib"]
+    runners = [_I1DRunner(split, 0, seed + position, ticks)
+               for position in range(population)]
+    setup_ns = sum(runner.setup_cpu_ns for runner in runners)
+    coordinator = _SharedTicks()
+    proxy = _LifeTimeProxy(coordinator)
+    thread_cpu_ns = [0] * population
+
+    def target(index):
+        started = time.thread_time_ns()
+        try:
+            runners[index].run(clock=time.thread_time_ns)
+        finally:
+            thread_cpu_ns[index] = time.thread_time_ns() - started
+
+    world_timer = _WorldTimer(clock=time.thread_time_ns, shared=True)
+    old_i1_time, old_i0_time = i1_life.time, skill_i0.time
+    try:
+        with world_timer:
+            i1_life.time = proxy
+            skill_i0.time = proxy
+            samples, wall_s = coordinator.execute(
+                [lambda position=position: target(position)
+                 for position in range(population)])
+    finally:
+        i1_life.time = old_i1_time
+        skill_i0.time = old_i0_time
+    states = [runner.state_bytes() for runner in runners]
+    rss_after = _rss()
+    process_ns = time.process_time_ns() - process_start
+    cpu = _cpu_stats(samples)
+    loop_ms = sum(samples) / 1e6
+    process_ms = process_ns / 1e6
+    organism_ms = sum(int(getattr(runner, "resident_cpu_ns", 0))
+                       for runner in runners) / 1e6
+    world_ms = world_timer.total_ns() / 1e6
+    diagnostics_ms = max(0.0, loop_ms - organism_ms - world_ms)
+    delta = max(0, rss_after["rss_peak_kib"] - baseline)
+    real_ticks = [int(getattr(runner, "real_ticks", 0)) for runner in runners]
+    total_ticks = sum(real_ticks)
+    shared_ticks = len(samples)
+    ticks_per_resident = int(round(median(real_ticks))) if real_ticks else 0
+    state_bytes_total = sum(state.get("state_size_bytes") or 0 for state in states)
+    save_ms_total = sum(state.get("state_save_cpu_ms") or 0.0 for state in states)
+    restore_ms_total = sum(state.get("state_restore_cpu_ms") or 0.0
+                           for state in states)
+    save_wall_total = sum(state.get("state_save_wall_s") or 0.0 for state in states)
+    restore_wall_total = sum(state.get("state_restore_wall_s") or 0.0
+                             for state in states)
+    counts_rows = [runner.counts() for runner in runners]
+    counts = {}
+    for key in _COUNT_SUM_KEYS:
+        values = [row.get(key) for row in counts_rows
+                  if isinstance(row.get(key), (int, float))]
+        if values:
+            counts[key] = sum(values)
+    row = {
+        "config": config, "population": population, "residents": population,
+        "world": 0, "ticks_per_resident": ticks_per_resident,
+        "real_ticks_per_resident": real_ticks,
+        "shared_loop": True, "shared_tick_loop": True, "shared_world": True,
+        "shared_ticks": shared_ticks, "total_ticks": total_ticks,
+        "measurement_samples": len(samples), "samples": len(samples),
+        "privileged": False,
+        "cpu_us_mean": cpu["mean"], "cpu_us_p95": cpu["p95"],
+        "cpu_us_p99": cpu["p99"], "cpu_us_max": cpu["max"],
+        "cpu_per_tick_us": cpu,
+        "cpu_us_mean_per_resident": cpu["mean"] / population,
+        "cpu_us_per_tick_per_resident": (
+            sum(samples) / total_ticks / 1000.0 if total_ticks else 0.0),
+        "cpu_total_ms": process_ms,
+        "process_cpu_total_ms": process_ms,
+        "process_cpu_ms": process_ms,
+        "cpu_samples_total_ms": loop_ms,
+        "sample_cpu_ms": loop_ms,
+        "shared_loop_cpu_ms_total": loop_ms,
+        "shared_loop_cpu_us_per_real_tick": (
+            loop_ms * 1000.0 / total_ticks if total_ticks else None),
+        "loop_process_cpu_ms_total": loop_ms,
+        "loop_process_cpu_ms_per_resident": loop_ms / population,
+        "gated_tick_calls_by_function": dict(sorted(coordinator.gated_calls.items())),
+        "organism_cpu_ms_total": organism_ms,
+        "organism_cpu_ms_per_resident": organism_ms / population,
+        "world_cpu_ms_total": world_ms,
+        "world_cpu_ms_per_resident": world_ms / population,
+        "diagnostics_cpu_ms_total": diagnostics_ms,
+        "diagnostics_cpu_ms_per_resident": diagnostics_ms / population,
+        "thread_cpu_ms_total": sum(thread_cpu_ns) / 1e6,
+        "thread_cpu_ms_per_resident": sum(thread_cpu_ns) / 1e6 / population,
+        "resident_cpu_ms_total": organism_ms,
+        "resident_cpu_ms_per_resident": organism_ms / population,
+        "resident_cpu_ns_total": int(organism_ms * 1e6),
+        "resident_cpu_share_of_process": (organism_ms / process_ms
+                                          if process_ms > 0 else None),
+        "sample_cpu_share_of_process": (loop_ms / process_ms
+                                        if process_ms > 0 else None),
+        "diagnostics_cpu_share_of_process": (diagnostics_ms / process_ms
+                                             if process_ms > 0 else None),
+        "cpu_unmeasured_ms": max(0.0, process_ms - loop_ms),
+        "setup_cpu_ms": setup_ns / 1e6,
+        "setup_cpu_ms_per_resident": setup_ns / 1e6 / population,
+        "state_size_bytes_total": int(state_bytes_total),
+        "state_size_bytes_per_resident": int(state_bytes_total / population),
+        "state_save_cpu_ms_total": save_ms_total,
+        "state_save_cpu_ms_per_resident": save_ms_total / population,
+        "state_save_wall_s": save_wall_total,
+        "state_save_wall_s_per_resident": save_wall_total / population,
+        "state_restore_cpu_ms_total": restore_ms_total,
+        "state_restore_cpu_ms_per_resident": restore_ms_total / population,
+        "state_restore_wall_s": restore_wall_total,
+        "state_restore_wall_s_per_resident": restore_wall_total / population,
+        "state_restore_ok": all(state.get("state_restore_ok")
+                                for state in states),
+        "state_save_cpu_ms": save_ms_total,
+        "state_restore_cpu_ms": restore_ms_total,
+        "state_size_bytes": int(state_bytes_total / population),
+        "wall_s": wall_s, "wall_s_per_resident": wall_s / population,
+        "throughput_ticks_s": (total_ticks / wall_s) if wall_s > 0 else None,
+        "throughput_shared_ticks_s": (shared_ticks / wall_s) if wall_s > 0 else None,
+        "throughput_ticks_s_per_resident": (
+            total_ticks / wall_s / population if wall_s > 0 else None),
+        "rss_baseline_kib": baseline,
+        "rss_current_kib": rss_after["rss_current_kib"],
+        "rss_peak_kib": rss_after["rss_peak_kib"],
+        "peak_rss_kib": rss_after["rss_peak_kib"],
+        "rss_delta_kib": delta,
+        "rss_current_per_resident_kib": rss_after["rss_current_kib"] / population,
+        "rss_delta_per_resident_kib": delta / population,
+        "rss_peak_reset": reset_ok,
+    }
+    row.update(counts)
+    if counts:
+        row.setdefault("experiences_per_resident",
+                       counts.get("experiences", 0) / population)
+        row.setdefault("updates_per_resident",
+                       counts.get("updates", 0) / population)
+    return row
+
+
+def _measure_life_growth(config, split, seed, ticks, lengths=(1, 2, 4)):
+    """Checkpoints of one uninterrupted resident life at 1x/2x/4x stage cycles.
+
+    No reset between cycles: the same resident object keeps its memory, skills
+    and SF tables.  Each checkpoint records cumulative ticks/counters, state
+    save/restore cost and bytes, RSS and separated CPU for that cycle.
+    """
+    lengths = tuple(sorted(set(int(length) for length in lengths)))
+    if not lengths or lengths[0] < 1:
+        raise ValueError("life-growth lengths must be positive integers")
+    reset_ok = _reset_peak()
+    baseline = _rss()["rss_current_kib"]
+    started_cpu = time.process_time_ns()
+    runner = _make_runner(config, split, 0, seed, ticks)
+    cumulative_ticks = 0
+    cumulative_cpu_ms = 0.0
+    cumulative_organism_ms = 0.0
+    cumulative_world_ms = 0.0
+    cumulative_diagnostics_ms = 0.0
+    checkpoints = []
+    for cycle in range(1, lengths[-1] + 1):
+        world_timer = _WorldTimer()
+        cycle_start = time.process_time_ns()
+        with world_timer:
+            runner.run()
+        cycle_cpu_ms = (time.process_time_ns() - cycle_start) / 1e6
+        organism_ms = int(getattr(runner, "resident_cpu_ns", 0)) / 1e6
+        world_ms = world_timer.total_ns() / 1e6
+        diagnostics_ms = max(0.0, cycle_cpu_ms - organism_ms - world_ms)
+        cycle_ticks = int(getattr(runner, "real_ticks", 0))
+        cumulative_ticks += cycle_ticks
+        cumulative_cpu_ms += cycle_cpu_ms
+        cumulative_organism_ms += organism_ms
+        cumulative_world_ms += world_ms
+        cumulative_diagnostics_ms += diagnostics_ms
+        if cycle not in lengths:
+            continue
+        state = runner.state_bytes()
+        counts = runner.counts()
+        numeric = {key: value for key, value in counts.items()
+                   if isinstance(value, (int, float))}
+        rss = _rss()
+        checkpoints.append({
+            "config": config, "world": 0, "split": split, "seed": seed,
+            "length_x": cycle, "cycles": cycle, "cycle_ticks": cycle_ticks,
+            "ticks": cumulative_ticks,
+            "cycle_cpu_ms": cycle_cpu_ms, "cumulative_cpu_ms": cumulative_cpu_ms,
+            "cycle_organism_cpu_ms": organism_ms,
+            "cumulative_organism_cpu_ms": cumulative_organism_ms,
+            "cycle_world_cpu_ms": world_ms,
+            "cumulative_world_cpu_ms": cumulative_world_ms,
+            "cycle_diagnostics_cpu_ms": diagnostics_ms,
+            "cumulative_diagnostics_cpu_ms": cumulative_diagnostics_ms,
+            "rss_baseline_kib": baseline,
+            "rss_current_kib": rss["rss_current_kib"],
+            "rss_peak_kib": rss["rss_peak_kib"],
+            "rss_delta_kib": max(0, rss["rss_peak_kib"] - baseline),
+            "rss_peak_reset": reset_ok,
+            **state,
+            **numeric,
+        })
+    return checkpoints
+
+
+def population_cost_load(scaling_rows, hardware, tick_rate=10.0):
+    """Actual measured population CPU against the 30-40% target and 50% hard limit.
+
+    Uses measured population rows only (not an I0 extrapolation and not a linear
+    formula from N=1).  ``process`` is the real whole-process CPU (setup +
+    shared loop + final state save/restore); ``shared_loop`` is the measured
+    sum of shared-loop tick samples; organism/world/diagnostics are measured
+    inside that loop.  CPU per clock second is
+    ``tick_rate * population * cpu_s_per_resident_tick`` where the per-tick
+    term is the measured category CPU divided by the measured total real ticks.
+    """
+    if tick_rate <= 0:
+        raise ValueError("tick_rate must be positive")
+    cores = max(1, int(hardware.get("logical_cores") or 1))
+    rows_out = []
+    for row in scaling_rows:
+        population = int(row.get("population") or row.get("residents") or 1)
+        total_ticks = int(row.get("total_ticks") or 0)
+        base = {
+            "process": row.get("process_cpu_total_ms",
+                               row.get("loop_process_cpu_ms_total",
+                                       row.get("sample_cpu_ms"))),
+            "shared_loop": row.get("loop_process_cpu_ms_total",
+                                   row.get("sample_cpu_ms")),
+            "organism": row.get("organism_cpu_ms_total",
+                                row.get("resident_cpu_ms_total")),
+            "world": row.get("world_cpu_ms_total"),
+            "diagnostics": row.get("diagnostics_cpu_ms_total"),
+        }
+        categories = {}
+        for name, ms in base.items():
+            if ms is None or total_ticks <= 0:
+                categories[name] = None
+                continue
+            per_tick_s = (float(ms) / 1000.0) / total_ticks
+            cpu_s = float(tick_rate) * population * per_tick_s
+            frac_all = cpu_s / cores
+            categories[name] = {
+                "cpu_ms_total": float(ms),
+                "cpu_us_per_real_tick": per_tick_s * 1e6,
+                "cpu_s_per_clock_s": cpu_s,
+                "one_core_percent": 100.0 * cpu_s,
+                "all_cores_percent": 100.0 * frac_all,
+                "fraction_of_hard_limit": frac_all / 0.5,
+                "within_mean_target_30_40": frac_all <= 0.4,
+                "meets_hard_limit_50": frac_all <= 0.5,
+            }
+        process = categories.get("process") or {}
+        rows_out.append({
+            "config": row.get("config"), "population": population,
+            "residents": population, "total_ticks": total_ticks,
+            "categories": categories,
+            "cpu_s_per_clock_s": process.get("cpu_s_per_clock_s"),
+            "one_core_percent": process.get("one_core_percent"),
+            "all_cores_percent": process.get("all_cores_percent"),
+            "fraction_of_hard_limit": process.get("fraction_of_hard_limit"),
+            "within_mean_target_30_40": process.get("within_mean_target_30_40"),
+            "meets_hard_limit_50": process.get("meets_hard_limit_50"),
+        })
+    return {
+        "tick_rate_hz": float(tick_rate), "logical_cores": cores,
+        "load_limits": {"mean_target_range": [0.30, 0.40], "hard_limit": 0.50,
+                        "basis": "measured whole-process CPU per real resident tick "
+                                 "times resident count and clock rate, fraction of "
+                                 "declared logical-core CPU"},
+        "assumptions": [
+            "measured population CPU rows only; no extrapolation from I0 or N=1",
+            "per-tick CPU = measured category CPU / measured total real ticks",
+            "process category is real whole-process CPU including setup, shared loop "
+            "and final state save/restore",
+            "shared_loop category is the measured sum of shared-loop tick samples; "
+            "organism/world/diagnostics are measured inside that loop",
+            "world term uses measured world/session steps, not a full future world cost",
+            "one logical core = 1 CPU-second per clock second; tick_rate is an input",
+            "results are not a Dell Wyse 5070 capacity proof"],
+        "rows": rows_out,
+    }
+
+
 def _measure_scaling(config, split, seed, ticks, population):
     """Population scaling in one shared tick loop (outer tick, inner residents)."""
+    if config == "i1d":
+        return _measure_scaling_i1d(config, split, seed, ticks, population)
     process_start = time.process_time_ns()
     reset_ok = _reset_peak()
     baseline = _rss()["rss_current_kib"]
@@ -1060,7 +1633,8 @@ def _isolated_measure(worker, config, split, seed, ticks, index):
 
 def evaluate(split, configs=CONFIGS, ticks=DEFAULT_TICKS, seeds=(0,),
              populations=DEFAULT_POPULATIONS, scale_config=None, machine=UNKNOWN,
-             commit=UNKNOWN, dirty=UNKNOWN, image=UNKNOWN, tick_rate=10.0):
+             commit=UNKNOWN, dirty=UNKNOWN, image=UNKNOWN, tick_rate=10.0,
+             life_growth=True):
     if split != "val":
         raise ValueError("only val is allowed; train and test are refused")
     configs, seeds, populations = tuple(configs), tuple(seeds), tuple(populations)
@@ -1069,7 +1643,8 @@ def evaluate(split, configs=CONFIGS, ticks=DEFAULT_TICKS, seeds=(0,),
             or not isinstance(ticks, int) or ticks < 1
             or not populations
             or any(not isinstance(pop, int) or pop < 1 for pop in populations)
-            or not isinstance(tick_rate, (int, float)) or tick_rate <= 0):
+            or not isinstance(tick_rate, (int, float)) or tick_rate <= 0
+            or not isinstance(life_growth, bool)):
         raise ValueError("invalid configs, seeds, ticks, populations or tick_rate")
     if scale_config is None:
         scale_config = "i0" if "i0" in configs else configs[0]
@@ -1087,6 +1662,11 @@ def evaluate(split, configs=CONFIGS, ticks=DEFAULT_TICKS, seeds=(0,),
     for population in populations:
         scaling.append(_isolated_measure(
             "scaling", scale_config, split, base_seed, ticks, population))
+    growth_rows = []
+    if life_growth and "i1d" in configs and _HAS_I1D:
+        for seed in seeds:
+            growth_rows.extend(_isolated_measure(
+                "life", "i1d", split, seed, ticks, 0))
     load_after = _loadavg()
     uptime_after = _uptime()
     world_tick = _measure_world_tick(split, 0, ticks)
@@ -1115,6 +1695,7 @@ def evaluate(split, configs=CONFIGS, ticks=DEFAULT_TICKS, seeds=(0,),
                 "multi-resident shared-tick population not measured for this config; "
                 "not extrapolated from another config")
         world_costs.append(item)
+    population_costs = population_cost_load(scaling, hardware, tick_rate)
 
     return {
         "split": split, "configs": list(configs), "available_configs": list(CONFIGS),
@@ -1123,6 +1704,8 @@ def evaluate(split, configs=CONFIGS, ticks=DEFAULT_TICKS, seeds=(0,),
         "resident_algorithm_changes": False,
         "ceiling_oracle": None,
         "world_tick": world_tick, "world_costs": world_costs,
+        "population_costs": population_costs,
+        "life_growth": growth_rows,
         "full_world_cost_measured": False,
         "world_cost_scope": "lower_bound_from_single_transition_not_full_world",
         "shared_population": {
@@ -1135,10 +1718,16 @@ def evaluate(split, configs=CONFIGS, ticks=DEFAULT_TICKS, seeds=(0,),
             "no_extrapolation_from_other_config": True},
         "cpu_columns": {
             "process_cpu_total_ms": "real process_time from before setup through run+save",
-            "resident_cpu_ms": "process_time inside resident component calls on the "
-                               "original resident (not evaluator copies/controls/setup/save)",
+            "organism_cpu_ms": "resident component calls on the original resident "
+                               "(deep-copied controls/fresh/ceiling stay untimed)",
+            "resident_cpu_ms": "alias of organism_cpu_ms (resident-only CPU)",
+            "world_cpu_ms": "world transition and session step CPU (re-entrant, outer only)",
+            "diagnostics_cpu_ms": "measured run CPU outside organism components and "
+                                  "world/session steps (evaluator assessments, controls, "
+                                  "fresh/diagnostic copies and stage-loop overhead)",
             "sample_cpu_ms": "sum of internal timing samples",
-            "resident_cpu_us_per_real_tick": "resident-only CPU / real simulated ticks",
+            "state_save_cpu_ms": "state save CPU on disk; state_restore_cpu_ms reloads it",
+            "resident_cpu_us_per_real_tick": "organism CPU / real simulated ticks",
             "note": "world_cost uses resident_cpu_us_per_real_tick when present"},
         "target": {"platform": "Dell Wyse 5070", "cpu_only": True,
                    "mean_load_target": [0.30, 0.40], "hard_load_limit": 0.50,
@@ -1164,10 +1753,14 @@ def evaluate(split, configs=CONFIGS, ticks=DEFAULT_TICKS, seeds=(0,),
         "notes": ["reference only; not representative of the Dell Wyse 5070",
                   "timings on a shared host are not citable",
                   "no oracle or ceiling arm; cost protocol only",
-                  "process CPU, resident-only CPU and sample CPU are separate columns",
+                  "process, organism/resident, world, diagnostics, sample and save/restore "
+                  "CPU are separate columns",
                   "world_cost uses resident_cpu_us_per_real_tick (real ticks, not samples)",
-                  "multi-resident shared-tick population measured only for scale_config; "
-                  "unmeasured configs flagged, never extrapolated from another config",
+                  "I1d shared population is measured directly in one outer tick loop; "
+                  "other non-scaling configs are flagged, never extrapolated from I0",
+                  "population_costs uses measured shared-loop rows, not a linear I0 formula",
+                  "life_growth checkpoints repeat existing i1d stage cycles on one resident "
+                  "without reset at 1x/2x/4x",
                   "a single World.apply transition is a lower bound, not full world cost",
                   "target: Wyse 5070 CPU-only, 30-40% mean, hard limit 50% under explicit "
                   "hardware-relative assumptions; P1-P6 are proposals, not requirements"],
@@ -1230,7 +1823,11 @@ def main(argv=None):
     parser.add_argument("--tick-rate", type=float, default=10.0)
     for flag in ("--commit", "--dirty", "--image"):
         parser.add_argument(flag, default=UNKNOWN)
-    parser.add_argument("--worker", choices=("row", "scaling"), help=argparse.SUPPRESS)
+    parser.add_argument("--no-life-growth", dest="life_growth", action="store_false",
+                        help="skip the i1d 1x/2x/4x life-growth checkpoints")
+    parser.set_defaults(life_growth=True)
+    parser.add_argument("--worker", choices=("row", "scaling", "life"),
+                        help=argparse.SUPPRESS)
     parser.add_argument("--worker-config", default="", help=argparse.SUPPRESS)
     parser.add_argument("--worker-index", type=int, default=0, help=argparse.SUPPRESS)
     parser.add_argument("--out", required=True, help="output JSON report")
@@ -1246,9 +1843,12 @@ def main(argv=None):
             seed = seeds[0] if seeds else 0
             if args.worker == "row":
                 payload = _measure_row(args.worker_config, args.split, seed, args.ticks)
-            else:
+            elif args.worker == "scaling":
                 payload = _measure_scaling(
                     args.worker_config, args.split, seed, args.ticks, args.worker_index)
+            else:
+                payload = _measure_life_growth(
+                    args.worker_config, args.split, seed, args.ticks)
             output = Path(args.out)
             output.parent.mkdir(parents=True, exist_ok=True)
             output.write_text(json.dumps(payload) + "\n", encoding="utf-8")
@@ -1257,7 +1857,7 @@ def main(argv=None):
         configs = [part.strip() for part in args.configs.split(",") if part.strip()]
         report = evaluate(args.split, configs, args.ticks, seeds, populations,
                           args.scale_config, args.machine, args.commit, args.dirty,
-                          args.image, args.tick_rate)
+                          args.image, args.tick_rate, args.life_growth)
     except ValueError as error:
         print(f"lab.perf_life: {error}", file=sys.stderr)
         return 2
