@@ -402,6 +402,27 @@ worlds in parallel (timings under parallel/shared load are not citable); `test` 
 [i1-integration.md](../docs/experiments/i1-integration.md) and manifest
 [i1d-val-manifest.txt](../docs/results/i1d-val-manifest.txt).
 
+The I1e suite (`--suite i1e`, `evaluate_i1e`/`render_report_i1e`) continues the I1d integration
+section as a new `val` pilot: the default `minimal` architecture (shared `LatentModel`,
+`GapVoiAcquirer`, `LearnedVoiAgent`; SF and option learning off by default but kept as
+`with_sf`/`with_skills` options), `no_gap_voi` and `current` ablations/strong control, marked
+`diagnostic_model` and marked `ceiling`. It compares an experienced resident with a fresh
+resident built by the same architecture/config/budget builder (`_i1e_resident(..., fresh=True)`,
+architecture signatures stored per row) on interaction C, matched stage-5 observations and
+stage-6 detour; replaces synchronous SF with the budgeted `_SFManager` path (`tick_budget=16`,
+SF and fallback decisions counted separately, per-tick SF+plan nodes <= 16, no synchronous
+calls); uses public `skill_options.selective_update` from a real task start and counts all
+verification experiences in stage-5 and matched fresh totals; adds per-attempt knowledge/plan/
+feedback fields (`knowledge_ok`, `plan_reached`, `feedback_observed`) to interaction-C
+diagnostics. `--jobs N` runs independent worlds in parallel (timings under parallel/shared load
+are not citable); `test` is refused. The r2 follow-up keeps before/after stage-5 checkpoints
+around verification, counts verification actions/ticks in stage-5 accounting, adds a matched
+no-skills control with the identical extra verification and detour observation streams (hash
+checked by ordered SHA-256, mismatch raises), and regression tests for these mechanisms. Results
+and before/after validity are in the I1e section of
+[i1-integration.md](../docs/experiments/i1-integration.md) with manifest
+[i1e-val-manifest.txt](../docs/results/i1e-val-manifest.txt).
+
 ## Save/resume and sensor schema (SAVE-1)
 `lab.skill_save` wraps an `I0Agent` from outside (`Resident(agent, env, needs, task)`): `save`
 writes a checksummed, versioned JSON state (models, exact memory, contexts, suspended
