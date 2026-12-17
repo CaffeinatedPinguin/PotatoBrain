@@ -1043,6 +1043,22 @@ differences per world-seed/stratum and `render_report`. CLI:
 `test` is refused by API and CLI. Results and limits are in
 [i1-retention.md](../docs/experiments/i1-retention.md), manifest
 [i1-retention-manifest.txt](../docs/results/i1-retention-manifest.txt).
+
+## RET2 contextual memory vs overwrite at limited relearning budget
+`lab.i1_ret2` is a thin analysis over `lab.i1_retention` with checkpoints
+0/1/2/4/8/16/32/64/128 and scenarios A_B_A, A_B_C_A and A_B_repeat (same builders/arms:
+`minimal` default LatentModel, `current` TrackedContext strong control, `overwrite`
+ModelAgent baseline and marked evaluation-only `ceiling`). It measures return-phase
+recovery speed, learning AUC (`early_auc` 0..16 and full 0..128), A-rule accuracy split
+into rules not yet re-observed since the return vs already re-observed rules, wrong
+context-choice share/switch counters, forgetting and intervening-world interference,
+with same-stream fresh twins, fresh strata and paired differences per world-seed/stratum.
+`run(...)`, `evaluate(...)` and deterministic `render_report` write JSON/markdown; `test`
+is refused by API and CLI. CLI:
+`python -m lab.i1_ret2 --split val --worlds 8 --seeds 0,1,2 --jobs 2 --out lab/runs/ret2-val.json`;
+results and limits are in [i1-ret2.md](../docs/experiments/i1-ret2.md), manifest
+[i1-ret2-manifest.txt](../docs/results/i1-ret2-manifest.txt).
+
 ## Memory growth of the current resident (MEM1)
 
 `lab.mem_growth` runs one uninterrupted I1e resident (`minimal` default, `current`
