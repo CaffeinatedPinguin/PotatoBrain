@@ -504,6 +504,42 @@ reachable tasks, oracle 1.0, at least 25% world-seed rows with fresh strictly in
 `val`; `render_report` renders tables from JSON and the CLI exposes `calibrate`/`verify`/
 `screen`/`diagnose`. See [i1-calibration-partial.md](../docs/experiments/i1-calibration-partial.md)
 and manifest [i1-calibration-partial-manifest.txt](../docs/results/i1-calibration-partial-manifest.txt).
+`lab.i1_nt2b` is the NT2b negative-transfer diagnosis on the frozen CAL7 `partial` family
+(`val` only, `test` refused): it reuses `lab.i1_nt2` unchanged through a small adapter
+(`partial.task_world`/`tasks_for_level`) and runs the same I1e `minimal`, `with_skills` and
+`minimal_extra` life variants through stages 1, 2, 5 and stage 6 with 64 `gap_voi` observations,
+same-observation fresh control, copy ablations `remove_old_conflicting` (privileged
+diagnostic/oracle), `zero_old_knowledge`, marked `diagnostic_model` and marked `ceiling`, with
+ordered SHA-256 stream/budget checks, per-world paired differences and `floor`/`ceiling`/`other`
+strata; `render_report` prepends NT2b calibration metadata to the reused NT2 tables. CLI:
+`python -m lab.i1_nt2b --split val --worlds 5 --seeds 0,1,2 --jobs 2 --out
+lab/runs/i1-nt2b-val.json`. See [i1-nt2b.md](../docs/experiments/i1-nt2b.md) and manifest
+[i1-nt2b-manifest.txt](../docs/results/i1-nt2b-manifest.txt).
+
+`lab.i1_nt3` is the NT3 self-limited negative-transfer screening (`val` only, `test`
+refused by API and CLI): it reuses the existing minimal I1e resident builders/stages,
+frozen cal6 `detour6`, and existing memory models. Arms `A_minimal` (`LatentModel`),
+`B_fresh` (same fresh architecture with identical B/return streams), `C_trust`
+(`BeliefAgent`), `D_repeat_update` (`WindowAgent`) and `E_early_context`
+(`TrackedContext`) run one uninterrupted prior life then a 128-observation B stream and
+64-observation return A in `change` (calibrated detour6 target) and `steady` (no
+environment-change control) scenarios; marked privileged diagnostic/oracle copies
+`diag_remove_old_conflicting`, `diag_zero_old_knowledge`, `diag_diagnostic_model` and
+`diag_ceiling` are never agent arms. Ordered SHA-256 B/return stream equality and budget
+checks raise on mismatch; checkpoints 0/16/32/64/128, recovery, retention/forgetting,
+false changes, acquisition counters, self-directed-acquisition copies, separate
+experiences/own/delivered/updates/predictions/replays/CPU/state bytes/memory, fresh-rate
+floor/ceiling/other strata and per-world-seed paired differences are reported;
+`render_report` renders tables from the JSON and `test` is refused. The r2 follow-up
+corrects the saturated detour6 `change` ceiling to ceiling/inconclusive (only the
+`steady` no-change control is used for false-change/retention measurements not relying
+on the saturated fresh arm) and reruns the registered harder `detour7` level with the
+same protocol (still ceiling on `change`, inconclusive). CLI:
+`python -m lab.i1_nt3 --split val --worlds 10 --seeds 0,1,2 --jobs 2 --level detour6
+--out lab/runs/i1-nt3-val.json` (or `--level detour7 --out
+lab/runs/i1-nt3-detour7-val.json`). See
+[i1-nt3.md](../docs/experiments/i1-nt3.md) and manifest
+[i1-nt3-manifest.txt](../docs/results/i1-nt3-manifest.txt).
 
 ## Save/resume and sensor schema (SAVE-1)
 `lab.skill_save` wraps an `I0Agent` from outside (`Resident(agent, env, needs, task)`): `save`
@@ -1043,6 +1079,22 @@ differences per world-seed/stratum and `render_report`. CLI:
 `test` is refused by API and CLI. Results and limits are in
 [i1-retention.md](../docs/experiments/i1-retention.md), manifest
 [i1-retention-manifest.txt](../docs/results/i1-retention-manifest.txt).
+
+## RET2 contextual memory vs overwrite at limited relearning budget
+`lab.i1_ret2` is a thin analysis over `lab.i1_retention` with checkpoints
+0/1/2/4/8/16/32/64/128 and scenarios A_B_A, A_B_C_A and A_B_repeat (same builders/arms:
+`minimal` default LatentModel, `current` TrackedContext strong control, `overwrite`
+ModelAgent baseline and marked evaluation-only `ceiling`). It measures return-phase
+recovery speed, learning AUC (`early_auc` 0..16 and full 0..128), A-rule accuracy split
+into rules not yet re-observed since the return vs already re-observed rules, wrong
+context-choice share/switch counters, forgetting and intervening-world interference,
+with same-stream fresh twins, fresh strata and paired differences per world-seed/stratum.
+`run(...)`, `evaluate(...)` and deterministic `render_report` write JSON/markdown; `test`
+is refused by API and CLI. CLI:
+`python -m lab.i1_ret2 --split val --worlds 8 --seeds 0,1,2 --jobs 2 --out lab/runs/ret2-val.json`;
+results and limits are in [i1-ret2.md](../docs/experiments/i1-ret2.md), manifest
+[i1-ret2-manifest.txt](../docs/results/i1-ret2-manifest.txt).
+
 ## Memory growth of the current resident (MEM1)
 
 `lab.mem_growth` runs one uninterrupted I1e resident (`minimal` default, `current`
@@ -1059,6 +1111,27 @@ runtime is changed; 64x is a documented cost decision; timings on a shared host 
 citable; `test` is refused by API and CLI. Results and before/after validity are in
 [mem-growth.md](../docs/experiments/mem-growth.md) and manifest
 [mem-growth-manifest.txt](../docs/results/mem-growth-manifest.txt).
+
+## Long-life memory limits, eviction and restore (MEM2)
+
+`lab.mem_growth2` extends MEM1 to 64x uninterrupted lives of the same I1e resident
+(`minimal`, `current` strong control and marked privileged `ceiling`) on `val` (variable
+worlds, minimal worlds 0-1, controls world 0, seed 0, lengths 1/4/16/64). It reuses MEM1's
+runner/checkpoint/slope helpers (`lab/mem_growth.py`, validation now up to 128) and adds:
+per-cause/context capacity limits (4 causes; finite 2048-pair table per cause, 8192
+total), an evaluate-only temporary observer on `LatentCauseAgent._append_cause` that
+records evicted cause id/index/weight/last touch/pairs/age and checks the existing minimum
+`(last,index)` non-active LRU policy, per-cycle task effectiveness/retention trends
+(stage1/2/3/4/5/6 early vs late, 0.2 threshold), late-half stabilization slopes for
+memory/state/CPU, full-resident save/restore checks with canonical state hash and action
+hash at each length, and an explicit organism-vs-benchmark split: `organism_state_bytes`
+is pickle size of learned model/VOI state and RNG only; `benchmark_state_bytes` reports
+excluded world env (`world_state_bytes`), stages, transition stats/diagnostics/caches and
+privileged truth, with separated `organism_python_bytes`/`benchmark_python_bytes`.
+No resident algorithm or shared runtime is changed; timings on a shared host are not
+citable; 128x is a documented cost decision; `test` is refused by API and CLI. Results and
+before/after validity are in [mem-growth2.md](../docs/experiments/mem-growth2.md) and
+manifest [mem-growth2-manifest.txt](../docs/results/mem-growth2-manifest.txt).
 
 ## Tests
 

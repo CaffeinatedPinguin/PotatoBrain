@@ -415,7 +415,7 @@ def evaluate(split, worlds=DEFAULT_WORLDS, seeds=DEFAULT_SEEDS, regimes=REGIMES,
             or any(not isinstance(seed, int) for seed in seeds)
             or not regimes or any(name not in REGIMES for name in regimes)
             or not variants or any(name not in VARIANTS for name in variants)
-            or not lengths or lengths[0] < 1 or lengths[-1] > 64
+            or not lengths or lengths[0] < 1 or lengths[-1] > 128
             or not isinstance(jobs, int) or jobs < 1
             or not isinstance(isolate, bool)):
         raise ValueError("invalid worlds, seeds, regimes, variants, lengths or jobs")

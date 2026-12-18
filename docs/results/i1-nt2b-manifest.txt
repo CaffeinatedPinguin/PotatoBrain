@@ -1,0 +1,41 @@
+# NT2b frozen CAL7 partial-family negative-transfer diagnosis val run (not citable timings)
+commit: 4cf639c48cfe45c9e953d607392e22c126428fee (base worktree; dirty: yes, task changes present); image: python:3.13.18-slim; python: 3.13.18; shared host with workers=2, CPU timings not citable
+command: python -m lab.i1_nt2b --split val --worlds 5 --seeds 0,1,2 --jobs 2 --level partial --commit 4cf639c48cfe45c9e953d607392e22c126428fee --dirty yes --image python:3.13.18-slim --out lab/runs/i1-nt2b-val.json
+container command: docker run --rm --network none -e PYTHONDONTWRITEBYTECODE=1 -v "$PWD:/w" -w /w python:3.13.18-slim python -m lab.i1_nt2b --split val --worlds 5 --seeds 0,1,2 --jobs 2 --level partial --commit 4cf639c48cfe45c9e953d607392e22c126428fee --dirty yes --image python:3.13.18-slim --out lab/runs/i1-nt2b-val.json
+run note: executed in the gate python:3.13.18-slim read-only container by a temporary unittest probe calling lab.i1_nt2b.evaluate("val", 5, (0,1,2), workers=2, commit=4cf639c48cfe45c9e953d607392e22c126428fee, dirty="yes", image="python:3.13.18-slim"), serialized to JSON, parsed back and rendered to compact tables; probe removed before the final gate; raw JSON is git-ignored and not committed
+family: frozen CAL7 partial (family=partial_gadgets, two independent depth-4 composition gadgets, starts = existing composition _spare_items outside practice, balanced tasks_for_level count=4 = 2 per gadget, NEW_LEARN=64, NEW_TASKS=4, NEW_CHUNKS=16/32/64, NEW_TARGET=0.5); CAL7 train fresh 46/96=0.479 and val fresh 31/60=0.517 with default Resident/SelfAcquirer; NT2b reuses frozen family unchanged and its own gap_voi same-observation fresh control
+variants: minimal (existing I1e minimal LatentModel + I0Agent + GapVoiAcquirer + LearnedVoiAgent), with_skills (existing SkillI0Agent option learning + public selective_update verification), minimal_extra (minimal receiving exact cached with_skills verification stream, no active skills)
+conditions: fresh, experienced_minimal, minimal_extra, with_skills (agent arms); remove_old_conflicting (privileged diagnostic/oracle copy), zero_old_knowledge (diagnostic copy), diagnostic_model (privileged diagnostic/oracle TrueRules copy), ceiling (marked evaluation-only oracle); ablations replace only agent.model on deep copies
+settings: KNOWLEDGE=32, HELDOUT=16, A_TASKS=4, A_ASSESS=8, DEPTH=4, CHANGE_PROBES=48, CHANGE_TASKS=8, CHANGE_TARGET=0.8, NEW_LEARN=64, NEW_TASKS=4, NEW_CHUNKS=16,32,64, NEW_TARGET=0.5, TASK_ACTIONS=8, TASK_TICKS=16, task_budget=16, acquisition=gap_voi, components=voi,latent_cause; calibration_source=cal7; stages 1,2,5 + stage6 acquisition; stages 3-4 omitted as VOI/copy-only; test refused by API and CLI
+measures: per world-seed condition solved/path/prediction mismatch/known exact/conflicting exact/contexts/nodes/skill uses/fallback/skills library/diagnostic-copy CPU; per life before/after solved rate, curve 0/16/32/64, recovery_experiences to 0.5, match_fresh_experiences, retention of earlier skill-A tasks and stage-5 probes, acquisition wrong predictions/conflicts, experiences/own/delivered/updates/predictions/replays/organism CPU/diagnostic CPU/state bytes/memory; ordered SHA-256 task/verification/full/stage-6 streams and budget equality checks raise on mismatch; differences <0.2 inconclusive; no CI claimed
+per-world-seed rows (world seed stratum fresh(agent) em(agent) me(agent) ws(agent) roc(privileged/oracle) zok(diagnostic) dm(privileged/oracle) ceiling(privileged/oracle)); floor/ceiling rows are inconclusive for D1 causal support and only other rows count as D1 evidence (ceiling row 0/1 excluded from D1 support):
+0 0 other 0.500 0.000 0.000 0.000 0.000 0.500 1.000 1.000
+0 1 ceiling 1.000 0.500 0.500 0.500 0.500 1.000 1.000 1.000
+0 2 floor 0.000 0.000 0.000 0.000 0.000 0.000 1.000 1.000
+1 0 other 0.500 0.000 0.000 0.000 0.000 0.500 1.000 1.000
+1 1 ceiling 1.000 1.000 1.000 1.000 1.000 1.000 1.000 1.000
+1 2 other 0.500 0.250 0.250 0.250 0.500 0.500 1.000 1.000
+2 0 other 0.500 0.000 0.000 0.000 0.000 0.500 1.000 1.000
+2 1 floor 0.000 0.000 0.000 0.000 1.000 0.000 1.000 1.000
+2 2 other 0.500 0.250 0.250 0.250 0.500 0.500 1.000 1.000
+3 0 other 0.500 0.250 0.250 0.250 0.500 0.500 1.000 1.000
+3 1 other 0.500 0.250 0.250 0.250 0.500 0.500 1.000 1.000
+3 2 other 0.500 0.000 0.000 0.000 0.500 0.500 1.000 1.000
+4 0 other 0.500 0.250 0.250 0.250 0.500 0.500 1.000 1.000
+4 1 other 0.500 0.000 0.000 0.000 0.000 0.500 1.000 1.000
+4 2 floor 0.000 0.000 0.000 0.000 0.000 0.000 1.000 1.000
+results summary: all 15 world-seeds required stream/budget checks yes (informational stage6 minimal-vs-skills/extra NO on rows 2/1 and 3/1 only); pooled fresh 28/60=0.467, experienced_minimal 11/60=0.183, minimal_extra 11/60=0.183, with_skills 11/60=0.183, remove_old_conflicting 22/60=0.367, zero_old_knowledge 28/60=0.467, diagnostic_model 60/60=1.000, ceiling 60/60=1.000; strata n=10 other / 3 floor / 2 ceiling; paired em-f per seed medians -0.500/-0.250/-0.250; D1 causal support only on the 10 other rows (ceiling 0/1 flagged inconclusive; floor/ceiling rows reported separately); me-em and ws-me and ws-em 0.000 on every row; roc(privileged/oracle)-em >=0.2 on 7/15 rows (2/1 floor 1.0; 1/2,2/2,3/0,3/1,4/0 +0.25; 3/2 +0.5), 0 on 8 rows; zok(diagnostic) equals fresh on every row; dm(privileged/oracle)-em >=0.5 on 14/15 rows (0 on 1/1 ceiling), 1.0 on floor rows
+per-seed counters (medians and ranges over 5 worlds; shared-host CPU not citable):
+seed 0 minimal after 0..0.25/fresh 0.5 exp 149..171 upd 140..163 pred 6468..13975 rep 0 org 128595.4 diag 167569.5 total 316849.0 us bytes 34217 recovery n/a match n/a skills 0
+seed 0 with_skills after 0..0.25/fresh 0.5 exp 162..226 upd 151..185 pred 9713..15495 rep 0 org 174347.9 diag 181776.4 total 352444.4 us bytes 35868 recovery n/a match n/a skills 0..4
+seed 0 minimal_extra after 0..0.25/fresh 0.5 exp 162..226 upd 151..185 pred 6516..14023 rep 0 org 148592.9 diag 165767.3 total 326243.6 us bytes 34342 recovery n/a match n/a skills 0
+seed 1 minimal after 0..1/fresh 0..1 exp 152..164 upd 146..157 pred 5718..12475 rep 0 org 105731.9 diag 86410.6 total 167532.8 us bytes 34300 recovery 64 match 0..64 skills 0
+seed 1 with_skills after 0..1/fresh 0..1 exp 169..228 upd 151..179 pred 6022..14374 rep 0 org 124926.8 diag 101252.4 total 226179.2 us bytes 36042 recovery 64 match 0..64 skills 1..3
+seed 1 minimal_extra after 0..1/fresh 0..1 exp 169..228 upd 151..179 pred 5766..12523 rep 0 org 110322.0 diag 87011.5 total 172563.6 us bytes 34807 recovery 64 match 0..64 skills 0
+seed 2 minimal after 0..0.25/fresh 0..0.5 exp 145..161 upd 138..154 pred 8480..14353 rep 0 org 154149.5 diag 158401.9 total 302539.4 us bytes 29046 recovery n/a match 0 skills 0
+seed 2 with_skills after 0..0.25/fresh 0..0.5 exp 148..205 upd 138..175 pred 11583..16784 rep 0 org 176034.0 diag 182057.1 total 376870.0 us bytes 30856 recovery n/a match 0 skills 0..3
+seed 2 minimal_extra after 0..0.25/fresh 0..0.5 exp 148..205 upd 138..175 pred 8528..14401 rep 0 org 166184.3 diag 182179.4 total 352602.6 us bytes 29858 recovery n/a match 0 skills 0
+all variants own=experiences, delivered=0, replays=0; per-world-seed experiences 145..228, updates 138..185, predictions 5718..16784, state bytes 28897..37617, contexts 1, latent causes 2; life skill uses 0 everywhere; condition diagnostic skill_uses median 0/6/6 by seed; before=0.000 everywhere; after 0.500 on 0/1 and 1.000 on 1/1 (recovery 64), 0.000..0.250 elsewhere; recovery curve 0 at 16, 0.250 only at 32 on 1/2, at 64 0.250 on five other rows, 0.500 on 0/1 and 1.000 on 1/1
+limits: 5 worlds x 3 seeds x 4 tasks small sample; 10 other rows at fresh 0.500, 2 ceiling and 3 floor rows inconclusive for comparisons; fresh control uses gap_voi (0.467) not CAL7 SelfAcquirer (0.517); stages 3-4 omitted; diagnostic labels/conflicts evaluator diagnostics, not causal proof; dirty worktree screening, not final committed proof; test never used and refused
+r2 review #189 follow-up: same single val run JSON, numbers unchanged; table short names roc/dm/ceiling marked privileged/oracle and zok marked diagnostic copy; ceiling row 0/1 flagged inconclusive and excluded from D1 causal support (only 10 other rows support D1)
+output: docs/experiments/i1-nt2b.md
