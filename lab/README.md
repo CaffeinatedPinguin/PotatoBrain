@@ -1242,6 +1242,34 @@ documented instead of forking algorithms. See
 [loop1-s0.md](../docs/experiments/loop1-s0.md) and manifest
 [loop1-s0-manifest.txt](../docs/results/loop1-s0-manifest.txt).
 
+## LOOP1 S1 control/toggle calibration
+
+`lab.loop1_s1` is the S1 calibration module on the frozen S0 world/contract (`train`
+calibration, `val` screening, `test` refused by API and CLI): observation-only
+controls `random`, `reactive`, `wall_follower`, bounded explicit-memory `planner`
+(local patch map + BFS node limit 64), tabular `q_learning`, shortcut probes `camper`
+and `cyclic`, and a marked privileged evaluator-only `ceiling` using true map, needs,
+stocks/timers and schedule. It runs one-factor difficulty toggles from full defaults,
+shortcut checks (camping, periodic schedules, held-out layouts, cyclic policy,
+evaluator-only `NoNeedsWorld`), per-world/seed rows, separate counters
+(`own_exp`, `delivered_exp`, `updates`, `replays`, `predictions`, `decisions`), CPU
+and state/brain bytes, and renders JSON-derived tables. CLI:
+
+```sh
+python -m lab.loop1_s1 --split train --calibrate --worlds 6 --seeds 0,1,2 \
+  --candidates 64,96,128 --out lab/runs/loop1-s1-cal.json
+python -m lab.loop1_s1 --split val --worlds 6 --seeds 0,1,2 --ticks 64 \
+  --out lab/runs/loop1-s1-val.json
+```
+
+The recorded `train` calibration froze 64 ticks; `val` screening found the criterion
+not met (planner median 1.000 saturated, ceiling 1.000, random 0.609; five toggles
+0.000 and exploration +0.391 for reactive only; camper/cyclic 0.609; needs-off
+changes outcome), so S1 does not allow S2 yet and the world needs a difficulty
+change. Shared-host timings are not citable; no candidate/M2 claim. See
+[loop1-s1.md](../docs/experiments/loop1-s1.md) and manifest
+[loop1-s1-manifest.txt](../docs/results/loop1-s1-manifest.txt).
+
 ## Tests
 
 ```sh
