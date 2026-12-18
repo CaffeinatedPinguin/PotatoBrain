@@ -541,6 +541,18 @@ lab/runs/i1-nt3-detour7-val.json`). See
 [i1-nt3.md](../docs/experiments/i1-nt3.md) and manifest
 [i1-nt3-manifest.txt](../docs/results/i1-nt3-manifest.txt).
 
+`lab.i1_ctx1` is the CTX1 ablation of the NT3 `E_early_context` difference (`val` only,
+`test` refused by API and CLI): a thin adapter over the reused `lab.i1_nt3` protocol with its
+condition/model patch, the existing CAL7 `partial` adapter from `lab.i1_nt2b`, existing
+`LatentModel`/`TrackedContext` and single-factor diagnostic subclasses (`a_first_contradiction`,
+`b_old_before_new`, `c_no_log_context`, `d_no_replay_context`, `e_weighted_old_context`,
+`f_large_capacity`). It keeps `A_minimal`, `B_fresh`, `E_early_context` and marked copy
+diagnostics, checks identical SHA-256 streams, reports per-world-seed rows, strata and paired
+differences, and renders reused NT3 tables; no learner, dependency or default runtime is
+changed. CLI: `python -m lab.i1_ctx1 --split val --worlds 6 --seeds 0,1,2 --jobs 2
+--out lab/runs/i1-ctx1-val.json`. See [i1-ctx1.md](../docs/experiments/i1-ctx1.md) and
+[i1-ctx1-manifest.txt](../docs/results/i1-ctx1-manifest.txt).
+
 ## Save/resume and sensor schema (SAVE-1)
 `lab.skill_save` wraps an `I0Agent` from outside (`Resident(agent, env, needs, task)`): `save`
 writes a checksummed, versioned JSON state (models, exact memory, contexts, suspended
