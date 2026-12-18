@@ -573,6 +573,22 @@ lab/runs/i1-nt4-train-budget.json`). See
 [i1-nt4.md](../docs/experiments/i1-nt4.md) and manifest
 [i1-nt4-manifest.txt](../docs/results/i1-nt4-manifest.txt).
 
+`lab.i1_ctx2` is the CTX2 decisive ablation on the frozen CAL7 `partial` family
+(`val` only, `test` refused by API and CLI): a thin adapter over the reused NT4
+runner/protocol and CTX1 single-factor models, keeping the NT4 train-selected main
+checkpoint 64 fixed. It compares `A_minimal`, `B_fresh`, `C_overwrite`,
+`E_early_context`, `a_first_contradiction` and `c_no_log_context` (E without the
+observation log) with matched streams and separate self-acquisition on `change`,
+`steady` and A -> B -> A, and adds the marked privileged copy diagnostic
+`diag_old_context` (E at main with the old-world context active) that separates lost
+knowledge from temporary lack of access to the stored old context. Fresh-rate
+floor/ceiling/other strata, paired per-world-seed differences (threshold 0.2),
+retention, false changes, memory growth and separate experiences/updates/predictions/
+replays/CPU/state bytes/memory are reported; no default runtime is changed. CLI:
+`python -m lab.i1_ctx2 --split val --worlds 10 --seeds 0,1,2 --jobs 2 --out
+lab/runs/i1-ctx2-val.json`. See [i1-ctx2.md](../docs/experiments/i1-ctx2.md) and
+[i1-ctx2-manifest.txt](../docs/results/i1-ctx2-manifest.txt).
+
 ## Save/resume and sensor schema (SAVE-1)
 `lab.skill_save` wraps an `I0Agent` from outside (`Resident(agent, env, needs, task)`): `save`
 writes a checksummed, versioned JSON state (models, exact memory, contexts, suspended
