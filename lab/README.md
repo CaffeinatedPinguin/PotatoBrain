@@ -598,6 +598,22 @@ replays/CPU/state bytes/memory are reported; no default runtime is changed. CLI:
 `python -m lab.i1_ctx2 --split val --worlds 10 --seeds 0,1,2 --jobs 2 --out
 lab/runs/i1-ctx2-val.json`. See [i1-ctx2.md](../docs/experiments/i1-ctx2.md) and
 [i1-ctx2-manifest.txt](../docs/results/i1-ctx2-manifest.txt).
+`lab.i1_w10` is the W10 minimal skills-vs-matched-extra-experiences study on the frozen CAL7
+`partial` family (`train` calibration and `val` evaluation; `test` refused by API and CLI): it
+shares one I1e/SkillI0Agent prior life (32 composition-practice observations + six own training
+partial tasks) per world-seed, copies it into `with_skills` (existing `_learn_skills_stage`
+learning from own trajectories and public reachable `selective_update` verification),
+`minimal_extra` (exact same verification observation stream without options) and `minimal`
+(no skills/verification), adds 64 gap-VOI observations and frozen 2-task eval; controls
+`fresh` (same 64-observation budget), `scratch` floor, and marked privileged/oracle `given`
+(true rules + true gadget options) and `ceiling` (TrueRules primitive planner). It reports
+per-world-seed solved rates, actual skill uses/planner decisions, matched stream hashes,
+experiences/updates/predictions/replays, state bytes/memory, skills/ops/literals and eval CPU
+(shared-host non-citable), plus train fresh calibration, strata, paired differences and a
+pre-registered 0.2 decision; `render_report` renders from JSON. CLI:
+`python -m lab.i1_w10 --mode screen --train-worlds 8 --worlds 5 --seeds 0,1,2 --out
+lab/runs/i1-w10-val.json`. See [i1-w10.md](../docs/experiments/i1-w10.md) and manifest
+[i1-w10-manifest.txt](../docs/results/i1-w10-manifest.txt).
 
 ## Save/resume and sensor schema (SAVE-1)
 `lab.skill_save` wraps an `I0Agent` from outside (`Resident(agent, env, needs, task)`): `save`
