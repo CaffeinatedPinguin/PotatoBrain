@@ -505,6 +505,31 @@ reachable tasks, oracle 1.0, at least 25% world-seed rows with fresh strictly in
 `screen`/`diagnose`. See [i1-calibration-partial.md](../docs/experiments/i1-calibration-partial.md)
 and manifest [i1-calibration-partial-manifest.txt](../docs/results/i1-calibration-partial-manifest.txt).
 
+`lab.i1_nt3` is the NT3 self-limited negative-transfer screening (`val` only, `test`
+refused by API and CLI): it reuses the existing minimal I1e resident builders/stages,
+frozen cal6 `detour6`, and existing memory models. Arms `A_minimal` (`LatentModel`),
+`B_fresh` (same fresh architecture with identical B/return streams), `C_trust`
+(`BeliefAgent`), `D_repeat_update` (`WindowAgent`) and `E_early_context`
+(`TrackedContext`) run one uninterrupted prior life then a 128-observation B stream and
+64-observation return A in `change` (calibrated detour6 target) and `steady` (no
+environment-change control) scenarios; marked privileged diagnostic/oracle copies
+`diag_remove_old_conflicting`, `diag_zero_old_knowledge`, `diag_diagnostic_model` and
+`diag_ceiling` are never agent arms. Ordered SHA-256 B/return stream equality and budget
+checks raise on mismatch; checkpoints 0/16/32/64/128, recovery, retention/forgetting,
+false changes, acquisition counters, self-directed-acquisition copies, separate
+experiences/own/delivered/updates/predictions/replays/CPU/state bytes/memory, fresh-rate
+floor/ceiling/other strata and per-world-seed paired differences are reported;
+`render_report` renders tables from the JSON and `test` is refused. The r2 follow-up
+corrects the saturated detour6 `change` ceiling to ceiling/inconclusive (only the
+`steady` no-change control is used for false-change/retention measurements not relying
+on the saturated fresh arm) and reruns the registered harder `detour7` level with the
+same protocol (still ceiling on `change`, inconclusive). CLI:
+`python -m lab.i1_nt3 --split val --worlds 10 --seeds 0,1,2 --jobs 2 --level detour6
+--out lab/runs/i1-nt3-val.json` (or `--level detour7 --out
+lab/runs/i1-nt3-detour7-val.json`). See
+[i1-nt3.md](../docs/experiments/i1-nt3.md) and manifest
+[i1-nt3-manifest.txt](../docs/results/i1-nt3-manifest.txt).
+
 ## Save/resume and sensor schema (SAVE-1)
 `lab.skill_save` wraps an `I0Agent` from outside (`Resident(agent, env, needs, task)`): `save`
 writes a checksummed, versioned JSON state (models, exact memory, contexts, suspended
