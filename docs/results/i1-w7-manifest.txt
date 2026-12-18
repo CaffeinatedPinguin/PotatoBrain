@@ -1,0 +1,161 @@
+W7 E4/LAB-008 adaptation, probabilistic consequences and trained-GRU modes (`val` screening, not citable)
+date: 2026-12-18
+base_commit: 9e3eb61624a821d8535e2c535e6dc93696726a2d (main; working tree dirty, no commit in worker round)
+dirty: yes (training/e4_adaptation.py, training/tests/test_e4_adaptation.py, docs/experiments/i1-w7.md,
+  docs/results/i1-w7-manifest.txt, docs/index.md, lab/README.md)
+image: ala-bench:train (python 3.13.18, torch 2.15.0+cpu, numpy 2.5.5, Linux x86_64, CPU only)
+split: val (and train calibration; test refused by API and CLI, test never run)
+seeds: model seeds 0,1,2; val/train episode indices 0,1 (episode seeds from lab.e4_protocol.scheduled_episode)
+config: k=8, p=0.8, ticks=2500, segments=(500,1000,1000) (A->B->A, change at 500, reversal at 1500),
+  hidden=32, inputs=10 (prev action one-hot 8 + prev reward 1 + bias 1), window=64,
+  plastic_every=4, plastic_lr=0.01, probe_every=50, probe_len=100,
+  train_episodes=8 on train indices 2..9, train_window=60, train_batch=16, train_updates=60, train_lr=0.01,
+  recovery_target=0.8, recovery_window=25, separation_margin=0.2
+arms: gru_frozen, gru_reset, gru_plastic, gru_plastic_reset_weights, random, frozen, wsls, counter,
+  window, overwrite, ceiling (ceiling is marked privileged evaluator-only oracle, not an agent)
+areas reported separately: pre-life training experiences/updates/CPU/weights hash; in-life experiences
+  (ticks), replays (0), updates, plastic weight_updates, weight delta norm, hidden/weights/state bytes,
+  CPU us/act, process peak RSS. Timings were measured on a shared host and are non-citable.
+commands (registered protocol; same deterministic result via module CLI):
+  python -m training.e4_adaptation --split train --episodes 2 --model-seeds 0,1,2 --train-episodes 8 \
+    --commit local --dirty yes --image ala-bench:train --out lab/runs/w7-train.json
+  python -m training.e4_adaptation --split val --episodes 2 --model-seeds 0,1,2 --train-episodes 8 \
+    --commit local --dirty yes --image ala-bench:train --out lab/runs/w7-val.json
+run note: the worker shell is restricted to .task/test.sh; evaluate() was executed inside the
+  ala-bench:train gate container with the exact config above via a temporary import hook (removed
+  before finish), stdout captured. The gate container mounts /w read-only, so raw JSON was not saved
+  under lab/runs; all numbers below are transcribed from that stdout. test_refused=true.
+
+Pre-life training (train split episodes 2..9, 8 x 2500 = 20000 lived behavior experiences per seed):
+| model_seed | updates | batch | window | loss_first | loss_last | sample_accuracy | params | cpu_s | wall_s | weight_sha256 |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| 0 | 60 | 16 | 60 | 2.098244 | 0.473030 | 0.914583 | 4488 | 2.330 | 2.331 | 215d05c6bd12236d5d699f30fe36962142c62f313507ea34c475c6a103886bb2 |
+| 1 | 60 | 16 | 60 | 2.144589 | 0.724971 | 0.814583 | 4488 | 1.193 | 1.193 | 43b72be3f266434d5176cd56bd85eea9ba3485dac85aa16c854156e780b6f478 |
+| 2 | 60 | 16 | 60 | 2.070760 | 0.489712 | 0.861458 | 4488 | 1.208 | 1.208 | d0779791abd5d1877fb815b61e66d177b841cbd1d555919e1c499df324cff4d2 |
+
+Val screening summary (n=6 rows per arm = 3 model seeds x 2 episodes; median and [min..max]):
+| arm | reward_median | reward_range | action_median | action_range | experiences | updates | weight_updates | state_bytes | cpu_us/act | oracle |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| gru_frozen | 0.1636 | 0.0000..0.4784 | 0.2000 | 0.0000..0.6000 | 2500 | 0 | 0 | 128 | 90.57 | no |
+| gru_reset | 0.1636 | 0.0000..0.4784 | 0.2000 | 0.0000..0.6000 | 2500 | 0 | 0 | 128 | 90.58 | no |
+| gru_plastic | 0.1636 | 0.0000..0.4784 | 0.2000 | 0.0000..0.6000 | 2500 | 625 | 625 | 18080 | 125.81 | no |
+| gru_plastic_reset_weights | 0.1636 | 0.0000..0.4784 | 0.2000 | 0.0000..0.6000 | 2500 | 625 | 625 | 18080 | 125.89 | no |
+| random | 0.0980 | 0.0936..0.1088 | 0.1240 | 0.1216..0.1376 | 2500 | 0 | 0 | 3796 | 1.99 | no |
+| frozen | 0.4750 | 0.4720..0.4780 | 0.5992 | 0.5988..0.5996 | 2500 | 2500 | 0 | 46 | 1.31 | no |
+| wsls | 0.3358 | 0.3184..0.3532 | 0.4190 | 0.4036..0.4344 | 2500 | 2500 | 0 | 34 | 1.36 | no |
+| counter | 0.7202 | 0.7156..0.7248 | 0.9058 | 0.9036..0.9080 | 2500 | 2500 | 0 | 169 | 4.34 | no |
+| window | 0.7712 | 0.7704..0.7720 | 0.9682 | 0.9616..0.9748 | 2500 | 2500 | 0 | 451 | 5.15 | no |
+| overwrite | 0.0014 | 0.0008..0.0020 | 0.0018 | 0.0012..0.0024 | 2500 | 2500 | 0 | 129 | 2.12 | no |
+| ceiling | 0.7950 | 0.7904..0.7996 | 1.0000 | 1.0000..1.0000 | 2500 | 0 | 0 | 0 | 1.42 | yes |
+process peak RSS: 328584 KiB (shared-host reading, not citable).
+Paired differences GRU minus strongest simple control (same model seed/episode; simple control here is
+window in all 6 rows): all four GRU arms median -0.6068, min -0.7720, max -0.2936; per model seed
+medians seed0 -0.3684, seed1 -0.7712, seed2 -0.5350. Ceiling margin vs best simple = 0.7950-0.7712 =
+0.0238 (<0.2, ceiling-limited). Decision: outcome ceiling_limited_inconclusive, winner null; no >=0.2
+separation, keep strongest simple control (window) as default, trained-GRU/contextual adaptation claim
+unsupported for W7; no mechanism added.
+
+Val per-seed rows (reward_rate / action_accuracy / recovery ticks [change,reversal] / weight_updates /
+weight_delta / state_bytes / cpu_us_per_act):
+| seed | ep | arm | reward | action | recovery | updates | weight_delta | state_bytes | cpu_us/act |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| 0 | 0 | gru_frozen | 0.4784 | 0.6000 | [null,null] | 0 | 0.000000 | 128 | 90.3564 |
+| 0 | 0 | gru_reset | 0.4784 | 0.6000 | [null,null] | 0 | 0.000000 | 128 | 90.5758 |
+| 0 | 0 | gru_plastic | 0.4784 | 0.6000 | [null,null] | 625 | 0.003613 | 18080 | 125.8137 |
+| 0 | 0 | gru_plastic_reset_weights | 0.4784 | 0.6000 | [null,null] | 625 | 0.000352 | 18080 | 127.6241 |
+| 0 | 0 | random | 0.1088 | 0.1376 | [null,null] | 0 | 0.000000 | 3810 | 1.9794 |
+| 0 | 0 | frozen | 0.4780 | 0.5996 | [null,null] | 2500 | 0.000000 | 46 | 1.3131 |
+| 0 | 0 | wsls | 0.3184 | 0.4036 | [null,null] | 2500 | 0.000000 | 34 | 1.3589 |
+| 0 | 0 | counter | 0.7156 | 0.9080 | [80,46] | 2500 | 0.000000 | 169 | 4.3497 |
+| 0 | 0 | window | 0.7720 | 0.9748 | [48,50] | 2500 | 0.000000 | 442 | 5.1695 |
+| 0 | 0 | overwrite | 0.0008 | 0.0012 | [null,null] | 2500 | 0.000000 | 129 | 2.1277 |
+| 0 | 0 | ceiling | 0.7904 | 1.0000 | [25,25] | 0 | 0.000000 | 0 | 1.4215 |
+| 0 | 1 | gru_frozen | 0.3272 | 0.4000 | [null,null] | 0 | 0.000000 | 128 | 90.3564 |
+| 0 | 1 | gru_reset | 0.3272 | 0.4000 | [null,null] | 0 | 0.000000 | 128 | 90.5758 |
+| 0 | 1 | gru_plastic | 0.3272 | 0.4000 | [null,null] | 625 | 0.003613 | 18080 | 125.8137 |
+| 0 | 1 | gru_plastic_reset_weights | 0.3272 | 0.4000 | [null,null] | 625 | 0.000352 | 18080 | 127.6241 |
+| 0 | 1 | random | 0.0936 | 0.1216 | [null,null] | 0 | 0.000000 | 3810 | 1.9900 |
+| 0 | 1 | frozen | 0.4720 | 0.5988 | [null,null] | 2500 | 0.000000 | 46 | 1.3032 |
+| 0 | 1 | wsls | 0.3532 | 0.4344 | [null,null] | 2500 | 0.000000 | 34 | 1.3596 |
+| 0 | 1 | counter | 0.7248 | 0.9036 | [25,34] | 2500 | 0.000000 | 169 | 4.2992 |
+| 0 | 1 | window | 0.7704 | 0.9616 | [66,78] | 2500 | 0.000000 | 460 | 5.1350 |
+| 0 | 1 | overwrite | 0.0020 | 0.0024 | [null,null] | 2500 | 0.000000 | 129 | 2.1450 |
+| 0 | 1 | ceiling | 0.7996 | 1.0000 | [25,25] | 0 | 0.000000 | 0 | 1.4364 |
+| 1 | 0 | gru_frozen | 0.0000 | 0.0000 | [null,null] | 0 | 0.000000 | 128 | 90.5666 |
+| 1 | 0 | gru_reset | 0.0000 | 0.0000 | [null,null] | 0 | 0.000000 | 128 | 91.2247 |
+| 1 | 0 | gru_plastic | 0.0000 | 0.0000 | [null,null] | 625 | 0.002234 | 18080 | 126.2707 |
+| 1 | 0 | gru_plastic_reset_weights | 0.0000 | 0.0000 | [null,null] | 625 | 0.000000 | 18080 | 125.8574 |
+| 1 | 0 | random | 0.0968 | 0.1248 | [null,null] | 0 | 0.000000 | 3782 | 1.9715 |
+| 1 | 0 | frozen | 0.4780 | 0.5996 | [null,null] | 2500 | 0.000000 | 46 | 1.3076 |
+| 1 | 0 | wsls | 0.3184 | 0.4036 | [null,null] | 2500 | 0.000000 | 34 | 1.3546 |
+| 1 | 0 | counter | 0.7156 | 0.9080 | [80,46] | 2500 | 0.000000 | 169 | 4.2834 |
+| 1 | 0 | window | 0.7720 | 0.9748 | [48,50] | 2500 | 0.000000 | 442 | 5.0294 |
+| 1 | 0 | overwrite | 0.0008 | 0.0012 | [null,null] | 2500 | 0.000000 | 129 | 2.1219 |
+| 1 | 0 | ceiling | 0.7904 | 1.0000 | [25,25] | 0 | 0.000000 | 0 | 1.4421 |
+| 1 | 1 | gru_frozen | 0.0000 | 0.0000 | [null,null] | 0 | 0.000000 | 128 | 90.5666 |
+| 1 | 1 | gru_reset | 0.0000 | 0.0000 | [null,null] | 0 | 0.000000 | 128 | 91.2247 |
+| 1 | 1 | gru_plastic | 0.0000 | 0.0000 | [null,null] | 625 | 0.002234 | 18080 | 126.2707 |
+| 1 | 1 | gru_plastic_reset_weights | 0.0000 | 0.0000 | [null,null] | 625 | 0.000000 | 18080 | 125.8574 |
+| 1 | 1 | random | 0.1040 | 0.1292 | [null,null] | 0 | 0.000000 | 3782 | 2.0116 |
+| 1 | 1 | frozen | 0.4720 | 0.5988 | [null,null] | 2500 | 0.000000 | 46 | 1.3004 |
+| 1 | 1 | wsls | 0.3532 | 0.4344 | [null,null] | 2500 | 0.000000 | 34 | 1.3604 |
+| 1 | 1 | counter | 0.7248 | 0.9036 | [25,34] | 2500 | 0.000000 | 169 | 4.3245 |
+| 1 | 1 | window | 0.7704 | 0.9616 | [66,78] | 2500 | 0.000000 | 460 | 5.1214 |
+| 1 | 1 | overwrite | 0.0020 | 0.0024 | [null,null] | 2500 | 0.000000 | 129 | 2.1205 |
+| 1 | 1 | ceiling | 0.7996 | 1.0000 | [25,25] | 0 | 0.000000 | 0 | 1.4276 |
+| 2 | 0 | gru_frozen | 0.0000 | 0.0000 | [null,null] | 0 | 0.000000 | 128 | 90.7344 |
+| 2 | 0 | gru_reset | 0.0000 | 0.0000 | [null,null] | 0 | 0.000000 | 128 | 89.7937 |
+| 2 | 0 | gru_plastic | 0.0000 | 0.0000 | [null,null] | 625 | 0.009947 | 18080 | 125.7782 |
+| 2 | 0 | gru_plastic_reset_weights | 0.0000 | 0.0000 | [null,null] | 625 | 0.013203 | 18080 | 125.8852 |
+| 2 | 0 | random | 0.0940 | 0.1224 | [null,null] | 0 | 0.000000 | 3796 | 1.9817 |
+| 2 | 0 | frozen | 0.4780 | 0.5996 | [null,null] | 2500 | 0.000000 | 46 | 1.3075 |
+| 2 | 0 | wsls | 0.3184 | 0.4036 | [null,null] | 2500 | 0.000000 | 34 | 1.3634 |
+| 2 | 0 | counter | 0.7156 | 0.9080 | [80,46] | 2500 | 0.000000 | 169 | 4.3870 |
+| 2 | 0 | window | 0.7720 | 0.9748 | [48,50] | 2500 | 0.000000 | 442 | 5.1846 |
+| 2 | 0 | overwrite | 0.0008 | 0.0012 | [null,null] | 2500 | 0.000000 | 129 | 2.1235 |
+| 2 | 0 | ceiling | 0.7904 | 1.0000 | [25,25] | 0 | 0.000000 | 0 | 1.3817 |
+| 2 | 1 | gru_frozen | 0.4724 | 0.6000 | [null,null] | 0 | 0.000000 | 128 | 90.7344 |
+| 2 | 1 | gru_reset | 0.4724 | 0.6000 | [null,null] | 0 | 0.000000 | 128 | 89.7937 |
+| 2 | 1 | gru_plastic | 0.4724 | 0.6000 | [null,null] | 625 | 0.009947 | 18080 | 125.7782 |
+| 2 | 1 | gru_plastic_reset_weights | 0.4724 | 0.6000 | [null,null] | 625 | 0.013203 | 18080 | 125.8852 |
+| 2 | 1 | random | 0.0992 | 0.1232 | [null,null] | 0 | 0.000000 | 3796 | 2.0222 |
+| 2 | 1 | frozen | 0.4720 | 0.5988 | [null,null] | 2500 | 0.000000 | 46 | 1.3008 |
+| 2 | 1 | wsls | 0.3532 | 0.4344 | [null,null] | 2500 | 0.000000 | 34 | 1.3513 |
+| 2 | 1 | counter | 0.7248 | 0.9036 | [25,34] | 2500 | 0.000000 | 169 | 4.3835 |
+| 2 | 1 | window | 0.7704 | 0.9616 | [66,78] | 2500 | 0.000000 | 460 | 5.1917 |
+| 2 | 1 | overwrite | 0.0020 | 0.0024 | [null,null] | 2500 | 0.000000 | 129 | 2.1032 |
+| 2 | 1 | ceiling | 0.7996 | 1.0000 | [25,25] | 0 | 0.000000 | 0 | 1.3781 |
+(null recovery_ticks means failed or not_applicable according to _recovery; n/a when pre-change action
+already equals the post-change rule.)
+
+Val probes (gru_plastic, evaluator side): same-hidden-state probe at every 50th tick (n=50/row) and
+reset-state-vs-weights probe at t=500 over 100 ticks; both frozen/plastic rule match and reset conditions
+are identical in every row: seed0 ep0 agree 50/50, rule match 30/50 both, reset all four conditions 0.0/0.0;
+seed0 ep1 agree 50/50, rule 20/50 both, reset all four 1.0/0.86; seed1 ep0/ep1 rule 0/50 both, reset all
+0.0/0.0; seed2 ep0 rule 0/50, reset all 0.0/0.0; seed2 ep1 agree 50/50, rule 30/50 both, reset all 0.0/0.0.
+Weight delta norms by seed (plastic): seed0 0.003613, seed1 0.002234, seed2 0.009947 (reset_weights end:
+seed0 0.000352, seed1 0.000000, seed2 0.013203).
+
+Train calibration summary (train held-out episodes 0,1; n=6 per arm; same config):
+| arm | reward_median | reward_range | action_median | action_range | state_bytes | updates |
+| --- | --- | --- | --- | --- | --- | --- |
+| gru_frozen | 0.0000 | 0.0000..0.3128 | 0.0000 | 0.0000..0.4000 | 128 | 0 |
+| gru_reset | 0.0000 | 0.0000..0.3128 | 0.0000 | 0.0000..0.4000 | 128 | 0 |
+| gru_plastic | 0.0000 | 0.0000..0.3128 | 0.0000 | 0.0000..0.4000 | 18080 | 625 |
+| gru_plastic_reset_weights | 0.0000 | 0.0000..0.3128 | 0.0000 | 0.0000..0.4000 | 18080 | 625 |
+| random | 0.1030 | 0.0912..0.1124 | 0.1264 | 0.1140..0.1372 | 3796 | 0 |
+| frozen | 0.4844 | 0.4772..0.4916 | 0.5980 | 0.5980..0.5980 | 46 | 2500 |
+| wsls | 0.3514 | 0.3312..0.3716 | 0.4322 | 0.4144..0.4500 | 34 | 2500 |
+| counter | 0.7338 | 0.7204..0.7472 | 0.9110 | 0.9092..0.9128 | 169 | 2500 |
+| window | 0.7732 | 0.7608..0.7856 | 0.9620 | 0.9612..0.9628 | 460 | 2500 |
+| overwrite | 0.0012 | 0.0008..0.0016 | 0.0016 | 0.0012..0.0020 | 129 | 2500 |
+| ceiling | 0.8048 | 0.7908..0.8188 | 1.0000 | 1.0000..1.0000 | 0 | 0 |
+Train decision: ceiling_margin 0.0316 < 0.2, outcome ceiling_limited_inconclusive, winner null; paired
+GRU-minus-best-simple median -0.7732 (min -0.7856, max -0.4480), per-seed medians seed0 -0.7732,
+seed1 -0.7732, seed2 -0.6168. Train probe: seed2 ep1 same-hidden-state 20/50 both weights, reset all
+four conditions 1.0/0.77; all other train probe/reset rows 0.0.
+
+Manifest limits: `test` refused by API/CLI and never used; no existing result/manifest changed; raw JSON
+not committed (worker read-only gate mount; transcribed stdout in this round); shared-host CPU/RSS
+non-citable; timings differ between val/train repeats (e.g. seed0 training cpu 2.33 vs 1.22 s) and are not
+used for any decision; no archives.

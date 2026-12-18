@@ -30,6 +30,14 @@ is refused; `config.env` is `e4` and `config.k` is 8. E4 allows `random`, `adapt
 lose-shift) and `frozen` (latches the first rewarded action); those two are refused elsewhere.
 Accuracy is the fraction of rewarded ticks rather than episodes.
 
+W7 (`training/e4_adaptation.py`) extends the E4/LAB-008 family with probabilistic consequences
+(`p=0.8` matching-rule reward, seeded shared chance stream), reuses `lab.e4_protocol.scheduled_episode`
+A -> B -> A blocks and compares trained-GRU `frozen`/`reset`/`plastic` arms with simple
+`random`/`frozen`/`wsls`/`counter`/`window`/`overwrite` controls and a marked evaluator-only oracle;
+state-vs-weight probes, per-seed rows and train calibration are reported in
+[i1-w7.md](../docs/experiments/i1-w7.md) and [i1-w7-manifest.txt](../docs/results/i1-w7-manifest.txt);
+`test` is refused by API and CLI.
+
 A `test` run is accepted only with `--experiment EXP-NNN` (exactly this form), a matching
 `docs/experiments/EXP-NNN-*.md` entry, known `--commit` and `--image`, and `--dirty no`. A refused
 run exits non-zero and writes no output file.
