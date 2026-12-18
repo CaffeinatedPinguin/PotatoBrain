@@ -23,6 +23,7 @@
 | [decisions/0009-after-m1.md](decisions/0009-after-m1.md) | proposed ADR: after M1, keep/reject/defer, M1.5 scope and completion criteria |
 | [experiments/README.md](experiments/README.md) | experiment registry |
 | [experiments/research-validity.md](experiments/research-validity.md) | mandatory methodology review of experiments |
+| [experiments/m15-gap-matrix.md](experiments/m15-gap-matrix.md) | GAP1 audit: evidence/gap matrix across cognitive abilities, methodology, continuity, performance and open issues (#11, #12, #13, #32, #34, #45) |
 | [experiments/screening-w1-context.md](experiments/screening-w1-context.md) | W1 screening: context after a change, A -> B -> A (not citable) |
 | [results/skill/w1-context-val-manifest.txt](results/skill/w1-context-val-manifest.txt) | W1 context `val` run: commit, image, command, seeds (no archive) |
 | [experiments/screening-w2-noise.md](experiments/screening-w2-noise.md) | W2 screening: noisy observations and rule change, belief update rules (not citable) |
