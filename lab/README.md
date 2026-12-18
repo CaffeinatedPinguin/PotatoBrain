@@ -270,6 +270,16 @@ model for selective update after one evaluator-only gadget rule change (8-bit it
 existing 16-bit API). World-parallel `--jobs`. `test` and `train` are refused by the val evaluator
 (calibration refuses val/test); LL3 results are in the LL3 sections of
 [screening-long-life.md](../docs/experiments/screening-long-life.md).
+`lab.i1_w9` is the W9 long-life plasticity screen (`val` only, `test` refused by API and CLI;
+train-only budget calibration): one uninterrupted LL resident (`context`, `overwrite`, `latent`)
+runs to 10 000 ticks with isolated copies at 1000/4000/10000 prior lengths; an identical-stream
+fresh twin and experienced copy learn the unrelated `changed=8` depth-4 task (8 tasks, 96
+pairs, frozen budget 32 selected on train) with separate marked copy probes for old-entry
+conflict cleanup (`_clean_stale`), latent capacity expansion (4 -> 12), stored facts, old A
+retention, evictions, model/state bytes and CPU; `render_report`/`render_manifest` render tables
+from JSON; marked true-rule ceiling only. Results and calibration saturation are in
+[i1-w9.md](../docs/experiments/i1-w9.md) and
+[i1-w9-manifest.txt](../docs/results/i1-w9-manifest.txt).
 ## I1 integrated life protocol (stages 1-3)
 ## I1 integrated life protocol (stages 1-3 and I1b)
 `lab.i1_env` defines the controlled I1 family: an unknown hidden-rule transition world plus a
@@ -572,6 +582,22 @@ partial --main-checkpoint 64 --out lab/runs/i1-nt4-val.json` (train budget:
 lab/runs/i1-nt4-train-budget.json`). See
 [i1-nt4.md](../docs/experiments/i1-nt4.md) and manifest
 [i1-nt4-manifest.txt](../docs/results/i1-nt4-manifest.txt).
+
+`lab.i1_ctx2` is the CTX2 decisive ablation on the frozen CAL7 `partial` family
+(`val` only, `test` refused by API and CLI): a thin adapter over the reused NT4
+runner/protocol and CTX1 single-factor models, keeping the NT4 train-selected main
+checkpoint 64 fixed. It compares `A_minimal`, `B_fresh`, `C_overwrite`,
+`E_early_context`, `a_first_contradiction` and `c_no_log_context` (E without the
+observation log) with matched streams and separate self-acquisition on `change`,
+`steady` and A -> B -> A, and adds the marked privileged copy diagnostic
+`diag_old_context` (E at main with the old-world context active) that separates lost
+knowledge from temporary lack of access to the stored old context. Fresh-rate
+floor/ceiling/other strata, paired per-world-seed differences (threshold 0.2),
+retention, false changes, memory growth and separate experiences/updates/predictions/
+replays/CPU/state bytes/memory are reported; no default runtime is changed. CLI:
+`python -m lab.i1_ctx2 --split val --worlds 10 --seeds 0,1,2 --jobs 2 --out
+lab/runs/i1-ctx2-val.json`. See [i1-ctx2.md](../docs/experiments/i1-ctx2.md) and
+[i1-ctx2-manifest.txt](../docs/results/i1-ctx2-manifest.txt).
 
 ## Save/resume and sensor schema (SAVE-1)
 `lab.skill_save` wraps an `I0Agent` from outside (`Resident(agent, env, needs, task)`): `save`
@@ -1127,6 +1153,25 @@ is refused by API and CLI. CLI:
 results and limits are in [i1-ret2.md](../docs/experiments/i1-ret2.md), manifest
 [i1-ret2-manifest.txt](../docs/results/i1-ret2-manifest.txt).
 
+## W8 retention robustness under noisy sparse overlapping contexts
+
+`lab.i1_w8` is a thin runner/analysis over `lab/i1_retention.py` and existing agents on a
+harder noisy/sparse stream: fewer repetitions (`phase_length` calibrated only on `train`,
+frozen 48 for `val`), partially overlapping A/B contexts (2 of 8 rules changed, phase pair
+subsets drawn with replacement from the 32 practice pairs), i.i.d. observation noise 0.2 and
+2 seeded sporadic contradictions per phase. Arms are existing `minimal` (LatentModel),
+`context` (TrackedContext), `window` (WindowAgent), `belief` (BeliefAgent), `overwrite`
+(ModelAgent) and marked evaluation-only `ceiling` (TrueRules). Scenarios `steady` (A -> A)
+and `return` (A -> B -> A); checkpoints 0/8/16/32/48. It reports false changes, mechanism
+counters, knowledge/current loss, retention of A rules not re-observed since return
+(`return_unseen_accuracy` primary endpoint), recovery time/AUC, interference, and separate
+experiences/updates/predictions/replays/CPU/state bytes/memory, with per-world-seed rows,
+fresh strata and paired differences; `test` is refused by API and CLI. CLI:
+`python -m lab.i1_w8 --split train --calibrate --worlds 4 --seeds 0 --candidates 24,32,48 --out lab/runs/i1-w8-cal.json`
+and `python -m lab.i1_w8 --split val --worlds 8 --seeds 0,1,2 --phase-length 48 --jobs 2 --out lab/runs/i1-w8-val.json`.
+Results and limits are in [i1-w8.md](../docs/experiments/i1-w8.md), manifest
+[i1-w8-manifest.txt](../docs/results/i1-w8-manifest.txt).
+
 ## Memory growth of the current resident (MEM1)
 
 `lab.mem_growth` runs one uninterrupted I1e resident (`minimal` default, `current`
@@ -1164,6 +1209,38 @@ No resident algorithm or shared runtime is changed; timings on a shared host are
 citable; 128x is a documented cost decision; `test` is refused by API and CLI. Results and
 before/after validity are in [mem-growth2.md](../docs/experiments/mem-growth2.md) and
 manifest [mem-growth2-manifest.txt](../docs/results/mem-growth2-manifest.txt).
+
+## LOOP1 S0 integrity harness
+
+`lab.loop1_world` defines the minimal deterministic 2D world (7x7 grid, walls, two decaying
+needs, one resource cell per need with finite stock/recharge and hidden availability schedule,
+six actions, radius-2 local sensor patch or whole-map 7x7 view, six independent flags
+`partial_view`, `two_needs`, `exploration`, `delayed_consequence`, `availability_change`,
+`midlife_change`). Full-view controls observe all 49 map cells at every body position;
+`exploration=True` places both resources outside the radius-2 patch for every allowed start
+(24 interior starts; the centre is excluded with an explicit `ValueError` and no silent
+fallback; geometry/base state stays comparable across toggle variants). The public
+`Observation` whitelist is exactly `version`, `sensor_patch`, `own_needs`, `last_outcome`,
+`done`; the world/body seeds derive deterministically from `(split, world index)` via
+`lab.env.derive_seed`. `lab.loop1_contract` keeps `World`, `Body`,
+`Brain` (counter contract plus memoryless test stubs `RandomBrain`/`ReactiveBrain`), separate
+`Evaluator` and `Runner`, with per-component RNGs, versioned snapshots, atomic checksummed
+`save_state`/`load_state` and `swap_brain`. `lab.loop1_s0` is the `val` integrity harness and
+CLI:
+
+```sh
+python -m lab.loop1_s0 --split val --worlds 3 --seeds 0,1,2 --ticks 32 --out lab/runs/loop1-s0-val.json
+```
+
+It reports per-world/seed/brain rows for determinism, mid-life save/restore, fresh-brain swap,
+separate counters (`own_exp`, `delivered_exp`, `updates`, `replays`, `predictions`,
+`decisions`), CPU and state bytes; `test` is refused by API and CLI, the stubs are not a
+candidate architecture, and no capability claim is made. The static I1e interface check records
+that an 8-bit item/op adapter cannot injectively represent the 2D patch/needs observation
+(70.1-bit lower bound vs 8 bits), so the candidate adapter is deferred and variants are
+documented instead of forking algorithms. See
+[loop1-s0.md](../docs/experiments/loop1-s0.md) and manifest
+[loop1-s0-manifest.txt](../docs/results/loop1-s0-manifest.txt).
 
 ## Tests
 
