@@ -146,7 +146,7 @@ def _context_stats(agent):
 
 
 def _measure_checkpoint(agent, env, tag, envs, probes, context_pairs, task_map,
-                        reverses, arm, experiences):
+                        reverses, arm, experiences, observed_ops=()):
     snapshot = copy.deepcopy(agent)
     _set_env(snapshot, envs[tag])
 
@@ -157,8 +157,18 @@ def _measure_checkpoint(agent, env, tag, envs, probes, context_pairs, task_map,
                    if snapshot.predict(item, op) == truth_env.apply(item, op))
         return hits / len(pairs)
 
+    def accuracy_by_op(truth_env, pairs):
+        hits, totals = {}, {}
+        for item, op in pairs:
+            totals[op] = totals.get(op, 0) + 1
+            if snapshot.predict(item, op) == truth_env.apply(item, op):
+                hits[op] = hits.get(op, 0) + 1
+        return {op: hits.get(op, 0) / totals[op] for op in sorted(totals)}
+
     probe = {label: accuracy(truth_env, probes)
              for label, truth_env in envs.items()}
+    probe_by_op = {label: accuracy_by_op(truth_env, probes)
+                   for label, truth_env in envs.items()}
     context_probe = {label: accuracy(truth_env, context_pairs)
                      for label, truth_env in envs.items()}
     task_success = _checkpoint(agent, envs[tag], task_map[tag], reverses[tag])
@@ -177,6 +187,7 @@ def _measure_checkpoint(agent, env, tag, envs, probes, context_pairs, task_map,
             best_env = leaders[0]
             choice = "correct" if best_env == tag else "wrong"
     return {"experiences": experiences, "probe": probe,
+            "probe_by_op": probe_by_op, "observed_ops": sorted(observed_ops),
             "context_probe": context_probe, "task_success": task_success,
             "context_choice": choice, "best_env": best_env,
             "active_accuracy": best_accuracy,
@@ -191,12 +202,14 @@ def _run_phase(agent, env, tag, envs, probes, task_map, reverses, obs, checkpoin
     chosen = set(checkpoints)
     entries, learn_ns, eval_ns = [], 0, 0
     context_pairs = list(dict.fromkeys((item, op) for item, op, _ in obs))
+    seen_ops = set()
 
     def measure(step):
         nonlocal eval_ns
         started = time.process_time_ns()
         entry = _measure_checkpoint(agent, env, tag, envs, probes,
-                                    context_pairs, task_map, reverses, arm, step)
+                                    context_pairs, task_map, reverses, arm, step,
+                                    seen_ops)
         eval_ns += time.process_time_ns() - started
         entries.append(entry)
 
@@ -206,6 +219,7 @@ def _run_phase(agent, env, tag, envs, probes, task_map, reverses, obs, checkpoin
         started = time.process_time_ns()
         if hasattr(agent, "stats"):
             agent.stats["lived"] += 1
+        seen_ops.add(op)
         i1_life._observe_source(agent, item, op, result, "delivered")
         learn_ns += time.process_time_ns() - started
         if step in chosen:
