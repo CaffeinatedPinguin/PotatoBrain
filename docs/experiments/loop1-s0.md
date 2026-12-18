@@ -177,3 +177,79 @@ result or manifest was modified.
 | 7 | Per-world-seed rows and per-seed min/median/max summaries are reported; all deterministic checks are true; no `< 0.2` comparison is treated as evidence because no capability contrast exists. |
 | 8 | One 32-tick uninterrupted life per row with mid-life save/restore and state/action hash match; separate versioned world/body/brain/evaluator snapshots; state ~27.9 KB per resident snapshot; no lifelong or Wyse cost claim (and no Wyse proof). |
 | 9 | S0 positive, so the harness may be frozen; adapter negative -> do not fork/rebuild; defer the I1e candidate and bring V1-V4 costs to the owner. Next smallest test: owner decision on V4/S1 control calibration (random/reactive/wall-follower/explicit-map/tabular-Q/marked ceiling, one-factor toggles on `val`/`train` only); no candidate comparison or M2 claim until that decision. |
+
+## After review r2 (earlier numbers above are historical)
+
+Review #201 found two S0 harness issues and the fixes are minimal in `lab/loop1_world.py` and
+its tests:
+
+- `partial_view=False` now returns the **whole 7x7 map** (49 row-major cell codes) in
+  `sensor_patch` for every body position, including edges and corners; it no longer shifts a
+  centred 7x7 window and loses cells at borders. The observation whitelist
+  (`version`, `sensor_patch`, `own_needs`, `last_outcome`, `done`) is unchanged and no hidden
+  truth field was added. `partial_view=True` keeps the centred radius-2 patch (25 cells) with
+  out-of-grid cells `UNKNOWN`.
+- `exploration=True` is now feasible for every allowed start: allowed starts are the interior
+  cells with at least two interior cells outside the radius-2 patch (24 cells; only the centre
+  `(3,3)` is excluded by a documented deterministic rule, and any explicit excluded start raises
+  `ValueError`). Walls are chosen deterministically from interior cells at Chebyshev distance
+  > 1 from the start, keeping a connected layout independent of all flags and resources; 3
+  walls never consume the >=2 available far cells. Resources are then sampled without a silent
+  fallback: `exploration=True` requires both resource cells at Chebyshev distance > 2 from the
+  start; `exploration=False` requires both within distance 1; infeasibility raises `ValueError`.
+  For a fixed `(split, index, start)` the seed, start, walls, stocks, timers and schedule
+  offsets are identical across toggle variants (only `partial_view` changes observation
+  radius/mode, `exploration` changes resource visibility placement, and the other flags change
+  their named dynamics).
+- Tests now enumerate all 24 allowed starts, edge/corner/full-vs-partial visibility at every
+  allowed start and all positions, 300 seeded starts (no centre start, no fallback, all allowed
+  starts reached), explicit `ValueError` for excluded starts, and snapshot comparability of
+  geometry/base state across toggle variants.
+
+Refreshed `val` harness S0 run (same command/settings, executed in the
+`python:3.13.18-slim` gate container by `lab/tests/test_loop1_s0.py`, rendered from JSON by
+`lab.loop1_s0.render_report`; JSON not committed): `rows=18`, `deterministic_rows=18`,
+`save_restore_rows=18`, `brain_swap_rows=18`, `all_integrity_rows=true`,
+`test_refusal_api=true`; process-wide `peak_rss_kib=110512`. Per-row trace hashes changed
+because the world geometry/observation contract changed; the new JSON-derived rows
+(`world, seed, brain, steps, det, save, swap, cpu_us/tick, state_bytes, trace12`) are:
+
+| world | seed | brain | steps | det | save | swap | cpu_us/tick | state_bytes | trace12 |
+|---|---|---|---|---|---|---|---|---|---|
+| 0 | 0 | random | 32 | 1 | 1 | 1 | 105.113 | 27965 | 4c618efd1f9d |
+| 0 | 0 | reactive | 32 | 1 | 1 | 1 | 98.687 | 27947 | 09cbf25625da |
+| 0 | 1 | random | 32 | 1 | 1 | 1 | 103.583 | 27948 | 58da749d540a |
+| 0 | 1 | reactive | 32 | 1 | 1 | 1 | 99.185 | 27959 | 09cbf25625da |
+| 0 | 2 | random | 32 | 1 | 1 | 1 | 101.502 | 27954 | 8b54e69643d8 |
+| 0 | 2 | reactive | 32 | 1 | 1 | 1 | 99.374 | 27959 | 09cbf25625da |
+| 1 | 0 | random | 32 | 1 | 1 | 1 | 101.653 | 27944 | 810640faede6 |
+| 1 | 0 | reactive | 32 | 1 | 1 | 1 | 92.613 | 27926 | 8777a4055032 |
+| 1 | 1 | random | 32 | 1 | 1 | 1 | 103.709 | 27927 | de78da828e39 |
+| 1 | 1 | reactive | 32 | 1 | 1 | 1 | 93.991 | 27938 | 8777a4055032 |
+| 1 | 2 | random | 32 | 1 | 1 | 1 | 102.378 | 27931 | 8dc406abd10b |
+| 1 | 2 | reactive | 32 | 1 | 1 | 1 | 92.358 | 27938 | 8777a4055032 |
+| 2 | 0 | random | 32 | 1 | 1 | 1 | 103.914 | 28012 | 5ce80cb99447 |
+| 2 | 0 | reactive | 32 | 1 | 1 | 1 | 95.209 | 27992 | 5a2a61bd08bc |
+| 2 | 1 | random | 32 | 1 | 1 | 1 | 98.539 | 27994 | f73e0cddc125 |
+| 2 | 1 | reactive | 32 | 1 | 1 | 1 | 92.274 | 28004 | 5a2a61bd08bc |
+| 2 | 2 | random | 32 | 1 | 1 | 1 | 99.981 | 27998 | 2b244df61cdf |
+| 2 | 2 | reactive | 32 | 1 | 1 | 1 | 92.220 | 28004 | 5a2a61bd08bc |
+
+All rows still have `own_exp=32`, `delivered_exp=32`, `updates=0`, `replays=0`,
+`predictions=0`, `decisions=32`, `alive=1`, `steps=32`. Shared-host CPU/RSS remain not
+citable; no capability or S1-S4 claim is added. Earlier numbers above remain historical.
+
+## Research validity (after review)
+
+| # | Check against the review fixes |
+|---|---|
+| 0 | The fixes remove two integrity loopholes in S0: full-view controls now really observe the whole map at any position, and exploration is feasible for every allowed start without a silent fallback. Value is confined to harness validity before S1. |
+| 1 | Claims remain limited to the `val` S0 contract with stub brains and the static I1e adapter finding; no capability/architecture/M2 claim is made. |
+| 2 | Whitelist unchanged; full view exposes only public cell codes, no position/truth fields; hidden-truth and spy-brain tests still pass; explicit `ValueError` replaces the silent fallback. |
+| 3 | S0 control fixtures only (deterministic repeat, save/restore, brain swap, geometry comparability); strong S1 controls remain deferred. |
+| 4 | No difficulty score or floor/ceiling conclusion; flag isolation is checked through geometry comparability and one-factor toggles. |
+| 5 | Same seed/start/actions/budget comparisons; separate counters/CPU/state bytes and per-world-seed rows; shared-host timings marked non-citable. |
+| 6 | Only `val` worlds/seeds and explicit start positions are used; `test` remains refused by API and CLI. |
+| 7 | Refreshed 18-row JSON run and old historical numbers are separate; all deterministic/save/swap checks true; no `< 0.2` capability inference. |
+| 8 | Full-view change affects observation only for the control toggle; partial-view default and all existing `test`/SAVE-1 suites are unchanged; no Wyse/cost claim. |
+| 9 | Next smallest test remains owner decision on S1 controls/V4; the S0 harness is now valid for full-view and exploration diagnostics, with no candidate or M2 claim. |

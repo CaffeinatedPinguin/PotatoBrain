@@ -89,6 +89,24 @@ def normalize_flags(flags: dict | None = None) -> dict:
     return out
 
 
+def _chebyshev(a, b) -> int:
+    return max(abs(a[0] - b[0]), abs(a[1] - b[1]))
+
+
+def allowed_starts(size: int = SIZE, radius: int = RADIUS) -> tuple[tuple[int, int], ...]:
+    """Interior starts with at least two cells outside the local radius patch."""
+    interior = [(r, c) for r in range(1, size - 1) for c in range(1, size - 1)]
+    out = []
+    for cell in interior:
+        if sum(1 for other in interior
+               if other != cell and _chebyshev(cell, other) > radius) >= 2:
+            out.append(cell)
+    return tuple(out)
+
+
+ALLOWED_STARTS = allowed_starts()
+
+
 @dataclass(frozen=True)
 class Observation:
     """Public observation whitelist: no seed, split, map, schedule or labels."""
@@ -142,7 +160,8 @@ class Body:
 class World:
     """Deterministic 2D world; its snapshot excludes the body and the brain."""
 
-    def __init__(self, split: str, index: int, flags: dict | None = None):
+    def __init__(self, split: str, index: int, flags: dict | None = None,
+                 start: tuple[int, int] | None = None):
         self.split, self.index = split, index
         self.flags = normalize_flags(flags)
         self.seed = world_seed(split, index)
@@ -150,29 +169,41 @@ class World:
         self.radius = RADIUS if self.flags["partial_view"] else self.size // 2
         interior = [(r, c) for r in range(1, self.size - 1)
                     for c in range(1, self.size - 1)]
-        self.start = random.Random(derive_seed(self.seed, "start")).choice(interior)
-        res_rng = random.Random(derive_seed(self.seed, "resources"))
-
-        def dist(cell):
-            return max(abs(cell[0] - self.start[0]), abs(cell[1] - self.start[1]))
-
-        if self.flags["exploration"]:
-            pool = [c for c in interior if c != self.start and dist(c) > RADIUS]
+        allowed = allowed_starts(self.size, RADIUS)
+        if not allowed:
+            raise ValueError("no allowed start position satisfies exploration feasibility")
+        if start is None:
+            self.start = random.Random(derive_seed(self.seed, "start")).choice(allowed)
         else:
-            pool = [c for c in interior if c != self.start and dist(c) <= 1]
-        if len(pool) < 2:
-            pool = [c for c in interior if c != self.start]
-        self.resource_cells = tuple(res_rng.sample(pool, 2))
-        candidates = [c for c in interior
-                      if c != self.start and c not in self.resource_cells]
+            self.start = (int(start[0]), int(start[1]))
+            if self.start not in allowed:
+                raise ValueError(
+                    "start position excluded: fewer than two interior cells outside "
+                    f"the radius-{RADIUS} initial patch")
+        wall_candidates = [c for c in interior if c != self.start
+                           and _chebyshev(c, self.start) > 1]
+        if len(wall_candidates) < 3:
+            raise ValueError("not enough wall candidates away from the start")
         layout = random.Random(derive_seed(self.seed, "layout"))
-        walls = frozenset()
-        for _ in range(16):
-            trial = frozenset(layout.sample(candidates, min(3, len(candidates))))
-            if self._reachable({self.start, *self.resource_cells}, trial):
+        walls = None
+        for _ in range(64):
+            trial = frozenset(layout.sample(wall_candidates, 3))
+            if self._connected(trial):
                 walls = trial
                 break
+        if walls is None:
+            raise ValueError("no connected 3-wall layout for the start position")
         self.walls = walls
+        res_rng = random.Random(derive_seed(self.seed, "resources"))
+        if self.flags["exploration"]:
+            pool = [c for c in interior if c != self.start
+                    and _chebyshev(c, self.start) > RADIUS and c not in self.walls]
+        else:
+            pool = [c for c in interior if c != self.start
+                    and _chebyshev(c, self.start) <= 1 and c not in self.walls]
+        if len(pool) < 2:
+            raise ValueError("resource placement infeasible for exploration setting")
+        self.resource_cells = tuple(res_rng.sample(pool, 2))
         sched = random.Random(derive_seed(self.seed, "schedule"))
         self.schedule_offsets = (sched.randrange(SCHEDULE_PERIOD),
                                  sched.randrange(SCHEDULE_PERIOD))
@@ -180,7 +211,7 @@ class World:
         self.tick = 0
         self.rng = random.Random(derive_seed(self.seed, "world_rng"))
 
-    def _reachable(self, targets: set, walls: frozenset) -> bool:
+    def _connected(self, walls: frozenset) -> bool:
         seen, stack = {self.start}, [self.start]
         while stack:
             row, col = stack.pop()
@@ -191,7 +222,8 @@ class World:
                     continue
                 seen.add(nxt)
                 stack.append(nxt)
-        return targets <= seen
+        interior = self.size - 2
+        return len(seen) == interior * interior - len(walls)
 
     def blocked(self, cell) -> bool:
         row, col = cell
@@ -237,11 +269,15 @@ class World:
         return FREE
 
     def observe(self, body: Body) -> Observation:
-        radius = self.radius
-        row0, col0 = body.pos
-        patch = tuple(self.cell_code((row0 + dr, col0 + dc))
-                      for dr in range(-radius, radius + 1)
-                      for dc in range(-radius, radius + 1))
+        if not self.flags["partial_view"]:
+            patch = tuple(self.cell_code((r, c))
+                          for r in range(self.size) for c in range(self.size))
+        else:
+            radius = self.radius
+            row0, col0 = body.pos
+            patch = tuple(self.cell_code((row0 + dr, col0 + dc))
+                          for dr in range(-radius, radius + 1)
+                          for dc in range(-radius, radius + 1))
         return Observation(OBSERVATION_VERSION, patch, tuple(body.needs),
                            body.last_outcome, body.done)
 

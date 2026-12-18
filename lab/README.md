@@ -1169,11 +1169,15 @@ manifest [mem-growth2-manifest.txt](../docs/results/mem-growth2-manifest.txt).
 
 `lab.loop1_world` defines the minimal deterministic 2D world (7x7 grid, walls, two decaying
 needs, one resource cell per need with finite stock/recharge and hidden availability schedule,
-six actions, radius-2 local sensor patch or full grid, six independent flags
+six actions, radius-2 local sensor patch or whole-map 7x7 view, six independent flags
 `partial_view`, `two_needs`, `exploration`, `delayed_consequence`, `availability_change`,
-`midlife_change`). The public `Observation` whitelist is exactly `version`, `sensor_patch`,
-`own_needs`, `last_outcome`, `done`; the world/body seeds derive deterministically from
-`(split, world index)` via `lab.env.derive_seed`. `lab.loop1_contract` keeps `World`, `Body`,
+`midlife_change`). Full-view controls observe all 49 map cells at every body position;
+`exploration=True` places both resources outside the radius-2 patch for every allowed start
+(24 interior starts; the centre is excluded with an explicit `ValueError` and no silent
+fallback; geometry/base state stays comparable across toggle variants). The public
+`Observation` whitelist is exactly `version`, `sensor_patch`, `own_needs`, `last_outcome`,
+`done`; the world/body seeds derive deterministically from `(split, world index)` via
+`lab.env.derive_seed`. `lab.loop1_contract` keeps `World`, `Body`,
 `Brain` (counter contract plus memoryless test stubs `RandomBrain`/`ReactiveBrain`), separate
 `Evaluator` and `Runner`, with per-component RNGs, versioned snapshots, atomic checksummed
 `save_state`/`load_state` and `swap_brain`. `lab.loop1_s0` is the `val` integrity harness and

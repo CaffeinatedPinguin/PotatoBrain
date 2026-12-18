@@ -11,9 +11,10 @@ from lab import loop1_s0
 from lab.loop1_contract import (Brain, Evaluator, OBSERVATION_KEYS, RandomBrain, ReactiveBrain,
                                 Runner, StateError, canonical, component_hashes, load_state,
                                 make_brain, save_state, sha256_json, swap_brain)
-from lab.loop1_world import (CONSUME, INITIAL_NEEDS, NEED_MAX, PHASE_LENGTH, RES_A, RES_B,
-                             RADIUS, STAY, WORLD_SPEC_VERSION, Body, Observation, World,
-                             body_seed, evaluator_seed, rng_state, world_seed)
+from lab.loop1_world import (ALLOWED_STARTS, CONSUME, INITIAL_NEEDS, NEED_MAX, PHASE_LENGTH,
+                             RADIUS, RES_A, RES_B, STAY, UNKNOWN, WORLD_SPEC_VERSION, Body,
+                             Observation, World, allowed_starts, body_seed, evaluator_seed,
+                             rng_state, world_seed)
 
 
 def make_runner(index=0, seed=0, kind="random", flags=None, split="val"):
@@ -121,6 +122,108 @@ class Loop1TogglesTest(unittest.TestCase):
         self.assertIn(RES_A, near_patch)
         self.assertIn(RES_B, near_patch)
         self.assertEqual(near.start, full.start)
+        self.assertEqual(near.walls, full.walls)
+        for cell in near.resource_cells:
+            self.assertLessEqual(max(abs(cell[0] - near.start[0]),
+                                     abs(cell[1] - near.start[1])), 1)
+
+    def test_full_view_is_whole_map_at_every_position_and_partial_clips_edges(self):
+        base = {"availability_change": False, "midlife_change": False,
+                "exploration": False}
+        full = World("val", 3, {**base, "partial_view": False})
+        partial = World("val", 3, {**base, "partial_view": True})
+        expected_full = tuple(full.cell_code((r, c))
+                              for r in range(full.size) for c in range(full.size))
+        body = Body(full.start, body_seed("val", 3))
+        positions = [(1, 1), (1, 3), (1, 5), (3, 1), (3, 5), (5, 1), (5, 3), (5, 5),
+                     (2, 2), (4, 4)]
+        for pos in positions:
+            if full.blocked(pos):
+                continue
+            body.pos = pos
+            obs = full.observe(body)
+            self.assertEqual(len(obs.sensor_patch), full.size * full.size)
+            self.assertEqual(obs.sensor_patch, expected_full)
+        pbody = Body(partial.start, body_seed("val", 3))
+        for pos in positions:
+            pbody.pos = pos
+            patch = partial.observe(pbody).sensor_patch
+            expected = tuple(
+                partial.cell_code((pos[0] + dr, pos[1] + dc))
+                for dr in range(-RADIUS, RADIUS + 1)
+                for dc in range(-RADIUS, RADIUS + 1))
+            self.assertEqual(len(patch), (2 * RADIUS + 1) ** 2)
+            self.assertEqual(patch, expected)
+            if pos[0] in (1, partial.size - 2) or pos[1] in (1, partial.size - 2):
+                self.assertIn(UNKNOWN, patch)
+        self.assertNotEqual(len(full.observe(body).sensor_patch),
+                            len(partial.observe(pbody).sensor_patch))
+
+    def test_exploration_is_feasible_for_every_allowed_start_and_fails_explicitly(self):
+        starts = allowed_starts()
+        self.assertEqual(starts, ALLOWED_STARTS)
+        self.assertEqual(len(starts), 24)
+        self.assertNotIn((3, 3), starts)
+        for bad in ((3, 3), (0, 1), (6, 6)):
+            with self.assertRaises(ValueError):
+                World("val", 0, start=bad)
+        interior = {(r, c) for r in range(1, 6) for c in range(1, 6)}
+        for start in starts:
+            for index in range(5):
+                world = World("val", index, start=start)
+                self.assertEqual(world.start, start)
+                self.assertEqual(len(world.walls), 3)
+                for cell in world.resource_cells:
+                    self.assertIn(cell, interior)
+                    self.assertNotIn(cell, world.walls)
+                    self.assertGreater(max(abs(cell[0] - start[0]),
+                                           abs(cell[1] - start[1])), RADIUS)
+                near = World("val", index, {"exploration": False}, start=start)
+                self.assertEqual(near.start, start)
+                self.assertEqual(near.walls, world.walls)
+                for cell in near.resource_cells:
+                    self.assertLessEqual(max(abs(cell[0] - start[0]),
+                                             abs(cell[1] - start[1])), 1)
+        seen = set()
+        for index in range(300):
+            world = World("val", index)
+            self.assertIn(world.start, ALLOWED_STARTS)
+            self.assertNotEqual(world.start, (3, 3))
+            for cell in world.resource_cells:
+                self.assertGreater(max(abs(cell[0] - world.start[0]),
+                                       abs(cell[1] - world.start[1])), RADIUS)
+            seen.add(world.start)
+        self.assertEqual(seen, set(ALLOWED_STARTS))
+
+    def test_world_geometry_is_comparable_across_toggle_variants(self):
+        base_flags = {"partial_view": True, "two_needs": True, "exploration": True,
+                      "delayed_consequence": True, "availability_change": True,
+                      "midlife_change": True}
+        for index in range(10):
+            base = World("val", index, base_flags)
+            base_snap = base.snapshot()
+            variants = [
+                {**base_flags, "partial_view": False},
+                {**base_flags, "two_needs": False},
+                {**base_flags, "delayed_consequence": False},
+                {**base_flags, "availability_change": False},
+                {**base_flags, "midlife_change": False},
+            ]
+            for flags in variants:
+                other = World("val", index, flags)
+                snap = other.snapshot()
+                for key in ("seed", "start", "walls", "resource_cells",
+                            "stocks", "timers", "schedule_offsets"):
+                    self.assertEqual(snap[key], base_snap[key], (index, key, flags))
+            near = World("val", index, {**base_flags, "exploration": False})
+            snap = near.snapshot()
+            for key in ("seed", "start", "walls", "stocks", "timers",
+                        "schedule_offsets"):
+                self.assertEqual(snap[key], base_snap[key], (index, key))
+            self.assertNotEqual(snap["resource_cells"], base_snap["resource_cells"])
+            for cell in near.resource_cells:
+                self.assertLessEqual(max(abs(cell[0] - near.start[0]),
+                                         abs(cell[1] - near.start[1])), 1)
 
     def test_two_needs_toggle_changes_only_second_need_decay(self):
         body = Body(World("val", 0).start, body_seed("val", 0))
