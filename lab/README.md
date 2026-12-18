@@ -270,6 +270,16 @@ model for selective update after one evaluator-only gadget rule change (8-bit it
 existing 16-bit API). World-parallel `--jobs`. `test` and `train` are refused by the val evaluator
 (calibration refuses val/test); LL3 results are in the LL3 sections of
 [screening-long-life.md](../docs/experiments/screening-long-life.md).
+`lab.i1_w9` is the W9 long-life plasticity screen (`val` only, `test` refused by API and CLI;
+train-only budget calibration): one uninterrupted LL resident (`context`, `overwrite`, `latent`)
+runs to 10 000 ticks with isolated copies at 1000/4000/10000 prior lengths; an identical-stream
+fresh twin and experienced copy learn the unrelated `changed=8` depth-4 task (8 tasks, 96
+pairs, frozen budget 32 selected on train) with separate marked copy probes for old-entry
+conflict cleanup (`_clean_stale`), latent capacity expansion (4 -> 12), stored facts, old A
+retention, evictions, model/state bytes and CPU; `render_report`/`render_manifest` render tables
+from JSON; marked true-rule ceiling only. Results and calibration saturation are in
+[i1-w9.md](../docs/experiments/i1-w9.md) and
+[i1-w9-manifest.txt](../docs/results/i1-w9-manifest.txt).
 ## I1 integrated life protocol (stages 1-3)
 ## I1 integrated life protocol (stages 1-3 and I1b)
 `lab.i1_env` defines the controlled I1 family: an unknown hidden-rule transition world plus a
