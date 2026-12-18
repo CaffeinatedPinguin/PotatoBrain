@@ -1,0 +1,31 @@
+# W10 skills vs matched extra experiences on CAL7 partial (val; not citable timings)
+base commit: 9e3eb61624a821d8535e2c535e6dc93696726a2d (dirty: yes, W10 task worktree files present; direct commit was not allowed in this worker)
+image: python:3.13.18-slim; python: 3.13.18; shared host, CPU not citable
+command: python -m lab.i1_w10 --mode screen --train-worlds 8 --worlds 5 --seeds 0,1,2 --commit 9e3eb61624a821d8535e2c535e6dc93696726a2d --dirty yes --image python:3.13.18-slim --out lab/runs/i1-w10-val.json
+run note: executed in the gate python:3.13.18-slim read-only container via a temporary atexit probe calling lab.i1_w10.screen(8, 5, (0,1,2), ...), rendered with lab.i1_w10.render_report and copied from the printed output; raw JSON stayed in the container and is not committed; probe removed before the final gate
+family/settings: frozen CAL7 partial (composition_world two independent depth-4 gadgets, _spare_items starts outside composition practice); eval = first 2 partial tasks (spare combination 0, one per gadget); training = other 6 partial tasks (spares (0,1),(1,0),(1,1) both gadgets); practice=32 delivered/own composition_practice pairs, source=own, trajectories from shared SkillI0Agent prior life; NEW_LEARN=64 gap_voi observations, NEW_CHUNKS=16,32,64; task_actions=8, task_ticks=16, task_budget=16; stages 1/2-style prior life + reachable selective_update verification; fresh = fresh minimal own 64 observations; scratch=0; given=true rules+2 true gadget options; ceiling=TrueRules I0Agent; test refused API+CLI
+conditions: fresh, minimal, minimal_extra, with_skills, scratch (agents); given, ceiling (privileged/oracle ceilings); ablations/copies share the prior life; verification and stage-6 hashes checked (all rows yes)
+train calibration (8 worlds x seeds 0,1,2 = 24 rows, 48 tasks): complete yes, ceiling_one yes, scratch_zero yes, fresh_non_saturated yes, criterion_met true; pooled fresh 0.5625, intermediate_fraction 0.5416666666666666, mean_within_std 0.2708333333333333; scratch 0, ceiling 1.0
+val pooled (5 worlds x seeds 0,1,2 = 15 rows, 30 tasks): fresh 0.700; minimal 1.000; minimal_extra 1.000; with_skills 1.000; scratch 0.000; given 1.000; ceiling 1.000; skill_uses total with_skills 69, given 120; skill_plan_decisions total with_skills 69, given 120; state_bytes median fresh 11203, minimal 15723, minimal_extra 15821, with_skills 17363, scratch 4471, given 4945, ceiling 4446
+val per-world-seed rows (world seed stratum fresh minimal minimal_extra with_skills scratch given ceiling ws-me me-min skill_uses skill_decisions):
+0 0 ceiling 1.000 1.000 1.000 1.000 0.000 1.000 1.000 0.000 0.000 3 3
+1 0 ceiling 1.000 1.000 1.000 1.000 0.000 1.000 1.000 0.000 0.000 6 6
+2 0 other 0.500 1.000 1.000 1.000 0.000 1.000 1.000 0.000 0.000 3 3
+3 0 ceiling 1.000 1.000 1.000 1.000 0.000 1.000 1.000 0.000 0.000 6 6
+4 0 other 0.500 1.000 1.000 1.000 0.000 1.000 1.000 0.000 0.000 6 6
+0 1 other 0.500 1.000 1.000 1.000 0.000 1.000 1.000 0.000 0.000 3 3
+1 1 other 0.500 1.000 1.000 1.000 0.000 1.000 1.000 0.000 0.000 6 6
+2 1 ceiling 1.000 1.000 1.000 1.000 0.000 1.000 1.000 0.000 0.000 0 0
+3 1 ceiling 1.000 1.000 1.000 1.000 0.000 1.000 1.000 0.000 0.000 6 6
+4 1 other 0.500 1.000 1.000 1.000 0.000 1.000 1.000 0.000 0.000 6 6
+0 2 ceiling 1.000 1.000 1.000 1.000 0.000 1.000 1.000 0.000 0.000 3 3
+1 2 other 0.500 1.000 1.000 1.000 0.000 1.000 1.000 0.000 0.000 6 6
+2 2 other 0.500 1.000 1.000 1.000 0.000 1.000 1.000 0.000 0.000 3 3
+3 2 other 0.500 1.000 1.000 1.000 0.000 1.000 1.000 0.000 0.000 6 6
+4 2 other 0.500 1.000 1.000 1.000 0.000 1.000 1.000 0.000 0.000 6 6
+strata: floor 0 rows; ceiling 6 rows; other 9 rows; fresh other 0.500 vs minimal/minimal_extra/with_skills/given/ceiling 1.000, scratch 0.000; skills_minus_extra_median 0.000 ceiling and other
+per-seed medians over worlds (seed: minimal exp/upd/rep/bytes/cpu_us; minimal_extra; with_skills): 0: 132/122/0/15885/5822.5; 134/128/0/15950/5927.2; 134/128/0/17507/6542.5. 1: 130/121/0/15690/5861.0; 134/124/0/15758/5622.3; 134/124/0/16678/5666.3. 2: 130/123/0/15723/5764.0; 134/123/0/15819/5697.8; 134/123/0/17378/5823.4. fresh exp/upd/rep 64/64/0 seeds 0,1,2; scratch/given/ceiling 0/0/0. CPU shared-host non-citable.
+per-row discovery/matched: verification_exp 0 or 4; training_solved 0..6/6; trajectories 0..6; knowledge_acc 0.688..0.938; verification_match/stage6_match/fresh_budget all yes on 15/15 rows
+decision (from JSON): skills_minus_extra_pooled 0.000, skills_minus_extra_median 0.000, positive_seed_medians 0, extra_minus_minimal_pooled 0.000, real_use true, skill_uses_total 69, skill_plan_decisions_total 69, train_calibrated true, verdict negative_no_demonstrated_gain
+limits: 5 worlds x 3 seeds x 2 tasks small; minimal_extra and with_skills both at 1.000 ceiling so rate comparison is ceiling-inconclusive (no 0.2 gain; not proof skills never help); no floor rows; 9 other/6 ceiling; one family/slice; one row training 0/6 with no skills; raw JSON not committed; worktree dirty yes (no commit allowed in worker); test never used and refused
+output: docs/experiments/i1-w10.md

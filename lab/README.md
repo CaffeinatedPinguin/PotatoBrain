@@ -30,6 +30,14 @@ is refused; `config.env` is `e4` and `config.k` is 8. E4 allows `random`, `adapt
 lose-shift) and `frozen` (latches the first rewarded action); those two are refused elsewhere.
 Accuracy is the fraction of rewarded ticks rather than episodes.
 
+W7 (`training/e4_adaptation.py`) extends the E4/LAB-008 family with probabilistic consequences
+(`p=0.8` matching-rule reward, seeded shared chance stream), reuses `lab.e4_protocol.scheduled_episode`
+A -> B -> A blocks and compares trained-GRU `frozen`/`reset`/`plastic` arms with simple
+`random`/`frozen`/`wsls`/`counter`/`window`/`overwrite` controls and a marked evaluator-only oracle;
+state-vs-weight probes, per-seed rows and train calibration are reported in
+[i1-w7.md](../docs/experiments/i1-w7.md) and [i1-w7-manifest.txt](../docs/results/i1-w7-manifest.txt);
+`test` is refused by API and CLI.
+
 A `test` run is accepted only with `--experiment EXP-NNN` (exactly this form), a matching
 `docs/experiments/EXP-NNN-*.md` entry, known `--commit` and `--image`, and `--dirty no`. A refused
 run exits non-zero and writes no output file.
@@ -598,6 +606,22 @@ replays/CPU/state bytes/memory are reported; no default runtime is changed. CLI:
 `python -m lab.i1_ctx2 --split val --worlds 10 --seeds 0,1,2 --jobs 2 --out
 lab/runs/i1-ctx2-val.json`. See [i1-ctx2.md](../docs/experiments/i1-ctx2.md) and
 [i1-ctx2-manifest.txt](../docs/results/i1-ctx2-manifest.txt).
+`lab.i1_w10` is the W10 minimal skills-vs-matched-extra-experiences study on the frozen CAL7
+`partial` family (`train` calibration and `val` evaluation; `test` refused by API and CLI): it
+shares one I1e/SkillI0Agent prior life (32 composition-practice observations + six own training
+partial tasks) per world-seed, copies it into `with_skills` (existing `_learn_skills_stage`
+learning from own trajectories and public reachable `selective_update` verification),
+`minimal_extra` (exact same verification observation stream without options) and `minimal`
+(no skills/verification), adds 64 gap-VOI observations and frozen 2-task eval; controls
+`fresh` (same 64-observation budget), `scratch` floor, and marked privileged/oracle `given`
+(true rules + true gadget options) and `ceiling` (TrueRules primitive planner). It reports
+per-world-seed solved rates, actual skill uses/planner decisions, matched stream hashes,
+experiences/updates/predictions/replays, state bytes/memory, skills/ops/literals and eval CPU
+(shared-host non-citable), plus train fresh calibration, strata, paired differences and a
+pre-registered 0.2 decision; `render_report` renders from JSON. CLI:
+`python -m lab.i1_w10 --mode screen --train-worlds 8 --worlds 5 --seeds 0,1,2 --out
+lab/runs/i1-w10-val.json`. See [i1-w10.md](../docs/experiments/i1-w10.md) and manifest
+[i1-w10-manifest.txt](../docs/results/i1-w10-manifest.txt).
 
 ## Save/resume and sensor schema (SAVE-1)
 `lab.skill_save` wraps an `I0Agent` from outside (`Resident(agent, env, needs, task)`): `save`
@@ -1241,6 +1265,34 @@ that an 8-bit item/op adapter cannot injectively represent the 2D patch/needs ob
 documented instead of forking algorithms. See
 [loop1-s0.md](../docs/experiments/loop1-s0.md) and manifest
 [loop1-s0-manifest.txt](../docs/results/loop1-s0-manifest.txt).
+
+## LOOP1 S1 control/toggle calibration
+
+`lab.loop1_s1` is the S1 calibration module on the frozen S0 world/contract (`train`
+calibration, `val` screening, `test` refused by API and CLI): observation-only
+controls `random`, `reactive`, `wall_follower`, bounded explicit-memory `planner`
+(local patch map + BFS node limit 64), tabular `q_learning`, shortcut probes `camper`
+and `cyclic`, and a marked privileged evaluator-only `ceiling` using true map, needs,
+stocks/timers and schedule. It runs one-factor difficulty toggles from full defaults,
+shortcut checks (camping, periodic schedules, held-out layouts, cyclic policy,
+evaluator-only `NoNeedsWorld`), per-world/seed rows, separate counters
+(`own_exp`, `delivered_exp`, `updates`, `replays`, `predictions`, `decisions`), CPU
+and state/brain bytes, and renders JSON-derived tables. CLI:
+
+```sh
+python -m lab.loop1_s1 --split train --calibrate --worlds 6 --seeds 0,1,2 \
+  --candidates 64,96,128 --out lab/runs/loop1-s1-cal.json
+python -m lab.loop1_s1 --split val --worlds 6 --seeds 0,1,2 --ticks 64 \
+  --out lab/runs/loop1-s1-val.json
+```
+
+The recorded `train` calibration froze 64 ticks; `val` screening found the criterion
+not met (planner median 1.000 saturated, ceiling 1.000, random 0.609; five toggles
+0.000 and exploration +0.391 for reactive only; camper/cyclic 0.609; needs-off
+changes outcome), so S1 does not allow S2 yet and the world needs a difficulty
+change. Shared-host timings are not citable; no candidate/M2 claim. See
+[loop1-s1.md](../docs/experiments/loop1-s1.md) and manifest
+[loop1-s1-manifest.txt](../docs/results/loop1-s1-manifest.txt).
 
 ## Tests
 
