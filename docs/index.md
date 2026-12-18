@@ -144,7 +144,9 @@
 | [results/lab-007-grid-controls.md](results/lab-007-grid-controls.md) | grid environments, controls, EXP-004 and EXP-005 |
 | [experiments/e4-environment.md](experiments/e4-environment.md) | E4 environment and `val` controls (not citable) |
 | [experiments/screening-lab008.md](experiments/screening-lab008.md) | LAB-008 protocol screening on val: E4 adaptation, new skill, W3 retention (not citable) |
+| [experiments/i1-w7.md](experiments/i1-w7.md) | W7 probabilistic E4/LAB-008 adaptation: trained-GRU frozen/reset/plastic vs simple controls, state-vs-weight probes, registered decision and `val` results (not citable) |
 | [results/lab-008/protocols-val-manifest.txt](results/lab-008/protocols-val-manifest.txt) | LAB-008 protocol val run: commands, seeds, results (no archive) |
+| [results/i1-w7-manifest.txt](results/i1-w7-manifest.txt) | W7 `val` screening and train calibration: commit/dirty, image, commands, config, per-seed rows, probes and counters (no archive) |
 | [experiments/screening-consolidation.md](experiments/screening-consolidation.md) | p23 selective consolidation pilot and p23b repeat on val: capacities, shared pool, needed facts, replay order, controls and results (not citable) |
 | [results/skill/consolidation-val-manifest.txt](results/skill/consolidation-val-manifest.txt) | p23 selective consolidation val run: command, fixed settings, results summary (no archive) |
 | [results/skill/consolidation2-val-manifest.txt](results/skill/consolidation2-val-manifest.txt) | p23b consolidation repeat val run: capacities 160/256, shared pool, needed facts, order axis, command and results (no archive) |
