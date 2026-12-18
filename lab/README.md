@@ -1112,6 +1112,27 @@ citable; `test` is refused by API and CLI. Results and before/after validity are
 [mem-growth.md](../docs/experiments/mem-growth.md) and manifest
 [mem-growth-manifest.txt](../docs/results/mem-growth-manifest.txt).
 
+## Long-life memory limits, eviction and restore (MEM2)
+
+`lab.mem_growth2` extends MEM1 to 64x uninterrupted lives of the same I1e resident
+(`minimal`, `current` strong control and marked privileged `ceiling`) on `val` (variable
+worlds, minimal worlds 0-1, controls world 0, seed 0, lengths 1/4/16/64). It reuses MEM1's
+runner/checkpoint/slope helpers (`lab/mem_growth.py`, validation now up to 128) and adds:
+per-cause/context capacity limits (4 causes; finite 2048-pair table per cause, 8192
+total), an evaluate-only temporary observer on `LatentCauseAgent._append_cause` that
+records evicted cause id/index/weight/last touch/pairs/age and checks the existing minimum
+`(last,index)` non-active LRU policy, per-cycle task effectiveness/retention trends
+(stage1/2/3/4/5/6 early vs late, 0.2 threshold), late-half stabilization slopes for
+memory/state/CPU, full-resident save/restore checks with canonical state hash and action
+hash at each length, and an explicit organism-vs-benchmark split: `organism_state_bytes`
+is pickle size of learned model/VOI state and RNG only; `benchmark_state_bytes` reports
+excluded world env (`world_state_bytes`), stages, transition stats/diagnostics/caches and
+privileged truth, with separated `organism_python_bytes`/`benchmark_python_bytes`.
+No resident algorithm or shared runtime is changed; timings on a shared host are not
+citable; 128x is a documented cost decision; `test` is refused by API and CLI. Results and
+before/after validity are in [mem-growth2.md](../docs/experiments/mem-growth2.md) and
+manifest [mem-growth2-manifest.txt](../docs/results/mem-growth2-manifest.txt).
+
 ## Tests
 
 ```sh
