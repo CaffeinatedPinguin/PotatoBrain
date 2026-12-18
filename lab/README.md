@@ -1127,6 +1127,25 @@ is refused by API and CLI. CLI:
 results and limits are in [i1-ret2.md](../docs/experiments/i1-ret2.md), manifest
 [i1-ret2-manifest.txt](../docs/results/i1-ret2-manifest.txt).
 
+## W8 retention robustness under noisy sparse overlapping contexts
+
+`lab.i1_w8` is a thin runner/analysis over `lab/i1_retention.py` and existing agents on a
+harder noisy/sparse stream: fewer repetitions (`phase_length` calibrated only on `train`,
+frozen 48 for `val`), partially overlapping A/B contexts (2 of 8 rules changed, phase pair
+subsets drawn with replacement from the 32 practice pairs), i.i.d. observation noise 0.2 and
+2 seeded sporadic contradictions per phase. Arms are existing `minimal` (LatentModel),
+`context` (TrackedContext), `window` (WindowAgent), `belief` (BeliefAgent), `overwrite`
+(ModelAgent) and marked evaluation-only `ceiling` (TrueRules). Scenarios `steady` (A -> A)
+and `return` (A -> B -> A); checkpoints 0/8/16/32/48. It reports false changes, mechanism
+counters, knowledge/current loss, retention of A rules not re-observed since return
+(`return_unseen_accuracy` primary endpoint), recovery time/AUC, interference, and separate
+experiences/updates/predictions/replays/CPU/state bytes/memory, with per-world-seed rows,
+fresh strata and paired differences; `test` is refused by API and CLI. CLI:
+`python -m lab.i1_w8 --split train --calibrate --worlds 4 --seeds 0 --candidates 24,32,48 --out lab/runs/i1-w8-cal.json`
+and `python -m lab.i1_w8 --split val --worlds 8 --seeds 0,1,2 --phase-length 48 --jobs 2 --out lab/runs/i1-w8-val.json`.
+Results and limits are in [i1-w8.md](../docs/experiments/i1-w8.md), manifest
+[i1-w8-manifest.txt](../docs/results/i1-w8-manifest.txt).
+
 ## Memory growth of the current resident (MEM1)
 
 `lab.mem_growth` runs one uninterrupted I1e resident (`minimal` default, `current`
