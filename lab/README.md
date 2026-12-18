@@ -1210,6 +1210,34 @@ citable; 128x is a documented cost decision; `test` is refused by API and CLI. R
 before/after validity are in [mem-growth2.md](../docs/experiments/mem-growth2.md) and
 manifest [mem-growth2-manifest.txt](../docs/results/mem-growth2-manifest.txt).
 
+## LOOP1 S0 integrity harness
+
+`lab.loop1_world` defines the minimal deterministic 2D world (7x7 grid, walls, two decaying
+needs, one resource cell per need with finite stock/recharge and hidden availability schedule,
+six actions, radius-2 local sensor patch or full grid, six independent flags
+`partial_view`, `two_needs`, `exploration`, `delayed_consequence`, `availability_change`,
+`midlife_change`). The public `Observation` whitelist is exactly `version`, `sensor_patch`,
+`own_needs`, `last_outcome`, `done`; the world/body seeds derive deterministically from
+`(split, world index)` via `lab.env.derive_seed`. `lab.loop1_contract` keeps `World`, `Body`,
+`Brain` (counter contract plus memoryless test stubs `RandomBrain`/`ReactiveBrain`), separate
+`Evaluator` and `Runner`, with per-component RNGs, versioned snapshots, atomic checksummed
+`save_state`/`load_state` and `swap_brain`. `lab.loop1_s0` is the `val` integrity harness and
+CLI:
+
+```sh
+python -m lab.loop1_s0 --split val --worlds 3 --seeds 0,1,2 --ticks 32 --out lab/runs/loop1-s0-val.json
+```
+
+It reports per-world/seed/brain rows for determinism, mid-life save/restore, fresh-brain swap,
+separate counters (`own_exp`, `delivered_exp`, `updates`, `replays`, `predictions`,
+`decisions`), CPU and state bytes; `test` is refused by API and CLI, the stubs are not a
+candidate architecture, and no capability claim is made. The static I1e interface check records
+that an 8-bit item/op adapter cannot injectively represent the 2D patch/needs observation
+(70.1-bit lower bound vs 8 bits), so the candidate adapter is deferred and variants are
+documented instead of forking algorithms. See
+[loop1-s0.md](../docs/experiments/loop1-s0.md) and manifest
+[loop1-s0-manifest.txt](../docs/results/loop1-s0-manifest.txt).
+
 ## Tests
 
 ```sh
